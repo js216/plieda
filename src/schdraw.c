@@ -1852,14 +1852,18 @@ static void place_label(struct draw *dr, size_t i)
 		}
 	}
 	free(m);
+	// The side said still shaped the drawing: the parts placed kept
+	// clear of the text there, and its place was sought there first.
 	if (q->said_side && b->side != q->side) {
-		static const char *const sides[] = { "right", "above", "left",
-						     "below" };
+		static const char *const sides[] = { "on the right", "above",
+						     "on the left", "below" };
 
-		sch_warn("%s:%d: warning: no room for the text of %s %s, so "
-			 "it stands %s",
-			 dr->sch.file, q->line, q->name, sides[q->side],
-			 sides[b->side]);
+		sch_warn(
+			"%s:%d: warning: no room for the text of %s %s, so "
+			"it stands %s; the parts placed after it keep clear of "
+			"it %s",
+			dr->sch.file, q->line, q->name, sides[q->side],
+			sides[b->side], sides[q->side]);
 	}
 }
 
