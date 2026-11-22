@@ -93,6 +93,9 @@ struct vg_viewer {
 	// The page shown (a sheet's), or with p 0 or more page p shown
 	// as it was, for Esc of a search; NULL for none.
 	long (*page)(struct vg *vg, long p);
+	// The name of the net selected (whole, or a track's or a zone's),
+	// NULL for none: what Esc of a search selects again.
+	const char *(*net_of)(const struct vg *vg);
 	// The command "net NAME": the net of the name selected, the parts
 	// and the viewer's own cleared before; a name of no net selects
 	// nothing.  It prints nothing.
@@ -182,9 +185,10 @@ struct vg {
 	const char *const *paths;
 	size_t npaths;
 	// A search (/): whether it is being typed, what is typed, its
-	// matches (parts, in order), the one found (-1 none), the index of
-	// the parts (their designators and texts), the parts selected and
-	// the view before it, and the text found, lit.
+	// matches in order (a part p as p, a net n as -1 - n), the one found
+	// (-1 none), the index of the parts and nets (designators, texts),
+	// the parts and the net selected and the view before it, and the
+	// text found, lit.
 	int searching;
 	char find[VG_FIND_LEN];
 	int *match;
@@ -195,6 +199,7 @@ struct vg {
 	size_t nbefore;
 	double was[3]; // The view before it: x, y, zoom; and its page.
 	long was_page;
+	char *was_net;
 	struct vg_file find_file;
 	// The shader of the segments.
 	unsigned prog;

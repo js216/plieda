@@ -84,7 +84,7 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
-	"/ text Enter    find a part by designator or name; Esc: back",
+	"/ text Enter    find a part or a net by name; Esc: back",
 	"n N             the next, the previous part found",
 	"l               the bar of the layers, on and off",
 	"bar             click a key: as the key; the pointer names it",
@@ -244,6 +244,7 @@ struct pcbv {
 	long sel_layer;
 	int sel_zone;
 	char sel_net[NET_LEN];
+	char own_net[NET_NAME_LEN]; // The net of what is selected.
 	struct vg_file sel_file;
 	int bar_on, outline, hover;
 	size_t r0, r1;
@@ -1795,6 +1796,7 @@ static void select_zone(struct pcbv *pv, size_t l, int z)
 	}
 	pv->sel_layer = (long)l;
 	pv->sel_zone = 1;
+	xsnprintf(pv->own_net, "%s", zn->net);
 	vg_layer(pv->paths[l], layer, sizeof layer);
 	// A text too long for the corner is cut.
 	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s  zone on %s", c,
@@ -1823,6 +1825,9 @@ static void net(struct vg *vg, const char *name)
 		return;
 	}
 	pv->whole = 1;
+	if (snprintf(pv->own_net, sizeof pv->own_net, "%s", name) < 0) {
+		*pv->own_net = 0;
+	}
 	// A text too long for the corner is cut.
 	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s", c,
 		     *c ? ":" : "", name) < 0) {
@@ -1892,6 +1897,7 @@ static void select_track(struct pcbv *pv, size_t l, const struct track *t)
 	(void)fclose(out);
 	pv->sel_layer = (long)l;
 	pv->sel_zone = 0;
+	xsnprintf(pv->own_net, "%s", t->net);
 	corner_text(pv, t);
 }
 
@@ -1957,7 +1963,23 @@ static void load_layer(struct pcbv *pv, size_t i)
 	if (pv->ls[i].key == 't' || pv->ls[i].key == 'b' ||
 	    (pv->ls[i].key >= '1' && pv->ls[i].key <= '9')) {
 		pv->ls[i].names = make_names(pv, pv->paths[i]);
+		// A net of zones alone is a net to search too.
+		for (size_t z = 0; z < pv->ls[i].names->nzones; z++) {
+			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
+		}
 	}
+}
+
+// The name of the net selected, whole or of a track or a zone; NULL for
+// none.
+static const char *net_of(const struct vg *vg)
+{
+	const struct pcbv *pv = vg->user;
+
+	if ((pv->whole || pv->sel_layer >= 0) && *pv->own_net) {
+		return pv->own_net;
+	}
+	return NULL;
 }
 
 // The box of what is selected besides the parts, for c: the net
@@ -2061,6 +2083,7 @@ int main(int argc, char **argv)
 					    .shows = shows,
 					    .first = first,
 					    .own_box = own_box,
+					    .net_of = net_of,
 					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,

@@ -106,7 +106,7 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
-	"/ text Enter    find a part by designator or name; Esc: back",
+	"/ text Enter    find a part or a net by name or text; Esc: back",
 	"n N             the next, the previous part found",
 	"?               this help, on and off",
 	"q               quit",
@@ -1168,6 +1168,14 @@ static void own_box(const struct vg *vg, double b[4])
 	}
 }
 
+// The name of the net selected, NULL for none.
+static const char *net_of(const struct vg *vg)
+{
+	struct schv *sv = vg->user;
+
+	return sv->sel_net >= 0 ? vg_net_name(&sv->vg, sv->sel_net) : NULL;
+}
+
 // The page shown; with p 0 or more, page p shown first, the view to be
 // set (the end of a search), whatever is selected.
 static long page(struct vg *vg, long p)
@@ -1233,6 +1241,7 @@ int main(int argc, char **argv)
 					    .own_box = own_box,
 					    .fit_least = FIT_LEAST,
 					    .page = page,
+					    .net_of = net_of,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;

@@ -802,13 +802,23 @@ static void fit_selection(struct vg *vg)
 }
 
 // A search: the designator of each part (NULL for none), and the text
-// records of the parts, each with its part.
+// records of the parts and the nets, each with its part and its net (-1
+// none) and the page it is on (from 0).
 struct vg_search {
 	char **ref;
 	size_t nref;
 	char **text;
-	int *of;
+	int *of, *net_of;
+	long *page;
 	size_t ntext;
+};
+
+// Where the index reads: the part and the net open, the page, and
+// whether a page record was read.
+struct index_at {
+	int part, net;
+	long page;
+	int paged;
 };
 
 // The index of the part of the name, -1 for none (none added).
@@ -834,18 +844,51 @@ static void search_free(struct vg_search *s)
 	free((void *)s->ref);
 	free((void *)s->text);
 	free(s->of);
+	free(s->net_of);
+	free(s->page);
 	memset(s, 0, sizeof *s);
 }
 
+// Keeps text record line of the part or the net open, on its page.
+static void index_text(struct vg_search *s, const char *line,
+		       const struct index_at *at)
+{
+	size_t n = s->ntext + 1;
+
+	s->text = (char **)xrealloc((void *)s->text, n * sizeof *s->text);
+	s->of = xrealloc(s->of, n * sizeof *s->of);
+	s->net_of = xrealloc(s->net_of, n * sizeof *s->net_of);
+	s->page = xrealloc(s->page, n * sizeof *s->page);
+	s->text[s->ntext] = xstrdup(line);
+	s->of[s->ntext] = at->part;
+	s->net_of[s->ntext] = at->net;
+	s->page[s->ntext++] = at->page;
+}
+
 // A record of a file read for the index: a part record (part NAME
-// [REF]) opens or closes a part, its designator kept; a text record
-// of a part is kept.
-static void index_record(struct vg *vg, char *line, int *part)
+// [REF]) opens or closes a part, its designator kept; a net record a
+// net; a page record a page (those before the first are of the first);
+// a text record of a part or a net is kept.
+static void index_record(struct vg *vg, char *line, struct index_at *at)
 {
 	struct vg_search *s = vg->search;
+	int *part = &at->part;
 
-	if (!strncmp(line, "part", strlen("part")) &&
-	    (!line[strlen("part")] || line[strlen("part")] == ' ')) {
+	if (!strncmp(line, "page ", strlen("page "))) {
+		at->page += at->paged > 0;
+		at->paged = 1;
+	} else if (!strncmp(line, "net", strlen("net")) &&
+		   (!line[strlen("net")] || line[strlen("net")] == ' ')) {
+		char *name = line + strlen("net");
+
+		at->net = -1;
+		if (*name) {
+			name++;
+			name[strcspn(name, " ")] = 0;
+			at->net = vg_net_find(vg, name);
+		}
+	} else if (!strncmp(line, "part", strlen("part")) &&
+		   (!line[strlen("part")] || line[strlen("part")] == ' ')) {
 		char *name = line + strlen("part");
 		char *ref = NULL;
 
@@ -863,12 +906,9 @@ static void index_record(struct vg *vg, char *line, int *part)
 		if (*part >= 0 && ref && *ref && !s->ref[*part]) {
 			s->ref[*part] = xstrdup(ref);
 		}
-	} else if (*part >= 0 && !strncmp(line, "text ", strlen("text "))) {
-		s->text = (char **)xrealloc((void *)s->text,
-					    (s->ntext + 1) * sizeof *s->text);
-		s->of = xrealloc(s->of, (s->ntext + 1) * sizeof *s->of);
-		s->text[s->ntext] = xstrdup(line);
-		s->of[s->ntext++] = *part;
+	} else if ((*part >= 0 || at->net >= 0) &&
+		   !strncmp(line, "text ", strlen("text "))) {
+		index_text(s, line, at);
 	}
 }
 
@@ -891,11 +931,11 @@ static void search_index(struct vg *vg)
 	       (vg->nparts + 1) * sizeof *vg->search->ref);
 	for (size_t i = 0; i < vg->npaths; i++) {
 		FILE *in = fopen(vg->paths[i], "r");
-		int part = -1;
+		struct index_at at = { -1, -1, 0, 0 };
 
 		while (in && get_line(&line, &cap, in) > 0) {
 			line[strcspn(line, "\n")] = 0;
-			index_record(vg, line, &part);
+			index_record(vg, line, &at);
 		}
 		if (in) {
 			(void)fclose(in);
@@ -959,14 +999,15 @@ static int name_rank(const struct vg *vg, const char *s)
 	return best;
 }
 
-// A match of a search: its part, its rank and the length of what it
-// matched.
+// A match of a search: a part or a net (net), its index, its rank and
+// the length of what it matched.
 struct hit {
-	int part, rank;
+	int net, i, rank;
 	size_t len;
 };
 
-// The better rank first, then the shorter, then the part read first.
+// The better rank first, then a part before a net, then the shorter,
+// then the one read first.
 static int hit_order(const void *x, const void *y)
 {
 	const struct hit *a = x;
@@ -975,26 +1016,66 @@ static int hit_order(const void *x, const void *y)
 	if (a->rank != b->rank) {
 		return a->rank - b->rank;
 	}
+	if (a->net != b->net) {
+		return a->net - b->net;
+	}
 	if (a->len != b->len) {
 		return a->len < b->len ? -1 : 1;
 	}
-	return a->part - b->part;
+	return a->i - b->i;
 }
 
-// The matches of what is typed, in a fixed order: a part whose
-// designator it is (R107) first, then by how well its name holds it
-// (name_rank), a designator ranked as a name of one component; a rank
-// as good by the shorter of what matched, then by the part read first.
+// The text of text record t, past its numbers; NULL for none.
+static const char *text_of(const char *t)
+{
+	const char *r = t;
+	double d = 0;
+	int j = 0;
+	int n = 0;
+
+	if (scan(&r, "text %lf %lf %d %lf %lf %n", &d, &d, &j, &d, &d, &n) !=
+		    TEXT_NUMS ||
+	    !n) {
+		return NULL;
+	}
+	return t + n;
+}
+
+// Ranks net n for the search into t: by its name, or better by a text
+// of its (a flag's, a label's).
+static void net_hit(const struct vg *vg, int n, struct hit *t)
+{
+	const struct vg_search *s = vg->search;
+
+	*t = (struct hit){ 1, n, name_rank(vg, vg->nets[n]),
+			   strlen(vg->nets[n]) };
+	for (size_t i = 0; i < s->ntext; i++) {
+		const char *b = s->net_of[i] == n ? text_of(s->text[i]) : NULL;
+		int r = b ? name_rank(vg, b) : 0;
+
+		if (r && (!t->rank || r < t->rank)) {
+			t->rank = r;
+			t->len = strlen(b);
+		}
+	}
+}
+
+// The matches of what is typed, parts and nets, in a fixed order: a
+// part whose designator it is (R107) first, then by how well a name
+// holds it (name_rank), a designator ranked as a name of one component,
+// a net by its name or a text of its; a rank as good a part first, then
+// the shorter of what matched, then the one read first.
 static void search_match(struct vg *vg)
 {
 	const struct vg_search *s = vg->search;
-	struct hit *h = xrealloc(NULL, (vg->nparts + 1) * sizeof *h);
+	struct hit *h =
+		xrealloc(NULL, (vg->nparts + vg->nnets + 1) * sizeof *h);
 	size_t n = 0;
 
 	for (size_t p = 0; p < vg->nparts; p++) {
 		const char *ref = p < s->nref ? s->ref[p] : NULL;
 		int by_ref = ref ? name_rank(vg, ref) : 0;
-		struct hit t = { (int)p, name_rank(vg, vg->parts[p]),
+		struct hit t = { 0, (int)p, name_rank(vg, vg->parts[p]),
 				 strlen(vg->parts[p]) };
 
 		// The designator whole ranks before any name (0 after 1),
@@ -1010,10 +1091,14 @@ static void search_match(struct vg *vg)
 			h[n++] = t;
 		}
 	}
+	for (size_t k = 0; k < vg->nnets; k++) {
+		net_hit(vg, (int)k, &h[n]);
+		n += h[n].rank != 0;
+	}
 	qsort(h, n, sizeof *h, hit_order);
 	vg->match = xrealloc(vg->match, (n + 1) * sizeof *vg->match);
 	for (size_t i = 0; i < n; i++) {
-		vg->match[i] = h[i].part;
+		vg->match[i] = h[i].net ? -1 - h[i].i : h[i].i;
 	}
 	vg->nmatch = n;
 	free(h);
@@ -1022,23 +1107,18 @@ static void search_match(struct vg *vg)
 // Writes text record t with the characters of what is typed alone, the
 // others spaces (a character of several bytes one), so each stays in
 // its place; nothing if it holds none.
-static void lit_text(FILE *out, const char *t, const char *q)
+static void lit_text(FILE *out, const struct vg *vg, const char *t)
 {
-	int n = 0;
-	int j = 0;
-	double d = 0;
-	const char *r = t;
-	const char *body = NULL;
+	const char *q = vg->find;
+	const char *body = text_of(t);
 	char *mask = NULL;
 	size_t len = 0;
 	size_t ql = strlen(q);
+	int n = body ? (int)(body - t) : 0;
 
-	if (scan(&r, "text %lf %lf %d %lf %lf %n", &d, &d, &j, &d, &d, &n) !=
-		    TEXT_NUMS ||
-	    !n || !find_in(t + n, q)) {
+	if (!body || !find_in(body, q)) {
 		return;
 	}
-	body = t + n;
 	len = strlen(body);
 	mask = xrealloc(NULL, len + 1);
 	memset(mask, 0, len + 1);
@@ -1065,12 +1145,14 @@ static void lit_text(FILE *out, const char *t, const char *q)
 	free(mask);
 }
 
-// The texts of the part found, lit where they hold what is typed, into
-// find_file.
+// The texts of the part or the net found on the page shown, lit where
+// they hold what is typed, into find_file.
 static void search_light(struct vg *vg)
 {
 	const struct vg_search *s = vg->search;
 	FILE *out = NULL;
+	long pg = vg->viewer->page ? vg->viewer->page(vg, -1) : -1;
+	int m = vg->found >= 0 ? vg->match[vg->found] : 0;
 
 	vg_free(vg, &vg->find_file);
 	if (vg->found < 0) {
@@ -1082,8 +1164,9 @@ static void search_light(struct vg *vg)
 	}
 	// An error of a write shows as the file is read back.
 	for (size_t i = 0; i < s->ntext; i++) {
-		if (s->of[i] == vg->match[vg->found]) {
-			lit_text(out, s->text[i], vg->find);
+		if ((m >= 0 ? s->of[i] == m : s->net_of[i] == -1 - m) &&
+		    (pg < 0 || s->page[i] == pg)) {
+			lit_text(out, vg, s->text[i]);
 		}
 	}
 	if (stream_rewind(out)) {
@@ -1116,15 +1199,32 @@ static void report_all(struct vg *vg)
 	report(vg, vg->nsel == 1);
 }
 
-// Match k of the search found, selected, printed as a click prints it
-// (unless it is already the selection alone), and centered.
+// The name of the net the viewer has selected, NULL for none.
+static const char *own_net(struct vg *vg)
+{
+	return vg->viewer->net_of ? vg->viewer->net_of(vg) : NULL;
+}
+
+// Match k of the search found, selected as a click or net NAME selects
+// it, printed (unless it is already the selection alone), and
+// centered.
 static void pick_match(struct vg *vg, long k)
 {
-	int same = vg->nsel == 1 && vg->sel == vg->match[k];
+	int m = vg->match[k];
+	const char *was = own_net(vg);
+	const char *name = m < 0 ? vg_net_name(vg, -1 - m) : NULL;
+	int same = m >= 0 ? vg->nsel == 1 && vg->sel == m :
+			    !vg->nsel && was && !strcmp(was, name);
 
 	vg->found = k;
-	vg_select(vg, vg->match[k]);
-	if (!same) {
+	vg_select(vg, m >= 0 ? m : -1);
+	clear_own(vg);
+	if (name && vg->viewer->net) {
+		vg->viewer->net(vg, name);
+	}
+	if (!same && name) {
+		vg_report_net(name);
+	} else if (!same) {
 		report(vg, 1);
 	}
 	jump(vg);
@@ -1154,6 +1254,8 @@ static void search_start(struct vg *vg)
 	vg->was[1] = vg->y;
 	vg->was[2] = vg->zoom;
 	vg->was_page = vg->viewer->page ? vg->viewer->page(vg, -1) : 0;
+	free(vg->was_net);
+	vg->was_net = own_net(vg) ? xstrdup(own_net(vg)) : NULL;
 	vg->searching = 1;
 	*vg->find = 0;
 	vg->nmatch = 0;
@@ -1161,17 +1263,22 @@ static void search_start(struct vg *vg)
 	search_index(vg);
 }
 
-// Esc: the search cancelled, the selection and the view as before it,
-// the selection printed again so the other viewer follows back.
+// Esc: the search cancelled, the selection and the view as before it
+// (a track or a zone selected comes back as its net), the selection
+// printed again so the other viewer follows back.
 static void search_cancel(struct vg *vg)
 {
 	vg->searching = 0;
 	vg_free(vg, &vg->find_file);
 	vg_select(vg, -1);
+	clear_own(vg);
 	for (size_t i = 0; i < vg->nbefore; i++) {
 		if (vg->before[i]) {
 			choose(vg, (int)i, 1);
 		}
+	}
+	if (!vg->nsel && vg->was_net && vg->viewer->net) {
+		vg->viewer->net(vg, vg->was_net);
 	}
 	if (vg->viewer->page) {
 		(void)vg->viewer->page(vg, vg->was_page);
@@ -1179,7 +1286,11 @@ static void search_cancel(struct vg *vg)
 	vg->x = vg->was[0];
 	vg->y = vg->was[1];
 	vg->zoom = vg->was[2];
-	report_all(vg);
+	if (!vg->nsel && vg->was_net) {
+		vg_report_net(vg->was_net);
+	} else {
+		report_all(vg);
+	}
 }
 
 // A key while a search is typed: a character added, BackSpace one
@@ -1193,9 +1304,6 @@ static void search_key(struct vg *vg, KeySym k)
 	} else if (k == XK_Return || k == XK_KP_Enter) {
 		vg->searching = 0;
 		vg_free(vg, &vg->find_file);
-		if (vg->found >= 0) {
-			clear_own(vg);
-		}
 	} else if (k == XK_BackSpace && n) {
 		vg->find[n - 1] = 0;
 		search_update(vg);
@@ -1221,7 +1329,6 @@ static void search_again(struct vg *vg, int on)
 	} else {
 		pick_match(vg, (vg->found + (on ? 1 : n - 1)) % n);
 	}
-	clear_own(vg);
 }
 
 // c (in 1) and C (in 0): turns to where the parts selected are, or with
