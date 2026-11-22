@@ -17,6 +17,8 @@ descriptions.
 | pcbroute  | Routes the copper of a board as its source says                |
 | pcbcheck  | Checks the copper of a board against its netlist and rules     |
 | pcbgerber | Writes the Gerber and drill files of a board                   |
+| pcbbom    | Writes the bill of materials of a board as CSV                 |
+| pcbcpl    | Writes the placement list of a board for assembly, as CSV      |
 | pcbvec    | Writes the layers of a board as plain vectors                  |
 | gbrvec    | Turns a Gerber or Excellon file into plain vectors             |
 | pcbview   | Shows the layers of a board in a window                        |
@@ -41,4 +43,9 @@ descriptions.
      | script      | a rule of this project alone                         |
      | note        | intent in the schematic                              |
      | tool change | a missing form, or a wrong manual page               |
-     | log entry   | a true one-off; promoted if it comes back            |
+     | (just fix)  | a true one-off; promoted if it comes back            |
+
+4. A background agent receives its own copy of the project with everything
+   except the last group we worked on. It executes the group. Then, the
+   foreground agent checks if the remedy works. If not, it finds a better remedy
+   and tests, until we have a proven-working remedy.
