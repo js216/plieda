@@ -1956,6 +1956,24 @@ static void load_layer(struct pcbv *pv, size_t i)
 	}
 }
 
+// The box of what is selected besides the parts, for c: the net
+// selected whole (its pads, tracks and vias on every layer, and its
+// zones), or the track or zone selected.
+static void own_box(struct vg *vg, double b[4])
+{
+	struct pcbv *pv = vg->user;
+
+	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
+		if (pv->net >= 0) {
+			vg_net_box(&pv->ls[i].f, pv->net, b);
+		}
+		vg_net_box(&pv->ls[i].netz, -1, b);
+	}
+	if (!pv->whole && pv->sel_layer >= 0) {
+		vg_net_box(&pv->sel_file, -1, b);
+	}
+}
+
 // Parts added to the selection: the track and the net cleared.
 static void clear(struct vg *vg)
 {
@@ -2038,6 +2056,7 @@ int main(int argc, char **argv)
 					    .net = net,
 					    .shows = shows,
 					    .first = first,
+					    .own_box = own_box,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
 					    .draw = draw,

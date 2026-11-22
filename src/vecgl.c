@@ -884,26 +884,42 @@ static void grow(double b[4], double x, double y, double r)
 	b[3] = fmax(b[3], y + r);
 }
 
+// Grows box b by what run r of f draws.
+static void grow_run(const struct vg_file *f, const struct vg_run *r,
+		     double b[4])
+{
+	for (int k = 0; k < r->count; k++) {
+		const float *p = f->tri + (2 * (size_t)(r->first + k));
+
+		grow(b, p[0], p[1], 0);
+	}
+	for (int k = 0; k < r->scount / SEG_CORNERS; k++) {
+		const float *g =
+			f->seg +
+			((size_t)(r->sfirst / SEG_CORNERS + k) * SEG_KEPT);
+		double hw = fmax(g[SEG_ENDS], 0);
+
+		grow(b, g[0], g[1], hw);
+		grow(b, g[2], g[3], hw);
+	}
+}
+
 void vg_drawn_boxes(const struct vg_file *f, double (*box)[4])
 {
 	for (size_t i = 0; i < f->nrun; i++) {
 		const struct vg_run *r = &f->run[i];
-		double *b = drawn(r) ? box[r->part] : NULL;
 
-		for (int k = 0; b && k < r->count; k++) {
-			const float *p = f->tri + (2 * (size_t)(r->first + k));
-
-			grow(b, p[0], p[1], 0);
+		if (drawn(r)) {
+			grow_run(f, r, box[r->part]);
 		}
-		for (int k = 0; b && k < r->scount / SEG_CORNERS; k++) {
-			const float *g =
-				f->seg +
-				((size_t)(r->sfirst / SEG_CORNERS + k) *
-				 SEG_KEPT);
-			double hw = fmax(g[SEG_ENDS], 0);
+	}
+}
 
-			grow(b, g[0], g[1], hw);
-			grow(b, g[2], g[3], hw);
+void vg_net_box(const struct vg_file *f, int n, double b[4])
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		if (f->run[i].dark && f->run[i].net == n) {
+			grow_run(f, &f->run[i], b);
 		}
 	}
 }

@@ -693,7 +693,8 @@ static int centered(const struct vg *vg, double x, double y)
 	       fabs(y - vg->y) * vg->zoom <= CENTER_PIXELS;
 }
 
-// The box of the parts selected; empty for none.
+// The box of the parts selected, or with none of the viewer's own
+// selection (own_box); empty for none.
 static void chosen_box(struct vg *vg, double b[4])
 {
 	b[0] = b[1] = FAR;
@@ -709,12 +710,16 @@ static void chosen_box(struct vg *vg, double b[4])
 			b[j] = j < 2 ? fmin(b[j], o[j]) : fmax(b[j], o[j]);
 		}
 	}
+	if (!vg->nsel && vg->viewer->own_box) {
+		vg->viewer->own_box(vg, b);
+	}
 }
 
-// c (in 1) and C (in 0): turns to where the parts selected are (the
-// viewer's seek) and centers the box of them; if it is centered
-// already, or none is selected, zooms in two times (out for C) about the
-// middle of the window.
+// c (in 1) and C (in 0): turns to where the parts selected are, or with
+// none the viewer's own selection, a net (the viewer's seek), and
+// centers the box of them (chosen_box); if it is centered already, or
+// nothing is selected, zooms in two times (out for C) about the middle
+// of the window.
 static void center(struct vg *vg, int in)
 {
 	double b[4];

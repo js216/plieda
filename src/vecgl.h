@@ -78,8 +78,12 @@ struct vg_viewer {
 	int (*shows)(struct vg *vg, const struct vg_file *f);
 	int (*first)(struct vg *vg, const struct vg_file *f);
 	// Before c, C or center, the view turns to where the parts selected
-	// are (a sheet's page), if NULL nothing.
+	// are, or with none the viewer's own selection (a sheet's page), if
+	// NULL nothing.  With no part selected, c centers the box of the
+	// viewer's own selection (a net, a track), as own_box grows it from
+	// empty, if not NULL.
 	void (*seek)(struct vg *vg);
+	void (*own_box)(struct vg *vg, double b[4]);
 	// The command "net NAME": the net of the name selected, the parts
 	// and the viewer's own cleared before; a name of no net selects
 	// nothing.  It prints nothing.
@@ -211,6 +215,9 @@ void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 // Grows box[p], for each part p, by what the part draws in f, its texts
 // (labels) aside.
 void vg_drawn_boxes(const struct vg_file *f, double (*box)[4]);
+// Grows box b by what the dark runs of net n draw in f (n -1: those of
+// no net).
+void vg_net_box(const struct vg_file *f, int n, double b[4]);
 // Sets hit[p] for each part p of which anything f draws, its texts
 // aside, touches box b; a width in pixels is px units a pixel.
 void vg_touching(const struct vg_file *f, const double b[4], double px,

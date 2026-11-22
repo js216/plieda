@@ -284,13 +284,19 @@ static void turn(struct schv *sv, size_t p)
 	}
 }
 
+static int page_has(const struct schv *sv, size_t p, int n);
+static size_t net_page(const struct schv *sv, int n);
+
 // Before c, C or center: the page of the parts selected (of the first
-// of them, in the order of the file), at the zoom as it was.
+// of them, in the order of the file), or with none of the net selected
+// (net_page), at the zoom as it was.
 static void seek(struct vg *vg)
 {
 	struct schv *sv = vg->user;
 	double z = sv->vg.zoom;
-	size_t p = page_of(sv, sv->vg.sel);
+	size_t p = sv->vg.sel >= 0 || sv->sel_net < 0 ?
+			   page_of(sv, sv->vg.sel) :
+			   net_page(sv, sv->sel_net);
 
 	if (p != sv->now) {
 		turn(sv, p);
@@ -1120,22 +1126,36 @@ static int page_has(const struct schv *sv, size_t p, int n)
 	return 0;
 }
 
-// "net NAME": the net selected, and shown: the page shown, if it has
-// it, else the first that has it.
+// The page of net n: the page shown, if it has it, else the first that
+// has it, else the page shown.
+static size_t net_page(const struct schv *sv, int n)
+{
+	for (size_t p = 0;
+	     n >= 0 && !page_has(sv, sv->now, n) && p < sv->npages; p++) {
+		if (page_has(sv, p, n)) {
+			return p;
+		}
+	}
+	return sv->now;
+}
+
+// "net NAME": the net selected, and its page shown (net_page).
 static void net(struct vg *vg, const char *name)
 {
 	struct schv *sv = vg->user;
-	int n = vg_net_find(&sv->vg, name);
 
-	sv->sel_net = n;
-	if (n < 0 || page_has(sv, sv->now, n)) {
-		return;
-	}
-	for (size_t p = 0; p < sv->npages; p++) {
-		if (page_has(sv, p, n)) {
-			turn(sv, p);
-			return;
-		}
+	sv->sel_net = vg_net_find(&sv->vg, name);
+	turn(sv, net_page(sv, sv->sel_net));
+}
+
+// The box of the net selected on the page shown, for c with no part
+// selected.
+static void own_box(struct vg *vg, double b[4])
+{
+	const struct schv *sv = vg->user;
+
+	if (sv->sel_net >= 0) {
+		vg_net_box(sv->pages[sv->now], sv->sel_net, b);
 	}
 }
 
@@ -1188,6 +1208,7 @@ int main(int argc, char **argv)
 					    .reload = reload,
 					    .clear = clear,
 					    .net = net,
+					    .own_box = own_box,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;
