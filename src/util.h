@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// util.h -- Errors, memory, arrays, words and whole-file reading
+// Copyright (c) 2026 Jakob Kastelic
+
+#ifndef UTIL_H
+#define UTIL_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { WHERE_LEN = 4200 }; // Room for a path and a line number.
+
+// NONE is the index of no face, or of no parent.
+#define NONE SIZE_MAX
+
+// A string of an array of strings.
+struct str {
+	char *s;
+};
+
+// Appends x to the array v of n items with room for cap.
+#define PUSH(v, n, cap, x)                                         \
+	do {                                                       \
+		if ((n) == (cap)) {                                \
+			(cap) = (cap) ? 2 * (cap) : 16;            \
+			(v) = xrealloc((v), (cap) * sizeof(*(v))); \
+		}                                                  \
+		(v)[(n)++] = (x);                                  \
+	} while (0)
+
+// Prints a message and a newline to stderr and goes on.  The format is
+// the literal at the call site, so the compiler checks it.  A failed
+// write to stderr goes unchecked: the message has nowhere else to go.
+#define warn(...)                                                  \
+	((void)fflush(stdout), (void)fprintf(stderr, __VA_ARGS__), \
+	 (void)fputc('\n', stderr))
+
+// Prints a message as warn does and exits.  As a macro, the exit is
+// visible in every caller and to the analyzer.
+#define die(...) (warn(__VA_ARGS__), exit(EXIT_FAILURE))
+
+// Formats into the array buf, or dies if the text does not fit.
+#define xsnprintf(buf, ...)                                            \
+	do {                                                           \
+		int xsn_k = snprintf((buf), sizeof(buf), __VA_ARGS__); \
+		if (xsn_k < 0 || (size_t)xsn_k >= sizeof(buf))         \
+			die("a text is too long for its buffer");      \
+	} while (0)
+
+void *xmalloc(size_t n);
+void *xcalloc(size_t n, size_t size);
+void *xrealloc(void *p, size_t n);
+char *xstrdup(const char *s);
+
+// Reads the next line of in, its newline kept, into *line, its room
+// *cap, grown as needed, a NUL after it; returns its length, or -1 at
+// the end of in or on an error.  As POSIX getline.
+long get_line(char **line, size_t *cap, FILE *in);
+
+// Splits the next token off *s in place, at a character of delim, and
+// moves *s past it; returns the token, or NULL if *s holds no more.  As
+// strtok_r, *s its state.
+char *token(char **s, const char *delim);
+
+// A temporary file holding the len bytes of text, at its start, or NULL
+// if it cannot be made.
+FILE *text_stream(const char *text, size_t len);
+// Takes the temporary file f, all written, back to its start to be read;
+// returns 0 if a write failed or it cannot.
+int stream_rewind(FILE *f);
+// Reads the temporary file f, all written, back from its start and
+// closes it: its text, a NUL after, a new string; NULL if a write or the
+// read failed.
+char *stream_text(FILE *f);
+
+// Reads *in by fmt as sscanf does, for the conversions %lf, %d and %Ns
+// (each of them suppressed with a *, as %*f) and %n, and the blanks and
+// other characters between them: each number by strtod or strtol, its
+// end checked.  Returns the number of conversions assigned; *in is set
+// past what it read.
+int scan(const char **in, const char *fmt, ...);
+
+#endif
