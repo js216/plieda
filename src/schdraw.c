@@ -31,7 +31,8 @@
 // next to a body or a foreign wire, a junction next to another or next
 // to a pin and, for
 // a wire the source gives a side, straying off that side cost more than
-// length.  The smallest groups are routed first.  A group that finds no
+// length.  A path from a pin to a pin that faces it on one line, with
+// nothing on the line between, is the line itself.  The smallest groups are routed first.  A group that finds no
 // way is put first and all are routed again (rip-up); once all are
 // routed, each is ripped up and routed again among the others, and its
 // new path kept if it costs no more; then each two whose wires cross
@@ -747,14 +748,68 @@ static int route_search(struct draw *dr, const struct leg *lg)
 	return -1;
 }
 
-// Routes the leg lg.  Lays the path and adds its cost; returns 0 if
-// there is none.
+// Lays the leg lg as one straight line, if its pin faces the pin it
+// goes to on one line and nothing stands on the way: no body, pin,
+// wire or text.  A leg so laid would otherwise bend away from a wire
+// beside it as soon as the length beside it costs more than the bends.
+// Adds its cost; returns 0 if it is not laid.
+static int route_straight(struct draw *dr, const struct leg *lg)
+{
+	struct group *gr = &dr->groups[lg->g];
+	int d = lg->s.dir;
+	int len = 0;
+	int c = 0;
+
+	if (lg->t.x == INT_MIN) {
+		return 0;
+	}
+	len = abs(lg->t.x - lg->s.x) + abs(lg->t.y - lg->s.y);
+	c = STEP * len;
+	if (len == 0 || lg->t.dir != (d + 2) % 4 ||
+	    lg->s.x + (way_dx[d] * len) != lg->t.x ||
+	    lg->s.y + (way_dy[d] * len) != lg->t.y) {
+		return 0;
+	}
+	for (int i = 0; i < len; i++) {
+		struct gpt p = { lg->s.x + (way_dx[d] * i),
+				 lg->s.y + (way_dy[d] * i) };
+		int a = idx(dr, p.x, p.y);
+		int e = edge(dr, (struct gstep){ a, d });
+
+		if (e < 0 || dr->eown[e] >= 0 || dr->etext[e]) {
+			return 0;
+		}
+		if (i > 0 && (dr->blocked[a] || dr->pinnet[a] != -1 ||
+			      ways(dr, a, NULL))) {
+			return 0;
+		}
+		c += i > 0 ? near_cost(dr, p, gr) : 0;
+	}
+	gr->edge = xrealloc(gr->edge,
+			    (gr->nedge + (size_t)len) * sizeof *gr->edge);
+	for (int i = 0; i < len; i++) {
+		int a = idx(dr, lg->s.x + (way_dx[d] * i),
+			    lg->s.y + (way_dy[d] * i));
+		int e = edge(dr, (struct gstep){ a, d });
+
+		dr->eown[e] = lg->g;
+		gr->edge[gr->nedge++] = e;
+	}
+	gr->cost += c;
+	return 1;
+}
+
+// Routes the leg lg: straight if it may be, else the cheapest way.
+// Lays the path and adds its cost; returns 0 if there is none.
 static int route(struct draw *dr, const struct leg *lg)
 {
 	int n = dr->w * dr->h * 4;
 	int goal = -1;
 	struct group *gr = &dr->groups[lg->g];
 
+	if (route_straight(dr, lg)) {
+		return 1;
+	}
 	for (int i = 0; i < n; i++) {
 		dr->cost[i] = INT_MAX;
 		dr->from[i] = -1;
