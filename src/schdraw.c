@@ -34,7 +34,9 @@
 // length.  The smallest groups are routed first.  A group that finds no
 // way is put first and all are routed again (rip-up); once all are
 // routed, each is ripped up and routed again among the others, and its
-// new path kept if it costs no more.
+// new path kept if it costs no more; then each two whose wires cross
+// are ripped up together and routed again, each first in turn, and the
+// cheapest of the three kept.
 //
 // Blocks that nothing joins, side by side across the sheet or one over
 // another, are spread so the margins and the gaps between them come
@@ -1140,37 +1142,137 @@ static void route_what_goes(struct draw *dr, const size_t *order)
 	}
 }
 
-// Rips up group g and routes it again among the rest; the old path
-// comes back if the new one is no better.
-static void reroute(struct draw *dr, size_t g)
+// The wires of a group taken off the grid, to be laid again.
+struct laid {
+	int *edge, cost;
+	size_t nedge;
+};
+
+// Takes the wires of group g off the grid and out of the group.
+static struct laid lift(struct draw *dr, size_t g)
 {
 	struct group *gr = &dr->groups[g];
-	int *old = gr->edge;
-	int was = gr->cost;
-	size_t n_old = gr->nedge;
+	struct laid l = { gr->edge, gr->cost, gr->nedge };
 
-	for (size_t i = 0; i < n_old; i++) {
-		dr->eown[old[i]] = -1;
+	for (size_t i = 0; i < l.nedge; i++) {
+		dr->eown[l.edge[i]] = -1;
 	}
 	gr->edge = NULL;
 	gr->nedge = 0;
 	gr->cost = 0;
-	if (!route_group(dr, g) || gr->cost > was) {
-		rip(dr, g);
-		free(gr->edge);
-		gr->edge = old;
-		gr->nedge = n_old;
-		gr->cost = was;
-		for (size_t i = 0; i < n_old; i++) {
-			dr->eown[old[i]] = (int)g;
-		}
-	} else {
-		free(old);
+	return l;
+}
+
+// Lays the wires l of group g, in place of those it has.
+static void lay_back(struct draw *dr, size_t g, struct laid l)
+{
+	struct group *gr = &dr->groups[g];
+
+	free(lift(dr, g).edge);
+	gr->edge = l.edge;
+	gr->nedge = l.nedge;
+	gr->cost = l.cost;
+	for (size_t i = 0; i < l.nedge; i++) {
+		dr->eown[l.edge[i]] = (int)g;
 	}
 }
 
+// Rips up group g and routes it again among the rest; the old path
+// comes back if the new one is no better.
+static void reroute(struct draw *dr, size_t g)
+{
+	struct laid old = lift(dr, g);
+
+	if (!route_group(dr, g) || dr->groups[g].cost > old.cost) {
+		lay_back(dr, g, old);
+	} else {
+		free(old.edge);
+	}
+}
+
+// Whether a wire of one group crosses one of another at point a, and
+// if so the two, the lower first, into gh.
+static int crossing_at(const struct draw *dr, int a, size_t gh[2])
+{
+	int o[4];
+
+	for (int d = 0; d < 4; d++) {
+		int e = edge(dr, (struct gstep){ a, d });
+
+		o[d] = e >= 0 ? dr->eown[e] : -1;
+	}
+	if (o[SCH_R] < 0 || o[SCH_R] != o[SCH_L] || o[SCH_U] < 0 ||
+	    o[SCH_U] != o[SCH_D] || o[SCH_R] == o[SCH_U]) {
+		return 0;
+	}
+	gh[0] = (size_t)(o[SCH_R] < o[SCH_U] ? o[SCH_R] : o[SCH_U]);
+	gh[1] = (size_t)(o[SCH_R] < o[SCH_U] ? o[SCH_U] : o[SCH_R]);
+	return 1;
+}
+
+// Rips up groups g and h, whose wires cross, and routes them again,
+// each first in turn: the one first takes its way as if alone, and the
+// other goes round it, so of two leads from neighbouring pins that
+// turn the same way the inner turns first.  The cheapest of the old
+// paths and the new are kept.
+static void reroute_pair(struct draw *dr, size_t g, size_t h)
+{
+	struct laid kg = lift(dr, g);
+	struct laid kh = lift(dr, h);
+	int best = kg.cost + kh.cost;
+
+	for (int turn = 0; turn < 2; turn++) {
+		size_t a = turn ? g : h;
+		size_t b = turn ? h : g;
+		int ok = route_group(dr, a) && route_group(dr, b);
+
+		if (ok && dr->groups[g].cost + dr->groups[h].cost < best) {
+			best = dr->groups[g].cost + dr->groups[h].cost;
+			free(kg.edge);
+			free(kh.edge);
+			kg = lift(dr, g);
+			kh = lift(dr, h);
+		} else {
+			free(lift(dr, g).edge);
+			free(lift(dr, h).edge);
+		}
+	}
+	lay_back(dr, g, kg);
+	lay_back(dr, h, kh);
+}
+
+// Routes again each two groups whose wires cross, once.
+static void reroute_crossings(struct draw *dr)
+{
+	size_t *tried = NULL;
+	size_t n = 0;
+
+	for (int a = 0; a < dr->w * dr->h; a++) {
+		size_t gh[2] = { 0, 0 };
+		size_t i = 0;
+
+		if (!crossing_at(dr, a, gh)) {
+			continue;
+		}
+		while (i < n &&
+		       (tried[2 * i] != gh[0] || tried[(2 * i) + 1] != gh[1])) {
+			i++;
+		}
+		if (i < n) {
+			continue;
+		}
+		tried = xrealloc(tried, 2 * (n + 1) * sizeof *tried);
+		tried[2 * n] = gh[0];
+		tried[(2 * n) + 1] = gh[1];
+		n++;
+		reroute_pair(dr, gh[0], gh[1]);
+	}
+	free(tried);
+}
+
 // Routes all groups: in order, the one that fails put first and all
-// again; then each ripped up and routed again among the rest.
+// again; then each ripped up and routed again among the rest, and each
+// two that cross routed again together.
 static void route_all(struct draw *dr)
 {
 	size_t *order = sch_alloc((dr->ngroups + 1) * sizeof *order);
@@ -1189,6 +1291,7 @@ static void route_all(struct draw *dr)
 			reroute(dr, order[o]);
 		}
 	}
+	reroute_crossings(dr);
 	free(order);
 }
 

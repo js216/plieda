@@ -1700,15 +1700,32 @@ static void lay(struct reader *rd, size_t k)
 	}
 }
 
+// Mirrors part q top to bottom: mirrored left to right and given a half
+// turn, so that it still reads across.
+static void mirror_down(struct sch_part *q)
+{
+	q->mirror = !q->mirror;
+	q->rot = (q->rot + 2) % 4;
+}
+
 // The pin of part q that faces back along dir, its joining pin: one
 // said with by PIN, or the first of two, has the part turned to suit,
-// and the one pin of a part has it mirrored or turned.
+// the one pin of a part has it mirrored or turned, and a part of more
+// pins none of which faces back is mirrored top to bottom if one then
+// does.
 static size_t entry_pin(struct reader *rd, struct sch_part *q, int dir,
 			const struct place *pl)
 {
 	int back = (dir + 2) % 4;
 	size_t e = joining_pin(q, pl, back);
 
+	if (e == (size_t)-1 && q->dev->shape->npin > 2) {
+		mirror_down(q);
+		e = joining_pin(q, pl, back);
+		if (e == (size_t)-1) {
+			mirror_down(q);
+		}
+	}
 	if (e == (size_t)-1) {
 		fault(rd->faults, "%s: %s%s has no pin facing %s", rd->where,
 		      q->name,
