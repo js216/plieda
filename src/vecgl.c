@@ -339,7 +339,9 @@ static void strokes(struct vg *vg, const char *s, double size, double pen,
 	free(sg);
 }
 
-// A text record, in the pen of the stroke font.
+// A text record, in the pen of the stroke font: its text all after the
+// one blank past its numbers, blanks it begins with kept (a search's
+// lit text keeps each character in its place by them).
 static void text(struct vg *vg, const char *line)
 {
 	double size = NAN;
@@ -349,11 +351,12 @@ static void text(struct vg *vg, const char *line)
 	int align = 0;
 	int n = 0;
 
-	if (scan(&r, "text %lf %lf %d %lf %lf %n", &size, &angle, &align,
-		 &at[0], &at[1], &n) != TEXT_FIELDS ||
-	    !n) {
+	if (scan(&r, "text %lf %lf %d %lf %lf%n", &size, &angle, &align, &at[0],
+		 &at[1], &n) != TEXT_FIELDS ||
+	    !n || line[n] != ' ') {
 		return;
 	}
+	n++;
 	run(vg);
 	strokes(vg, line + n, size, STROKE_PEN, at, angle, align);
 }
