@@ -4395,6 +4395,7 @@ static void slide_to_text(struct reader *rd, size_t k)
 		(void)label_box(rd->s, q, lb);
 		along(lb, d, ls);
 		if (ls[0] >= near + room && hang_fits(rd, k, at, e)) {
+			q->text_slid = 1;
 			return;
 		}
 		move_unit(rd, k, way_dx[d], way_dy[d]);

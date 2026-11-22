@@ -3276,8 +3276,9 @@ static void said_label_edges(struct draw *dr, size_t i)
 
 // Marks the edges of the grid within the room of the texts known before
 // the wires: the text of each flag, the number of each pin and the label
-// of each part on the side its source says; the router keeps off them at
-// a cost, the labels keep off the wires.
+// of each part slid along its lead so its text fits on the side its
+// source says, there; the router keeps off them at a cost, the labels
+// keep off the wires.
 static void text_edges(struct draw *dr)
 {
 	dr->etext = sch_alloc(2 * (size_t)dr->w * (size_t)dr->h);
@@ -3286,7 +3287,7 @@ static void text_edges(struct draw *dr)
 		struct text_at ta = { NAN, NAN, 0 };
 		double b[4];
 
-		if (q->said_side && dr->labels[i].nline) {
+		if (q->text_slid && dr->labels[i].nline) {
 			said_label_edges(dr, i);
 		}
 

@@ -92,7 +92,10 @@ struct sch_part {
 	int x, y, rot, mirror, flip, side, line, novalue, placed;
 	int dnp; // Not to be fitted (dnp): DNP drawn after its value.
 	int bottom; // Whether it stands in the row at the bottom of the sheet.
-	int said_side; // Whether the source says the side of its text.
+	// Whether the source says the side of its text, and whether the
+	// part was slid along its lead so that its text fits on that side,
+	// where the wires then keep off it.
+	int said_side, text_slid;
 	// A part of the unit its unit was placed of, which the drawing
 	// keeps it with; -1 for none.
 	long tie;
