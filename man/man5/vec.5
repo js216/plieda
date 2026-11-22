@@ -45,90 +45,27 @@ about GROUP PART...     parts outside the group its notes speak of
 .fi
 .RE
 .PP
-A file may hold several pages, each from its page record to the next;
-the records before the first page record belong to the first page.
-N is the number of the page, by its order in the source.
+A page runs from its page record to the next (records before the first
+are of the first); N is its order.
+A layer record comes first, by KiCad's name (F.Cu, In1.Cu, ..., B.Cu,
+F.Mask, F.Paste, F.Silkscreen, F.Courtyard, B. on the bottom,
+Edge.Cuts, Drill).
+Clear erases what the file drew before, never other files.
+A text is in the stroke font, capitals S high, turned A degrees about
+(X, Y), flush left (J 0), centered (1) or right (2), UTF-8; a negative
+S mirrors it (a bottom designator).
+The stroke font: printable ASCII on a grid 4 units wide, a unit a sixth
+of the capital height, capitals 6, lowercase 4, descenders 2, drawn at
+0.88 width, advancing 5, pen 0.15 of the capital height; others as ?.
 .PP
-A layer record comes before any drawing and names the layer by KiCad's
-name of it:
-.BR F.Cu ,
-.BR In1.Cu ,
-\&...,
-.B B.Cu
-for copper,
-.BR F.Mask ,
-.BR F.Paste ,
-.BR F.Silkscreen ,
-.B F.Courtyard
-(and
-.B B.
-on the bottom),
-.B Edge.Cuts
-for the outline and
-.B Drill
-for the holes; it is what a viewer shows the file as, whatever its
-name.
-Clear polarity erases what the file drew before, and nothing of other
-files.
-A text is in the stroke font, its capitals S high, turned A degrees
-counterclockwise about (X, Y), from which it runs flush left (J 0),
-centered (1) or flush right (2); the text is UTF-8.
-A text of a negative S is mirrored, left for right, about (X, Y)
-before it turns: a designator on the bottom of a board, seen from the
-top.
-The stroke font is the silkscreen's and the schematics': each printable
-ASCII character on a grid 4 units wide, a unit a sixth of the capital
-height, the capitals and digits 6 high, the lowercase 4 (ascenders 6),
-the descenders 2 under the baseline, drawn at 0.88 of the grid's width
-about its middle, each advancing 5 units, by a pen 0.15 of the capital
-height wide, round at its ends (another character is drawn as ?); the
-viewers and the printer draw it stroke by stroke.
-The records between
-.B zone
-and
-.B end
-are a zone's fill: its dark polygons give its outline, and what it
-clears is its clearances.
-The records between
-.B part
-.I NAME
-and
-.B part
-draw that part, so a viewer can draw it brighter when it is selected;
-a part may have several such runs.
-Its text records among them are its labels (a designator, a value, a
-pin number), the rest its drawing: a viewer's box selection takes a
-part by its drawing alone, its labels aside.
-The name is the part's in its source (outputs.ch1.gain.rf), which the viewers
-select by; REF, its designator (R401), is for the reader.
-A net record names the net and, if it has one, its class, as the
-netlist gives it
-.RI ( netlist (5));
-schdraw writes the class the page gives the net, pcbvec the netlist's;
-the viewers show it with the name.
-On a layer of copper, a dark disk of a net out of any part and any
-zone is a via of the net, its ring; pcbvec draws a via so on each layer
-of copper it lies on.
-A pin record gives where a wire meets a pin of a part on a sheet, or
-the center of a pad of a pin on a layer of copper, by its designator
-and pin number as the netlist names it (R401.2), and a flag
-record where it meets a flag (a ground, a supply, a port), by the name
-of the flag's net, and port for a port of the sheet or global for any
-other flag (a ground, a supply, a global); they draw nothing, but say
-what the drawing joins, so a checker can compare it with the netlist.
-A flag is drawn between net records of its net, so it lights with the
-net; a net bracket that holds a flag record is that flag's drawing, and
-its lines are no wires.
-The text records just before a flag record are the flag's text, a
-record a span: a port's name, then each piece of its list of pages, the
-bracket, each number and each comma, a text of its own; so a viewer or
-a printer knows where each page number stands.
-A note record is a note of the source of a sheet: the middle of its
-box, a square of 10 units, the group it is said in by its full path
-(- outside any group) and its text, to the end of the line; it draws
-nothing on paper, and a viewer shows it as a box that tells the text.
-An about record names, by their full names, the parts outside the
-group (its full path) that the group's notes speak of, by the about
-statement of the source; a viewer lights them with the group's notes.
+A zone bracket is a zone's fill; a part bracket draws a part (text
+records its labels, the rest its drawing; NAME its source name, REF for
+the reader); a net bracket a net with its class.
+On copper, a dark disk of a net outside parts and zones is a via.
+Pin and flag records draw nothing but say what the drawing joins: a pin
+by designator and number (R401.2), a flag by net, port or global; the
+text records just before a flag are its text, one per span.
+A note gives the middle of its 10-unit box, its group path (- for
+none) and text; about names the parts its group's notes speak of.
 .SH SEE ALSO
 gbrvec(1), vecps(1), pcbview(1), schview(1)

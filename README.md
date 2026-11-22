@@ -24,31 +24,21 @@ descriptions.
 
 ### Usage
 
-To build the programs and run tests:
+1. The designer asks for one group. The agent places and routes it and
+   shows the result within a minute or two.
 
-```sh
-make            # Build the programs
-make check      # Format, cppcheck and the analyzer
-make tidy       # Clang-tidy, before a commit
-make -C test    # Every test, each case in its budget
-make -C test GROUPS='sch pcb'   # Some groups, as test/run.sh lists them
-```
+2. The designer says what is wrong with it, or picks the best of a few
+   candidates.
 
-The formats are described in `man 5 sch`, `schsym`, `netlist`, `pcb`, `pcbfp`
-and `vec`, and a walk through a board in `man 7 pcb-howto`.
+3. The agent sorts each correction, and implements the remedy:
 
-The programs are in `src/`, their manual pages in `man/`, and the library in
-`lib/`: the symbols of schematics and the sheet templates. The tests and their
-fixtures are in `test/`.
-
-### Contributing
-
-- Strict ISO C99. GCC runs with all applicable warnings as errors.
-- The programs link dynamically to two libraries, the system C library and libm.
-  The viewers (schview, pcbview) link X11, GL and Xinerama as well.
-- The code follows the [Linux coding
-  style,](https://github.com/torvalds/linux/blob/master/Documentation/process/coding-style.rst)
-  with a few exceptions (e.g. use `//` comments only, and braces around every
-  statement body).
-- Comments follow the rules of STYLE.md at
-  <https://embd.cc/ai-abuse-of-the-active-voice>, esp. rules 1 and 2.
+     | Remedy        | When                                               |
+     |---------------|----------------------------------------------------|
+     | pick        | a trade-off: the pick tunes the weights of the score |
+     | pattern     | a subcircuit laid out well once, to start from again |
+     | measurement | the eye saw something no measurement does yet        |
+     | check       | a gross error a plain limit can catch                |
+     | script      | a rule of this project alone                         |
+     | note        | intent in the schematic                              |
+     | tool change | a missing form, or a wrong manual page               |
+     | log entry   | a true one-off; promoted if it comes back            |

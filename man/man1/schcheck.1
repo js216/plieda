@@ -13,16 +13,9 @@ schcheck \- check a netlist for what a schematic leaves undone
 .I Schcheck
 reads a netlist,
 .IR netlist (5),
-from the file or stdin, as
-.IR schnet (1)
-writes it, and tells each fault on a line:
-a pin on no net (pin REF.PIN \-), unless the source marks it
-unconnected on purpose (nc, pin REF.PIN nc);
-a net of one pin alone;
-a part of two pins or more with all of them on one net, a part
-shorted;
-a net of two classes, by its line.
-It reads nothing but the netlist.
+from the file or stdin, and tells on a line each pin on no net not
+marked nc, each net of one pin, each part with all pins on one net, and
+each net of two classes.
 .SH EXAMPLES
 .nf
 schnet sheet.sch | schcheck
