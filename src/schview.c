@@ -101,6 +101,7 @@ static const char *const help[] = {
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
 	"click a port    the first other page it lists; a number, that page",
+	"click a note N  select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
@@ -185,41 +186,52 @@ struct schv {
 	int shown;
 };
 
-// Whether part k is of the group of the note under the pointer: its
-// name the group, or the group and a dot before the rest.
-static int in_hover_group(struct schv *sv, int k)
+// Whether part k is of the group of note i (-1 none): its name the
+// group, or the group and a dot before the rest.
+static int in_group(struct schv *sv, long i, int k)
 {
 	const char *g = NULL;
 	const char *name = NULL;
 	size_t n = 0;
 
-	if (sv->hover < 0 || k < 0) {
+	if (i < 0 || k < 0) {
 		return 0;
 	}
-	g = sv->notes[sv->hover].group;
+	g = sv->notes[i].group;
 	name = vg_part_name(&sv->vg, k);
 	n = strlen(g);
 	return strcmp(g, "-") != 0 && !strncmp(name, g, n) &&
 	       (!name[n] || name[n] == '.');
 }
 
-// Whether part k is one that the group of the note under the pointer
-// speaks of, outside it.
-static int about_hover(struct schv *sv, int k)
+// Whether part k is one that the group of note i (-1 none) speaks of,
+// outside it.
+static int about_of(struct schv *sv, long i, int k)
 {
 	const char *name = NULL;
 
-	if (sv->hover < 0 || k < 0) {
+	if (i < 0 || k < 0) {
 		return 0;
 	}
 	name = vg_part_name(&sv->vg, k);
-	for (size_t i = 0; i < sv->nabouts; i++) {
-		if (!strcmp(sv->abouts[i].group, sv->notes[sv->hover].group) &&
-		    !strcmp(sv->abouts[i].part, name)) {
+	for (size_t j = 0; j < sv->nabouts; j++) {
+		if (!strcmp(sv->abouts[j].group, sv->notes[i].group) &&
+		    !strcmp(sv->abouts[j].part, name)) {
 			return 1;
 		}
 	}
 	return 0;
+}
+
+// The note under the pointer's group, and the parts it speaks of.
+static int in_hover_group(struct schv *sv, int k)
+{
+	return in_group(sv, sv->hover, k);
+}
+
+static int about_hover(struct schv *sv, int k)
+{
+	return about_of(sv, sv->hover, k);
 }
 
 // The parts of the group of the note under the pointer magenta
@@ -612,26 +624,45 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 
 static int pick(struct vg *vg, double x, double y, double tol);
 
+// The note whose badge is under pixel (px, py) of the page shown, the
+// last of them; -1 for none.
+static long note_at(struct schv *sv, int px, int py)
+{
+	struct vg_point w = vg_point_at(&sv->vg, px, py);
+	long at = -1;
+
+	for (size_t i = 0; px >= 0 && i < sv->nnotes; i++) {
+		if (sv->notes[i].page == sv->now &&
+		    fabs(sv->notes[i].x - w.x) <= NOTE_BOX / 2 &&
+		    fabs(sv->notes[i].y - w.y) <= NOTE_BOX / 2) {
+			at = (long)i;
+		}
+	}
+	return at;
+}
+
 // The pointer moved: the note under it, if any, shown; the selection
 // unchanged.
 static int move(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
-
 	long was = sv->hover;
-	struct vg_point w = vg_point_at(&sv->vg, px, py);
-	double x = w.x;
-	double y = w.y;
 
-	sv->hover = -1;
-	for (size_t i = 0; px >= 0 && i < sv->nnotes; i++) {
-		if (sv->notes[i].page == sv->now &&
-		    fabs(sv->notes[i].x - x) <= NOTE_BOX / 2 &&
-		    fabs(sv->notes[i].y - y) <= NOTE_BOX / 2) {
-			sv->hover = (long)i;
-		}
-	}
+	sv->hover = note_at(sv, px, py);
 	return sv->hover != was || sv->hover >= 0;
+}
+
+// A click on a note's badge: the parts its hover lights, its group's
+// and those it speaks of (vgview selects them).
+static int group_at(struct vg *vg, int px, int py, unsigned char *in)
+{
+	struct schv *sv = vg->user;
+	long i = note_at(sv, px, py);
+
+	for (size_t k = 0; i >= 0 && k < sv->vg.nparts; k++) {
+		in[k] = in_group(sv, i, (int)k) || about_of(sv, i, (int)k);
+	}
+	return i >= 0;
 }
 
 // A click: on a flag, as flag_click; on a part, the part (vgview's); on
@@ -1242,6 +1273,7 @@ int main(int argc, char **argv)
 					    .fit_least = FIT_LEAST,
 					    .page = page,
 					    .net_of = net_of,
+					    .group_at = group_at,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;

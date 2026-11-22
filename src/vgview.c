@@ -626,13 +626,46 @@ static void wrap(struct vg *vg, const XMotionEvent *e, const int m[4], int *lx,
 	*ly += y - e->y_root;
 }
 
-// A click: the viewer's own (its bar), or the part there alone, or
-// clear; with Shift, the part there in or out of the selection.
+// A click on a mark of a group (group_at): its parts selected, or with
+// Shift added, and printed as a box prints them; whether it was on one.
+static int group_click(struct vg *vg, int px, int py)
+{
+	unsigned char *in = NULL;
+	int on = 0;
+
+	if (!vg->viewer->group_at) {
+		return 0;
+	}
+	in = xrealloc(NULL, vg->nparts + 1);
+	memset(in, 0, vg->nparts + 1);
+	on = vg->viewer->group_at(vg, px, py, in);
+	if (on && !vg->add) {
+		vg_select(vg, -1);
+	}
+	for (size_t p = 0; on && p < vg->nparts; p++) {
+		if (in[p]) {
+			choose(vg, (int)p, 1);
+		}
+	}
+	if (on) {
+		clear_own(vg);
+		report(vg, 0);
+	}
+	free(in);
+	return on;
+}
+
+// A click: on a mark of a group, its parts (group_click); the viewer's
+// own (its bar), or the part there alone, or clear; with Shift, the
+// part there in or out of the selection.
 static void click(struct vg *vg, int px, int py)
 {
 	struct vg_point w = vg_point_at(vg, px, py);
 	int part = -1;
 
+	if (group_click(vg, px, py)) {
+		return;
+	}
 	if (vg->add) {
 		part = vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
 		if (part >= 0) {
