@@ -280,7 +280,8 @@ static int dir_of(const char *s)
 enum { ALIGN_H, ALIGN_V, ALIGN_TOP, ALIGN_BOTTOM, ALIGN_LEFT, ALIGN_RIGHT };
 struct align_st {
 	char **name;
-	long *part; // The parts named, once placing starts; -1 for none.
+	long *part; // The parts named, once placing starts; -1 for none,
+	long *pin; // and of a name that is a pin, the pin, else -1.
 	int n, how, line;
 	char *scope;
 };
@@ -2220,7 +2221,7 @@ static int from_start(struct reader *rd, size_t pid, int dir, int pd, int near)
 }
 
 static size_t unit_of(const struct reader *rd, size_t i);
-static long part_or_pin(struct reader *rd, struct scoped sn);
+static long part_in_scope(struct reader *rd, struct scoped sn);
 
 // Where the line how of part q's body lies: its middle across, or an
 // edge, in grid units.
@@ -2261,9 +2262,12 @@ static void resolve_aligns(struct reader *rd)
 
 		at_line(rd, a->line);
 		a->part = sch_alloc(((size_t)a->n + 1) * sizeof *a->part);
+		a->pin = sch_alloc(((size_t)a->n + 1) * sizeof *a->pin);
 		for (int j = 0; j < a->n; j++) {
-			a->part[j] = part_or_pin(
-				rd, (struct scoped){ a->name[j], a->scope });
+			struct scoped sn = { a->name[j], a->scope };
+
+			a->part[j] = part_in_scope(rd, sn);
+			a->pin[j] = a->part[j] < 0 ? pin_of(rd, sn) : -1;
 			if (a->part[j] >= 0) {
 				rd->in_align[a->part[j]] = 1;
 			}
@@ -4864,6 +4868,251 @@ static void centre_branches(struct reader *rd)
 	}
 }
 
+// Whether the lead of part j, placed from a pin, out along the pin's way
+// and across to j's own pin, passes the point (x, y).
+static int lead_through(const struct reader *rd, size_t j, struct sch_at pt)
+{
+	int x = pt.x;
+	int y = pt.y;
+	const struct place *pl = &rd->places[j];
+	const struct pinrec *r = &rd->pins[pl->pid[0]];
+	const struct sch_part *q = &rd->s->part[j];
+	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
+	struct sch_at to = sch_pin_at(q, joining_pin(q, pl, (pl->dir + 2) % 4));
+	int c[2] = { at.dir % 2 ? at.x : to.x, at.dir % 2 ? to.y : at.y };
+
+	return (x >= fmin(at.x, c[0]) && x <= fmax(at.x, c[0]) &&
+		y >= fmin(at.y, c[1]) && y <= fmax(at.y, c[1])) ||
+	       (x >= fmin(c[0], to.x) && x <= fmax(c[0], to.x) &&
+		y >= fmin(c[1], to.y) && y <= fmax(c[1], to.y));
+}
+
+// Whether something placed, but part skip and the part of the pin pid,
+// stands at the point (x, y) or within the room of text of it: a body,
+// a text, or the lead of a part placed from another pin.
+// What a lead being run out from a pin keeps clear of: all placed but
+// the part of the pin pid and part skip; and, as it turns, where it
+// turns to (to: an x, or a y).
+struct probe {
+	size_t pid;
+	long skip;
+	int to;
+};
+
+static int point_taken(struct reader *rd, struct sch_at pt,
+		       const struct probe *pb)
+{
+	int x = pt.x;
+	int y = pt.y;
+	long skip = pb->skip;
+	size_t pid = pb->pid;
+	double m = rd->s->clear_text / SCH_GRID;
+
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		const struct sch_part *o = &rd->s->part[i];
+		double b[4];
+
+		if (!rd->placed[i] || (long)i == skip ||
+		    i == rd->pins[pid].part) {
+			continue;
+		}
+		padded_box(o, CLEAR_PAD, b);
+		if (in_box(b, x, y)) {
+			return 1;
+		}
+		if (label_box(rd->s, o, b)) {
+			b[0] -= m;
+			b[1] -= m;
+			b[2] += m;
+			b[3] += m;
+			if (in_box(b, x, y)) {
+				return 1;
+			}
+		}
+		if (rd->places[i].kind == FROM && rd->places[i].pid[0] != pid &&
+		    lead_through(rd, i, pt)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// How far the lead of the pin of pb runs out its way, clear of what pb
+// keeps clear of, before something stands in its way (point_taken);
+// FAR if nothing does.
+static int lead_reach(struct reader *rd, const struct probe *pb)
+{
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pb->pid].part],
+				      rd->pins[pb->pid].pin);
+
+	for (int n = 1; n <= FAR; n++) {
+		struct sch_at pt = { at.x + (way_dx[at.dir] * n),
+				     at.y + (way_dy[at.dir] * n), 0 };
+
+		if (point_taken(rd, pt, pb)) {
+			return n - 1;
+		}
+	}
+	return FAR;
+}
+
+// How far out, n at the most, the lead of the pin of pb may run before
+// it turns toward pb->to (across the way: an x, or a y): the farthest
+// place from which the turn runs there clear of what pb keeps clear of
+// (point_taken); 0 if none.
+static int turn_reach(struct reader *rd, const struct probe *pb, int n)
+{
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pb->pid].part],
+				      rd->pins[pb->pid].pin);
+	int along_x = at.dir % 2 == 0;
+	int to = pb->to;
+
+	for (; n >= 1; n--) {
+		int x = at.x + (way_dx[at.dir] * n);
+		int y = at.y + (way_dy[at.dir] * n);
+		int from = along_x ? y : x;
+		int lo = from < to ? from : to;
+		int hi = from < to ? to : from;
+		int clear = 1;
+
+		for (int c = lo + 1; clear && c < hi; c++) {
+			struct sch_at pt = { along_x ? x : c, along_x ? c : y,
+					     0 };
+
+			clear = !point_taken(rd, pt, pb);
+		}
+		if (clear) {
+			return n;
+		}
+	}
+	return 0;
+}
+
+// Marks the wire the source names from pin pid to a pin of part k as
+// straight, or says one so; returns 0 if pid is on no net of k's.
+static int straight_wire(struct reader *rd, size_t pid, size_t k)
+{
+	const struct pinrec *a = &rd->pins[pid];
+	const struct sch_part *q = &rd->s->part[k];
+
+	for (size_t h = 0; h < rd->s->nhint; h++) {
+		struct sch_hint *hn = &rd->s->hint[h];
+
+		for (int i = 0; !hn->near && i < 2; i++) {
+			if (hn->part[i] == a->part && hn->pin[i] == a->pin &&
+			    hn->part[1 - i] == k) {
+				hn->straight = 1;
+				return 1;
+			}
+		}
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		if (root(rd, rd->base[k] + p) == root(rd, pid)) {
+			struct sch_hint h = {
+				{ a->part, k }, { a->pin, p }, -1, 0, 1
+			};
+
+			rd->s->hint = grow(rd->s->hint, rd->s->nhint,
+					   sizeof *rd->s->hint);
+			rd->s->hint[rd->s->nhint++] = h;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Lines part k up with the turn of the lead of pin pid, as align
+// statement a says: k, hung across a lead along which the line runs
+// across, slides along it so its middle stands where pid's lead, run
+// out its way as far as it is clear (lead_reach), turns; and the wire
+// from pid to k is laid straight, so it turns there.  What cannot be
+// done is a fault.
+static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
+		     size_t k)
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	struct sch_at p =
+		sch_pin_at(&rd->s->part[rd->pins[pid].part], rd->pins[pid].pin);
+	struct sch_at at = { 0, 0, 0 };
+	int ax = align_axis(a->how);
+	struct probe pb = { pid, (long)k, 0 };
+	int n = lead_reach(rd, &pb);
+	int line = ax ? p.y + (way_dy[p.dir] * n) : p.x + (way_dx[p.dir] * n);
+	int d = 0;
+	size_t e = 0;
+
+	at_line(rd, a->line);
+	if (p.dir % 2 != ax || n < 1) {
+		fault(rd->faults,
+		      "%s: the pin's lead does not run %s, clear of what "
+		      "stands, to turn onto a line for %s",
+		      rd->where, ax ? "up or down" : "left or right", q->name);
+		return;
+	}
+	if (pl->kind != FROM || not_alone(rd, k)) {
+		fault(rd->faults,
+		      "%s: %s does not hang alone from a pin, so it cannot "
+		      "slide onto the turn of the lead",
+		      rd->where, q->name);
+		return;
+	}
+	at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+			rd->pins[pl->pid[0]].pin);
+	e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	pb.to = ax ? at.x : at.y;
+	n = turn_reach(rd, &pb, n);
+	if (n < 1) {
+		fault(rd->faults,
+		      "%s: the pin's lead finds no clear place to turn "
+		      "toward %s",
+		      rd->where, q->name);
+		return;
+	}
+	line = ax ? p.y + (way_dy[p.dir] * n) : p.x + (way_dx[p.dir] * n);
+	d = (int)lround(line - align_at(q, a->how));
+	if (d && at.dir % 2 != ax) {
+		fault(rd->faults,
+		      "%s: %s hangs from a lead that does not run across "
+		      "its line, so it cannot slide onto it",
+		      rd->where, q->name);
+		return;
+	}
+	move_unit(rd, k, ax ? 0 : d, ax ? d : 0);
+	if (d && !hang_clear(rd, k, at, e)) {
+		long o = in_way(rd, q, (long)k);
+
+		move_unit(rd, k, ax ? 0 : -d, ax ? -d : 0);
+		fault(rd->faults,
+		      "%s: %s cannot stand where the lead of the pin turns%s%s",
+		      rd->where, q->name, o >= 0 ? ": in the way, " : "",
+		      o >= 0 ? rd->s->part[o].name : "");
+		return;
+	}
+	if (!straight_wire(rd, pid, k)) {
+		fault(rd->faults, "%s: %s is on no net of the pin", rd->where,
+		      q->name);
+	}
+}
+
+// Carries out the align statements that name a pin, once all stand:
+// each part named with it lines up with the turn of its lead (pin_line).
+static void pin_lines(struct reader *rd)
+{
+	for (size_t i = 0; i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int j = 0; j < a->n; j++) {
+			for (int m = 0; a->pin[j] >= 0 && m < a->n; m++) {
+				if (a->part[m] >= 0) {
+					pin_line(rd, a, (size_t)a->pin[j],
+						 (size_t)a->part[m]);
+				}
+			}
+		}
+	}
+}
+
 // Places all, in this order.  The parts are sorted into units, the
 // blocks.  Each block is laid out alone: its parts against others, the
 // flags at the ends of lines, then the parts between pins, which keep
@@ -4886,6 +5135,7 @@ static void place_all(struct reader *rd)
 	place_blocks(rd);
 	place_bottom(rd);
 	centre_branches(rd);
+	pin_lines(rd);
 	near_leads(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		if (!rd->placed[k] && !rd->dead[k] &&
@@ -5590,7 +5840,7 @@ static void read_align(struct reader *rd, char **w, int n)
 {
 	static const char *const how[] = { "horizontal", "vertical", "top",
 					   "bottom",	 "left",     "right" };
-	struct align_st a = { NULL, NULL, n - 2, -1, rd->line_no, NULL };
+	struct align_st a = { NULL, NULL, NULL, n - 2, -1, rd->line_no, NULL };
 
 	for (int i = 0; n >= 4 && i < ALIGN_RIGHT + 1; i++) {
 		a.how = strcmp(w[n - 1], how[i]) == 0 ? i : a.how;
@@ -5861,8 +6111,20 @@ static void resolve_anchor(struct reader *rd, size_t k)
 // named; -1 (told) if there is neither.
 static long part_or_pin(struct reader *rd, struct scoped sn)
 {
-	char prefix[LINE];
+	long q = part_in_scope(rd, sn);
 	long p = 0;
+
+	if (q >= 0) {
+		return q;
+	}
+	p = pin_of(rd, sn);
+	return p < 0 ? -1 : (long)rd->pins[p].part;
+}
+
+// The part named sn, as seen from its scope, or -1.
+static long part_in_scope(struct reader *rd, struct scoped sn)
+{
+	char prefix[LINE];
 
 	(void)snprintf(prefix, sizeof prefix, "%s", sn.scope);
 	for (;;) {
@@ -5886,8 +6148,7 @@ static long part_or_pin(struct reader *rd, struct scoped sn)
 			*prefix = 0;
 		}
 	}
-	p = pin_of(rd, sn);
-	return p < 0 ? -1 : (long)rd->pins[p].part;
+	return -1;
 }
 
 // Records the part of the about statement l, of the group it is said
@@ -6349,6 +6610,7 @@ static void forget(struct reader *rd)
 		}
 		free((void *)rd->aligns[i].name);
 		free(rd->aligns[i].part);
+		free(rd->aligns[i].pin);
 		free(rd->aligns[i].scope);
 	}
 	free(rd->aligns);

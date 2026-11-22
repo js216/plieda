@@ -32,7 +32,7 @@ KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [hide NAME]... [dnp] [bom no] [side WAY]
                         [flip]
                         [flat | upright] [PLACE]
-align PART PART... horizontal|vertical|top|bottom|left|right
+align PART|PIN PART... horizontal|vertical|top|bottom|left|right
 wire PIN to PIN [WAY] [straight]
 ground at PIN
 chassis at PIN
@@ -181,6 +181,9 @@ if it is in the way, and the line wins over pins that
 lines up.
 A line that cannot be kept is a fault naming what is in the way, and
 the part is placed as if none were said.
+A PIN's line is where its lead, run out its way as far as a turn from
+there runs clear, turns toward the parts: each, hung alone across a
+lead, slides along it to stand there, and the wire to it is straight.
 Symbols may have no pins, be of the bill of materials alone, or be
 drawings with no designator: the grounds earth, frame and common,
 placed down from their pin, naming no net.
