@@ -44,6 +44,7 @@
 #define PICK_PIXELS 3.0 // How near a click picks, in pixels.
 #define CENTER_PIXELS 1.0 // A selection this near the middle is centered.
 #define CENTER_ZOOM 2.0 // The zoom of c, in; of C, out.
+#define FIT_MARGIN 0.25 // The margin of F a side, a share of the box.
 #define BAND_SHADE 0.15F // The opacity of the inside of a box dragged.
 #define PIXEL_MIDDLE 0.5 // The middle of a pixel, from its corner.
 #define FAR 1e300 // Past any box: where one to grow starts.
@@ -457,15 +458,19 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	return 1;
 }
 
-static void fit(struct vg *vg)
+// Fits the view to box b.
+static void fit_to(struct vg *vg, const double b[4])
 {
-	const double *b = vg->fit_box;
-
 	vg->x = (b[0] + b[2]) / 2;
 	vg->y = (b[1] + b[3]) / 2;
 	vg->zoom = fmin(vg->w / (b[2] - b[0] + FIT_SLACK),
 			vg->h / (b[3] - b[1] + FIT_SLACK)) *
 		   vg->fill;
+}
+
+static void fit(struct vg *vg)
+{
+	fit_to(vg, vg->fit_box);
 }
 
 // A pixel of the window, from the middle.
@@ -715,6 +720,35 @@ static void chosen_box(struct vg *vg, double b[4])
 	}
 }
 
+// F: turns to the selection as c does and fits the view to its box,
+// grown by a margin (fit_least), within the box Space fits; with
+// nothing selected, nothing.
+static void fit_selection(struct vg *vg)
+{
+	const double *a = vg->fit_box;
+	double b[4];
+	double mx = 0;
+	double my = 0;
+
+	if (vg->viewer->seek) {
+		vg->viewer->seek(vg);
+	}
+	chosen_box(vg, b);
+	if (b[2] < b[0]) {
+		return;
+	}
+	mx = fmax((b[2] - b[0]) * FIT_MARGIN, vg->viewer->fit_least);
+	my = fmax((b[3] - b[1]) * FIT_MARGIN, vg->viewer->fit_least);
+	b[0] = fmax(b[0] - mx, a[0]);
+	b[1] = fmax(b[1] - my, a[1]);
+	b[2] = fmin(b[2] + mx, a[2]);
+	b[3] = fmin(b[3] + my, a[3]);
+	if (b[2] >= b[0] && b[3] >= b[1]) {
+		fit_to(vg, b);
+		vg->fresh = 0;
+	}
+}
+
 // c (in 1) and C (in 0): turns to where the parts selected are, or with
 // none the viewer's own selection, a net (the viewer's seek), and
 // centers the box of them (chosen_box); if it is centered already, or
@@ -879,6 +913,8 @@ static void common_key(struct vg *vg, KeySym k)
 		}
 	} else if (k == XK_space) {
 		fit(vg);
+	} else if (k == XK_F) {
+		fit_selection(vg);
 	} else if (k == XK_c || k == XK_C) {
 		center(vg, k == XK_c);
 	} else if (k == XK_question) {

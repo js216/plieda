@@ -83,6 +83,7 @@ static const char *const help[] = {
 	"a A             all layers on, all off",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
+	"F               fit the view to the selection",
 	"l               the bar of the layers, on and off",
 	"bar             click a key: as the key; the pointer names it",
 	"?               this help, on and off",
@@ -159,6 +160,7 @@ enum {
 #define PIN_TOL 1e-3 // A pin this near the middle of a pad is its.
 #define MM_PER_MIL 0.0254
 #define VIA_HOLE 0.2 // A drill hole of this radius or less is a via's.
+#define FIT_LEAST 3.0 // The least margin of F, in mm.
 
 // A track of a copper layer, as its file draws it: a line of a net out
 // of any part, its points, width and the group of the tracks joined to
@@ -1959,9 +1961,9 @@ static void load_layer(struct pcbv *pv, size_t i)
 // The box of what is selected besides the parts, for c: the net
 // selected whole (its pads, tracks and vias on every layer, and its
 // zones), or the track or zone selected.
-static void own_box(struct vg *vg, double b[4])
+static void own_box(const struct vg *vg, double b[4])
 {
-	struct pcbv *pv = vg->user;
+	const struct pcbv *pv = vg->user;
 
 	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
 		if (pv->net >= 0) {
@@ -2057,6 +2059,7 @@ int main(int argc, char **argv)
 					    .shows = shows,
 					    .first = first,
 					    .own_box = own_box,
+					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
 					    .draw = draw,

@@ -83,7 +83,11 @@ struct vg_viewer {
 	// viewer's own selection (a net, a track), as own_box grows it from
 	// empty, if not NULL.
 	void (*seek)(struct vg *vg);
-	void (*own_box)(struct vg *vg, double b[4]);
+	void (*own_box)(const struct vg *vg, double b[4]);
+	// F fits the view to the box of the selection (as c centers it),
+	// grown a quarter of its size a side, but fit_least at least (in
+	// units of the drawing, a few mm), within the box Space fits.
+	double fit_least;
 	// The command "net NAME": the net of the name selected, the parts
 	// and the viewer's own cleared before; a name of no net selects
 	// nothing.  It prints nothing.

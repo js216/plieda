@@ -78,6 +78,7 @@ enum {
 #define ABOVE 0.75
 #define PIN_TOL 1e-3 // A wire's end this near a pin's meets it.
 #define TYPING_GRAY 0.8 // The page number typed.
+#define FIT_LEAST 36.0 // The least margin of F, in points (half an inch).
 
 // Khaki (#BBBB99) for the text, the frame and the notes; magenta
 // (#FF80FF) for the note open and its group; orange (#FFB060) for the
@@ -103,6 +104,7 @@ static const char *const help[] = {
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
+	"F               fit the view to the selection",
 	"?               this help, on and off",
 	"q               quit",
 	NULL,
@@ -1150,7 +1152,7 @@ static void net(struct vg *vg, const char *name)
 
 // The box of the net selected on the page shown, for c with no part
 // selected.
-static void own_box(struct vg *vg, double b[4])
+static void own_box(const struct vg *vg, double b[4])
 {
 	const struct schv *sv = vg->user;
 
@@ -1209,6 +1211,7 @@ int main(int argc, char **argv)
 					    .clear = clear,
 					    .net = net,
 					    .own_box = own_box,
+					    .fit_least = FIT_LEAST,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;
