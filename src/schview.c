@@ -100,7 +100,7 @@ static const char *const help[] = {
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
-	"click a port    the first other page it lists; a number, that page",
+	"click a port    its next page; a number of its list, that page",
 	"click a note N  select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
 	"Esc             deselect the parts and the net, hide this help",
@@ -568,10 +568,45 @@ static size_t first_other(struct schv *sv, const struct flag *f)
 	return sv->npages;
 }
 
-static int in_box(const double b[4], double x, double y, double tol)
+// The distance of (x, y) from box b, 0 inside it.
+static double box_dist(const double b[4], double x, double y)
 {
-	return x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol &&
-	       y <= b[3] + tol;
+	return hypot(fmax(fmax(b[0] - x, x - b[2]), 0),
+		     fmax(fmax(b[1] - y, y - b[3]), 0));
+}
+
+// The flag of the page shown nearest point p, within tol, into *at: the
+// span of its text there (0 its mark or its first span); -1 for none.
+// The nearest, not the first within tol: the numbers of a port's list
+// stand closer together than tol is wide when zoomed out.
+static long flag_at(struct schv *sv, struct vg_point p, double tol, int *at)
+{
+	double best = tol;
+	long hit = -1;
+
+	for (size_t i = 0; i < sv->nflags; i++) {
+		const struct flag *f = &sv->flags[i];
+		double d =
+			fmax(hypot(f->x - p.x, f->y - p.y) - (f->size / 4), 0);
+
+		if (f->page != sv->now) {
+			continue;
+		}
+		if (d < best || (hit < 0 && d <= best)) {
+			best = d;
+			hit = (long)i;
+			*at = 0;
+		}
+		for (int k = 0; k < f->nspan; k++) {
+			d = box_dist(f->span[k].b, p.x, p.y);
+			if (d < best || (hit < 0 && d <= best)) {
+				best = d;
+				hit = (long)i;
+				*at = k;
+			}
+		}
+	}
+	return hit;
 }
 
 // A click on a flag: on a port's circle or name, the first other page
@@ -581,22 +616,12 @@ static int in_box(const double b[4], double x, double y, double tol)
 // if the click is on none.
 static int flag_click(struct schv *sv, double x, double y, double tol)
 {
-	for (size_t i = 0; i < sv->nflags; i++) {
-		const struct flag *f = &sv->flags[i];
-		int at = -1;
+	int at = -1;
+	long i = flag_at(sv, (struct vg_point){ x, y }, tol, &at);
 
-		if (f->page != sv->now) {
-			continue;
-		}
-		if (hypot(f->x - x, f->y - y) <= f->size / 4 + tol) {
-			at = 0;
-		}
-		for (int k = 0; at < 0 && k < f->nspan; k++) {
-			at = in_box(f->span[k].b, x, y, tol) ? k : -1;
-		}
-		if (at < 0) {
-			continue;
-		}
+	if (i >= 0) {
+		const struct flag *f = &sv->flags[i];
+
 		if (!f->port) {
 			sv->sel_net = vg_net(&sv->vg, f->net);
 			vg_select(&sv->vg, -1);
