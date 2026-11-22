@@ -4192,6 +4192,249 @@ static void near_leads(struct reader *rd)
 	}
 }
 
+// Whether a part placed but k stands against part k (from or between
+// its pins, of it or beside it), or hangs from the pin k hangs from.
+static int not_alone(const struct reader *rd, size_t k)
+{
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		const struct place *pl = &rd->places[j];
+
+		if (j == k || !rd->placed[j] ||
+		    rd->s->part[j].dev->shape->flag) {
+			continue;
+		}
+		if (((pl->kind == FROM || pl->kind == BETWEEN) &&
+		     (rd->pins[pl->pid[0]].part == k ||
+		      (pl->kind == FROM &&
+		       pl->pid[0] == rd->places[k].pid[0]))) ||
+		    (pl->kind == BETWEEN && rd->pins[pl->pid[1]].part == k) ||
+		    ((pl->kind == OF || pl->kind == BESIDE) && pl->part == k)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part k, hung across the lead of the pin at, stands clear: its
+// body and its flags clear of all else, and its lead, out along the
+// pin's way and across to its own pin e, through no body.
+static int hang_clear(struct reader *rd, size_t k, struct sch_at at, size_t e)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	struct sch_at to = sch_pin_at(q, e);
+	const int a[2] = { at.x, at.y };
+	const int b[2] = { to.x, to.y };
+	const int c[2] = { at.dir % 2 ? at.x : to.x, at.dir % 2 ? to.y : at.y };
+	size_t from = rd->pins[rd->places[k].pid[0]].part;
+
+	return clear_moved(rd, k) && line_meets(rd, a, c, from, (long)k) < 0 &&
+	       line_meets(rd, c, b, from, (long)k) < 0;
+}
+
+// Whether part f is the flag of a pin of part k.
+static int is_flag_of(const struct reader *rd, size_t k, size_t f)
+{
+	for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
+		if (rd->pins[rd->base[k] + p].flagpart == (long)f) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The box b of part k and the flags of its pins together.
+static void hang_box(const struct reader *rd, size_t k, double b[4])
+{
+	sch_box(&rd->s->part[k], b);
+	for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
+		long f = rd->pins[rd->base[k] + p].flagpart;
+		double c[4];
+
+		if (f >= 0) {
+			sch_box(&rd->s->part[f], c);
+			grow_box(b, c);
+		}
+	}
+}
+
+// Where box b spans along the way d, signed so that it grows that way:
+// its near end into s[0], its far end into s[1].
+static void along(const double b[4], int d, double s[2])
+{
+	int a = d % 2;
+
+	s[0] = d < 2 ? b[a] : -b[a + 2];
+	s[1] = d < 2 ? b[a + 2] : -b[a];
+}
+
+// Of the parts placed but k, its flags, the part it hangs from and the
+// flag at the end of its lead, and of their text, the nearest end along the way d past m, of those
+// within the band across the way that box u spans; BIG if none is.
+static double edge_past(struct reader *rd, size_t k, int d, const double u[4],
+			double m)
+{
+	int c = 1 - (d % 2); // The axis across the way.
+	double best = BIG;
+
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		const struct sch_part *o = &rd->s->part[i];
+		double b[2][4];
+		int nb = 1;
+
+		if (!rd->placed[i] || i == k ||
+		    i == rd->pins[rd->places[k].pid[0]].part ||
+		    (long)i == rd->pins[rd->places[k].pid[0]].flagpart ||
+		    is_flag_of(rd, k, i)) {
+			continue;
+		}
+		sch_box(o, b[0]);
+		nb += label_box(rd->s, o, b[1]);
+		for (int j = 0; j < nb; j++) {
+			double s[2];
+
+			along(b[j], d, s);
+			if (b[j][c] < u[c + 2] && b[j][c + 2] > u[c] &&
+			    s[1] > m) {
+				best = fmin(best, fmax(s[0], m));
+			}
+		}
+	}
+	return best;
+}
+
+// Whether part k, hung from a pin and moved, stands clear with its text
+// clear: on the side the source says, else on a side that is clear,
+// which it then takes.
+static int hang_fits(struct reader *rd, size_t k, struct sch_at at, size_t e)
+{
+	struct sch_part *q = &rd->s->part[k];
+	int was = q->side;
+	int side = 0;
+
+	if (!hang_clear(rd, k, at, e)) {
+		return 0;
+	}
+	if (q->said_side) {
+		struct label_try lt = { q->side, (long)k };
+
+		return label_clear(rd, q, &lt);
+	}
+	q->side = -1;
+	side = label_side(rd, q, (long)k);
+	q->side = side >= 0 ? side : was;
+	return side >= 0;
+}
+
+// Slides part k, hung across the lead of a pin and alone there, along
+// the lead into the middle of the free stretch it stands at the near
+// end of: between the column before it, which the leads of the pin's
+// neighbours take, and the nearest thing past it beside the lead, if
+// there is one.  It slides no further than it stands clear with its
+// text, and stays if it cannot slide.
+static void centre_branch(struct reader *rd, size_t k)
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				      rd->pins[pl->pid[0]].pin);
+	int d = at.dir;
+	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	struct sch_at to = sch_pin_at(q, e);
+	int side = q->side;
+	double u[4];
+	double s[2];
+	double near = 0;
+	double far = 0;
+	int t = 0;
+
+	hang_box(rd, k, u);
+	// The band across the lead runs from the lead itself.
+	u[1 - (d % 2)] = fmin(u[1 - (d % 2)], d % 2 ? at.x : at.y);
+	u[3 - (d % 2)] = fmax(u[3 - (d % 2)], d % 2 ? at.x : at.y);
+	along(u, d, s);
+	near = (way_dx[d] * to.x) + (way_dy[d] * to.y) - 1;
+	far = edge_past(rd, k, d, u, s[1]);
+	if (far >= BIG) {
+		return;
+	}
+	t = (int)floor(((near + far) / 2) - ((s[0] + s[1]) / 2));
+	for (; t > 0; t--) {
+		move_unit(rd, k, way_dx[d] * t, way_dy[d] * t);
+		if (hang_fits(rd, k, at, e)) {
+			return;
+		}
+		move_unit(rd, k, -way_dx[d] * t, -way_dy[d] * t);
+		q->side = side;
+	}
+}
+
+// Slides part k, hung alone across the lead of a pin with the side of
+// its text said, along the lead away from the pin to the first spot
+// where it stands clear with its text on that side, the text clear of
+// the column before the part's first spot, which the leads of the pin's
+// neighbours take; it stays if there is no such spot.
+static void slide_to_text(struct reader *rd, size_t k)
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				      rd->pins[pl->pid[0]].pin);
+	int d = at.dir;
+	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	struct sch_at to = sch_pin_at(q, e);
+	double near = (way_dx[d] * to.x) + (way_dy[d] * to.y) - 1;
+	double room = rd->s->clear_label / SCH_GRID;
+	double lb[4];
+	double ls[2];
+	int t = 0;
+
+	if (!label_box(rd->s, q, lb)) {
+		return;
+	}
+	for (; t <= FAR; t++) {
+		(void)label_box(rd->s, q, lb);
+		along(lb, d, ls);
+		if (ls[0] >= near + room && hang_fits(rd, k, at, e)) {
+			return;
+		}
+		move_unit(rd, k, way_dx[d], way_dy[d]);
+	}
+	move_unit(rd, k, -way_dx[d] * t, -way_dy[d] * t);
+}
+
+// Whether part k hangs across the lead of a pin, not near it, past the
+// leads of the pin's neighbours that point its way, and alone: the
+// only part hung from the pin, and none placed against it.
+static int hangs_alone(const struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *a = NULL;
+
+	if (!rd->placed[k] || rd->dead[k] || pl->kind != FROM || pl->near ||
+	    rd->s->part[k].dev->shape->flag) {
+		return 0;
+	}
+	a = &rd->pins[pl->pid[0]];
+	return pl->dir % 2 !=
+		       sch_pin_at(&rd->s->part[a->part], a->pin).dir % 2 &&
+	       any_ahead(rd, pl->pid[0], pl->dir) && !not_alone(rd, k);
+}
+
+// Slides each part that hangs alone across the lead of a pin, past the
+// leads of the pin's neighbours, to the middle of the free stretch of
+// the lead (centre_branch).  The blocks stand placed, so nothing else
+// moves.
+static void centre_branches(struct reader *rd)
+{
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		if (hangs_alone(rd, k) && rd->s->part[k].said_side) {
+			slide_to_text(rd, k);
+		} else if (hangs_alone(rd, k)) {
+			centre_branch(rd, k);
+		}
+	}
+}
+
 // Places all, in this order.  The parts are sorted into units, the
 // blocks.  Each block is laid out alone: its parts against others, the
 // flags at the ends of lines, then the parts between pins, which keep
@@ -4212,6 +4455,7 @@ static void place_all(struct reader *rd)
 	tie_flag_parts(rd);
 	place_blocks(rd);
 	place_bottom(rd);
+	centre_branches(rd);
 	near_leads(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		if (!rd->placed[k] && !rd->dead[k] &&
@@ -4500,6 +4744,7 @@ static int read_part_words(struct reader *rd, char **w, int n,
 			free(pl->by);
 			pl->by = sch_strdup(w[++i]);
 		} else if (!strcmp(w[i], "side")) {
+			q->said_side = 1;
 			q->side = side_of(w[++i]);
 			if (q->side < 0) {
 				fault(rd->faults,

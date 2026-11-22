@@ -1852,9 +1852,19 @@ static void place_label(struct draw *dr, size_t i)
 		}
 	}
 	free(m);
+	if (q->said_side && b->side != q->side) {
+		static const char *const sides[] = { "right", "above", "left",
+						     "below" };
+
+		sch_warn("%s:%d: warning: no room for the text of %s %s, so "
+			 "it stands %s",
+			 dr->sch.file, q->line, q->name, sides[q->side],
+			 sides[b->side]);
+	}
 }
 
-static void labels_all(struct draw *dr)
+// Makes the label of each part, its lines measured.
+static void make_labels(struct draw *dr)
 {
 	dr->labels = sch_alloc(dr->sch.npart * sizeof *dr->labels);
 	for (size_t i = 0; i < dr->sch.npart; i++) {
@@ -1874,6 +1884,10 @@ static void labels_all(struct draw *dr)
 		}
 		measure(b);
 	}
+}
+
+static void labels_all(struct draw *dr)
+{
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		if (dr->labels[i].nline) {
 			place_label(dr, i);
@@ -3238,9 +3252,32 @@ static void text_box_edges(struct draw *dr, const double b[4], struct sch_at pt)
 	}
 }
 
+// Marks the edges of the grid within the room of the label of part i,
+// on the side its source says.
+static void said_label_edges(struct draw *dr, size_t i)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+	const struct sch_at none = { INT_MIN, INT_MIN, 0 };
+	struct label_try lt = { q->side, 0, 0, 0 };
+	double b[4];
+	double xy[2];
+
+	sch_box(q, b);
+	for (int k = 0; k < 4; k++) {
+		b[k] *= GRID;
+	}
+	label_spot(dr, q, b, &lt, xy);
+	b[0] = xy[0];
+	b[1] = xy[1];
+	b[2] = xy[0] + dr->labels[i].w;
+	b[3] = xy[1] + dr->labels[i].h;
+	text_box_edges(dr, b, none);
+}
+
 // Marks the edges of the grid within the room of the texts known before
-// the wires: the text of each flag and the number of each pin; the
-// router keeps off them at a cost, the labels keep off the wires.
+// the wires: the text of each flag, the number of each pin and the label
+// of each part on the side its source says; the router keeps off them at
+// a cost, the labels keep off the wires.
 static void text_edges(struct draw *dr)
 {
 	dr->etext = sch_alloc(2 * (size_t)dr->w * (size_t)dr->h);
@@ -3248,6 +3285,10 @@ static void text_edges(struct draw *dr)
 		const struct sch_part *q = &dr->sch.part[i];
 		struct text_at ta = { NAN, NAN, 0 };
 		double b[4];
+
+		if (q->said_side && dr->labels[i].nline) {
+			said_label_edges(dr, i);
+		}
 
 		if (q->dev->shape->flag && flag_box(q, b, &ta)) {
 			text_box_edges(dr, b, sch_pin_at(q, 0));
@@ -4862,6 +4903,7 @@ int main(int argc, char **argv)
 		cross_refs(&ctx);
 		drop_unplaced(&ctx);
 		grid(&ctx);
+		make_labels(&ctx);
 		text_edges(&ctx);
 		make_groups(&ctx);
 		route_all(&ctx);

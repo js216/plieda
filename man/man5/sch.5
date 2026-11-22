@@ -127,7 +127,7 @@ NAME keeps it off that part.
 marks a part not fitted: it stays on the board but is not assembled,
 and DNP is drawn after its value.
 .B side
-the side of its text,
+the side of its text (a warning if there is no room for it there),
 .B flip
 swaps the flip pair (op amp inputs) or mirrors.
 A pin is PART.PIN by name or number.
@@ -138,6 +138,9 @@ pin's way it continues the line, across it hangs as a branch.
 A part of three pins or more with none facing back is mirrored top to
 bottom if that gives one.
 A lead running through another body is a fault.
+A branch alone on its pin, past the leads of the pin's neighbours,
+stands centred between them and the next part along; with a side, at
+the first spot out from the pin where its text fits there.
 .B near
 hangs a branch three units out, across the neighbouring wires (a bus
 pull-up).
