@@ -79,11 +79,18 @@ struct sch_device {
 // path of its page and groups and its own name, as outputs.ch1.amp;
 // placed tells whether it found a place.  A part without its value
 // (novalue) is drawn with its designator alone: the most common ferrite
-// of the page, whose value goes without saying.
+// of the page, whose value goes without saying.  Its fields (field NAME
+// VALUE) are field[2i], the name, and field[2i+1], the value, in the
+// order of the statement, nfield of them; shown[i] tells whether field i
+// is drawn after the value.
 struct sch_part {
-	char *name, *ref, *value, *rating, *mpn;
+	char *name, *ref, *value;
+	char **field;
+	size_t nfield;
+	unsigned char *shown;
 	struct sch_device *dev;
 	int x, y, rot, mirror, flip, side, line, novalue, placed;
+	int dnp; // Not to be fitted (dnp): DNP drawn after its value.
 	int bottom; // Whether it stands in the row at the bottom of the sheet.
 	// A part of the unit its unit was placed of, which the drawing
 	// keeps it with; -1 for none.
@@ -235,12 +242,16 @@ const char *sch_pnum(const struct sch_device *d, size_t p);
 // The width in points of a text in the stroke font of the size.
 double sch_text_width(const char *s, double size);
 // The size in points of the label of a part: its designator over its
-// value and rating.  The designator is taken as its prefix and three
-// digits until it is known.
+// value line (sch_value_line).  The designator is taken as its prefix and
+// three digits until it is known.
 struct sch_dims {
 	double w, h;
 };
 struct sch_dims sch_label_size(const struct sch_part *q);
+// The second line of the label of part q, its value, DNP if it is not
+// fitted, and its shown fields, with a blank between each two, a new
+// string; NULL if it has none.
+char *sch_value_line(const struct sch_part *q);
 // The side the label of part q takes when its statement says none: of a
 // part of two pins lying flat, above; standing, on its right; of any
 // other, its shape's side, turned with it.

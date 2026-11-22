@@ -1,0 +1,40 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" pcbcpl.1 -- Manual page of pcbcpl
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PCBCPL 1
+.SH NAME
+pcbcpl \- write the placement list of a board for assembly
+.SH SYNOPSIS
+.B pcbcpl
+[
+.B \-L
+.I lib
+] ...
+.I board.pcb
+.RI < board.lock
+.RI > cpl.csv
+.SH DESCRIPTION
+.I Pcbcpl
+writes a row for each part on the board, through-hole parts too, in
+netlist order, as CSV (RFC 4180, CRLF line ends): Designator, Mid X and
+Mid Y (the centre of the body of
+.IR pcbfp (5)'s
+assembly record, in mm, as seen from the top), Layer (Top or Bottom) and
+Rotation (degrees counterclockwise, in (\-180, 180]), as KiCad's
+position file gives them.
+Parts of board no, of unplaced groups or not fitted (dnp) are left out.
+A footprint on the board without an assembly record, or a part with no
+place, is a fault: it is named on stderr, nothing is written, and the
+exit status is 1.
+.SH EXAMPLES
+.nf
+pcbcpl ps.pcb < ps.lock > cpl.csv
+.fi
+.PP
+.nf
+Designator,Mid X,Mid Y,Layer,Rotation
+C101,12.500000,-30.250000,Top,90.000000
+U101,20.000000,-25.000000,Bottom,-90.000000
+.fi
+.SH SEE ALSO
+pcb(5), pcbfp(5), pcbbom(1)

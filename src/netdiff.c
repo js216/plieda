@@ -5,8 +5,8 @@
 // Usage: netdiff a.nl b.nl
 //
 // Reads two netlists (netlist(5)) and matches the parts of one to those
-// of the other by their type, value, rating and part number (and board
-// no, a part of the bill of materials alone) and by how
+// of the other by their type, value and fields, in any order (and board
+// no, a part of the bill of materials alone, and dnp), and by how
 // they are connected; designators and the names of nets play no part,
 // but a global net matches only the global net of its name, and the
 // class of a net plays no part.  Then
@@ -310,15 +310,59 @@ static int live(const struct net *t)
 	return t->n >= 2 || (t->global && t->n >= 1);
 }
 
+// Whether the key k of the value x of a part record is of a field: field
+// NAME=VALUE, or, of an older netlist, rating or mpn; then adds a hash of
+// it to *sum, so the fields count in any order, and clears *fits if it
+// is too long.
+static int field_key(const char *k, const char *x, uint64_t *sum, int *fits)
+{
+	char kv[VALUE_LEN];
+
+	if (!strcmp(k, "field")) {
+		*sum += hash(x);
+		return 1;
+	}
+	if (strcmp(k, "rating") != 0 && strcmp(k, "mpn") != 0) {
+		return 0;
+	}
+	*fits = *fits && strlen(k) + strlen(x) + 1 < sizeof kv;
+	(void)snprintf(kv, sizeof kv, "%s=%s", k, x);
+	*sum += hash(kv);
+	return 1;
+}
+
+// The marks of a part record, each of one value: board no, a part of the
+// bill of materials alone; dnp yes, one not fitted; "" for none.
+struct marks {
+	const char *board, *dnp;
+};
+
+// Whether the key k of the value x of a part record is a mark; then sets
+// it in *m.
+static int mark(const char *k, const char *x, struct marks *m, unsigned ln,
+		const char *file)
+{
+	int board = !strcmp(k, "board");
+	const char *one = board ? "no" : "yes";
+
+	if (!board && strcmp(k, "dnp") != 0) {
+		return 0;
+	}
+	if (strcmp(x, one) != 0) {
+		die(board ? "board takes no" : "dnp takes yes", file, ln);
+	}
+	*(board ? &m->board : &m->dnp) = one;
+	return 1;
+}
+
 // Reads a part record into p.
 static void read_part(struct part *p, char **w, size_t n, const char *file,
 		      unsigned ln)
 {
 	char sig[SIG_LEN];
 	char v[VALUE_LEN] = "";
-	char r[VALUE_LEN] = "";
-	char mpn[VALUE_LEN] = "";
-	const char *board = "";
+	uint64_t fields = 0;
+	struct marks mk = { "", "" };
 	char show[SHOW_LEN];
 	size_t len = 0;
 	int fits = 1;
@@ -339,18 +383,9 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 			}
 			if (!strcmp(k, "value")) {
 				fits = fits && norm_value(x, v, sizeof v);
-			} else if (!strcmp(k, "rating")) {
-				fits = fits && norm_value(x, r, sizeof r);
-			} else if (!strcmp(k, "mpn")) {
-				fits = fits && strlen(x) < sizeof mpn;
-				(void)snprintf(mpn, sizeof mpn, "%s", x);
-			} else if (!strcmp(k, "board")) {
-				// Of the one value no: on the bill of materials
-				// alone.
-				if (strcmp(x, "no") != 0) {
-					die("board takes no", file, ln);
-				}
-				board = "no";
+			} else if (field_key(k, x, &fields, &fits) ||
+				   mark(k, x, &mk, ln, file)) {
+				// A field, summed, or a mark, set.
 			} else if (!strcmp(k, "swap")) {
 				size_t room = strlen(x) + 3;
 
@@ -366,12 +401,12 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 					       i > 2 ? " " : "", w[i]);
 		}
 	}
-	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s", w[2], v, r,
-			       mpn, board);
+	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s", w[2], v,
+			       mk.board, mk.dnp);
 	if (!fits || len >= sizeof sig) {
 		die("a value of a part record is too long", file, ln);
 	}
-	p->sig = hash(sig);
+	p->sig = hash(sig) + fields;
 	p->show = dup(show);
 }
 

@@ -82,4 +82,17 @@ char *stream_text(FILE *f);
 // past what it read.
 int scan(const char **in, const char *fmt, ...);
 
+// Writes s to out as part of a word of a netlist field (netlist(5)):
+// each byte that is %, =, #, a blank, a control or DEL as %XX, in
+// capital hex digits, the others as they are.
+void field_put(FILE *out, const char *s);
+// Turns each %XX of s back into its byte, in place; returns 0 if a % is
+// not followed by two hex digits, or one stands for NUL.
+int field_unput(char *s);
+
+// Writes s to out as a field of a CSV file (RFC 4180): in double
+// quotes, each quote doubled, if it holds a comma, a quote or a line
+// break; else as it is.
+void csv_put(FILE *out, const char *s);
+
 #endif

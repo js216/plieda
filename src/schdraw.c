@@ -1860,21 +1860,15 @@ static void labels_all(struct draw *dr)
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
 		struct label *b = &dr->labels[i];
+		char *v = NULL;
 
 		b->side = -1;
 		if (q->dev->shape->flag || q->dev->shape->drawing) {
 			continue;
 		}
 		add_run(b, b->nline++, q->ref, TEXT);
-		if ((q->value || q->rating) && !q->novalue) {
-			const char *value = q->value ? q->value : "";
-			const char *rating = q->rating ? q->rating : "";
-			size_t n = strlen(value) + strlen(rating) + 2;
-			char *v = sch_alloc(n);
-
-			(void)snprintf(v, n, "%s%s%s", value,
-				       q->value && q->rating ? " " : "",
-				       rating);
+		v = sch_value_line(q);
+		if (v) {
 			add_run(b, b->nline++, v, TEXT);
 			free(v);
 		}

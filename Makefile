@@ -1,5 +1,5 @@
 PROGS := schdraw schnet schcheck schgroups netdiff pcbplace pcbroute pcbcheck \
-	pcbgerber pcbvec gbrvec vecps schview pcbview
+	pcbgerber pcbvec pcbbom pcbcpl gbrvec vecps schview pcbview
 
 LIB := util stroke schsrc pgon pcbsrc pcbgeom pcbplot vgview vecgl
 

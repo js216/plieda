@@ -278,3 +278,69 @@ int scan(const char **in, const char *fmt, ...)
 	*in = p;
 	return got;
 }
+
+enum {
+	HEX = 16, // The base of the digits of a %XX.
+	DEL = 0x7f // The byte DEL.
+};
+
+void field_put(FILE *out, const char *s)
+{
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+		if (*p <= ' ' || *p == DEL || *p == '%' || *p == '=' ||
+		    *p == '#') {
+			(void)fprintf(out, "%%%02X", (unsigned)*p);
+		} else {
+			(void)putc(*p, out);
+		}
+	}
+}
+
+// The value of the hex digit c, or -1.
+static int hex_digit(int c)
+{
+	static const char digits[] = "0123456789ABCDEF";
+	const char *at = c ? strchr(digits, toupper(c)) : NULL;
+
+	return at ? (int)(at - digits) : -1;
+}
+
+int field_unput(char *s)
+{
+	char *to = s;
+
+	for (const char *p = s; *p; p++) {
+		int hi = 0;
+		int lo = 0;
+
+		if (*p != '%') {
+			*to++ = *p;
+			continue;
+		}
+		hi = hex_digit((unsigned char)p[1]);
+		lo = hi < 0 ? -1 : hex_digit((unsigned char)p[2]);
+		if (lo < 0 || !(hi || lo)) {
+			return 0;
+		}
+		*to++ = (char)((hi * HEX) + lo);
+		p += 2;
+	}
+	*to = 0;
+	return 1;
+}
+
+void csv_put(FILE *out, const char *s)
+{
+	if (!strpbrk(s, ",\"\r\n")) {
+		(void)fputs(s, out);
+		return;
+	}
+	(void)putc('"', out);
+	for (const char *p = s; *p; p++) {
+		if (*p == '"') {
+			(void)putc('"', out);
+		}
+		(void)putc(*p, out);
+	}
+	(void)putc('"', out);
+}

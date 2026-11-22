@@ -1,0 +1,39 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" pcbbom.1 -- Manual page of pcbbom
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PCBBOM 1
+.SH NAME
+pcbbom \- write the bill of materials of a board
+.SH SYNOPSIS
+.B pcbbom
+[
+.B \-L
+.I lib
+] ...
+.I board.pcb
+.RI < board.lock
+.RI > bom.csv
+.SH DESCRIPTION
+.I Pcbbom
+writes the bill of materials of every part of the netlist, those of
+board no and of unplaced groups too, as CSV (RFC 4180, CRLF line ends).
+The columns are Designator (the row's designators, comma separated),
+Comment (the value), Footprint, Quantity, then one for each field name
+of any part, headed by the name, in the order the netlist first gives
+it, empty where a part lacks the field.
+A row holds the parts of one value, footprint and fields; rows are in
+netlist order; parts not fitted (dnp) are in rows of their own, last,
+with Quantity DNP.
+No field is interpreted.
+.SH EXAMPLES
+.nf
+pcbbom ps.pcb < ps.lock > bom.csv
+.fi
+.PP
+.nf
+Designator,Comment,Footprint,Quantity,mpn,rating
+"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,
+C101,0.1U,c0603,1,CL10B104KB8NNNC,50V
+.fi
+.SH SEE ALSO
+pcb(5), netlist(5), sch(5), pcbcpl(1)

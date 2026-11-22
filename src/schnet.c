@@ -11,12 +11,15 @@
 // supply or ground flag); a global net of several pages is one net.  A
 // net of two classes is a fault, and then no netlist is written.
 // Flags are not parts, nor are the symbols that are only drawings; a
-// part of the bill of materials alone is marked board no; each pin on no net is a pin record of its own,
-// after the nets, nc if the source leaves it unconnected on purpose, -
+// part of the bill of materials alone is marked board no, one not
+// fitted dnp yes; its fields go
+// as they are, escaped (netlist(5)); each pin on no net is a pin record
+// of its own, after the nets, nc if the source leaves it unconnected on purpose, -
 // if not.  The parts and the pins of a net are sorted by designator and
 // pin, the nets by name, so the output of a source is always the same.
 
 #include "schsrc.h"
+#include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,6 +105,15 @@ static int is_part(const struct sch_part *q)
 	return !q->dev->shape->flag && !q->dev->shape->drawing;
 }
 
+// Writes a field of a part record: field NAME=VALUE, each escaped.
+static void write_field(const char *name, const char *v)
+{
+	printf(" field ");
+	field_put(stdout, name);
+	printf("=");
+	field_put(stdout, v);
+}
+
 // Writes the part record of a part.
 static void write_part(const struct sch_part *q)
 {
@@ -111,11 +123,11 @@ static void write_part(const struct sch_part *q)
 	if (q->value) {
 		printf(" value %s", q->value);
 	}
-	if (q->rating) {
-		printf(" rating %s", q->rating);
+	for (size_t i = 0; i < q->nfield; i++) {
+		write_field(q->field[2 * i], q->field[(2 * i) + 1]);
 	}
-	if (q->mpn) {
-		printf(" mpn %s", q->mpn);
+	if (q->dnp) {
+		printf(" dnp yes");
 	}
 	if (swap) {
 		// The numbers of the pins that may trade places.

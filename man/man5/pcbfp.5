@@ -18,6 +18,7 @@ hole NAME X Y D DRILL [keep K]
 court X0 Y0 X1 Y1
 court circle X Y R
 silk W X Y X Y ...
+assembly at DX DY rot R
 .fi
 .RE
 .PP
@@ -28,6 +29,12 @@ copper.
 Pads of one name are one pin, joined inside the part.
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
+The assembly record gives the body for pick and place: its centre
+(DX, DY) and its zero, turned R degrees counterclockwise from the
+footprint's.
+On the board the centre is the point (DX, DY) of the part, turned and
+mirrored as a pad is; the rotation is ROT + R on the top and ROT \- R on
+the bottom (ROT the part's).
 Footprints are looked up in footprints/ by the board source, then the
 libraries.
 .SH EXAMPLES
@@ -36,6 +43,7 @@ libraries.
 pad 1 rrect -0.825 0 0.8 0.95
 pad 2 rrect 0.825 0 0.8 0.95
 court -1.48 -0.73 1.48 0.73
+assembly at 0 0 rot 0
 .fi
 .PP
 A radial electrolytic can, 10 mm across, its leads 5 mm apart:

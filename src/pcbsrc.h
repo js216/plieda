@@ -52,6 +52,10 @@ struct fp {
 	double court[4];
 	struct fp_line *silk;
 	size_t nsilk;
+	// The body for assembly (assembly at DX DY rot R): its centre and
+	// zero turned from the origin and zero; has_asm 0 for none.
+	int has_asm;
+	double asm_x, asm_y, asm_rot;
 };
 
 // A part: its name from the schematic (ch1.gain.rf), its designator,
@@ -69,6 +73,15 @@ struct pcb_part {
 	// an obstacle.
 	int outside;
 	char *by;
+	// The fields of the netlist, by name and value in turn (field[2i]
+	// the name, field[2i+1] its value), nfield of them, in its order.
+	char **field;
+	size_t nfield;
+	size_t seq; // Its place among the part records of the netlist.
+	int dnp; // Not fitted (dnp yes): on the board, but not assembled.
+	// The footprint the footprint statements give it, even if it is
+	// left off the board.
+	const struct fp *given;
 };
 
 // A pad of a part on a net: the part and the index of its pad.
@@ -266,6 +279,9 @@ struct pcb {
 	double planemargin;
 	struct pcb_part *part;
 	size_t npart;
+	// The parts of the bill of materials alone (board no), on no board.
+	struct pcb_part *off;
+	size_t noff;
 	struct pcb_net *net;
 	size_t nnet;
 	struct pcb_track *track_;

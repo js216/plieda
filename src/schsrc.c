@@ -79,8 +79,53 @@ void sch_warn(const char *fmt, ...)
 	(void)fputc('\n', stderr);
 }
 
+// Whether word n of the line, its words before it w, may be quoted: a
+// name of a show statement, or, on a line that is no note, title or
+// field of the title block, the name or the value of a part's field
+// (field NAME VALUE) or the name of its show or hide.
+static int quotable(char **w, int n)
+{
+	if (n >= 1 && !strcmp(w[0], "show")) {
+		return 1;
+	}
+	if (n < 2 || !strcmp(w[0], "note") || !strcmp(w[0], "title") ||
+	    !strcmp(w[0], "field")) {
+		return 0;
+	}
+	return !strcmp(w[n - 1], "field") || !strcmp(w[n - 1], "show") ||
+	       !strcmp(w[n - 1], "hide") ||
+	       (n >= 3 && !strcmp(w[n - 2], "field"));
+}
+
+// Reads the quoted word at s, its quote doubled within, into its own
+// room; returns the end of it, past the closing quote, or NULL if it has
+// none or a blank does not follow it.
+static char *quoted(char *s)
+{
+	char *to = s;
+
+	for (s++;; s++) {
+		if (!*s || *s == '\n') {
+			return NULL;
+		}
+		if (*s == '"' && s[1] != '"') {
+			break;
+		}
+		s += *s == '"';
+		*to++ = *s;
+	}
+	s++;
+	if (*s && *s != ' ' && *s != '\t' && *s != '\r' && *s != '\n') {
+		return NULL;
+	}
+	*to = 0;
+	return s;
+}
+
 // Splits the line into words at blanks; a # outside a word starts a
-// comment.  Returns the number of words.
+// comment; the name and value of a part's field may be quoted.  Returns
+// the number of words, -1 if there are too many, -2 if a quote is not
+// closed.
 static int split(char *s, char **w)
 {
 	int n = 0;
@@ -94,6 +139,14 @@ static int split(char *s, char **w)
 		}
 		if (n == WORDS) {
 			return -1;
+		}
+		if (*s == '"' && quotable(w, n)) {
+			w[n++] = s;
+			s = quoted(s);
+			if (!s) {
+				return -2;
+			}
+			continue;
 		}
 		w[n++] = s;
 		while (*s && *s != ' ' && *s != '\t' && *s != '\r' &&
@@ -269,6 +322,9 @@ struct reader {
 	int *count;
 	size_t ncount;
 	int wide;
+	// The names of the fields a show statement draws on every part.
+	char **show;
+	size_t nshow;
 };
 
 // Reads the shape NAME.sym: its records (schsym(5)), a line each, or
@@ -646,9 +702,35 @@ double sch_text_width(const char *s, double size)
 	return stroke_width(s, size);
 }
 
+// The words of the value line of q (sch_value_line) into word, room for
+// its fields and two more; returns their number, and sets *first to
+// whether the first is its value.
+static size_t value_words(const struct sch_part *q, const char **word,
+			  int *first)
+{
+	size_t n = 0;
+
+	*first = q->value && !q->novalue;
+	if (*first) {
+		word[n++] = q->value;
+	}
+	if (q->dnp) {
+		word[n++] = "DNP";
+	}
+	for (size_t i = 0; i < q->nfield && !q->novalue; i++) {
+		if (q->shown[i]) {
+			word[n++] = q->field[(2 * i) + 1];
+		}
+	}
+	return n;
+}
+
 struct sch_dims sch_label_size(const struct sch_part *q)
 {
-	int lines = 1;
+	const char **word =
+		(const char **)sch_alloc((q->nfield + 2) * sizeof *word);
+	int first = 0;
+	size_t n = value_words(q, word, &first);
 	double v = 0;
 	struct sch_dims d = { 0, 0 };
 	double *w = &d.w;
@@ -656,14 +738,41 @@ struct sch_dims sch_label_size(const struct sch_part *q)
 	*w = sch_text_width(q->dev->prefix, SCH_TEXT) +
 	     sch_text_width(q->ref ? q->ref + strlen(q->dev->prefix) : "400",
 			    SCH_TEXT);
-	if ((q->value || q->rating) && !q->novalue) {
-		v = (q->value ? sch_text_width(q->value, SCH_TEXT) : 0) +
-		    (q->rating ? sch_text_width(q->rating, SCH_TEXT) + 2 : 0);
-		lines = 2;
+	// A blank of 2 points before each word but the value.
+	for (size_t i = 0; i < n; i++) {
+		v += sch_text_width(word[i], SCH_TEXT) + (i || !first ? 2 : 0);
 	}
+	free((void *)word);
 	*w = *w > v ? *w : v;
-	d.h = SCH_DESCENT + SCH_TEXT + ((lines - 1) * SCH_LEAD);
+	d.h = SCH_DESCENT + SCH_TEXT + (n ? SCH_LEAD : 0);
 	return d;
+}
+
+char *sch_value_line(const struct sch_part *q)
+{
+	const char **word =
+		(const char **)sch_alloc((q->nfield + 2) * sizeof *word);
+	int first = 0;
+	size_t n = value_words(q, word, &first);
+	size_t len = 1;
+	char *v = NULL;
+
+	for (size_t i = 0; i < n; i++) {
+		len += strlen(word[i]) + 1;
+	}
+	v = n ? sch_alloc(len) : NULL;
+	len = 0;
+	for (size_t i = 0; i < n; i++) {
+		size_t k = strlen(word[i]);
+
+		if (i) {
+			v[len++] = ' ';
+		}
+		memcpy(v + len, word[i], k);
+		len += k;
+	}
+	free((void *)word);
+	return v;
 }
 
 // The statements are read first and carried out after: names are
@@ -4115,9 +4224,10 @@ static void place_all(struct reader *rd)
 	}
 }
 
-// Reads a part statement: KIND NAME [VALUE] [rating R] [mpn M]
-// [side WAY] [flip] [flat | upright] [WAY from PIN | beside PART [WAY]
-// | WAY of PART | between PIN and PIN WAY | bottom] [near] [by PIN].
+// Reads a part statement: KIND NAME [VALUE] [field NAME VALUE]...
+// [show NAME]... [hide NAME]... [dnp] [side WAY] [flip] [flat |
+// upright] [WAY from PIN | beside PART [WAY] | WAY of PART | between PIN
+// and PIN WAY | bottom] [near] [by PIN].
 // Whether a value is as sch(5) has it for the kind: a resistor's, a
 // capacitor's or an inductor's a number with its capital unit letter
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
@@ -4156,8 +4266,11 @@ static void free_draft(struct sch_part *q, struct place *pl)
 {
 	free(q->name);
 	free(q->value);
-	free(q->rating);
-	free(q->mpn);
+	for (size_t i = 0; i < 2 * q->nfield; i++) {
+		free(q->field[i]);
+	}
+	free((void *)q->field);
+	free(q->shown);
 	free(pl->scope);
 	free(pl->by);
 	free(pl->ref[0]);
@@ -4167,11 +4280,12 @@ static void free_draft(struct sch_part *q, struct place *pl)
 // Whether word i of w[0] .. w[n-1] needs a word after it that it lacks.
 static int lacks_word(char **w, int n, int i)
 {
-	return i + 1 >= n &&
-	       (dir_word(w[i]) >= 0 || !strcmp(w[i], "rating") ||
-		!strcmp(w[i], "by") || !strcmp(w[i], "mpn") ||
-		!strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		!strcmp(w[i], "between"));
+	return (i + 2 >= n && !strcmp(w[i], "field")) ||
+	       (i + 1 >= n &&
+		(dir_word(w[i]) >= 0 || !strcmp(w[i], "show") ||
+		 !strcmp(w[i], "by") || !strcmp(w[i], "hide") ||
+		 !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
+		 !strcmp(w[i], "between")));
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
@@ -4227,33 +4341,146 @@ static int read_placement(struct reader *rd, char **w, int n, int *i,
 	return 1;
 }
 
+// The index of the field of the name of q, or -1.
+static long field_index(const struct sch_part *q, const char *name)
+{
+	for (size_t i = 0; i < q->nfield; i++) {
+		if (!strcmp(q->field[2 * i], name)) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// Reads field NAME VALUE, the words w[i + 1] and w[i + 2], into q;
+// returns 0 on a fault.
+static int read_field_words(struct reader *rd, char **w, int i,
+			    struct sch_part *q)
+{
+	if (!*w[i + 1]) {
+		fault(rd->faults, "%s: a field needs a name", rd->where);
+		return 0;
+	}
+	if (field_index(q, w[i + 1]) >= 0) {
+		fault(rd->faults, "%s: field %s twice", rd->where, w[i + 1]);
+		return 0;
+	}
+	q->field = (char **)grow((void *)q->field, q->nfield,
+				 2 * sizeof *q->field);
+	q->field[2 * q->nfield] = sch_strdup(w[i + 1]);
+	q->field[(2 * q->nfield) + 1] = sch_strdup(w[i + 2]);
+	q->nfield++;
+	return 1;
+}
+
+// Tells which fields of q are drawn: those a show statement names,
+// unless the part says otherwise, its show and hide words the names
+// w[i] where say[i] is 1 or -1; returns 0 on a fault, a name of no field
+// of q.
+static int read_shown(struct reader *rd, char **w, int n,
+		      const signed char *say, struct sch_part *q)
+{
+	q->shown = sch_alloc(q->nfield);
+	for (size_t f = 0; f < q->nfield; f++) {
+		for (size_t k = 0; k < rd->nshow; k++) {
+			q->shown[f] = q->shown[f] ||
+				      !strcmp(rd->show[k], q->field[2 * f]);
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		long f = say[i] ? field_index(q, w[i]) : 0;
+
+		if (f < 0) {
+			fault(rd->faults, "%s: %s %s: no field %s", rd->where,
+			      say[i] > 0 ? "show" : "hide", w[i], w[i]);
+			return 0;
+		}
+		if (say[i]) {
+			q->shown[f] = say[i] > 0;
+		}
+	}
+	return 1;
+}
+
+// Takes the word w of a part statement if it is flip, dnp or near, into
+// q or pl; returns whether it is.
+static int part_flag(const char *w, struct sch_part *q, struct place *pl)
+{
+	if (!strcmp(w, "flip")) {
+		q->flip = 1;
+	} else if (!strcmp(w, "dnp")) {
+		q->dnp = 1;
+	} else if (!strcmp(w, "near")) {
+		pl->near = 1;
+	} else {
+		return 0;
+	}
+	return 1;
+}
+
+// Takes the word w of a part statement if it is flat or upright, into
+// pl; returns 1 if it is, 0 if not, -1 on a fault, both said.
+static int read_lie(struct reader *rd, const char *w, struct place *pl)
+{
+	int lie = 0;
+
+	if (!strcmp(w, "flat")) {
+		lie = FLAT;
+	} else if (!strcmp(w, "upright")) {
+		lie = UPRIGHT;
+	} else {
+		return 0;
+	}
+	if (pl->lie && pl->lie != lie) {
+		fault(rd->faults, "%s: flat or upright, not both", rd->where);
+		return -1;
+	}
+	pl->lie = lie;
+	return 1;
+}
+
+// Reads the words of a field (field NAME VALUE) or of show or hide NAME
+// of a part statement from w[*i] on, into q, a show (1) or hide (-1)
+// marked in say at its name; *i is set to its last word.  Returns 1 if
+// it is one, 0 if not, -1 on a fault.
+static int field_word(struct reader *rd, char **w, int *i, struct sch_part *q,
+		      signed char *say)
+{
+	int k = *i;
+
+	if (!strcmp(w[k], "field")) {
+		if (!read_field_words(rd, w, k, q)) {
+			return -1;
+		}
+		*i = k + 2;
+		return 1;
+	}
+	if (!strcmp(w[k], "show") || !strcmp(w[k], "hide")) {
+		say[k + 1] = w[k][0] == 's' ? 1 : -1;
+		*i = k + 1;
+		return 1;
+	}
+	return 0;
+}
+
 // Reads the words of a part statement past its name, w[2] .. w[n-1],
-// into q and pl, its value into *value; returns 0 on a fault.
+// into q and pl, its value into *value; marks in say each name a show
+// (1) or hide (-1) word names.  Returns 0 on a fault.
 static int read_part_words(struct reader *rd, char **w, int n,
 			   struct sch_part *q, struct place *pl,
-			   const char **value)
+			   const char **value, signed char *say)
 {
 	for (int i = 2; i < n; i++) {
 		int got = 0;
 
-		if (!strcmp(w[i], "flip")) {
-			q->flip = 1;
+		if (part_flag(w[i], q, pl)) {
 			continue;
 		}
-		if (!strcmp(w[i], "near")) {
-			pl->near = 1;
-			continue;
+		got = read_lie(rd, w[i], pl);
+		if (got < 0) {
+			return 0;
 		}
-		if (!strcmp(w[i], "flat") || !strcmp(w[i], "upright")) {
-			int lie = w[i][0] == 'f' ? FLAT : UPRIGHT;
-
-			if (pl->lie && pl->lie != lie) {
-				fault(rd->faults,
-				      "%s: flat or upright, not both",
-				      rd->where);
-				return 0;
-			}
-			pl->lie = lie;
+		if (got) {
 			continue;
 		}
 		if (lacks_word(w, n, i)) {
@@ -4262,19 +4489,14 @@ static int read_part_words(struct reader *rd, char **w, int n,
 			return 0;
 		}
 		got = read_placement(rd, w, n, &i, pl);
+		got = got ? got : field_word(rd, w, &i, q, say);
 		if (got < 0) {
 			return 0;
 		}
 		if (got) {
 			continue;
 		}
-		if (!strcmp(w[i], "rating")) {
-			free(q->rating);
-			q->rating = sch_strdup(w[++i]);
-		} else if (!strcmp(w[i], "mpn")) {
-			free(q->mpn);
-			q->mpn = sch_strdup(w[++i]);
-		} else if (!strcmp(w[i], "by")) {
+		if (!strcmp(w[i], "by")) {
 			free(pl->by);
 			pl->by = sch_strdup(w[++i]);
 		} else if (!strcmp(w[i], "side")) {
@@ -4360,6 +4582,8 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 	struct sch_part q;
 	struct place pl;
 	const char *value = NULL;
+	signed char *say = NULL;
+	int ok = 0;
 
 	memset(&q, 0, sizeof q);
 	memset(&pl, 0, sizeof pl);
@@ -4379,7 +4603,11 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 		free_draft(&q, &pl);
 		return;
 	}
-	if (!read_part_words(rd, w, n, &q, &pl, &value)) {
+	say = sch_alloc((size_t)n);
+	ok = read_part_words(rd, w, n, &q, &pl, &value, say) &&
+	     read_shown(rd, w, n, say, &q);
+	free(say);
+	if (!ok) {
 		free_draft(&q, &pl);
 		return;
 	}
@@ -5018,12 +5246,23 @@ static void resolve_all(struct reader *rd)
 
 // Leaves the value off each ferrite of the kind the page uses most; its
 // designator stays.
-// Whether part o is a ferrite of the value and part number of q.
+// Whether part o is a ferrite of the value and fields of q.
 static int same_ferrite(const struct sch_part *o, const struct sch_part *q)
 {
-	return !strcmp(o->dev->shape->name, "ferrite") &&
-	       !strcmp(o->value ? o->value : "", q->value ? q->value : "") &&
-	       !strcmp(o->mpn ? o->mpn : "", q->mpn ? q->mpn : "");
+	if (strcmp(o->dev->shape->name, "ferrite") != 0 ||
+	    strcmp(o->value ? o->value : "", q->value ? q->value : "") != 0 ||
+	    o->nfield != q->nfield || o->dnp != q->dnp) {
+		return 0;
+	}
+	for (size_t i = 0; i < q->nfield; i++) {
+		long f = field_index(o, q->field[2 * i]);
+
+		if (f < 0 ||
+		    strcmp(o->field[(2 * f) + 1], q->field[(2 * i) + 1]) != 0) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 static void common_ferrite(struct reader *rd)
@@ -5310,15 +5549,18 @@ static void forget(struct reader *rd)
 static const char *value_word(char **w, int n)
 {
 	for (int i = 2; i < n; i++) {
-		if (!strcmp(w[i], "rating") || !strcmp(w[i], "mpn") ||
+		if (!strcmp(w[i], "show") || !strcmp(w[i], "hide") ||
 		    !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
 		    !strcmp(w[i], "by")) {
 			i++;
+		} else if (!strcmp(w[i], "field")) {
+			i += 2;
 		} else if (!strcmp(w[i], "between")) {
 			i += 4;
 		} else if (dir_word(w[i]) >= 0) {
 			i += 2;
 		} else if (strcmp(w[i], "flip") != 0 &&
+			   strcmp(w[i], "dnp") != 0 &&
 			   strcmp(w[i], "near") != 0 &&
 			   strcmp(w[i], "flat") != 0 &&
 			   strcmp(w[i], "upright") != 0 &&
@@ -5498,6 +5740,26 @@ static void read_field(struct reader *rd, char **w, int n)
 	s->nfield++;
 }
 
+// show NAME...: the fields drawn on every part that has them, of a
+// statement before the first page.
+static void read_show(struct reader *rd, char **w, int n,
+		      const struct page_read *ps)
+{
+	if (rd->s->npages || n < 2) {
+		if (!ps->k) {
+			fault(rd->faults,
+			      "%s: show NAME... before the first page",
+			      rd->where);
+		}
+		return;
+	}
+	for (int i = 1; i < n; i++) {
+		rd->show = (char **)grow((void *)rd->show, rd->nshow,
+					 sizeof *rd->show);
+		rd->show[rd->nshow++] = sch_strdup(w[i]);
+	}
+}
+
 // Takes the statement w of n words on its page, of ps: a page, a field
 // or title, a sheet, a scale, or one read_statement reads.
 static void page_record(struct reader *rd, char **w, int n,
@@ -5519,6 +5781,10 @@ static void page_record(struct reader *rd, char **w, int n,
 			(void)snprintf(rd->group_path, sizeof rd->group_path,
 				       "%s", s->name);
 		}
+		return;
+	}
+	if (!strcmp(w[0], "show")) {
+		read_show(rd, w, n, ps);
 		return;
 	}
 	if (!s->npages) {
@@ -5581,8 +5847,9 @@ static void read_lines(struct reader *rd, FILE *f, struct page_read *ps)
 		here = s->npages == ps->k + 1;
 		if (n < 0) {
 			if (here) {
-				fault(rd->faults, "%s: too many words",
-				      rd->where);
+				fault(rd->faults, "%s: %s", rd->where,
+				      n == -1 ? "too many words" :
+						"a quote not closed");
 			}
 			continue;
 		}
@@ -5655,6 +5922,10 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	tell_traces(rd);
 	forget(rd);
 	faults = rd->faults;
+	for (size_t i = 0; i < rd->nshow; i++) {
+		free(rd->show[i]);
+	}
+	free((void *)rd->show);
 	free(rd);
 	return faults;
 }

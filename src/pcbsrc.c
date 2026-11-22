@@ -47,7 +47,9 @@ enum {
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
 	HOLE_REC_WORDS = 6, // of a hole record,
 	SILK_REC_WORDS = 6, // the least of a silk record,
-	COURT_REC_WORDS = 5, // and of a court record.
+	COURT_REC_WORDS = 5, // of a court record,
+	ASM_REC_WORDS = 6, // and of an assembly record,
+	ASM_ROT = 4, // its word rot.
 	BY_SPARE = 16, // Room in the words of what placed a part beyond them.
 	BOX_PTS = 4, // The corners of a box.
 	// The word of a part record of the lock where its place starts
@@ -432,6 +434,23 @@ static int court_record(struct fp *f, char **w, int n)
 	return 1;
 }
 
+// Reads an assembly record (assembly at DX DY rot R) of the n words w
+// into f; a bad one, or a second, is a fault of the line of b.
+static void assembly_record(struct pcb *b, int line, struct fp *f, char **w,
+			    int n)
+{
+	if (f->has_asm) {
+		pcb_error(b, line, "%s: assembly twice", f->name);
+	} else if (n != ASM_REC_WORDS || strcmp(w[1], "at") != 0 ||
+		   strcmp(w[ASM_ROT], "rot") != 0 || !number(w[2], &f->asm_x) ||
+		   !number(w[3], &f->asm_y) ||
+		   !number(w[ASM_ROT + 1], &f->asm_rot)) {
+		pcb_error(b, line, "%s: a bad assembly line", f->name);
+	} else {
+		f->has_asm = 1;
+	}
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
@@ -462,6 +481,8 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 				pcb_error(b, line, "%s: a bad courtyard",
 					  f->name);
 			}
+		} else if (!strcmp(w[0], "assembly")) {
+			assembly_record(b, line, f, w, n);
 		} else {
 			pcb_error(b, line, "%s: a bad record %s", f->name,
 				  w[0]);
@@ -518,9 +539,74 @@ static void set_word(char **field, char *v)
 	*field = v;
 }
 
-// Reads a part record of the netlist, of the n words w; a part marked
-// board no is left out.
-static void netlist_part(struct pcb *b, char **w, int n)
+// Adds the field of the name and value, both new strings, to q; a
+// name q has already is a fault of the line of b.
+static void add_field(struct pcb *b, int line, struct pcb_part *q, char *name,
+		      char *v)
+{
+	for (size_t i = 0; i < q->nfield; i++) {
+		if (!strcmp(q->field[2 * i], name)) {
+			pcb_error(b, line, "%s: field %s twice", q->ref, name);
+			free(name);
+			free(v);
+			return;
+		}
+	}
+	q->field = (char **)pcb_grow((void *)q->field, q->nfield,
+				     2 * sizeof *q->field);
+	q->field[2 * q->nfield] = name;
+	q->field[(2 * q->nfield) + 1] = v;
+	q->nfield++;
+}
+
+// Reads the word of a field, NAME=VALUE, of the part q; a bad one is a
+// fault of the line of b.
+static void field_word(struct pcb *b, int line, struct pcb_part *q,
+		       const char *word)
+{
+	const char *eq = strchr(word, '=');
+	char *name = NULL;
+	char *v = NULL;
+
+	if (!eq || eq == word) {
+		pcb_error(b, line, "%s: a bad field %s", q->ref, word);
+		return;
+	}
+	name = pcb_strdup(word);
+	name[eq - word] = 0;
+	v = pcb_strdup(eq + 1);
+	if (!field_unput(name) || !field_unput(v)) {
+		pcb_error(b, line, "%s: a bad field %s", q->ref, word);
+		free(name);
+		free(v);
+		return;
+	}
+	add_field(b, line, q, name, v);
+}
+
+static void free_part(struct pcb_part *q)
+{
+	if (q->name != q->ref) {
+		free(q->name);
+	}
+	free(q->ref);
+	free(q->type);
+	free(q->value);
+	free(q->mpn);
+	free(q->pins);
+	free(q->by);
+	for (size_t k = 0; k < 2 * q->nfield; k++) {
+		free(q->field[k]);
+	}
+	free((void *)q->field);
+}
+
+// Reads a part record of the netlist, of the n words w, the line of b
+// that names it: of a part marked board no into the parts off the
+// board.  Its part number, for the footprint statements, is its field
+// mpn (or, of an older netlist, its key mpn, which with rating is taken
+// for a field too).
+static void netlist_part(struct pcb *b, int line, char **w, int n)
 {
 	struct pcb_part q;
 	int off = 0;
@@ -529,6 +615,7 @@ static void netlist_part(struct pcb *b, char **w, int n)
 	q.ref = pcb_strdup(w[1]);
 	q.type = pcb_strdup(w[2]);
 	q.name = q.ref;
+	q.seq = b->npart + b->noff;
 	for (int i = 3; i + 1 < n; i += 2) {
 		char *v = pcb_strdup(w[i + 1]);
 
@@ -539,10 +626,16 @@ static void netlist_part(struct pcb *b, char **w, int n)
 			q.name = v;
 		} else if (!strcmp(w[i], "value")) {
 			set_word(&q.value, v);
-		} else if (!strcmp(w[i], "mpn")) {
-			set_word(&q.mpn, v);
+		} else if (!strcmp(w[i], "mpn") || !strcmp(w[i], "rating")) {
+			add_field(b, line, &q, pcb_strdup(w[i]), v);
+		} else if (!strcmp(w[i], "field")) {
+			field_word(b, line, &q, v);
+			free(v);
 		} else if (!strcmp(w[i], "pins")) {
 			set_word(&q.pins, v);
+		} else if (!strcmp(w[i], "dnp")) {
+			q.dnp = !strcmp(v, "yes");
+			free(v);
 		} else {
 			// A part of the bill of materials alone is not on
 			// the board.
@@ -551,15 +644,14 @@ static void netlist_part(struct pcb *b, char **w, int n)
 			free(v);
 		}
 	}
-	if (off) {
-		free(q.ref);
-		if (q.name != q.ref) {
-			free(q.name);
+	for (size_t i = 0; i < q.nfield; i++) {
+		if (!strcmp(q.field[2 * i], "mpn")) {
+			q.mpn = pcb_strdup(q.field[(2 * i) + 1]);
 		}
-		free(q.type);
-		free(q.value);
-		free(q.mpn);
-		free(q.pins);
+	}
+	if (off) {
+		b->off = pcb_grow(b->off, b->noff, sizeof *b->off);
+		b->off[b->noff++] = q;
 		return;
 	}
 	b->part = pcb_grow(b->part, b->npart, sizeof *b->part);
@@ -634,7 +726,7 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 		struct pcb_stmt r = { w, split(buf, w), line };
 
 		if (r.n >= 3 && !strcmp(w[0], "part")) {
-			netlist_part(b, w, r.n);
+			netlist_part(b, line, w, r.n);
 		} else if (r.n >= 2 && !strcmp(w[0], "net")) {
 			netlist_net(b, &r, path, pd);
 		}
@@ -2282,7 +2374,16 @@ static void st_footprint(struct pcb *b, const struct pcb_stmt *st,
 		if ((q->mpn && !strcmp(q->mpn, w[1])) ||
 		    (!q->mpn && !strcmp(q->type, w[1]))) {
 			q->fp = f;
+			q->given = f;
 			used = 1;
+		}
+	}
+	for (size_t i = 0; i < b->noff; i++) {
+		struct pcb_part *q = &b->off[i];
+
+		if ((q->mpn && !strcmp(q->mpn, w[1])) ||
+		    (!q->mpn && !strcmp(q->type, w[1]))) {
+			q->given = f;
 		}
 	}
 	if (!used) {
@@ -6062,19 +6163,13 @@ void pcb_free(struct pcb *b)
 	}
 	free(b->region);
 	for (size_t i = 0; i < b->npart; i++) {
-		struct pcb_part *q = &b->part[i];
-
-		if (q->name != q->ref) {
-			free(q->name);
-		}
-		free(q->ref);
-		free(q->type);
-		free(q->value);
-		free(q->mpn);
-		free(q->pins);
-		free(q->by);
+		free_part(&b->part[i]);
 	}
 	free(b->part);
+	for (size_t i = 0; i < b->noff; i++) {
+		free_part(&b->off[i]);
+	}
+	free(b->off);
 	for (size_t k = 0; k < b->nnet; k++) {
 		free(b->net[k].name);
 		free(b->net[k].klass);

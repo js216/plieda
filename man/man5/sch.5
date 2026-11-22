@@ -27,7 +27,9 @@ port NAME PIN
 note TEXT
 about PART...
 badge SIDE [of PART...]
-KIND NAME [VALUE] [rating R] [mpn M] [side WAY] [flip]
+show NAME...
+KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
+                        [hide NAME]... [dnp] [side WAY] [flip]
                         [flat | upright] [PLACE]
 wire PIN to PIN [WAY]
 ground at PIN
@@ -61,7 +63,9 @@ or
 .BR down .
 .SS Pages
 .B page
-opens a page, up to the next; a statement before the first is a fault.
+opens a page, up to the next; a statement before the first, but
+.BR show ,
+is a fault.
 Pages are numbered in file order (99 at most), and designators are the
 page number and two digits (R401, R402, ... in source order), three if
 any page has over 99 parts of one prefix (R4001; 999 at most).
@@ -106,10 +110,21 @@ opamp, bnc, ...).
 VALUE of a resistor, capacitor or inductor is a number and a capital
 unit (100R, 10.0K, 1M; 120P, 100N, 1.5U; 1.5U for an inductor), else any
 word, as a part number with a pin table.
-.B rating
-is a second value (0.5W),
-.B mpn
-the maker's number,
+.B field
+gives the part a field, any name and value (mpn, rating, jlc), carried
+to the netlist as it is; a name or value holding blanks is quoted, "50 V",
+a quote in it doubled.
+A field is drawn after the value only if a
+.B show
+statement before the first page names it, for every page, or the part
+says
+.B show
+NAME;
+.B hide
+NAME keeps it off that part.
+.B dnp
+marks a part not fitted: it stays on the board but is not assembled,
+and DNP is drawn after its value.
 .B side
 the side of its text,
 .B flip
