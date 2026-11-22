@@ -43,7 +43,7 @@ PLACE is one of
 .PP
 .RS
 .nf
-WAY from PIN [near] [by PIN]
+WAY from PIN [near] [at N] [by PIN]
                         joined to the pin
 WAY of PART [by PIN]    next to the part, not joined
 beside PART [WAY]       in parallel with the part
@@ -125,6 +125,10 @@ A lead running through another body is a fault.
 .B near
 hangs a branch three units out, across the neighbouring wires (a bus
 pull-up).
+.B at
+.I N
+stands it N grid units along the pin's lead, a fault if there is no
+room there.
 .TP
 .B of
 next to the part, not joined, a shared net's pins in line; of a part of
