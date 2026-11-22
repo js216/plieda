@@ -4563,8 +4563,103 @@ static void clear_page(struct draw *dr)
 	dr->npolys = dr->ngroups = dr->nheap = 0;
 }
 
+#define BLOCK_WEIGHT 0.75 // The weight of a block's outline, in points.
+enum { BLOCK_CORNERS = 8 }; // The most corners of a block's outline.
+
+// The bodies seen so far: of each shape a part is drawn with, its name
+// and the weight of its body's outline.
+struct bodies {
+	char **name;
+	double *w;
+	size_t n;
+};
+
+// The weight of a shape's block outline: of its loops drawn always,
+// straight-sided (BLOCK_CORNERS corners at most, so not a bead's round
+// outline) and covered by no fill of the same points (a diode's solid
+// triangle is no outline), the largest in area; -1 for a shape with
+// none, a flag, a drawing, or a shape with no pin (a picture of the
+// bill of materials).
+static double body_weight(const struct sch_shape *s)
+{
+	double best = 0;
+	double w = -1;
+
+	if (s->flag || s->drawing || !s->npin) {
+		return -1;
+	}
+	for (size_t i = 0; i < s->ndraw; i++) {
+		const struct sch_draw *d = &s->draw[i];
+		double a = 0;
+		int filled = 0;
+
+		if (d->kind != SCH_LOOP || d->when ||
+		    d->n > 2 * BLOCK_CORNERS) {
+			continue;
+		}
+		for (size_t j = 0; j < s->ndraw; j++) {
+			const struct sch_draw *f = &s->draw[j];
+
+			filled |= f->kind == SCH_FILL && f->n == d->n &&
+				  !memcmp(f->xy, d->xy, d->n * sizeof *d->xy);
+		}
+		for (size_t k = 0; k < d->n; k += 2) {
+			size_t m = (k + 2) % d->n;
+
+			a += d->xy[k] * d->xy[m + 1] - d->xy[m] * d->xy[k + 1];
+		}
+		a = fabs(a) / 2;
+		if (!filled && a > best) {
+			best = a;
+			w = d->w;
+		}
+	}
+	return w;
+}
+
+// Notes the bodies of the parts of a page, each shape once.
+static void note_bodies(struct bodies *b, const struct sch *s)
+{
+	for (size_t i = 0; i < s->npart; i++) {
+		const struct sch_shape *sh = s->part[i].dev->shape;
+		double w = body_weight(sh);
+		size_t k = 0;
+
+		while (k < b->n && strcmp(b->name[k], sh->name)) {
+			k++;
+		}
+		if (w < 0 || k < b->n) {
+			continue;
+		}
+		b->name = (char **)xrealloc((void *)b->name,
+					    (b->n + 1) * sizeof *b->name);
+		b->w = xrealloc(b->w, (b->n + 1) * sizeof *b->w);
+		b->name[b->n] = sch_strdup(sh->name);
+		b->w[b->n++] = w;
+	}
+}
+
+// Warns of each block not outlined at BLOCK_WEIGHT, the weight of the
+// book's blocks (The Art of Electronics, 3rd ed.: op-amps and boxes at
+// 0.75 pt, wires, coils and plates at 0.5).
+static void check_bodies(struct bodies *b, const char *file)
+{
+	for (size_t i = 0; i < b->n; i++) {
+		if (fabs(b->w[i] - BLOCK_WEIGHT) >= 1e-6) {
+			sch_warn(
+				"%s: warning: the body of %s is outlined %g pt, "
+				"not %g pt",
+				file, b->name[i], b->w[i], BLOCK_WEIGHT);
+		}
+		free(b->name[i]);
+	}
+	free((void *)b->name);
+	free(b->w);
+}
+
 int main(int argc, char **argv)
 {
+	struct bodies bodies = { NULL, NULL, 0 };
 	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
 	struct draw ctx;
 	char **lib = NULL;
@@ -4623,8 +4718,10 @@ int main(int argc, char **argv)
 		write_vec(&ctx);
 		check_joins(&ctx);
 		check_room(&ctx);
+		note_bodies(&bodies, &ctx.sch);
 		clear_page(&ctx);
 	}
+	check_bodies(&bodies, argv[i]);
 	for (size_t k = 0; k < nlib; k++) {
 		free(lib[k]);
 	}
