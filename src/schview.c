@@ -118,10 +118,10 @@ struct span {
 	double b[4];
 };
 
-// The flags of the pages (vec(5) flag NET X Y port|global): the name of
-// its net, the end of its pin, whether a port of the sheet, the size of
-// its text, and its text's spans (a port's name, then each piece of its
-// list of pages), by page.
+// The flags of the pages (vec(5) flag NET X Y port|global|label): the
+// name of its net, the end of its pin, whether a port of the sheet, the
+// size of its text, and its text's spans (a port's name, then each piece
+// of its list of pages), by page.
 struct flag {
 	char net[FLAG_NET_LEN];
 	double x, y, size;

@@ -1547,7 +1547,7 @@ static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
 	const char *fl = q->dev->shape->flag;
 
 	if (strcmp(fl, "supply") != 0 && strcmp(fl, "port") != 0 &&
-	    strcmp(fl, "global") != 0) {
+	    strcmp(fl, "global") != 0 && strcmp(fl, "label") != 0) {
 		return 0;
 	}
 	off = flag_off(fl);
@@ -2283,8 +2283,8 @@ static void pin_names(struct draw *dr, const struct sch_part *q)
 
 // Where each pin of a part meets its wire, by its designator and number
 // (pin R401.2 X Y), or a flag's, by its net and whether it is a port of
-// the sheet or a global (a ground, a supply, a global): flag GND X Y
-// global.
+// the sheet, a label, or a global (a ground, a supply, a global): flag
+// GND X Y global.
 static void pin_ends(struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
@@ -2297,11 +2297,14 @@ static void pin_ends(struct draw *dr, const struct sch_part *q)
 			y = pin_at.y;
 		}
 		if (q->dev->shape->flag) {
+			const char *fl = q->dev->shape->flag;
+
 			printf("flag %s", q->name);
 			printf(" %.3f %.3f %s\n", dr->ox + (x * GRID * dr->sc),
 			       dr->oy + (y * GRID * dr->sc),
-			       !strcmp(q->dev->shape->flag, "port") ? "port" :
-								      "global");
+			       !strcmp(fl, "port") || !strcmp(fl, "label") ?
+				       fl :
+				       "global");
 			continue;
 		}
 		if (q->dev->shape->drawing) {

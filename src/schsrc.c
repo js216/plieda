@@ -1203,7 +1203,7 @@ static int flag_label_box(const struct sch *s, const struct sch_part *q,
 
 	if (!q->text ||
 	    (strcmp(flag, "supply") != 0 && strcmp(flag, "port") != 0 &&
-	     strcmp(flag, "global") != 0)) {
+	     strcmp(flag, "global") != 0 && strcmp(flag, "label") != 0)) {
 		return 0;
 	}
 	at = sch_pin_at(q, 0);
@@ -4796,13 +4796,14 @@ static void read_wire(struct reader *rd, char **w, int n)
 }
 
 // Whether w[0] .. w[n-1] is a flag statement: ground at PIN, chassis at
-// PIN, supply NAME at PIN or global NAME at PIN.
+// PIN, supply NAME at PIN, global NAME at PIN or label NAME at PIN.
 static int is_flag(char **w, int n)
 {
 	if (!strcmp(w[0], "ground") || !strcmp(w[0], "chassis")) {
 		return n == 3 && !strcmp(w[1], "at");
 	}
-	if (!strcmp(w[0], "supply") || !strcmp(w[0], "global")) {
+	if (!strcmp(w[0], "supply") || !strcmp(w[0], "global") ||
+	    !strcmp(w[0], "label")) {
 		return n == 4 && !strcmp(w[2], "at");
 	}
 	return 0;
@@ -4930,7 +4931,61 @@ struct flag_of {
 	const char *name;
 };
 
-// Puts a flag on a pin: a part of the flag's shape, and a global name.
+// The shape and the device of a label, of no file: its text alone, at
+// the end of its one pin.
+static void label_symbol(struct reader *rd)
+{
+	struct sch_shape *sh = NULL;
+	struct sch_device *d = NULL;
+
+	for (size_t i = 0; i < rd->lib->ndev; i++) {
+		if (!strcmp(rd->lib->dev[i]->name, "label")) {
+			return;
+		}
+	}
+	sh = sch_alloc(sizeof *sh);
+	sh->name = sch_strdup("label");
+	sh->prefix = sch_strdup("X");
+	sh->flag = sch_strdup("label");
+	sh->pin = sch_alloc(sizeof *sh->pin);
+	sh->pin[0].name = sch_strdup("1");
+	sh->pin[0].dir = SCH_R;
+	sh->npin = 1;
+	sh->flip[0] = sh->flip[1] = -1;
+	d = sch_alloc(sizeof *d);
+	d->name = sh->name;
+	d->prefix = sh->prefix;
+	d->shape = sh;
+	d->pnum = (char **)sch_alloc(sizeof *d->pnum);
+	d->pnum[0] = sh->pin[0].name;
+	rd->lib->shape = (struct sch_shape **)grow((void *)rd->lib->shape,
+						   rd->lib->nshape,
+						   sizeof *rd->lib->shape);
+	rd->lib->shape[rd->lib->nshape++] = sh;
+	rd->lib->dev = (struct sch_device **)grow(
+		(void *)rd->lib->dev, rd->lib->ndev, sizeof *rd->lib->dev);
+	rd->lib->dev[rd->lib->ndev++] = d;
+}
+
+// Whether pin i has a flag that joins the nets of the name: a global
+// name, or, of a label, a label of the name.
+static int joins_by_name(const struct reader *rd, size_t i, const char *name,
+			 int label)
+{
+	const struct pinrec *o = &rd->pins[i];
+
+	if (o->flagpart < 0) {
+		return 0;
+	}
+	if (label) {
+		return !strcmp(o->flag->flag, "label") &&
+		       !strcmp(rd->s->part[o->flagpart].text, name);
+	}
+	return o->global && !strcmp(o->global, name);
+}
+
+// Puts a flag on a pin: a part of the flag's shape, and a global name;
+// a label joins the labels of its name on the page, and names no net.
 static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 {
 	const char *flag = fo.flag;
@@ -4939,10 +4994,14 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	struct sch_part f;
 	struct place pl;
 	size_t k = 0;
+	int label = !strcmp(flag, "label");
 
 	if (r->flag) {
 		fault(rd->faults, "%s: the pin has a flag already", rd->where);
 		return;
+	}
+	if (label) {
+		label_symbol(rd);
 	}
 	memset(&f, 0, sizeof f);
 	memset(&pl, 0, sizeof pl);
@@ -4956,14 +5015,12 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	k = add_part(rd, &f, &pl);
 	r = &rd->pins[pid];
 	r->flagpart = (long)k;
-	r->global = f.name;
+	r->global = label ? NULL : f.name;
 	r->used = 1;
 	rd->pins[rd->base[k]].used = 1;
 	join_pins(rd, rd->base[k], pid);
 	for (size_t i = 0; i < rd->npins; i++) {
-		if (i != pid && rd->pins[i].global &&
-		    !strcmp(rd->pins[i].global, name) &&
-		    rd->pins[i].flagpart >= 0) {
+		if (i != pid && joins_by_name(rd, i, name, label)) {
 			join_nets(rd, pid, i);
 			break;
 		}
@@ -5458,6 +5515,39 @@ static void make_nets(struct reader *rd)
 	free(done);
 }
 
+// Tells a label of the page that no other of its name joins, and gives
+// each label the name of its net, which the drawing draws it of; its
+// text stays.
+static void label_nets(struct reader *rd)
+{
+	struct sch *s = rd->s;
+
+	for (size_t k = 0; k < s->npart; k++) {
+		struct sch_part *q = &s->part[k];
+		size_t n = 0;
+
+		if (!q->dev->shape->flag ||
+		    strcmp(q->dev->shape->flag, "label") != 0) {
+			continue;
+		}
+		for (size_t j = 0; j < s->npart; j++) {
+			n += s->part[j].dev == q->dev &&
+			     !strcmp(s->part[j].text, q->text);
+		}
+		if (n < 2) {
+			sch_warn("%s:%d: warning: label %s is alone on page %d",
+				 s->file, q->line, q->text, s->page);
+		}
+		for (size_t i = 0; i < s->nnet; i++) {
+			for (size_t e = 0; e < s->net[i].nend; e++) {
+				if (s->net[i].end[e].part == k) {
+					q->name = sch_strdup(s->net[i].name);
+				}
+			}
+		}
+	}
+}
+
 // Gives each part its designator: its prefix and the page number times
 // 100 plus its count among the parts of that prefix; times 1000 on
 // every page of a file with a page that holds over 99 parts of one
@@ -5919,6 +6009,7 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	designate(rd, s);
 	place_all(rd);
 	make_nets(rd);
+	label_nets(rd);
 	tell_traces(rd);
 	forget(rd);
 	faults = rd->faults;
