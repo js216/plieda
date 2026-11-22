@@ -57,6 +57,13 @@ struct vg_file {
 struct vg;
 struct vg_search;
 
+// A place of the view: its page (the viewer's page, -1 none) and the
+// view, its middle and zoom.
+struct vg_place {
+	long page;
+	double x, y, zoom;
+};
+
 // What a viewer gives: its name (the window's class), the ground, its
 // help, and how it draws, picks and does its own keys, commands, clicks
 // and pointer moves (each returns whether it did something).
@@ -111,6 +118,7 @@ struct vg_viewer {
 
 enum {
 	VG_FIND_LEN = 128, // Room for what a search finds.
+	VG_BACK = 64, // The jumps Alt+BackSpace goes back over, the most.
 	VG_SHOT_LEN = 4096, // Room for the path of a shot.
 	VG_FILES = 64 // The files kept for centering a part.
 };
@@ -204,12 +212,20 @@ struct vg {
 	double was[3]; // The view before it: x, y, zoom; and its page.
 	long was_page;
 	char *was_net;
+	// The places before the jumps, the last on top (Alt+BackSpace).
+	struct vg_place back[VG_BACK];
+	size_t nback;
 	struct vg_file find_file;
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
 };
 
+// The place the view is at.
+struct vg_place vg_here(struct vg *vg);
+// A jump from place from (a port, a search kept, a page or a net from
+// stdin): from is kept for Alt+BackSpace if the view has moved.
+void vg_jumped(struct vg *vg, struct vg_place from);
 // Sets up vg: the view at its first, what the viewer keeps user.
 void vg_setup(struct vg *vg, void *user);
 // Opens the display and the window; returns the index of the first

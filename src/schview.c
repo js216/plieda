@@ -107,6 +107,7 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
+	"Alt+BackSpace   back to the page and view before the last jump",
 	"/ text Enter    find a part or a net by name or text; Esc: back",
 	"n N             the next, the previous part found",
 	"?               this help, on and off",
@@ -513,6 +514,7 @@ static int command(struct vg *vg, const char *c)
 
 	int n = 0;
 	const char *r = c;
+	struct vg_place from = vg_here(vg);
 
 	if (!strcmp(c, "page next") || !strcmp(c, "page prev")) {
 		turn(sv, next_page(sv, c[strlen("page ")] == 'n'));
@@ -523,6 +525,8 @@ static int command(struct vg *vg, const char *c)
 			}
 		}
 	}
+	// A page turned from stdin is a jump; any command else moves nothing.
+	vg_jumped(vg, from);
 	return 1;
 }
 
@@ -530,6 +534,7 @@ static int command(struct vg *vg, const char *c)
 static void go_to(struct schv *sv, size_t p, const char *net)
 {
 	double z = sv->vg.zoom;
+	struct vg_place from = vg_here(&sv->vg);
 
 	turn(sv, p);
 	sv->vg.zoom = z;
@@ -538,9 +543,10 @@ static void go_to(struct schv *sv, size_t p, const char *net)
 		    !strcmp(sv->flags[j].net, net)) {
 			sv->vg.x = sv->flags[j].x;
 			sv->vg.y = sv->flags[j].y;
-			return;
+			break;
 		}
 	}
+	vg_jumped(&sv->vg, from);
 }
 
 // The page of a number, or npages.

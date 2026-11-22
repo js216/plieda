@@ -84,6 +84,7 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
+	"Alt+BackSpace   back to the view before the last search jump",
 	"/ text Enter    find a part or a net by name; Esc: back",
 	"n N             the next, the previous part found",
 	"l               the bar of the layers, on and off",

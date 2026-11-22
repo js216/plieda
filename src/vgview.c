@@ -1208,6 +1208,49 @@ static void search_light(struct vg *vg)
 	(void)fclose(out);
 }
 
+struct vg_place vg_here(struct vg *vg)
+{
+	struct vg_place p = { vg->viewer->page ? vg->viewer->page(vg, -1) : -1,
+			      vg->x, vg->y, vg->zoom };
+
+	return p;
+}
+
+void vg_jumped(struct vg *vg, struct vg_place from)
+{
+	struct vg_place now = vg_here(vg);
+
+	if (from.page == now.page && from.x == now.x && from.y == now.y &&
+	    from.zoom == now.zoom) {
+		return;
+	}
+	if (vg->nback == VG_BACK) {
+		memmove(vg->back, vg->back + 1,
+			(VG_BACK - 1) * sizeof *vg->back);
+		vg->nback--;
+	}
+	vg->back[vg->nback++] = from;
+}
+
+// Alt+BackSpace: back to the place before the last jump, its page and
+// its view.
+static void go_back(struct vg *vg)
+{
+	struct vg_place p;
+
+	if (!vg->nback) {
+		return;
+	}
+	p = vg->back[--vg->nback];
+	if (vg->viewer->page && p.page >= 0) {
+		(void)vg->viewer->page(vg, p.page);
+	}
+	vg->x = p.x;
+	vg->y = p.y;
+	vg->zoom = p.zoom;
+	vg->fresh = 0;
+}
+
 // The view to the parts selected: their page (the viewer's seek), and
 // their box centered, at the zoom as it is.
 static void jump(struct vg *vg)
@@ -1335,8 +1378,12 @@ static void search_key(struct vg *vg, KeySym k)
 	if (k == XK_Escape) {
 		search_cancel(vg);
 	} else if (k == XK_Return || k == XK_KP_Enter) {
+		struct vg_place from = { vg->was_page, vg->was[0], vg->was[1],
+					 vg->was[2] };
+
 		vg->searching = 0;
 		vg_free(vg, &vg->find_file);
+		vg_jumped(vg, from);
 	} else if (k == XK_BackSpace && n) {
 		vg->find[n - 1] = 0;
 		search_update(vg);
@@ -1353,6 +1400,7 @@ static void search_key(struct vg *vg, KeySym k)
 static void search_again(struct vg *vg, int on)
 {
 	long n = (long)vg->nmatch;
+	struct vg_place from = vg_here(vg);
 
 	if (!n) {
 		return;
@@ -1362,6 +1410,7 @@ static void search_again(struct vg *vg, int on)
 	} else {
 		pick_match(vg, (vg->found + (on ? 1 : n - 1)) % n);
 	}
+	vg_jumped(vg, from);
 }
 
 // c (in 1) and C (in 0): turns to where the parts selected are, or with
@@ -1399,11 +1448,14 @@ static void command(struct vg *vg, const char *s)
 		vg_select(vg, vg_part(vg, s + strlen("select ")));
 		clear_own(vg);
 	} else if (!strncmp(s, "net ", strlen("net "))) {
+		struct vg_place from = vg_here(vg);
+
 		vg_select(vg, -1);
 		clear_own(vg);
 		if (vg->viewer->net) {
 			vg->viewer->net(vg, s + strlen("net "));
 		}
+		vg_jumped(vg, from);
 	} else if (!strncmp(s, "add ", strlen("add "))) {
 		choose(vg, vg_part(vg, s + strlen("add ")), 1);
 		clear_own(vg);
@@ -1561,6 +1613,9 @@ static void event(struct vg *vg, XEvent *e)
 		if (vg->fresh) {
 			fit(vg);
 		}
+	} else if (k == XK_BackSpace && !vg->searching &&
+		   (e->xkey.state & (unsigned)Mod1Mask)) {
+		go_back(vg);
 	} else if (!mouse(vg, e, asked)) {
 		common_key(vg, k);
 	}
