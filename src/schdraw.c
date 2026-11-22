@@ -4633,8 +4633,9 @@ static void place_flags(struct span *sp, size_t n, struct blocks *bl)
 }
 
 // Makes one block of the blocks from that of each part tied to another
-// (a unit placed of a part) to that of the other, and all between, so
-// the spread keeps the two at the room they were placed at.
+// (a unit placed of a part, or a part an align statement lines up with
+// another) to that of the other, and all between, so the spread keeps
+// the two at the room they were placed at.
 static void tie_blocks(const struct draw *dr, struct span *sp, size_t n,
 		       struct blocks *bl)
 {
@@ -4653,8 +4654,10 @@ static void tie_blocks(const struct draw *dr, struct span *sp, size_t n,
 	for (size_t b = 0; b < bl->n; b++) {
 		to[b] = (int)b;
 	}
-	for (size_t i = 0; i < dr->sch.npart; i++) {
-		long t = dr->sch.part[i].tie;
+	for (size_t j = 0; j < 2 * dr->sch.npart; j++) {
+		size_t i = j % dr->sch.npart;
+		long t = j < dr->sch.npart ? dr->sch.part[i].tie :
+					     dr->sch.part[i].aligned;
 		int lo = 0;
 		int hi = 0;
 
@@ -4878,10 +4881,15 @@ static void drop_unplaced(struct draw *dr)
 	dr->sch.npart = n;
 	for (size_t i = 0; i < n; i++) {
 		long t = dr->sch.part[i].tie;
+		long al = dr->sch.part[i].aligned;
 
 		dr->sch.part[i].tie = t >= 0 ? (long)to[t] : -1;
 		if (dr->sch.part[i].tie == (long)(size_t)-1) {
 			dr->sch.part[i].tie = -1;
+		}
+		dr->sch.part[i].aligned = al >= 0 ? (long)to[al] : -1;
+		if (dr->sch.part[i].aligned == (long)(size_t)-1) {
+			dr->sch.part[i].aligned = -1;
 		}
 	}
 	for (size_t k = 0; k < dr->sch.nnet; k++) {

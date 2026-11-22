@@ -32,6 +32,7 @@ KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [hide NAME]... [dnp] [bom no] [side WAY]
                         [flip]
                         [flat | upright] [PLACE]
+align PART PART... horizontal|vertical|top|bottom|left|right
 wire PIN to PIN [WAY] [straight]
 ground at PIN
 chassis at PIN
@@ -170,6 +171,16 @@ A part placed against nothing stands right of all.
 turns a two-pin part placed of, at the bottom or against nothing; a word
 contradicting a placement is a fault.
 Placement words are of the sheet, never the board.
+.B align
+puts the parts' bodies on one line: their middles level (horizontal)
+or upright (vertical), or one edge.
+The part placed first stays; each other is placed on its line (a
+block whole), a neighbour's text taking another side if it is in the
+way, and the line wins over pins that
+.B of
+lines up.
+A line that cannot be kept is a fault naming what is in the way, and
+the part is placed as if none were said.
 Symbols may have no pins, be of the bill of materials alone, or be
 drawings with no designator: the grounds earth, frame and common,
 placed down from their pin, naming no net.

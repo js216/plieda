@@ -275,6 +275,16 @@ static int dir_of(const char *s)
 	return -1;
 }
 
+// An align statement: the parts named, as said, and in what scope, and
+// the line they keep to (ALIGN_H ... ALIGN_RIGHT).
+enum { ALIGN_H, ALIGN_V, ALIGN_TOP, ALIGN_BOTTOM, ALIGN_LEFT, ALIGN_RIGHT };
+struct align_st {
+	char **name;
+	long *part; // The parts named, once placing starts; -1 for none.
+	int n, how, line;
+	char *scope;
+};
+
 // A page being read: the library; the page; its pins and the first
 // pin of each part; which parts are placed, which beside another, and
 // which a fault keeps from being placed; the pin each part hangs from
@@ -325,6 +335,10 @@ struct reader {
 	// The names of the fields a show statement draws on every part.
 	char **show;
 	size_t nshow;
+	// The align statements, and of each part whether one names it.
+	struct align_st *aligns;
+	size_t naligns;
+	char *in_align;
 };
 
 // Reads the shape NAME.sym: its records (schsym(5)), a line each, or
@@ -1149,6 +1163,7 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 	rd->s->part = grow(rd->s->part, k, sizeof *rd->s->part);
 	rd->s->part[rd->s->npart++] = *q;
 	rd->s->part[k].tie = -1;
+	rd->s->part[k].aligned = -1;
 	rd->base = grow(rd->base, k, sizeof *rd->base);
 	rd->placed = grow(rd->placed, k, sizeof *rd->placed);
 	rd->dead = grow(rd->dead, k, sizeof *rd->dead);
@@ -1417,12 +1432,15 @@ static void padded_box(const struct sch_part *q, double pad, double b[4])
 // of skip: no body or label on a body, a pin or a label, and no pin on a
 // pin or on the point just out from one.  A body keeps CLEAR_PAD round
 // it, a flag none, so the flags of two pins side by side stand so.
-static int clear(struct reader *rd, const struct sch_part *q, long skip)
+// The part placed, but skip, that part q, where it stands, does not
+// keep clear of (as clear has it), or -1 if none; -2 if q's own text
+// finds no clear side.
+static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 {
 	struct clear_boxes cb;
 
 	if (label_side(rd, q, skip) == -2) {
-		return 0;
+		return -2;
 	}
 	padded_box(q, q->dev->shape->flag ? 0 : CLEAR_PAD, cb.a);
 	for (size_t i = 0; i < rd->s->npart; i++) {
@@ -1435,15 +1453,20 @@ static int clear(struct reader *rd, const struct sch_part *q, long skip)
 		cb.has_lb = label_box(rd->s, o, cb.lb);
 		if (overlap(cb.a, cb.b) ||
 		    (cb.has_lb && overlap(cb.a, cb.lb))) {
-			return 0;
+			return (long)i;
 		}
 		for (size_t p = 0; p < o->dev->shape->npin; p++) {
 			if (!pins_clear(q, sch_pin_at(o, p), &cb)) {
-				return 0;
+				return (long)i;
 			}
 		}
 	}
-	return 1;
+	return -1;
+}
+
+static int clear(struct reader *rd, const struct sch_part *q, long skip)
+{
+	return in_way(rd, q, skip) == -1;
 }
 
 // Whether a wire leaves pin i, which has a flag, for another pin: it is
@@ -2196,21 +2219,304 @@ static int from_start(struct reader *rd, size_t pid, int dir, int pd, int near)
 	return FIRST + extra_pins(rd, pid);
 }
 
+static size_t unit_of(const struct reader *rd, size_t i);
+static long part_or_pin(struct reader *rd, struct scoped sn);
+
+// Where the line how of part q's body lies: its middle across, or an
+// edge, in grid units.
+static double align_at(const struct sch_part *q, int how)
+{
+	double b[4];
+
+	sch_box(q, b);
+	switch (how) {
+	case ALIGN_H:
+		return (b[1] + b[3]) / 2;
+	case ALIGN_V:
+		return (b[0] + b[2]) / 2;
+	case ALIGN_TOP:
+		return b[3];
+	case ALIGN_BOTTOM:
+		return b[1];
+	case ALIGN_LEFT:
+		return b[0];
+	default:
+		return b[2];
+	}
+}
+
+// The axis a line how runs across: 1 for a level line (y), 0 for an
+// upright one (x).
+static int align_axis(int how)
+{
+	return how == ALIGN_H || how == ALIGN_TOP || how == ALIGN_BOTTOM;
+}
+
+// Looks up the parts each align statement names, once all are read.
+static void resolve_aligns(struct reader *rd)
+{
+	rd->in_align = sch_alloc(rd->s->npart + 1);
+	for (size_t i = 0; i < rd->naligns; i++) {
+		struct align_st *a = &rd->aligns[i];
+
+		at_line(rd, a->line);
+		a->part = sch_alloc(((size_t)a->n + 1) * sizeof *a->part);
+		for (int j = 0; j < a->n; j++) {
+			a->part[j] = part_or_pin(
+				rd, (struct scoped){ a->name[j], a->scope });
+			if (a->part[j] >= 0) {
+				rd->in_align[a->part[j]] = 1;
+			}
+		}
+	}
+}
+
+// Whether part k of the block being laid is named in align statement a
+// with a part r of a block laid before, and the block holds another
+// part k0 that stands already and another statement lines up on the
+// same axis with a part r0 of r's block: if so, where k's line lies,
+// r's as far from k0's as r0's is, into *t.
+static int rel_line(const struct reader *rd, size_t k, const struct align_st *a,
+		    size_t r, double *t)
+{
+	for (size_t m = 0; rd->laid[r] && m < rd->naligns; m++) {
+		const struct align_st *b = &rd->aligns[m];
+
+		for (int x = 0; x < b->n * b->n; x++) {
+			long k0 = b->part[x / b->n];
+			long r0 = b->part[x % b->n];
+
+			if (k0 < 0 || r0 < 0 || k0 == (long)k ||
+			    !rd->placed[k0] ||
+			    unit_of(rd, (size_t)k0) != unit_of(rd, k) ||
+			    unit_of(rd, (size_t)r0) != unit_of(rd, r) ||
+			    align_axis(b->how) != align_axis(a->how)) {
+				continue;
+			}
+			*t = align_at(&rd->s->part[r], a->how) +
+			     align_at(&rd->s->part[k0], b->how) -
+			     align_at(&rd->s->part[r0], b->how);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether align statement a names part k.
+static int names(const struct align_st *a, size_t k)
+{
+	for (int j = 0; j < a->n; j++) {
+		if (a->part[j] == (long)k) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The line part k must keep to as it is placed in the block being laid,
+// if any: how, and where (*t), in the block's own units.  It is the
+// line of a part an align statement names with it that stands in the
+// block already; or, of one of a block laid before, as far from it as a
+// part of this block that stands already is from the part of that block
+// another align statement lines it up with, so both lines hold once the
+// block is placed whole (rel_line).  The line's statement into *st.
+static int lay_line(const struct reader *rd, size_t k, int *how, double *t,
+		    size_t *st)
+{
+	for (size_t i = 0; rd->in_align[k] && i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int j = 0; names(a, k) && j < a->n; j++) {
+			long r = a->part[j];
+			int same = r >= 0 && rd->placed[r] &&
+				   unit_of(rd, (size_t)r) == unit_of(rd, k);
+
+			if (r < 0 || r == (long)k ||
+			    (!same && !rel_line(rd, k, a, (size_t)r, t))) {
+				continue;
+			}
+			if (same) {
+				*t = align_at(&rd->s->part[r], a->how);
+			}
+			*how = a->how;
+			*st = i;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part k, placed where an align statement puts it, stands clear;
+// if the text of a part placed is in its way, that part's text tries
+// its other sides (one its source gives a side keeps it), and takes the
+// first that leaves both clear.
+static int clear_aligned(struct reader *rd, size_t k)
+{
+	for (int tries = 0; tries < 4; tries++) {
+		long o = -1;
+		struct sch_part *p = NULL;
+		int was = 0;
+
+		if (clear_unit(rd, k)) {
+			return 1;
+		}
+		o = in_way(rd, &rd->s->part[k], -1);
+		if (o < 0 || rd->s->part[o].said_side ||
+		    rd->s->part[o].dev->shape->flag) {
+			return 0;
+		}
+		p = &rd->s->part[o];
+		was = p->side;
+		rd->placed[k] = 1;
+		for (int i = 1; i < 4 && p->side == was; i++) {
+			struct label_try lt = { (was + i) % 4, -1 };
+
+			if (label_clear(rd, p, &lt)) {
+				p->side = lt.side;
+			}
+		}
+		rd->placed[k] = 0;
+		if (p->side == was) {
+			return 0;
+		}
+	}
+	return clear_unit(rd, k);
+}
+
+// Tells that part k cannot stand on the line the align statement a
+// gives it: what is in its way there, or that its pin cannot lead to it
+// there (lead).
+static void tell_unaligned(struct reader *rd, size_t k,
+			   const struct align_st *a, int lead)
+{
+	long o = lead ? -1 : in_way(rd, &rd->s->part[k], -1);
+
+	at_line(rd, a->line);
+	if (lead) {
+		fault(rd->faults,
+		      "%s: %s cannot stand on its line: the pin it is placed "
+		      "from cannot lead to it there",
+		      rd->where, rd->s->part[k].name);
+	} else if (o >= 0) {
+		fault(rd->faults,
+		      "%s: %s cannot stand on its line: %s (line %d) is in "
+		      "its way there",
+		      rd->where, rd->s->part[k].name, rd->s->part[o].name,
+		      rd->s->part[o].line);
+	} else {
+		fault(rd->faults,
+		      "%s: %s cannot stand on its line: its text finds no "
+		      "clear side there",
+		      rd->where, rd->s->part[k].name);
+	}
+	at_line(rd, rd->places[k].line);
+}
+
+// Where a part placed from a pin is tried: the pin (x, y) and the way
+// it points (pd), the way the part is placed (dir), its own joining pin
+// at (ex, ey) as it stands at the origin, how far out from the lead a
+// part hung across it stands (out), and the first place along the lead
+// tried (start).
+struct from_try {
+	int x, y, pd, dir, ex, ey, out, start;
+};
+
+// Stands part q off units along the lead of ft.
+static void from_spot(struct sch_part *q, const struct from_try *ft, int off)
+{
+	int across = ft->dir != ft->pd;
+
+	q->x = ft->x + (way_dx[ft->pd] * off) - ft->ex +
+	       (across ? way_dx[ft->dir] * ft->out : 0);
+	q->y = ft->y + (way_dy[ft->pd] * off) - ft->ey +
+	       (across ? way_dy[ft->dir] * ft->out : 0);
+}
+
+// The line part k, placed from a pin as ft says, keeps, if an align
+// statement gives it one it can reach: the statement, its place along
+// the lead into *fixed (or -1 where the line is across the lead, which
+// sets ft->out instead); else -1, told if the pin cannot lead to it.
+static long from_line(struct reader *rd, size_t k, struct from_try *ft,
+		      int *fixed)
+{
+	int how = 0;
+	double t = 0;
+	size_t st = 0;
+	int ax = 0;
+	int s1 = 0;
+	int d = 0;
+
+	*fixed = -1;
+	if (!lay_line(rd, k, &how, &t, &st)) {
+		return -1;
+	}
+	ax = align_axis(how);
+	s1 = ax ? way_dy[ft->pd] : way_dx[ft->pd];
+	from_spot(&rd->s->part[k], ft, ft->start);
+	d = (int)lround(t - align_at(&rd->s->part[k], how));
+	if (s1) {
+		*fixed = ft->start + (d * s1);
+	} else if (ft->dir != ft->pd) {
+		ft->out += d * (ax ? way_dy[ft->dir] : way_dx[ft->dir]);
+	}
+	if ((s1 && *fixed < 1) || (!s1 && ft->dir != ft->pd && ft->out < 1) ||
+	    (!s1 && ft->dir == ft->pd && d)) {
+		tell_unaligned(rd, k, &rd->aligns[st], 1);
+		return -1;
+	}
+	return (long)st;
+}
+
+// The lead of a part placed off units along the lead of ft.
+static struct lead from_lead(const struct from_try *ft, int off)
+{
+	struct lead ld = { ft->x + (way_dx[ft->pd] * off),
+			   ft->y + (way_dy[ft->pd] * off), ft->dir != ft->pd,
+			   ft->pd };
+
+	return ld;
+}
+
+// Whether part k, placed from a pin as ft says, stands clear fixed units
+// along the lead, where its line puts it; if so it is placed there, else
+// that is told.  past tells it keeps out of the loops of the pin's
+// neighbours anyway.
+static int from_fixed(struct reader *rd, size_t k, const struct from_try *ft,
+		      int past, int fixed)
+{
+	const struct place *pl = &rd->places[k];
+	struct pinrec *a = &rd->pins[pl->pid[0]];
+	int lead = 0;
+	int how = 0;
+	double t = 0;
+	size_t st = 0;
+
+	from_spot(&rd->s->part[k], ft, fixed);
+	lead = past || out_of_loops(rd, k, from_lead(ft, fixed));
+	if (lead && clear_aligned(rd, k)) {
+		a->reach = fixed > a->reach ? fixed : a->reach;
+		a->series = ft->dir == ft->pd;
+		rd->anchor_of[k] = (long)pl->pid[0];
+		rd->along_of[k] = a->reach;
+		return 1;
+	}
+	// Told, it is placed as if no line were said.
+	if (lay_line(rd, k, &how, &t, &st)) {
+		tell_unaligned(rd, k, &rd->aligns[st], !lead);
+	}
+	return 0;
+}
+
 static int place_from(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
 	const struct place *pl = &rd->places[k];
 	struct pinrec *a = &rd->pins[pl->pid[0]];
-	int px = 0;
-	int py = 0;
-	int pd = 0;
-	int ex = 0;
-	int ey = 0;
-	int dir = pl->dir;
-	int start = 0;
+	struct from_try ft = { 0, 0, 0, pl->dir, 0, 0, FIRST, 0 };
 	int past = 0;
-	int out = FIRST; // From the lead out to a part hung across it.
-	size_t entry = entry_pin(rd, q, dir, pl);
+	int fixed = -1; // The place along the lead a line fixes, or -1.
+	long st = -1;
+	size_t entry = entry_pin(rd, q, pl->dir, pl);
 
 	if (entry == (size_t)-1) {
 		return 0;
@@ -2218,19 +2524,19 @@ static int place_from(struct reader *rd, size_t k)
 	{
 		struct sch_at pin_at =
 			sch_pin_at(&rd->s->part[a->part], a->pin);
-		px = pin_at.x;
-		py = pin_at.y;
-		pd = pin_at.dir;
+		ft.x = pin_at.x;
+		ft.y = pin_at.y;
+		ft.pd = pin_at.dir;
 	}
 	// Past the leads of other pins, it keeps out of their loops so.
-	past = dir != pd && any_ahead(rd, pl->pid[0], dir);
-	if (dir == (pd + 2) % 4) {
+	past = ft.dir != ft.pd && any_ahead(rd, pl->pid[0], ft.dir);
+	if (ft.dir == (ft.pd + 2) % 4) {
 		fault(rd->faults,
 		      "%s: a pin can lead only its own way or across",
 		      rd->where);
 		return 0;
 	}
-	if (dir == pd && a->series) {
+	if (ft.dir == ft.pd && a->series) {
 		fault(rd->faults, "%s: the line past %s goes on already",
 		      rd->where, rd->s->part[a->part].name);
 		return 0;
@@ -2238,36 +2544,38 @@ static int place_from(struct reader *rd, size_t k)
 	q->x = q->y = 0;
 	{
 		struct sch_at pin_at = sch_pin_at(q, entry);
-		ex = pin_at.x;
-		ey = pin_at.y;
+		ft.ex = pin_at.x;
+		ft.ey = pin_at.y;
 	}
-	start = from_start(rd, pl->pid[0], dir, pd, pl->near);
-	if (pl->near && dir != pd) {
-		out = near_out(rd, pl->pid[0], dir, reach_past(q, entry, dir));
+	ft.start = from_start(rd, pl->pid[0], ft.dir, ft.pd, pl->near);
+	if (pl->near && ft.dir != ft.pd) {
+		ft.out = near_out(rd, pl->pid[0], ft.dir,
+				  reach_past(q, entry, ft.dir));
 	}
-	for (int off = start;; off++) {
-		int tx = 0;
-		int ty = 0;
-		struct lead ld = { px + (way_dx[pd] * off),
-				   py + (way_dy[pd] * off), dir != pd, pd };
-
+	st = from_line(rd, k, &ft, &fixed);
+	if (st >= 0 && fixed >= 0) {
+		if (from_fixed(rd, k, &ft, past, fixed)) {
+			return 1;
+		}
+		st = -1;
+	}
+	if (st < 0) {
+		ft.out = pl->near && ft.dir != ft.pd ?
+				 near_out(rd, pl->pid[0], ft.dir,
+					  reach_past(q, entry, ft.dir)) :
+				 FIRST;
+	}
+	for (int off = ft.start;; off++) {
 		if (off > a->reach + FAR) {
 			fault(rd->faults, "%s: no room for %s", rd->where,
 			      q->name);
 			return 0;
 		}
-		if (dir == pd) {
-			tx = px + way_dx[dir] * off;
-			ty = py + way_dy[dir] * off;
-		} else {
-			tx = px + way_dx[pd] * off + way_dx[dir] * out;
-			ty = py + way_dy[pd] * off + way_dy[dir] * out;
-		}
-		q->x = tx - ex;
-		q->y = ty - ey;
-		if ((past || out_of_loops(rd, k, ld)) && clear_unit(rd, k)) {
+		from_spot(q, &ft, off);
+		if ((past || out_of_loops(rd, k, from_lead(&ft, off))) &&
+		    (st >= 0 ? clear_aligned(rd, k) : clear_unit(rd, k))) {
 			a->reach = off;
-			a->series = dir == pd;
+			a->series = ft.dir == ft.pd;
 			break;
 		}
 	}
@@ -2766,6 +3074,53 @@ static int exits_clear(struct reader *rd, size_t k, size_t o, int dir)
 	return 1;
 }
 
+// The line part k, placed of a part with the box b as op says, keeps, if
+// an align statement gives it one: the statement; across the way, op
+// moves onto it, and along the way, *fixed tells how far past the box
+// it stands (else -1).  -1 if there is none, or (told) it cannot be met.
+static long of_line(struct reader *rd, size_t k, struct of_place *op,
+		    const double b[4], int *fixed)
+{
+	const struct place *pl = &rd->places[k];
+	int how = 0;
+	int d = 0;
+	double t = 0;
+	size_t st = 0;
+
+	*fixed = -1;
+	if (!lay_line(rd, k, &how, &t, &st)) {
+		return -1;
+	}
+	place_past(&rd->s->part[k], op, b, OF_GAP);
+	d = (int)lround(t - align_at(&rd->s->part[k], how));
+	if (align_axis(how) == pl->dir % 2) {
+		*fixed = OF_GAP + (d * (pl->dir < 2 ? 1 : -1));
+	} else if (align_axis(how)) {
+		op->oy += d;
+	} else {
+		op->ox += d;
+	}
+	if (*fixed >= 0 && *fixed < 1) {
+		tell_unaligned(rd, k, &rd->aligns[st], 0);
+		*fixed = -1;
+		return -1;
+	}
+	return (long)st;
+}
+
+// Whether part k, placed of a part or a group as its statement says,
+// stands clear where it is (as clear_aligned if it keeps a line, st 0 or
+// more, else as clear_unit), its branches fit, and it keeps off the
+// turns of the part's wires.
+static int of_fits(struct reader *rd, size_t k, long st)
+{
+	const struct place *pl = &rd->places[k];
+
+	return (st >= 0 ? clear_aligned(rd, k) : clear_unit(rd, k)) &&
+	       branches_fit(rd, k) &&
+	       (pl->group || exits_clear(rd, k, pl->part, pl->dir));
+}
+
 static int place_of(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -2775,6 +3130,9 @@ static int place_of(struct reader *rd, size_t k)
 	struct of_place op = { pl->dir, pl->group != NULL, 0, 0 };
 	size_t pr[2] = { 0, 0 };
 	int lined = turn_of(rd, k, pl->group ? -1 : (long)pl->part, pr);
+	int fixed = -1; // How far past the part a line fixes, or -1.
+	struct of_place op0;
+	long st = -1;
 
 	if (!lie_ok(rd, k)) {
 		return 0;
@@ -2795,6 +3153,18 @@ static int place_of(struct reader *rd, size_t k)
 	if (lined) {
 		line_up(rd, k, pl->part, pr, &op);
 	}
+	op0 = op;
+	st = of_line(rd, k, &op, b, &fixed);
+	if (st >= 0 && fixed >= 0) {
+		place_past(q, &op, b, fixed);
+		if (of_fits(rd, k, st)) {
+			return 1;
+		}
+		// Told, it is placed as if no line were said.
+		tell_unaligned(rd, k, &rd->aligns[st], 0);
+		st = -1;
+	}
+	op = st >= 0 ? op : op0;
 	for (int off = OF_GAP;; off++) {
 		if (off > FAR) {
 			fault(rd->faults, "%s: no room for %s", rd->where,
@@ -2803,8 +3173,7 @@ static int place_of(struct reader *rd, size_t k)
 		}
 		// Past the box, by how far the group reaches beyond its part.
 		place_past(q, &op, b, off);
-		if (clear_unit(rd, k) && branches_fit(rd, k) &&
-		    (pl->group || exits_clear(rd, k, pl->part, pl->dir))) {
+		if (of_fits(rd, k, st)) {
 			return 1;
 		}
 	}
@@ -4020,6 +4389,81 @@ static int seed_place(struct reader *rd, size_t k, int at[2])
 	return 1;
 }
 
+// Moves unit u so that part m stands on the line of part r as align
+// statement a says, unless held already holds the block on that axis
+// and the line does not hold, a fault; marks m lined up with r.
+static void pair_line(struct reader *rd, size_t u, const struct align_st *a,
+		      long m, long r, int *held)
+{
+	int ax = align_axis(a->how);
+	int d = (int)lround(align_at(&rd->s->part[r], a->how) -
+			    align_at(&rd->s->part[m], a->how));
+
+	if (d && held[ax]) {
+		at_line(rd, a->line);
+		fault(rd->faults,
+		      "%s: %s cannot stand on the line of %s as well as on "
+		      "the lines said before",
+		      rd->where, rd->s->part[m].name, rd->s->part[r].name);
+		return;
+	}
+	if (d) {
+		shift_unit(rd, u, ax ? 0 : d, ax ? d : 0);
+	}
+	held[ax] = 1;
+	rd->s->part[m].aligned = r;
+}
+
+// Moves unit u, laid out and about to be placed, so that each part of it
+// an align statement names stands on the line of a part named with it
+// that stands (pair_line); held tells the axes the lines then hold the
+// block on: held[0] across (x), held[1] up (y).
+static void block_line(struct reader *rd, size_t u, int held[2])
+{
+	held[0] = held[1] = 0;
+	for (size_t i = 0; i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int x = 0; x < a->n * a->n; x++) {
+			long m = a->part[x / a->n];
+			long r = a->part[x % a->n];
+
+			if (m >= 0 && r >= 0 && unit_of(rd, (size_t)m) == u &&
+			    unit_of(rd, (size_t)r) != u && rd->placed[r]) {
+				pair_line(rd, u, a, m, r, held);
+			}
+		}
+	}
+}
+
+// Moves block u, which a line holds on the axis of the way d but not
+// across it, across that way to the first place where it is clear: a
+// step to one side, then the other, then two, and so on up to FAR; it
+// stays if there is none.  k started it; t and met are as block_clear
+// has them.
+static void slide_across(struct reader *rd, size_t k, int d, long t,
+			 size_t *met)
+{
+	const struct place *pl = &rd->places[k];
+	size_t u = unit_of(rd, k);
+	int c = (d + 1) % 4;
+	int at = 0;
+	int of = pl->kind == OF && !pl->group;
+
+	for (int n = 1;
+	     n <= 2 * FAR && (!block_clear(rd, u, t, met) ||
+			      (of && !exits_clear(rd, k, pl->part, d)));
+	     n++) {
+		int to = n % 2 ? (n + 1) / 2 : -(n / 2);
+
+		shift_unit(rd, u, way_dx[c] * (to - at), way_dy[c] * (to - at));
+		at = to;
+	}
+	if (!block_clear(rd, u, t, met)) {
+		shift_unit(rd, u, -way_dx[c] * at, -way_dy[c] * at);
+	}
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -4042,6 +4486,7 @@ static void place_block(struct reader *rd, size_t k)
 	int at[2] = { q->x, q->y };
 	int any = 0;
 	int steps = 0;
+	int held[2] = { 0, 0 };
 	long t = -1;
 	size_t met = 0;
 
@@ -4065,8 +4510,21 @@ static void place_block(struct reader *rd, size_t k)
 		}
 	}
 	met = of && !pl->group ? pl->part : 0;
+	block_line(rd, u, held);
+	if (held[d % 2] && !held[(d + 1) % 2]) {
+		slide_across(rd, k, d, t, &met);
+	}
 	while (!block_clear(rd, u, t, &met) ||
 	       (of && !pl->group && !exits_clear(rd, k, pl->part, d))) {
+		if (held[d % 2]) {
+			// Told, it moves on as if no line held it.
+			fault(rd->faults,
+			      "%s: the block of %s cannot stand on its line: "
+			      "%s (line %d) is in its way there",
+			      rd->where, q->name, rd->s->part[met].name,
+			      rd->s->part[met].line);
+			held[0] = held[1] = 0;
+		}
 		if (of && steps == FAR) {
 			fault(rd->faults,
 			      "%s: no room for the block of %s within %d "
@@ -4413,7 +4871,7 @@ static int hangs_alone(const struct reader *rd, size_t k)
 	const struct pinrec *a = NULL;
 
 	if (!rd->placed[k] || rd->dead[k] || pl->kind != FROM || pl->near ||
-	    rd->s->part[k].dev->shape->flag) {
+	    rd->s->part[k].dev->shape->flag || rd->in_align[k]) {
 		return 0;
 	}
 	a = &rd->pins[pl->pid[0]];
@@ -4453,6 +4911,7 @@ static void place_all(struct reader *rd)
 	for (size_t i = 0; i < n; i++) {
 		rd->seed[i] = -1;
 	}
+	resolve_aligns(rd);
 	lay_blocks(rd);
 	tie_flag_parts(rd);
 	place_blocks(rd);
@@ -5157,6 +5616,32 @@ static void read_about(struct reader *rd, char **w, int n)
 	}
 }
 
+// align PART PART... horizontal|vertical|top|bottom|left|right.
+static void read_align(struct reader *rd, char **w, int n)
+{
+	static const char *const how[] = { "horizontal", "vertical", "top",
+					   "bottom",	 "left",     "right" };
+	struct align_st a = { NULL, NULL, n - 2, -1, rd->line_no, NULL };
+
+	for (int i = 0; n >= 4 && i < ALIGN_RIGHT + 1; i++) {
+		a.how = strcmp(w[n - 1], how[i]) == 0 ? i : a.how;
+	}
+	if (a.how < 0) {
+		fault(rd->faults,
+		      "%s: align PART PART... horizontal, vertical, top, "
+		      "bottom, left or right",
+		      rd->where);
+		return;
+	}
+	a.name = (char **)sch_alloc((size_t)a.n * sizeof *a.name);
+	for (int i = 0; i < a.n; i++) {
+		a.name[i] = sch_strdup(w[i + 1]);
+	}
+	a.scope = sch_strdup(rd->group_path);
+	rd->aligns = grow(rd->aligns, rd->naligns, sizeof *rd->aligns);
+	rd->aligns[rd->naligns++] = a;
+}
+
 static void read_statement(struct reader *rd, char **w, int n)
 {
 	if (!strcmp(w[0], "group") && n == 2) {
@@ -5179,6 +5664,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_about(rd, w, n);
 	} else if (!strcmp(w[0], "badge")) {
 		read_badge(rd, w, n);
+	} else if (!strcmp(w[0], "align")) {
+		read_align(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
 		   !strcmp(w[2], "to")) {
 		read_wire(rd, w, n);
@@ -5886,6 +6373,19 @@ static void forget(struct reader *rd)
 	free(rd->unit);
 	free(rd->laid);
 	free(rd->seed);
+	free(rd->in_align);
+	for (size_t i = 0; i < rd->naligns; i++) {
+		for (int j = 0; j < rd->aligns[i].n; j++) {
+			free(rd->aligns[i].name[j]);
+		}
+		free((void *)rd->aligns[i].name);
+		free(rd->aligns[i].part);
+		free(rd->aligns[i].scope);
+	}
+	free(rd->aligns);
+	rd->aligns = NULL;
+	rd->naligns = 0;
+	rd->in_align = NULL;
 	free(rd->aliases);
 	free(rd->laters);
 	rd->pins = NULL;
