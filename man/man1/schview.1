@@ -26,7 +26,9 @@ Selections print
 and
 .B add
 .I NAME
-lines on stdout.
+lines on stdout, a net selected
+.B net
+.IR NAME .
 The pointer over a note's N box shows its text and lights its group's
 parts and those its about statement names.
 .PP
@@ -37,6 +39,9 @@ Commands on stdin:
 [NAME],
 .B add
 .IR NAME ,
+.B net
+.I NAME
+(selects the net, turning to a page that has it),
 .BR center ,
 .BR fit ,
 .BR reload ,

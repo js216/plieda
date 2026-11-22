@@ -71,12 +71,19 @@ struct vg_viewer {
 	int (*move)(struct vg *vg, int x, int y);
 	void (*reload)(struct vg *vg); // F5: the files again, the view kept.
 	// Parts added to the selection clear the viewer's own (a net, a
-	// track), and a box selects in the files it shows (all, if NULL).
+	// track), and a box selects in the files it shows (all, if NULL):
+	// first in those of them first takes (a side of a board), in all
+	// if none is there.
 	void (*clear)(struct vg *vg);
 	int (*shows)(struct vg *vg, const struct vg_file *f);
+	int (*first)(struct vg *vg, const struct vg_file *f);
 	// Before c, C or center, the view turns to where the parts selected
 	// are (a sheet's page), if NULL nothing.
 	void (*seek)(struct vg *vg);
+	// The command "net NAME": the net of the name selected, the parts
+	// and the viewer's own cleared before; a name of no net selects
+	// nothing.  It prints nothing.
+	void (*net)(struct vg *vg, const char *name);
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
 	int dir_title;
@@ -92,7 +99,7 @@ enum {
 struct vg {
 	// The view: the point at the center, pixels a unit, the window, the
 	// first of the parts selected (-1 none), and the pixels at the top a
-	// viewer keeps for itself (the help stands under them).
+	// viewer keeps for itself (a help too tall stands under them).
 	double x, y, zoom;
 	// The share of the window that fit gives the box, 0.95 unless set.
 	double fill;
@@ -228,6 +235,11 @@ const char *vg_net_name(struct vg *vg, int i);
 // [class CLASS], its class kept; cuts s at its name.  The class of a
 // net, or NULL for none.
 int vg_net_record(struct vg *vg, char *s);
+// The index of the net of the name, -1 for none (none added).
+int vg_net_find(const struct vg *vg, const char *s);
+// Prints the net selected here for the other viewer, "net NAME", on
+// stdout; nothing for a name "".
+void vg_report_net(const char *name);
 const char *vg_net_class(struct vg *vg, int i);
 // Sets the color, in sRGB and opacity; the frame blends in linear light.
 void vg_color(struct vg *vg, const double c[3], double a);

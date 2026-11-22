@@ -20,7 +20,7 @@
 // wire, a dot or a pin's end out of any part, or on a global's mark or
 // name, selects the net, drawn light cyan with its flags, its name in
 // the upper right corner, after its class and a colon if it has one
-// (power:outputs.ch1.gain.vp).  A note is a khaki box with an N; the pointer
+// (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout.  A note is a khaki box with an N; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
 // badge and its group's parts are lit magenta, the parts outside it its
 // notes speak of (about) orange.  The texts over the
@@ -31,8 +31,10 @@
 // out, F5 reads the file again (Loading... in the upper right
 // meanwhile), ? shows or hides a help of the keys, and q quits.  The
 // window's title is the path of the file as given.  Commands come on stdin, one a line:
-// "select NAME", "select", "center" (c), "shot FILE" (the next frame
-// as a picture), and "page next", "page prev" and "page N".  So two
+// "select NAME", "select", "net NAME" (the net selected, on the page
+// shown if it has it, else on the first that has it), "center" (c),
+// "shot FILE" (the next frame as a picture), and "page next", "page
+// prev" and "page N".  So two
 // viewers cross-probe through two FIFOs, each one's stdout the other's
 // stdin.
 
@@ -92,7 +94,7 @@ static const char *const help[] = {
 	"left drag left  select the parts it touches (labels aside)",
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
-	"click a wire    select its net (a dot, a pin's end, a global too)",
+	"click a wire    select its net, print it (a dot, a pin's end too)",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
@@ -571,6 +573,7 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 		if (!f->port) {
 			sv->sel_net = vg_net(&sv->vg, f->net);
 			vg_select(&sv->vg, -1);
+			vg_report_net(f->net);
 		} else if (at == 0) {
 			size_t p = first_other(sv, f);
 
@@ -655,6 +658,7 @@ static int click(struct vg *vg, int px, int py)
 		    h->r + tol) {
 			sv->sel_net = h->net;
 			vg_select(&sv->vg, -1);
+			vg_report_net(vg_net_name(&sv->vg, h->net));
 			return 1;
 		}
 	}
@@ -1105,6 +1109,36 @@ static void load(struct schv *sv)
 	}
 }
 
+// Whether page p draws anything of net n (a wire, a dot, a flag).
+static int page_has(const struct schv *sv, size_t p, int n)
+{
+	for (size_t r = 0; r < sv->pages[p]->nrun; r++) {
+		if (sv->pages[p]->run[r].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// "net NAME": the net selected, and shown: the page shown, if it has
+// it, else the first that has it.
+static void net(struct vg *vg, const char *name)
+{
+	struct schv *sv = vg->user;
+	int n = vg_net_find(&sv->vg, name);
+
+	sv->sel_net = n;
+	if (n < 0 || page_has(sv, sv->now, n)) {
+		return;
+	}
+	for (size_t p = 0; p < sv->npages; p++) {
+		if (page_has(sv, p, n)) {
+			turn(sv, p);
+			return;
+		}
+	}
+}
+
 // Parts added to the selection: the net cleared.
 static void clear(struct vg *vg)
 {
@@ -1153,6 +1187,7 @@ int main(int argc, char **argv)
 					    .move = move,
 					    .reload = reload,
 					    .clear = clear,
+					    .net = net,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;

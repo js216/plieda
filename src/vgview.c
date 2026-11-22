@@ -146,6 +146,23 @@ static void report(struct vg *vg, int alone)
 	}
 }
 
+void vg_report_net(const char *name)
+{
+	if (*name) {
+		printf("net %s\n", name);
+	}
+}
+
+int vg_net_find(const struct vg *vg, const char *s)
+{
+	for (size_t i = 0; i < vg->nnets; i++) {
+		if (!strcmp(vg->nets[i], s)) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
 // Parts added to the selection clear the viewer's own (a net, a track).
 static void clear_own(struct vg *vg)
 {
@@ -279,10 +296,12 @@ static void band(struct vg *vg)
 static void frame(struct vg *vg)
 {
 	// The help's lines, as the note of schview: a capital and two thirds
-	// apart, in a box of margins 8 wide.
+	// apart, in a box of margins 8 wide, at the lower left; one too tall
+	// for the window stands under the pixels the viewer keeps at the top,
+	// cut at the bottom.
 	double w = 0;
 	double lh = HELP_LEAD;
-	double top = vg->h - vg->top;
+	double top = 0;
 	size_t n = 0;
 
 	if (vg->srgb) {
@@ -325,6 +344,7 @@ static void frame(struct vg *vg)
 	for (; vg->help && vg->viewer->help[n]; n++) {
 		w = fmax(w, stroke_width(vg->viewer->help[n], VG_CAP));
 	}
+	top = fmin(((double)n * lh) + (2 * PAD_Y), vg->h - vg->top);
 	glColor4f(0, 0, 0, HELP_SHADE);
 	if (vg->help) {
 		glRectd(0, top, w + (2 * PAD_X),
@@ -579,11 +599,14 @@ static int inside(const double a[4], const double b[4])
 }
 
 // The parts a box b selects, into in, a flag a part: in a window those
-// whose drawing in the files shown lies wholly inside it, in a crossing
-// those of which any touches it; their labels aside.
-static void box_parts(struct vg *vg, const double b[4], int cross,
-		      unsigned char *in)
+// whose drawing in the files shown (of those, with first, the ones the
+// viewer's first takes) lies wholly inside it, in a crossing those of
+// which any touches it; their labels aside.  Returns whether any.
+static int box_parts(struct vg *vg, const double b[4], int cross, int first,
+		     unsigned char *in)
 {
+	int any = 0;
+
 	double(*box)[4] = malloc((vg->nparts + 1) * sizeof *box);
 
 	if (!box) {
@@ -597,7 +620,8 @@ static void box_parts(struct vg *vg, const double b[4], int cross,
 	for (size_t i = 0; i < vg->nfiles; i++) {
 		const struct vg_file *f = vg->files[i];
 
-		if (vg->viewer->shows && !vg->viewer->shows(vg, f)) {
+		if ((vg->viewer->shows && !vg->viewer->shows(vg, f)) ||
+		    (first && !vg->viewer->first(vg, f))) {
 			continue;
 		}
 		if (cross) {
@@ -606,10 +630,16 @@ static void box_parts(struct vg *vg, const double b[4], int cross,
 			vg_drawn_boxes(f, box);
 		}
 	}
-	for (size_t p = 0; !cross && p < vg->nparts; p++) {
-		in[p] = box[p][2] >= box[p][0] && inside(box[p], b);
+	for (size_t p = 0; p < vg->nparts; p++) {
+		if (!cross) {
+			in[p] = box[p][2] >= box[p][0] && inside(box[p], b);
+		}
+		if (in[p]) {
+			any = 1;
+		}
 	}
 	free((void *)box);
+	return any;
 }
 
 // A left drag let go at (px, py): the parts its box selects are
@@ -626,7 +656,11 @@ static void select_box(struct vg *vg, int px, int py)
 		(void)fprintf(stderr, "out of memory\n");
 		exit(2);
 	}
-	box_parts(vg, b, crossing(vg, px), in);
+	// The files the viewer takes first, if any part is there; else all.
+	if (!vg->viewer->first || !box_parts(vg, b, crossing(vg, px), 1, in)) {
+		memset(in, 0, vg->nparts + 1);
+		(void)box_parts(vg, b, crossing(vg, px), 0, in);
+	}
 	if (!vg->add) {
 		vg_select(vg, -1);
 	}
@@ -699,13 +733,23 @@ static void center(struct vg *vg, int in)
 	vg->fresh = 0;
 }
 
-// A command of stdin: of the other viewer, or of a script.
+// A command of stdin: of the other viewer, or of a script.  What it
+// selects is not printed, so two viewers do not echo each other.  A
+// part or a net selected clears the viewer's own (a net, a track).
 static void command(struct vg *vg, const char *s)
 {
 	if (!strcmp(s, "select")) {
 		vg_select(vg, -1);
+		clear_own(vg);
 	} else if (!strncmp(s, "select ", strlen("select "))) {
 		vg_select(vg, vg_part(vg, s + strlen("select ")));
+		clear_own(vg);
+	} else if (!strncmp(s, "net ", strlen("net "))) {
+		vg_select(vg, -1);
+		clear_own(vg);
+		if (vg->viewer->net) {
+			vg->viewer->net(vg, s + strlen("net "));
+		}
 	} else if (!strncmp(s, "add ", strlen("add "))) {
 		choose(vg, vg_part(vg, s + strlen("add ")), 1);
 		clear_own(vg);

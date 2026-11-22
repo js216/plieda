@@ -18,7 +18,11 @@
 // click on a track selects its connected track, before any part, and
 // one on the copper of a zone (no track, via or element of a part there,
 // a courtyard's inside too) the zone, each brightened, its net in the
-// corner.  The
+// corner, and prints "net NAME".  Where parts of both sides of the
+// board are, a click or a box takes the top's, or the bottom's if a
+// layer of the bottom (B.*) was raised by a layer key with Shift above
+// any raised of the top (F.*); of the other side only if none is
+// there.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
@@ -30,7 +34,8 @@
 // its outline and short hatch marks inside it, as KiCad's; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
-// are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, and
+// are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" (the
+// net brightened whole: its pads, tracks, vias and zones), and
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
 // "layer topsilk", "layer bottomsilk", "layer edge",
 // "layer drill", "layer all", "layer none", "courtyard", "zones fill",
@@ -62,8 +67,8 @@ static const char *const help[] = {
 	"left drag left  select the parts it touches (labels aside)",
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
-	"click a track   select its connected track, its net named",
-	"click a zone    select it, its net named (tracks, parts first)",
+	"click a track   select its connected track, print its net",
+	"click a zone    select it, print its net (tracks, parts first)",
 	"space           fit all",
 	"F5              read the files again",
 	"Esc             deselect parts, tracks, zones; hide this help",
@@ -205,10 +210,12 @@ struct names {
 };
 
 // A layer: its file, shown or not, the key that shows it (0: always
-// shown), its color and opacity, and its names (copper only).
+// shown), its side (1 the top, a layer F.*, -1 the bottom, B.*, 0
+// neither), its color and opacity, its names (copper only), and the
+// zones of the net selected whole, as sel_file holds a zone's.
 struct layer {
-	struct vg_file f;
-	int shown, key;
+	struct vg_file f, netz;
+	int shown, key, side;
 	size_t rank; // Its place in the order of drawing, the highest on top.
 	double rgba[4];
 	struct names *names;
@@ -222,7 +229,9 @@ struct layer {
 // the layer drawn; the
 // color of the names drawn; the rank above all: each Shift of a layer
 // key gives its layers the next, so they go on top and the rest keep
-// their order; and the names of the vias, once for all the layers.
+// their order; the names of the vias, once for all the layers; and
+// whether a net is selected whole (by "net NAME", the text of the corner
+// in sel_net), its index (vg_net, -1 for a net of zones alone).
 struct pcbv {
 	struct vg vg;
 	struct layer *ls;
@@ -238,8 +247,15 @@ struct pcbv {
 	const double *name_color;
 	size_t ranks;
 	struct vg_file via_names[NAMES];
+	int whole, net;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
+
+// Whether s starts with pre.
+static int starts(const char *s, const char *pre)
+{
+	return !strncmp(s, pre, strlen(pre));
+}
 
 // KiCad's default colors, by the layer the file draws (its layer
 // record): the key, color and opacity.  A file of no layer known is
@@ -272,6 +288,10 @@ static void style(const char *path, struct layer *l)
 	size_t i = 0;
 
 	vg_layer(path, name, sizeof name);
+	l->side = 0;
+	if (starts(name, "F.") || starts(name, "B.")) {
+		l->side = name[0] == 'F' ? 1 : -1;
+	}
 	while (i < sizeof t / sizeof *t && strcmp(name, t[i].name) != 0) {
 		i++;
 	}
@@ -326,8 +346,9 @@ static void brighten(const double c[3], double s[3])
 	}
 }
 
-// The color of a run: brightened for a selected part, a via's hole's,
-// or the layer's.
+// The color of a run: brightened for a selected part or of the net
+// selected whole (its pads, tracks and vias; its zones are drawn
+// apart), a via's hole's, or the layer's.
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct pcbv *pv = vg->user;
@@ -335,11 +356,11 @@ static void color(struct vg *vg, const struct vg_run *r)
 	const double *c = r->via ? via_hole : pv->now->rgba;
 	double s[3];
 	double br = (c[0] * LUMA_R) + (c[1] * LUMA_G) + (c[2] * LUMA_B);
+	int lit = vg_selected(&pv->vg, r->part) ||
+		  (pv->whole && r->net >= 0 && r->net == pv->net && !r->zone);
 
 	brighten(c, s);
-	vg_color(&pv->vg,
-		 vg_selected(&pv->vg, r->part) && br >= DARK_MOST ? s : c,
-		 pv->now->rgba[3]);
+	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, pv->now->rgba[3]);
 }
 
 // The color of the selected track: its layer's, brightened.
@@ -487,14 +508,15 @@ static int over_zone(struct vg *vg, const struct vg_run *r)
 	return r->dark && !r->zone && !r->edge;
 }
 
-// The zone selected of layer l, its copper as its layer draws it (its
+// The zone selected of layer l, of file f (sel_file, or the layer's
+// zones of the net selected), its copper as its layer draws it (its
 // clear runs first into the stencil), brightened over its layer, and
 // the pads, tracks and vias of its layer over it again.
-static void draw_zone(struct pcbv *pv, size_t l)
+static void draw_zone(struct pcbv *pv, size_t l, const struct vg_file *f)
 {
 	struct layer z = pv->ls[l];
 
-	z.f = pv->sel_file;
+	z.f = *f;
 	brighten(pv->ls[l].rgba, z.rgba);
 	z.rgba[3] = 1;
 	// As an opaque layer is drawn: a soft edge to the samples it covers.
@@ -597,6 +619,31 @@ static void zone_edges(struct pcbv *pv)
 	glEnable(GL_STENCIL_TEST);
 }
 
+// The track or zone selected, brightened over its layer, and the zones
+// of the net selected whole.
+static void draw_selected(struct pcbv *pv)
+{
+	if (pv->vg.sel >= 0) {
+		pv->sel_layer = -1; // A part selected since.
+	}
+	if (pv->sel_layer >= 0 && pv->sel_zone && pv->ls[pv->sel_layer].shown) {
+		draw_zone(pv, (size_t)pv->sel_layer, &pv->sel_file);
+	} else if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
+		glDisable(GL_STENCIL_TEST);
+		glDepthRange(depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN),
+			     depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN));
+		glDepthMask(GL_FALSE);
+		pv->now = &pv->ls[pv->sel_layer];
+		vg_draw(&pv->vg, &pv->sel_file, dark, bright);
+		glEnable(GL_STENCIL_TEST);
+	}
+	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
+		if (pv->ls[i].shown && pv->ls[i].netz.nrun) {
+			draw_zone(pv, i, &pv->ls[i].netz);
+		}
+	}
+}
+
 static void draw(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
@@ -624,20 +671,7 @@ static void draw(struct vg *vg)
 			draw_layer(pv, &pv->ls[i], depth_of(pv, i, 1));
 		}
 	}
-	if (pv->vg.sel >= 0) {
-		pv->sel_layer = -1; // A part selected since.
-	}
-	if (pv->sel_layer >= 0 && pv->sel_zone && pv->ls[pv->sel_layer].shown) {
-		draw_zone(pv, (size_t)pv->sel_layer);
-	} else if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
-		glDisable(GL_STENCIL_TEST);
-		glDepthRange(depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN),
-			     depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN));
-		glDepthMask(GL_FALSE);
-		pv->now = &pv->ls[pv->sel_layer];
-		vg_draw(&pv->vg, &pv->sel_file, dark, bright);
-		glEnable(GL_STENCIL_TEST);
-	}
+	draw_selected(pv);
 	zone_edges(pv);
 	for (size_t i = 0; i < pv->nls; i++) {
 		if (pv->ls[i].shown && pv->ls[i].names) {
@@ -723,8 +757,9 @@ static void overlay(struct vg *vg)
 	double cw = key_w();
 	double ch = KEY_H;
 
-	// The net of the selected track, in the upper right corner.
-	if (pv->sel_layer >= 0) {
+	// The net of the selected track, zone or net, in the upper right
+	// corner.
+	if (pv->sel_layer >= 0 || pv->whole) {
 		vg_corner(&pv->vg, pv->sel_net);
 	}
 
@@ -947,12 +982,6 @@ static void group_tracks(struct names *nm)
 			}
 		}
 	}
-}
-
-// Whether s starts with pre.
-static int starts(const char *s, const char *pre)
-{
-	return !strncmp(s, pre, strlen(pre));
 }
 
 // What make_names keeps as it reads a layer: the names, the streams of
@@ -1350,19 +1379,68 @@ static void make_via_names(struct pcbv *pv)
 	}
 }
 
+// The side of the board whose parts a click or a box takes first: the
+// bottom (-1) if a layer of it was raised on top (a layer key with
+// Shift) above any raised layer of the top, else the top (1).
+static int side_up(const struct pcbv *pv)
+{
+	size_t best = 0;
+	int side = 1;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		const struct layer *l = &pv->ls[i];
+
+		// Raised: of a rank past those of the files' order.
+		if (!l->shown || !l->side || l->rank < pv->nls ||
+		    l->rank < best) {
+			continue;
+		}
+		side = l->rank > best || l->side == side ? l->side : 1;
+		best = l->rank;
+	}
+	return side;
+}
+
+// Whether a file is of a layer shown of the side up (side_up).
+static int first(struct vg *vg, const struct vg_file *f)
+{
+	struct pcbv *pv = vg->user;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (&pv->ls[i].f == f) {
+			return pv->ls[i].shown && pv->ls[i].side == side_up(pv);
+		}
+	}
+	return 0;
+}
+
+// The part under (x, y), on the layers shown: of those of the side up
+// first, of all if none is there.
 static int pick(struct vg *vg, double x, double y, double tol)
 {
 	struct pcbv *pv = vg->user;
 
 	int best = -1;
 	double area = NONE_YET;
+	int up = side_up(pv);
 
-	for (size_t i = 0; i < pv->nls; i++) {
-		if (pv->ls[i].shown) {
-			vg_pick(&pv->ls[i].f, x, y, tol, &best, &area);
+	for (int all = 0; best < 0 && all < 2; all++) {
+		for (size_t i = 0; i < pv->nls; i++) {
+			if (pv->ls[i].shown && (all || pv->ls[i].side == up)) {
+				vg_pick(&pv->ls[i].f, x, y, tol, &best, &area);
+			}
 		}
 	}
 	return best;
+}
+
+// The net selected whole cleared, its zones freed.
+static void drop_net(struct pcbv *pv)
+{
+	pv->whole = 0;
+	for (size_t i = 0; i < pv->nls; i++) {
+		vg_free(&pv->vg, &pv->ls[i].netz);
+	}
 }
 
 // Shows or hides the layers of a key, or all (a) or none (A), or draws
@@ -1379,6 +1457,7 @@ static int key(struct vg *vg, KeySym k)
 	// Esc clears the track and its net too.
 	if (k == XK_Escape) {
 		pv->sel_layer = -1;
+		drop_net(pv);
 		return 1;
 	}
 	// A shifted layer key: that layer on top, shown; again, back.
@@ -1606,58 +1685,143 @@ static const char *class_of(struct pcbv *pv, const char *net)
 	return "";
 }
 
-// Selects zone z of layer l: its copper, and the clear records after
-// its first that may cut it, into a file of their own, a zone of it,
-// drawn brightened as its layer draws it; CLASS:NET and the layer in the
-// corner.
-static void select_zone(struct pcbv *pv, size_t l, int z)
+// Whether boxes a and b meet.
+static int meet(const double a[4], const double b[4])
 {
-	const struct names *nm = pv->ls[l].names;
-	const struct zone *zn = &nm->zones[z];
-	const char *c = class_of(pv, zn->net);
-	char layer[LAYER_LEN];
-	FILE *out = tmpfile();
-	int dark = 1;
+	return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
 
-	if (!out) {
-		return;
+// Whether zone i of nm is of what zone_file takes: zone z, or with z
+// -1 any zone of the net.
+static int taken(const struct names *nm, int i, int z, const char *net)
+{
+	if (i < 0) {
+		return 0;
 	}
-	// An error of a write shows as the file is read back.
-	(void)fprintf(out, "zone %s\n", zn->net);
-	for (size_t i = zn->first; i < nm->nzrecs; i++) {
-		const struct zrec *r = &nm->zrecs[i];
+	if (z >= 0) {
+		return i == z;
+	}
+	return !strcmp(nm->zones[i].net, net);
+}
 
-		if (r->zone != z &&
-		    (r->zone >= 0 || r->b[0] > zn->b[2] || r->b[2] < zn->b[0] ||
-		     r->b[1] > zn->b[3] || r->b[3] < zn->b[1])) {
+// Writes zone record r as its vec(5) record.
+static void write_zrec(FILE *out, const struct zrec *r)
+{
+	const char *kind = "line";
+
+	if (r->kind == 'p') {
+		kind = "poly";
+	} else if (r->kind == 'd') {
+		kind = "disk";
+	}
+	(void)fprintf(out, "%s", kind);
+	for (int j = 0; j < r->n; j++) {
+		(void)fprintf(out, " %.5f", r->v[j]);
+	}
+	(void)fprintf(out, "\n");
+}
+
+// Reads into f, emptied first, zone z of the names nm of a layer, or
+// with z -1 every zone of the net there: its copper, and the clear
+// records after its first that may cut it, a zone of a file of their
+// own, to be drawn brightened as its layer draws it.  Returns 0 for no
+// such zone (f empty).
+static int zone_file(struct pcbv *pv, const struct names *nm, const char *net,
+		     int z, struct vg_file *f)
+{
+	double b[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	size_t from = nm ? nm->nzrecs : 0;
+	FILE *out = NULL;
+	int on = 1;
+
+	vg_free(&pv->vg, f);
+	for (size_t i = 0; nm && i < nm->nzones; i++) {
+		const struct zone *zn = &nm->zones[i];
+
+		if (!taken(nm, (int)i, z, net)) {
 			continue;
 		}
-		if ((r->zone >= 0) != dark) {
-			dark = r->zone >= 0;
-			(void)fprintf(out, dark ? "dark\n" : "clear\n");
+		from = zn->first < from ? zn->first : from;
+		b[0] = fmin(b[0], zn->b[0]);
+		b[1] = fmin(b[1], zn->b[1]);
+		b[2] = fmax(b[2], zn->b[2]);
+		b[3] = fmax(b[3], zn->b[3]);
+	}
+	if (!nm || from >= nm->nzrecs) {
+		return 0;
+	}
+	out = tmpfile();
+	if (!out) {
+		return 0;
+	}
+	// An error of a write shows as the file is read back.
+	(void)fprintf(out, "zone %s\n", net);
+	for (size_t i = from; i < nm->nzrecs; i++) {
+		const struct zrec *r = &nm->zrecs[i];
+		int mine = taken(nm, r->zone, z, net);
+
+		if (!mine && (r->zone >= 0 || !meet(r->b, b))) {
+			continue;
 		}
-		(void)fprintf(out, "%s",
-			      r->kind == 'p' ? "poly" :
-			      r->kind == 'd' ? "disk" :
-					       "line");
-		for (int j = 0; j < r->n; j++) {
-			(void)fprintf(out, " %.5f", r->v[j]);
+		if (mine != on) {
+			on = mine;
+			(void)fprintf(out, on ? "dark\n" : "clear\n");
 		}
-		(void)fprintf(out, "\n");
+		write_zrec(out, r);
 	}
 	(void)fprintf(out, "end\n");
 	if (!stream_rewind(out)) {
 		no_temp();
 	}
-	vg_free(&pv->vg, &pv->sel_file);
-	vg_load_stream(&pv->vg, &pv->sel_file, out, -1);
+	vg_load_stream(&pv->vg, f, out, -1);
 	(void)fclose(out);
+	return 1;
+}
+
+// Selects zone z of layer l (zone_file), CLASS:NET and the layer in the
+// corner.
+static void select_zone(struct pcbv *pv, size_t l, int z)
+{
+	const struct zone *zn = &pv->ls[l].names->zones[z];
+	const char *c = class_of(pv, zn->net);
+	char layer[LAYER_LEN];
+
+	if (!zone_file(pv, pv->ls[l].names, zn->net, z, &pv->sel_file)) {
+		return;
+	}
 	pv->sel_layer = (long)l;
 	pv->sel_zone = 1;
 	vg_layer(pv->paths[l], layer, sizeof layer);
 	// A text too long for the corner is cut.
 	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s  zone on %s", c,
 		     *c ? ":" : "", zn->net, layer) < 0) {
+		*pv->sel_net = 0;
+	}
+}
+
+// "net NAME": the net selected whole, its pads, tracks and vias drawn
+// brightened (color), and its zones, of each layer, as a zone selected
+// is; CLASS:NET in the corner.  A name of no net selects nothing.
+static void net(struct vg *vg, const char *name)
+{
+	struct pcbv *pv = vg->user;
+	const char *c = class_of(pv, name);
+	int any = 0;
+
+	drop_net(pv);
+	pv->net = vg_net_find(&pv->vg, name);
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (zone_file(pv, pv->ls[i].names, name, -1, &pv->ls[i].netz)) {
+			any = 1;
+		}
+	}
+	if (pv->net < 0 && !any) {
+		return;
+	}
+	pv->whole = 1;
+	// A text too long for the corner is cut.
+	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s", c,
+		     *c ? ":" : "", name) < 0) {
 		*pv->sel_net = 0;
 	}
 }
@@ -1746,10 +1910,12 @@ static int click(struct vg *vg, int x, int y)
 		return key(&pv->vg, (KeySym)k);
 	}
 	pv->sel_layer = -1;
+	drop_net(pv);
 	t = track_at(pv, w.x, w.y, 3 / pv->vg.zoom, &l);
 	if (t) {
 		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
+		vg_report_net(t->net);
 		return 1;
 	}
 	if (pick(vg, w.x, w.y, 3 / pv->vg.zoom) >= 0) {
@@ -1759,6 +1925,7 @@ static int click(struct vg *vg, int x, int y)
 	if (z >= 0) {
 		vg_select(&pv->vg, -1);
 		select_zone(pv, l, z);
+		vg_report_net(pv->ls[l].names->zones[z].net);
 		return 1;
 	}
 	return 0;
@@ -1789,12 +1956,13 @@ static void load_layer(struct pcbv *pv, size_t i)
 	}
 }
 
-// Parts added to the selection: the track cleared.
+// Parts added to the selection: the track and the net cleared.
 static void clear(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
 
 	pv->sel_layer = -1;
+	drop_net(pv);
 }
 
 // Whether a file is of a layer shown: a box selects on those alone.
@@ -1829,6 +1997,7 @@ static void reload(struct vg *vg)
 	struct pcbv *pv = vg->user;
 	double box[4] = { 0 };
 
+	drop_net(pv);
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
 		if (pv->ls[i].names) {
@@ -1866,7 +2035,9 @@ int main(int argc, char **argv)
 					    .dir_title = 1,
 					    .reload = reload,
 					    .clear = clear,
+					    .net = net,
 					    .shows = shows,
+					    .first = first,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
 					    .draw = draw,
@@ -1883,6 +2054,7 @@ int main(int argc, char **argv)
 	memset(&ctx, 0, sizeof ctx);
 	vg_setup(&ctx.vg, &ctx);
 	ctx.sel_layer = -1;
+	ctx.net = -1;
 	ctx.bar_on = 1;
 	ctx.outline = 1;
 	a = vg_start(&ctx.vg, argc, argv, &v);
