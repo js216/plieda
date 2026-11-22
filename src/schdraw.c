@@ -3019,6 +3019,89 @@ static void net_dots(struct draw *dr, size_t k)
 	}
 }
 
+static double body_weight(const struct sch_shape *s);
+#define DNP_WEIGHT 0.75 // The weight of a cross of no body's, in points.
+#define BODY_EPS 1e-6 // Points closer than this to a box are in it.
+enum { CROSS_ENDS = 4 }; // The ends of a cross's two diagonals.
+
+// Grows the extent e (x0 y0 x1 y1) of a body, its box bx in points, by
+// the point (x, y) of a drawing if it lies in the box.
+static void body_extent(const double bx[4], double x, double y, double e[4])
+{
+	if (x < bx[0] - BODY_EPS || x > bx[2] + BODY_EPS ||
+	    y < bx[1] - BODY_EPS || y > bx[3] + BODY_EPS) {
+		return;
+	}
+	e[0] = fmin(e[0], x);
+	e[1] = fmin(e[1], y);
+	e[2] = fmax(e[2], x);
+	e[3] = fmax(e[3], y);
+}
+
+// Writes the cross over the body of part q not fitted (dnp): the two
+// diagonals of its box, cut along an axis its leads run on to the extent
+// of the shape's drawing inside the box (a two-pin part's box reaches
+// past its body along its leads); at the weight of its block outline, or
+// DNP_WEIGHT.
+static void dnp_cross(struct draw *dr, const struct sch_part *q)
+{
+	const struct sch_shape *sh = q->dev->shape;
+	double bx[4];
+	double e[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+	double w = body_weight(sh);
+	// The ends of the diagonals, x0 y0 to x1 y1 and x0 y1 to x1 y0, as
+	// indices of e.
+	static const int end[CROSS_ENDS][2] = {
+		{ 0, 1 }, { 2, 3 }, { 0, 3 }, { 2, 1 }
+	};
+	double c[2 * CROSS_ENDS];
+	double xy[2 * CROSS_ENDS];
+	struct sch_draw d = { SCH_LINE, 0, 0, c, (size_t)2 * CROSS_ENDS };
+
+	if (!q->dnp) {
+		return;
+	}
+	for (int k = 0; k < 4; k++) {
+		bx[k] = sh->box[k] * GRID;
+	}
+	for (size_t i = 0; i < sh->ndraw; i++) {
+		const struct sch_draw *g = &sh->draw[i];
+		size_t np = g->kind >= SCH_CIRCLE ? 1 : g->n / 2;
+
+		for (size_t k = 0; k < np; k++) {
+			double r = g->kind >= SCH_CIRCLE ? g->xy[2] : 0;
+
+			body_extent(bx, g->xy[2 * k] - r,
+				    g->xy[(2 * k) + 1] - r, e);
+			body_extent(bx, g->xy[2 * k] + r,
+				    g->xy[(2 * k) + 1] + r, e);
+		}
+	}
+	// Along an axis no lead runs on, and one the drawing spans none of,
+	// the box.
+	for (int a = 0; a < 2; a++) {
+		int lead = 0;
+
+		for (size_t p = 0; p < sh->npin; p++) {
+			lead = lead || sh->pin[p].dir % 2 == a;
+		}
+		if (!lead || !(e[a + 2] - e[a] > BODY_EPS)) {
+			e[a] = bx[a];
+			e[a + 2] = bx[a + 2];
+		}
+	}
+	for (size_t k = 0; k < CROSS_ENDS; k++) {
+		c[2 * k] = e[end[k][0]];
+		c[(2 * k) + 1] = e[end[k][1]];
+	}
+	symbol_points(q, &d, CROSS_ENDS, xy);
+	w = w > 0 ? w : DNP_WEIGHT;
+	printf("line %.3f", w * dr->sc);
+	points(dr, xy, 2);
+	printf("line %.3f", w * dr->sc);
+	points(dr, xy + CROSS_ENDS, 2);
+}
+
 // Writes the small cross at the end of each pin of q left unconnected on
 // purpose.
 static void nc_crosses(struct draw *dr, const struct sch_part *q)
@@ -3087,6 +3170,7 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 	pin_names(dr, q);
 	pin_ends(dr, q);
 	nc_crosses(dr, q);
+	dnp_cross(dr, q);
 	label_lines(dr, b);
 	printf("part\n");
 }
