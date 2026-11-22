@@ -4436,34 +4436,6 @@ static void block_line(struct reader *rd, size_t u, int held[2])
 	}
 }
 
-// Moves block u, which a line holds on the axis of the way d but not
-// across it, across that way to the first place where it is clear: a
-// step to one side, then the other, then two, and so on up to FAR; it
-// stays if there is none.  k started it; t and met are as block_clear
-// has them.
-static void slide_across(struct reader *rd, size_t k, int d, long t,
-			 size_t *met)
-{
-	const struct place *pl = &rd->places[k];
-	size_t u = unit_of(rd, k);
-	int c = (d + 1) % 4;
-	int at = 0;
-	int of = pl->kind == OF && !pl->group;
-
-	for (int n = 1;
-	     n <= 2 * FAR && (!block_clear(rd, u, t, met) ||
-			      (of && !exits_clear(rd, k, pl->part, d)));
-	     n++) {
-		int to = n % 2 ? (n + 1) / 2 : -(n / 2);
-
-		shift_unit(rd, u, way_dx[c] * (to - at), way_dy[c] * (to - at));
-		at = to;
-	}
-	if (!block_clear(rd, u, t, met)) {
-		shift_unit(rd, u, -way_dx[c] * at, -way_dy[c] * at);
-	}
-}
-
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -4511,9 +4483,6 @@ static void place_block(struct reader *rd, size_t k)
 	}
 	met = of && !pl->group ? pl->part : 0;
 	block_line(rd, u, held);
-	if (held[d % 2] && !held[(d + 1) % 2]) {
-		slide_across(rd, k, d, t, &met);
-	}
 	while (!block_clear(rd, u, t, &met) ||
 	       (of && !pl->group && !exits_clear(rd, k, pl->part, d))) {
 		if (held[d % 2]) {
