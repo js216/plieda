@@ -821,6 +821,7 @@ struct later {
 	int kind, side, line;
 	char *ref[2], *scope, *name;
 	long pid; // Of a class, its pin once known, or -1.
+	int straight; // Of a wire, whether it is said straight.
 };
 
 enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE };
@@ -3619,7 +3620,7 @@ static void bar_hints(struct reader *rd, size_t b, const struct row *rw)
 	for (size_t i = 0; i + 1 < rw->n; i++) {
 		for (size_t p = 0; p < rd->s->part[b].dev->shape->npin; p++) {
 			struct sch_hint h = {
-				{ rw->k[i], rw->k[i + 1] }, { p, p }, -1, 0
+				{ rw->k[i], rw->k[i + 1] }, { p, p }, -1, 0, 0
 			};
 
 			rd->s->hint = grow(rd->s->hint, rd->s->nhint,
@@ -4174,7 +4175,7 @@ static void near_leads(struct reader *rd)
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		const struct place *pl = &rd->places[k];
 		const struct pinrec *a = NULL;
-		struct sch_hint h = { { 0, k }, { 0, 0 }, -1, 1 };
+		struct sch_hint h = { { 0, k }, { 0, 0 }, -1, 1, 0 };
 
 		if (!rd->placed[k] || pl->kind != FROM || !pl->near) {
 			continue;
@@ -4916,9 +4917,8 @@ static int is_symbol(struct reader *rd, const char *name)
 // group open now.
 static struct later new_later(const struct reader *rd, int kind)
 {
-	struct later l = {
-		kind, -1, rd->line_no, { NULL, NULL }, NULL, NULL, -1
-	};
+	struct later l = { kind, -1,   rd->line_no, { NULL, NULL },
+			   NULL, NULL, -1,	    0 };
 
 	l.scope = sch_strdup(rd->group_path);
 	return l;
@@ -5022,20 +5022,29 @@ static void read_class(struct reader *rd, char **w, int n)
 	}
 }
 
-// wire PIN to PIN [WAY].
+// wire PIN to PIN [WAY] [straight].
 static void read_wire(struct reader *rd, char **w, int n)
 {
 	struct later l;
-	int side = n == WIRE_WORDS ? dir_word(w[WIRE_WORDS - 1]) : -1;
+	int side = -1;
+	int straight = 0;
 
-	if (n == WIRE_WORDS && side < 0) {
-		fault(rd->faults,
-		      "%s: a wire keeps to the left, right, up or down",
-		      rd->where);
-		return;
+	for (int i = WIRE_WORDS - 1; i < n; i++) {
+		if (!strcmp(w[i], "straight") && !straight) {
+			straight = 1;
+		} else if (dir_word(w[i]) >= 0 && side < 0) {
+			side = dir_word(w[i]);
+		} else {
+			fault(rd->faults,
+			      "%s: a wire keeps to the left, right, up or "
+			      "down, and may be straight",
+			      rd->where);
+			return;
+		}
 	}
 	l = new_later(rd, WIRE);
 	l.side = side;
+	l.straight = straight;
 	l.ref[0] = sch_strdup(w[1]);
 	l.ref[1] = sch_strdup(w[3]);
 	push_later(rd, &l);
@@ -5161,7 +5170,7 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_about(rd, w, n);
 	} else if (!strcmp(w[0], "badge")) {
 		read_badge(rd, w, n);
-	} else if (!strcmp(w[0], "wire") && (n == 4 || n == WIRE_WORDS) &&
+	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
 		   !strcmp(w[2], "to")) {
 		read_wire(rd, w, n);
 	} else if (is_flag(w, n)) {
@@ -5501,6 +5510,7 @@ static void resolve_later(struct reader *rd, size_t i)
 		h.pin[1] = rd->pins[b].pin;
 		h.side = l->side;
 		h.near = 0;
+		h.straight = l->straight;
 		rd->s->hint =
 			grow(rd->s->hint, rd->s->nhint, sizeof *rd->s->hint);
 		rd->s->hint[rd->s->nhint++] = h;

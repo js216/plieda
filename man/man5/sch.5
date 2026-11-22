@@ -31,7 +31,7 @@ show NAME...
 KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [hide NAME]... [dnp] [side WAY] [flip]
                         [flat | upright] [PLACE]
-wire PIN to PIN [WAY]
+wire PIN to PIN [WAY] [straight]
 ground at PIN
 chassis at PIN
 supply NAME at PIN
@@ -180,6 +180,9 @@ own block and those after it.
 .B wire
 joins two pins, on side WAY if given; within one group it keeps its
 loop clear of other nets.
+.B straight
+runs it out the way its pin points and turns at most once, crossing
+other wires if it must, where such a path exists.
 .BR ground ,
 .BR chassis ,
 .B supply

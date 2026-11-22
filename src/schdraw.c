@@ -615,6 +615,7 @@ struct leg {
 	struct sch_at s, t;
 	const struct keep *k;
 	int free;
+	int straight; // Said straight: one turn at the most, if it may.
 };
 
 // Starts the search of the leg lg: the point out from its pin, if a
@@ -748,6 +749,140 @@ static int route_search(struct draw *dr, const struct leg *lg)
 	return -1;
 }
 
+// The cost of a step of the leg lg into point p the way d, laid as one
+// turn at the most: as step_cost, but for the cost so far; -1 if the
+// step may not be taken.  *end is set if p is where the leg ends: its
+// pin, or a point of its tree where it makes a T.
+static int ell_step(const struct draw *dr, const struct leg *lg, struct gpt p,
+		    int d, int *end)
+{
+	const struct group *gr = &dr->groups[lg->g];
+	int a = 0;
+	int e = 0;
+	unsigned mine = 0;
+	unsigned other = 0;
+
+	*end = 0;
+	if (!inside(dr, p.x, p.y)) {
+		return -1;
+	}
+	a = idx(dr, p.x, p.y);
+	e = edge(dr, (struct gstep){ idx(dr, p.x - way_dx[d], p.y - way_dy[d]),
+				     d });
+	if (e < 0 || dr->eown[e] >= 0) {
+		return -1;
+	}
+	if (p.x == lg->t.x && p.y == lg->t.y) {
+		*end = d == (lg->t.dir + 2) % 4;
+		return *end ? STEP : -1;
+	}
+	if (dr->blocked[a] || dr->pinnet[a] != -1) {
+		return -1;
+	}
+	mine = ways(dr, a, gr);
+	other = ways(dr, a, NULL) & ~mine;
+	if (other && (mine || other != across(d))) {
+		return -1;
+	}
+	if (mine) {
+		*end = lg->t.x == INT_MIN && bits(mine) <= 2 &&
+		       !(mine & way_bit((d + 2) % 4));
+		return !*end					? -1 :
+		       next_to_dot(dr, p) || next_to_pin(dr, p) ? STEP + CROWD :
+								  STEP;
+	}
+	return STEP + (other && !lg->free && !dr->lead[a] ? CROSS : 0) +
+	       (dr->etext[e] ? TEXT_STEP : 0) + near_cost(dr, p, gr);
+}
+
+// Walks the leg lg from point p the way d for up to n steps, adding the
+// cost of each to *c; returns the steps to where it ends, 0 if it does
+// not, and -1 at a step it may not take.
+static int ell_walk(const struct draw *dr, const struct leg *lg, struct gpt p,
+		    int d, int n, int *c)
+{
+	for (int i = 1; i <= n; i++) {
+		struct gpt q = { p.x + (way_dx[d] * i), p.y + (way_dy[d] * i) };
+		int end = 0;
+		int sc = ell_step(dr, lg, q, d, &end);
+
+		if (sc < 0) {
+			return -1;
+		}
+		*c += sc;
+		if (end) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+// Lays the leg lg, said straight, as the cheapest path with one turn at
+// the most: out the way its pin points, then across to its end.  Adds
+// its cost; returns 0 if there is no such path.
+static int route_ell(struct draw *dr, const struct leg *lg)
+{
+	struct group *gr = &dr->groups[lg->g];
+	int d0 = lg->s.dir;
+	int far = dr->w + dr->h;
+	int best = INT_MAX;
+	int bn = 0;
+	int bd = d0; // The way of the turn, or d0 for none.
+	int bm = 0;
+	int c0 = 0;
+
+	for (int n = 1; n <= far; n++) {
+		struct gpt p = { lg->s.x + (way_dx[d0] * n),
+				 lg->s.y + (way_dy[d0] * n) };
+		int end = 0;
+		int sc = ell_step(dr, lg, p, d0, &end);
+
+		if (sc < 0) {
+			break;
+		}
+		c0 += sc;
+		if (end) {
+			if (c0 < best) {
+				best = c0;
+				bn = n;
+				bd = d0;
+				bm = 0;
+			}
+			break;
+		}
+		for (int t = 1; t < 4; t += 2) {
+			int d1 = (d0 + t) % 4;
+			int c = c0 + BEND;
+			int m = ell_walk(dr, lg, p, d1, far, &c);
+
+			if (m > 0 && c < best) {
+				best = c;
+				bn = n;
+				bd = d1;
+				bm = m;
+			}
+		}
+	}
+	if (best == INT_MAX) {
+		return 0;
+	}
+	for (int i = 0; i < bn + bm; i++) {
+		int out = i < bn ? i : bn;
+		int across_n = i < bn ? 0 : i - bn;
+		int x = lg->s.x + (way_dx[d0] * out) + (way_dx[bd] * across_n);
+		int y = lg->s.y + (way_dy[d0] * out) + (way_dy[bd] * across_n);
+		int e = edge(dr,
+			     (struct gstep){ idx(dr, x, y), i < bn ? d0 : bd });
+
+		dr->eown[e] = lg->g;
+		gr->edge =
+			xrealloc(gr->edge, (gr->nedge + 1) * sizeof *gr->edge);
+		gr->edge[gr->nedge++] = e;
+	}
+	gr->cost += best;
+	return 1;
+}
+
 // Lays the leg lg as one straight line, if its pin faces the pin it
 // goes to on one line and nothing stands on the way: no body, pin,
 // wire or text.  A leg so laid would otherwise bend away from a wire
@@ -807,7 +942,7 @@ static int route(struct draw *dr, const struct leg *lg)
 	int goal = -1;
 	struct group *gr = &dr->groups[lg->g];
 
-	if (route_straight(dr, lg)) {
+	if (route_straight(dr, lg) || (lg->straight && route_ell(dr, lg))) {
 		return 1;
 	}
 	for (int i = 0; i < n; i++) {
@@ -920,7 +1055,8 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		long a = hint_pin(dr, gr, hn, 0);
 		long b = hint_pin(dr, gr, hn, 1);
 		struct keep k = { 0, { 0, 0 }, { 0, 0 } };
-		struct leg lg = { (int)g, to_tree, to_tree, &k, hn->near };
+		struct leg lg = { (int)g, to_tree,  to_tree,
+				  &k,	  hn->near, hn->straight };
 		int both = 0;
 
 		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b]) ||
@@ -977,7 +1113,7 @@ static void route_spine(struct draw *dr, size_t g, struct group_pins *gp,
 		}
 	}
 	if (far > 0) {
-		struct leg lg = { (int)g, p[sj], p[si], NULL, 0 };
+		struct leg lg = { (int)g, p[sj], p[si], NULL, 0, 0 };
 
 		if (route(dr, &lg)) {
 			gp->done[si] = gp->done[sj] = 1;
@@ -1015,7 +1151,7 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 {
 	for (;;) {
 		size_t best = nearest_pin(gp);
-		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0 };
+		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0 };
 
 		if (best == gp->m) {
 			return 1;

@@ -135,6 +135,7 @@ struct sch_hint {
 	size_t part[2], pin[2];
 	int side;
 	int near;
+	int straight; // Said straight: one turn at the most.
 };
 
 // A page of the file: its number (its place in the file) and name, the line of its page
