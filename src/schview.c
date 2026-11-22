@@ -105,6 +105,8 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
+	"/ text Enter    find a part by designator or name; Esc: back",
+	"n N             the next, the previous part found",
 	"?               this help, on and off",
 	"q               quit",
 	NULL,
@@ -1161,6 +1163,19 @@ static void own_box(const struct vg *vg, double b[4])
 	}
 }
 
+// The page shown; with p 0 or more, page p shown first, the view to be
+// set (the end of a search), whatever is selected.
+static long page(struct vg *vg, long p)
+{
+	struct schv *sv = vg->user;
+
+	if (p >= 0 && (size_t)p < sv->npages) {
+		turn(sv, (size_t)p);
+		sv->shown = sv->vg.sel;
+	}
+	return (long)sv->now;
+}
+
 // Parts added to the selection: the net cleared.
 static void clear(struct vg *vg)
 {
@@ -1212,6 +1227,7 @@ int main(int argc, char **argv)
 					    .net = net,
 					    .own_box = own_box,
 					    .fit_least = FIT_LEAST,
+					    .page = page,
 					    .shows = shows,
 					    .seek = seek };
 	struct schv ctx;
@@ -1230,6 +1246,8 @@ int main(int argc, char **argv)
 	ctx.vg.fit = 1; // and lines and characters fall on whole pixels.
 	ctx.vg.fill = 1; // Fitted, the frame of the sheet meets the window.
 	ctx.path = argv[i];
+	ctx.vg.paths = (const char *const *)&ctx.path;
+	ctx.vg.npaths = 1;
 	load(&ctx);
 	vg_loop(&ctx.vg, ctx.pages[ctx.now]->box);
 	return 0;

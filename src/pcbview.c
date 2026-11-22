@@ -84,6 +84,8 @@ static const char *const help[] = {
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
+	"/ text Enter    find a part by designator or name; Esc: back",
+	"n N             the next, the previous part found",
 	"l               the bar of the layers, on and off",
 	"bar             click a key: as the key; the pointer names it",
 	"?               this help, on and off",
@@ -2087,6 +2089,8 @@ int main(int argc, char **argv)
 	ctx.ranks = ctx.nls;
 	ctx.ls = calloc(ctx.nls, sizeof *ctx.ls);
 	ctx.paths = argv + a;
+	ctx.vg.paths = (const char *const *)ctx.paths;
+	ctx.vg.npaths = ctx.nls;
 	for (size_t i = 0; ctx.ls && i < ctx.nls; i++) {
 		style(ctx.paths[i], &ctx.ls[i]);
 		ctx.ls[i].rank = i;

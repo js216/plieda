@@ -10,6 +10,7 @@
 
 #include "vecgl.h"
 #include "stroke.h"
+#include "util.h"
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <GL/glx.h>
@@ -20,6 +21,7 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/Xinerama.h>
 #include <X11/keysym.h>
+#include <ctype.h>
 #include <math.h>
 #include <poll.h>
 #include <stdio.h>
@@ -68,7 +70,10 @@ enum {
 	BAND_DASH = 4, // The pixels of a dash of a crossing box, and its
 	BAND_PATTERN = 0x0F0F, // pattern, a dash and a gap.
 	COMMANDS_LEN = 4096, // Room for the commands not yet read.
-	COUNT_LEN = 32 // Room for the count of the parts selected.
+	COUNT_LEN = 32, // Room for the count of the parts selected.
+	TEXT_NUMS = 5, // The numbers of a text record before its text.
+	UTF8_TOP = 0xC0, // The top bits of a byte of UTF-8, and those of
+	UTF8_ON = 0x80 // a byte that goes on a character.
 };
 
 void vg_setup(struct vg *vg, void *user)
@@ -79,6 +84,7 @@ void vg_setup(struct vg *vg, void *user)
 	vg->w = VG_WIDTH;
 	vg->h = VG_HEIGHT;
 	vg->sel = -1;
+	vg->found = -1;
 	vg->fresh = 1;
 	vg->redraw = 1;
 	vg->user = user;
@@ -197,6 +203,19 @@ void vg_corner(struct vg *vg, const char *s)
 	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
+// Draws text in the stroke font in a black box in the lower right
+// corner of the window (a search).
+static void lower_corner(struct vg *vg, const char *s)
+{
+	double w = stroke_width(s, VG_CAP) + (2 * PAD_X);
+	double h = (VG_CAP * 4 / 3) + (2 * PAD_Y);
+
+	glColor3d(0, 0, 0);
+	glRectd(vg->w - w, 0, vg->w, h);
+	glColor3d(1, 1, 1);
+	vg_stroke(vg, vg->w - w + PAD_X, h - PAD_Y - VG_CAP, s);
+}
+
 void vg_title(Display *dp, Window w, const char *path, int dir)
 {
 	char *t = NULL;
@@ -292,6 +311,23 @@ static void band(struct vg *vg)
 	glDisable(GL_LINE_STIPPLE);
 }
 
+// The dark runs of a file.
+static int dark_run(struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	return r->dark;
+}
+
+// The color of the text found, lime (#80FF00), apart from the colors
+// of the selection.
+static void find_ink(struct vg *vg, const struct vg_run *r)
+{
+	static const double lime[3] = { 0.5, 1, 0 };
+
+	(void)r;
+	vg_color(vg, lime, 1);
+}
+
 // A frame: the viewer's drawing in linear light, multisampled, over its
 // ground; its overlay and the help as they are; the picture asked for.
 static void frame(struct vg *vg)
@@ -325,6 +361,9 @@ static void frame(struct vg *vg)
 		vg->y - (vg->h / (2 * vg->zoom)),
 		vg->y + (vg->h / (2 * vg->zoom)), -1, 1);
 	vg->viewer->draw(vg);
+	if (vg->searching && vg->find_file.nrun) {
+		vg_draw(vg, &vg->find_file, dark_run, find_ink);
+	}
 	glDisable(GL_FRAMEBUFFER_SRGB);
 	glLoadIdentity();
 	glOrtho(0, vg->w, 0, vg->h, -1, 1);
@@ -341,6 +380,19 @@ static void frame(struct vg *vg)
 	}
 	if (vg->loading) {
 		vg_corner(vg, "Loading...");
+	}
+	if (vg->searching) {
+		char t[VG_FIND_LEN + COUNT_LEN];
+
+		// It fits: what is typed and two numbers.
+		if (vg->found >= 0) {
+			(void)snprintf(t, sizeof t, "/%s  %ld of %zu", vg->find,
+				       vg->found + 1, vg->nmatch);
+		} else {
+			(void)snprintf(t, sizeof t, "/%s%s", vg->find,
+				       *vg->find ? "  none" : "");
+		}
+		lower_corner(vg, t);
 	}
 	for (; vg->help && vg->viewer->help[n]; n++) {
 		w = fmax(w, stroke_width(vg->viewer->help[n], VG_CAP));
@@ -749,6 +801,429 @@ static void fit_selection(struct vg *vg)
 	}
 }
 
+// A search: the designator of each part (NULL for none), and the text
+// records of the parts, each with its part.
+struct vg_search {
+	char **ref;
+	size_t nref;
+	char **text;
+	int *of;
+	size_t ntext;
+};
+
+// The index of the part of the name, -1 for none (none added).
+static int part_find(const struct vg *vg, const char *s)
+{
+	for (size_t i = 0; i < vg->nparts; i++) {
+		if (!strcmp(vg->parts[i], s)) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
+// The search's index emptied.
+static void search_free(struct vg_search *s)
+{
+	for (size_t i = 0; i < s->nref; i++) {
+		free(s->ref[i]);
+	}
+	for (size_t i = 0; i < s->ntext; i++) {
+		free(s->text[i]);
+	}
+	free((void *)s->ref);
+	free((void *)s->text);
+	free(s->of);
+	memset(s, 0, sizeof *s);
+}
+
+// A record of a file read for the index: a part record (part NAME
+// [REF]) opens or closes a part, its designator kept; a text record
+// of a part is kept.
+static void index_record(struct vg *vg, char *line, int *part)
+{
+	struct vg_search *s = vg->search;
+
+	if (!strncmp(line, "part", strlen("part")) &&
+	    (!line[strlen("part")] || line[strlen("part")] == ' ')) {
+		char *name = line + strlen("part");
+		char *ref = NULL;
+
+		*part = -1;
+		if (!*name) {
+			return;
+		}
+		name++;
+		ref = strchr(name, ' ');
+		if (ref) {
+			*ref++ = 0;
+			ref[strcspn(ref, " ")] = 0;
+		}
+		*part = part_find(vg, name);
+		if (*part >= 0 && ref && *ref && !s->ref[*part]) {
+			s->ref[*part] = xstrdup(ref);
+		}
+	} else if (*part >= 0 && !strncmp(line, "text ", strlen("text "))) {
+		s->text = (char **)xrealloc((void *)s->text,
+					    (s->ntext + 1) * sizeof *s->text);
+		s->of = xrealloc(s->of, (s->ntext + 1) * sizeof *s->of);
+		s->text[s->ntext] = xstrdup(line);
+		s->of[s->ntext++] = *part;
+	}
+}
+
+// Reads the part and text records of the viewer's files into the
+// search's index, anew.
+static void search_index(struct vg *vg)
+{
+	char *line = NULL;
+	size_t cap = 0;
+
+	if (!vg->search) {
+		vg->search = xrealloc(NULL, sizeof *vg->search);
+		memset(vg->search, 0, sizeof *vg->search);
+	}
+	search_free(vg->search);
+	vg->search->nref = vg->nparts;
+	vg->search->ref = (char **)xrealloc(
+		NULL, (vg->nparts + 1) * sizeof *vg->search->ref);
+	memset((void *)vg->search->ref, 0,
+	       (vg->nparts + 1) * sizeof *vg->search->ref);
+	for (size_t i = 0; i < vg->npaths; i++) {
+		FILE *in = fopen(vg->paths[i], "r");
+		int part = -1;
+
+		while (in && get_line(&line, &cap, in) > 0) {
+			line[strcspn(line, "\n")] = 0;
+			index_record(vg, line, &part);
+		}
+		if (in) {
+			(void)fclose(in);
+		}
+	}
+	free(line);
+}
+
+// Whether c and d are alike for a search: case aside, a dot a slash.
+static int alike(char c, char d)
+{
+	int a = c == '/' ? '.' : tolower((unsigned char)c);
+	int e = d == '/' ? '.' : tolower((unsigned char)d);
+
+	return a == e;
+}
+
+// Where q is in s (alike); NULL for none, or for q empty.
+static const char *find_in(const char *s, const char *q)
+{
+	for (; *q && *s; s++) {
+		size_t i = 0;
+
+		while (q[i] && s[i] && alike(s[i], q[i])) {
+			i++;
+		}
+		if (!q[i]) {
+			return s;
+		}
+	}
+	return NULL;
+}
+
+// Whether c parts the components of a name.
+static int dot(char c)
+{
+	return c == '.' || c == '/';
+}
+
+// How well name s holds what is typed, q (as plicad's view ranks it): 1 the whole
+// name, 2 a whole component, 3 the start of a component, 4 anywhere; 0
+// not at all.
+static int name_rank(const struct vg *vg, const char *s)
+{
+	const char *q = vg->find;
+	size_t n = strlen(q);
+	int best = 0;
+
+	for (const char *m = s; (m = find_in(m, q)) != NULL; m++) {
+		int start = m == s || dot(m[-1]);
+		int end = !m[n] || dot(m[n]);
+		int r = 4;
+
+		if (start && end) {
+			r = m == s && !m[n] ? 1 : 2;
+		} else if (start) {
+			r = 3;
+		}
+		best = !best || r < best ? r : best;
+	}
+	return best;
+}
+
+// A match of a search: its part, its rank and the length of what it
+// matched.
+struct hit {
+	int part, rank;
+	size_t len;
+};
+
+// The better rank first, then the shorter, then the part read first.
+static int hit_order(const void *x, const void *y)
+{
+	const struct hit *a = x;
+	const struct hit *b = y;
+
+	if (a->rank != b->rank) {
+		return a->rank - b->rank;
+	}
+	if (a->len != b->len) {
+		return a->len < b->len ? -1 : 1;
+	}
+	return a->part - b->part;
+}
+
+// The matches of what is typed, in a fixed order: a part whose
+// designator it is (R107) first, then by how well its name holds it
+// (name_rank), a designator ranked as a name of one component; a rank
+// as good by the shorter of what matched, then by the part read first.
+static void search_match(struct vg *vg)
+{
+	const struct vg_search *s = vg->search;
+	struct hit *h = xrealloc(NULL, (vg->nparts + 1) * sizeof *h);
+	size_t n = 0;
+
+	for (size_t p = 0; p < vg->nparts; p++) {
+		const char *ref = p < s->nref ? s->ref[p] : NULL;
+		int by_ref = ref ? name_rank(vg, ref) : 0;
+		struct hit t = { (int)p, name_rank(vg, vg->parts[p]),
+				 strlen(vg->parts[p]) };
+
+		// The designator whole ranks before any name (0 after 1),
+		// a part of it as the like part of a name.
+		if (by_ref == 1) {
+			by_ref = -1;
+		}
+		if (by_ref && (!t.rank || by_ref < t.rank)) {
+			t.rank = by_ref;
+			t.len = strlen(ref);
+		}
+		if (t.rank) {
+			h[n++] = t;
+		}
+	}
+	qsort(h, n, sizeof *h, hit_order);
+	vg->match = xrealloc(vg->match, (n + 1) * sizeof *vg->match);
+	for (size_t i = 0; i < n; i++) {
+		vg->match[i] = h[i].part;
+	}
+	vg->nmatch = n;
+	free(h);
+}
+
+// Writes text record t with the characters of what is typed alone, the
+// others spaces (a character of several bytes one), so each stays in
+// its place; nothing if it holds none.
+static void lit_text(FILE *out, const char *t, const char *q)
+{
+	int n = 0;
+	int j = 0;
+	double d = 0;
+	const char *r = t;
+	const char *body = NULL;
+	char *mask = NULL;
+	size_t len = 0;
+	size_t ql = strlen(q);
+
+	if (scan(&r, "text %lf %lf %d %lf %lf %n", &d, &d, &j, &d, &d, &n) !=
+		    TEXT_NUMS ||
+	    !n || !find_in(t + n, q)) {
+		return;
+	}
+	body = t + n;
+	len = strlen(body);
+	mask = xrealloc(NULL, len + 1);
+	memset(mask, 0, len + 1);
+	for (const char *m = body; (m = find_in(m, q)) != NULL; m++) {
+		memset(mask + (m - body), 1, ql);
+	}
+	(void)fprintf(out, "%.*s", n, t);
+	for (size_t i = 0; i < len;) {
+		size_t l = 1;
+
+		while (i + l < len &&
+		       ((unsigned char)body[i + l] & (unsigned)UTF8_TOP) ==
+			       (unsigned)UTF8_ON) {
+			l++;
+		}
+		if (mask[i]) {
+			(void)fprintf(out, "%.*s", (int)l, body + i);
+		} else {
+			(void)fputc(' ', out);
+		}
+		i += l;
+	}
+	(void)fputc('\n', out);
+	free(mask);
+}
+
+// The texts of the part found, lit where they hold what is typed, into
+// find_file.
+static void search_light(struct vg *vg)
+{
+	const struct vg_search *s = vg->search;
+	FILE *out = NULL;
+
+	vg_free(vg, &vg->find_file);
+	if (vg->found < 0) {
+		return;
+	}
+	out = tmpfile();
+	if (!out) {
+		return;
+	}
+	// An error of a write shows as the file is read back.
+	for (size_t i = 0; i < s->ntext; i++) {
+		if (s->of[i] == vg->match[vg->found]) {
+			lit_text(out, s->text[i], vg->find);
+		}
+	}
+	if (stream_rewind(out)) {
+		vg_load_stream(vg, &vg->find_file, out, -1);
+	}
+	(void)fclose(out);
+}
+
+// The view to the parts selected: their page (the viewer's seek), and
+// their box centered, at the zoom as it is.
+static void jump(struct vg *vg)
+{
+	double b[4];
+
+	if (vg->viewer->seek) {
+		vg->viewer->seek(vg);
+	}
+	chosen_box(vg, b);
+	if (b[2] >= b[0]) {
+		vg->x = (b[0] + b[2]) / 2;
+		vg->y = (b[1] + b[3]) / 2;
+		vg->fresh = 0;
+	}
+}
+
+// Prints the parts selected, as a click or a box does: one alone as
+// select NAME; else select, then add NAME for each.
+static void report_all(struct vg *vg)
+{
+	report(vg, vg->nsel == 1);
+}
+
+// Match k of the search found, selected, printed as a click prints it
+// (unless it is already the selection alone), and centered.
+static void pick_match(struct vg *vg, long k)
+{
+	int same = vg->nsel == 1 && vg->sel == vg->match[k];
+
+	vg->found = k;
+	vg_select(vg, vg->match[k]);
+	if (!same) {
+		report(vg, 1);
+	}
+	jump(vg);
+}
+
+// What is typed changed: its best match picked (pick_match), its text
+// lit; none picked if none matches.
+static void search_update(struct vg *vg)
+{
+	search_match(vg);
+	vg->found = -1;
+	if (vg->nmatch) {
+		pick_match(vg, 0);
+	}
+	search_light(vg);
+}
+
+// /: a search begins, the selection and the view kept for Esc.
+static void search_start(struct vg *vg)
+{
+	vg->before = xrealloc(vg->before, vg->nchosen + 1);
+	if (vg->nchosen) {
+		memcpy(vg->before, vg->chosen, vg->nchosen);
+	}
+	vg->nbefore = vg->nchosen;
+	vg->was[0] = vg->x;
+	vg->was[1] = vg->y;
+	vg->was[2] = vg->zoom;
+	vg->was_page = vg->viewer->page ? vg->viewer->page(vg, -1) : 0;
+	vg->searching = 1;
+	*vg->find = 0;
+	vg->nmatch = 0;
+	vg->found = -1;
+	search_index(vg);
+}
+
+// Esc: the search cancelled, the selection and the view as before it,
+// the selection printed again so the other viewer follows back.
+static void search_cancel(struct vg *vg)
+{
+	vg->searching = 0;
+	vg_free(vg, &vg->find_file);
+	vg_select(vg, -1);
+	for (size_t i = 0; i < vg->nbefore; i++) {
+		if (vg->before[i]) {
+			choose(vg, (int)i, 1);
+		}
+	}
+	if (vg->viewer->page) {
+		(void)vg->viewer->page(vg, vg->was_page);
+	}
+	vg->x = vg->was[0];
+	vg->y = vg->was[1];
+	vg->zoom = vg->was[2];
+	report_all(vg);
+}
+
+// A key while a search is typed: a character added, BackSpace one
+// taken off, Enter the part found kept, Esc the search cancelled.
+static void search_key(struct vg *vg, KeySym k)
+{
+	size_t n = strlen(vg->find);
+
+	if (k == XK_Escape) {
+		search_cancel(vg);
+	} else if (k == XK_Return || k == XK_KP_Enter) {
+		vg->searching = 0;
+		vg_free(vg, &vg->find_file);
+		if (vg->found >= 0) {
+			clear_own(vg);
+		}
+	} else if (k == XK_BackSpace && n) {
+		vg->find[n - 1] = 0;
+		search_update(vg);
+	} else if (k >= XK_space && k <= XK_asciitilde &&
+		   n + 1 < sizeof vg->find) {
+		vg->find[n] = (char)k;
+		vg->find[n + 1] = 0;
+		search_update(vg);
+	}
+}
+
+// n (on) and N (back): the next or the previous match of the last
+// search, round, picked (pick_match).
+static void search_again(struct vg *vg, int on)
+{
+	long n = (long)vg->nmatch;
+
+	if (!n) {
+		return;
+	}
+	if (vg->found < 0) {
+		pick_match(vg, 0);
+	} else {
+		pick_match(vg, (vg->found + (on ? 1 : n - 1)) % n);
+	}
+	clear_own(vg);
+}
+
 // c (in 1) and C (in 0): turns to where the parts selected are, or with
 // none the viewer's own selection, a net (the viewer's seek), and
 // centers the box of them (chosen_box); if it is centered already, or
@@ -893,9 +1368,14 @@ static int mouse(struct vg *vg, XEvent *e, int asked)
 	return 1;
 }
 
-// A key of the viewer round the drawing, or else the viewer's own.
+// A key of the viewer round the drawing, or else the viewer's own; of
+// a search while one is typed.
 static void common_key(struct vg *vg, KeySym k)
 {
+	if (vg->searching) {
+		search_key(vg, k);
+		return;
+	}
 	if (k == XK_q) {
 		exit(0);
 	} else if (k == XK_F5 && vg->viewer->reload) {
@@ -913,6 +1393,10 @@ static void common_key(struct vg *vg, KeySym k)
 		}
 	} else if (k == XK_space) {
 		fit(vg);
+	} else if (k == XK_slash) {
+		search_start(vg);
+	} else if (k == XK_n || k == XK_N) {
+		search_again(vg, k == XK_n);
 	} else if (k == XK_F) {
 		fit_selection(vg);
 	} else if (k == XK_c || k == XK_C) {

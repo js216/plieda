@@ -54,6 +54,7 @@ struct vg_file {
 };
 
 struct vg;
+struct vg_search;
 
 // What a viewer gives: its name (the window's class), the ground, its
 // help, and how it draws, picks and does its own keys, commands, clicks
@@ -88,6 +89,9 @@ struct vg_viewer {
 	// grown a quarter of its size a side, but fit_least at least (in
 	// units of the drawing, a few mm), within the box Space fits.
 	double fit_least;
+	// The page shown (a sheet's), or with p 0 or more page p shown
+	// as it was, for Esc of a search; NULL for none.
+	long (*page)(struct vg *vg, long p);
 	// The command "net NAME": the net of the name selected, the parts
 	// and the viewer's own cleared before; a name of no net selects
 	// nothing.  It prints nothing.
@@ -98,6 +102,7 @@ struct vg_viewer {
 };
 
 enum {
+	VG_FIND_LEN = 128, // Room for what a search finds.
 	VG_SHOT_LEN = 4096, // Room for the path of a shot.
 	VG_FILES = 64 // The files kept for centering a part.
 };
@@ -172,6 +177,24 @@ struct vg {
 	int sheet;
 	struct vg_file *files[VG_FILES]; // Those read, for centering a part.
 	size_t nfiles;
+	// The files the viewer shows (set by it), read again for a search.
+	const char *const *paths;
+	size_t npaths;
+	// A search (/): whether it is being typed, what is typed, its
+	// matches (parts, in order), the one found (-1 none), the index of
+	// the parts (their designators and texts), the parts selected and
+	// the view before it, and the text found, lit.
+	int searching;
+	char find[VG_FIND_LEN];
+	int *match;
+	size_t nmatch;
+	long found;
+	struct vg_search *search;
+	unsigned char *before;
+	size_t nbefore;
+	double was[3]; // The view before it: x, y, zoom; and its page.
+	long was_page;
+	struct vg_file find_file;
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
