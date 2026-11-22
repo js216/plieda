@@ -82,7 +82,8 @@
 #define PINNUM_UP 1.2 // above a pin across, in points,
 #define PINNUM_RIGHT 1.5 // and right of one up or down.
 #define PINNAME_IN 2.0 // A pin name in from the edge of the box, in points.
-#define COVER_ANY 10.0 // What any overlap costs, beyond its area.
+#define COVER_ANY 10.0 // What any overlap costs, beyond its area,
+#define COVER_CROSS 1000.0 // and a wire right across the box, beyond that.
 #define BEST_NONE 1e300 // Worse than any place.
 #define LABEL_OUT 3.0 // The steps a label moves out from its side,
 #define LABEL_SLIDE 1.5 // and slides along it, in points,
@@ -1741,7 +1742,10 @@ static double cover(const double a[4], const double b[4])
 	return ox > 0 && oy > 0 ? (ox * oy) + COVER_ANY : 0;
 }
 
-// How much of the box a (points) the wires take.
+// How much of the box a (points) the wires take, with the room round
+// them; a wire that runs right across the box, not only through that
+// room, takes far more, so a text that cannot keep its room from all
+// stands near a wire rather than across one.
 static double wires_clash(const struct draw *dr, const double a[4])
 {
 	double c = 0;
@@ -1761,6 +1765,10 @@ static double wires_clash(const struct draw *dr, const double a[4])
 			b[2] = fmax(ax, bx) + dr->sch.clear_text;
 			b[3] = fmax(ay, by) + dr->sch.clear_text;
 			c += cover(a, b);
+			if (fmax(ax, bx) > a[0] && fmin(ax, bx) < a[2] &&
+			    fmax(ay, by) > a[1] && fmin(ay, by) < a[3]) {
+				c += COVER_CROSS;
+			}
 		}
 	}
 	return c;
