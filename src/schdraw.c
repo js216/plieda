@@ -3116,10 +3116,12 @@ static void dnp_cross(struct draw *dr, const struct sch_part *q)
 	}
 	symbol_points(q, &d, CROSS_ENDS, xy);
 	w = w > 0 ? w : DNP_WEIGHT;
-	printf("line %.3f", w * dr->sc);
+	// Gray, a mark over the drawing (vec(5)).
+	printf("gray\nline %.3f", w * dr->sc);
 	points(dr, xy, 2);
 	printf("line %.3f", w * dr->sc);
 	points(dr, xy + CROSS_ENDS, 2);
+	printf("ink\n");
 }
 
 // Writes the small cross at the end of each pin of q left unconnected on

@@ -78,6 +78,7 @@ enum {
 #define ABOVE 0.75
 #define PIN_TOL 1e-3 // A wire's end this near a pin's meets it.
 #define TYPING_GRAY 0.8 // The page number typed.
+#define MARK_GRAY 0.5 // A mark over the drawing (gray, vec(5)).
 #define FIT_LEAST 36.0 // The least margin of F, in points (half an inch).
 
 // Khaki (#BBBB99) for the text, the frame and the notes; magenta
@@ -225,8 +226,9 @@ static int about_hover(struct schv *sv, int k)
 // (#FF80FF), those it speaks of outside it orange (#FFB060); else the
 // text
 // rest of the drawing a whiter gray (#D4D4D0), light cyan (#A0FFFF) for
-// the part or the net selected (its wires, dots and flags), or black
-// for what clears.
+// the part or the net selected (its wires, dots and flags), a mark over
+// the drawing (gray, vec(5)) mid-gray (#808080), or black for what
+// clears.
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct schv *sv = vg->user;
@@ -235,6 +237,7 @@ static void color(struct vg *vg, const struct vg_run *r)
 					0xd0 / 255.0 };
 	static const double cyan[3] = { 0xa0 / 255.0, 1, 1 };
 	static const double black[3] = { 0, 0, 0 };
+	static const double mid_gray[3] = { MARK_GRAY, MARK_GRAY, MARK_GRAY };
 	const double *c = gray;
 
 	if (!r->dark) {
@@ -246,6 +249,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 	} else if (vg_selected(&sv->vg, r->part) ||
 		   (r->net >= 0 && r->net == sv->sel_net)) {
 		c = cyan;
+	} else if (r->gray) {
+		c = mid_gray;
 	} else if (r->text || r->frame) {
 		c = khaki;
 	}

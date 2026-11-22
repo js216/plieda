@@ -23,6 +23,7 @@ prints them.
 .nf
 layer NAME              the layer of a board the file draws
 dark | clear            the polarity of what follows
+gray | ink              a mark over the drawing follows, or not
 disk X Y R              a filled circle
 line W X Y X Y ...      a stroke of width W, round at its ends;
                         of width 0, an outline, a hairline
@@ -51,6 +52,8 @@ A layer record comes first, by KiCad's name (F.Cu, In1.Cu, ..., B.Cu,
 F.Mask, F.Paste, F.Silkscreen, F.Courtyard, B. on the bottom,
 Edge.Cuts, Drill).
 Clear erases what the file drew before, never other files.
+Gray draws what follows mid-gray, a mark over the drawing (the cross
+of a part not fitted), until ink.
 A text is in the stroke font, capitals S high, turned A degrees about
 (X, Y), flush left (J 0), centered (1) or right (2), UTF-8; a negative
 S mirrors it (a bottom designator).

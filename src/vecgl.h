@@ -22,11 +22,12 @@
 
 // A run: its triangles and segments in the buffers; dark or clear, of a
 // zone's fill, the outline of a zone, a via's hole, the part (-1 none),
-// the net (-1 none, vg_net), of a text record, and of a sheet's frame
-// (the records from a page record to its first part or net).
+// the net (-1 none, vg_net), of a text record, of a sheet's frame
+// (the records from a page record to its first part or net), and gray
+// (a mark over the drawing, from a gray record to an ink one).
 struct vg_run {
 	int first, count, sfirst, scount;
-	int dark, zone, edge, via, part, net, text, frame;
+	int dark, zone, edge, via, part, net, text, frame, gray;
 };
 
 // An element of a part, for picking: the box of what it draws (a body,

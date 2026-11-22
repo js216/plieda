@@ -235,7 +235,8 @@ static void run(struct vg *vg)
 	    vg->state.edge == vg->cur.edge && vg->state.via == vg->cur.via &&
 	    vg->state.part == vg->cur.part && vg->state.net == vg->cur.net &&
 	    vg->state.text == vg->cur.text &&
-	    vg->state.frame == vg->cur.frame) {
+	    vg->state.frame == vg->cur.frame &&
+	    vg->state.gray == vg->cur.gray) {
 		return;
 	}
 	vg->cur.count = (int)(vg->npt / 2) - vg->cur.first;
@@ -432,6 +433,8 @@ static void state_record(struct vg *vg, char *line)
 		vg->state.frame = 1;
 	} else if (!strcmp(line, "dark") || !strcmp(line, "clear")) {
 		vg->state.dark = kind == 'd';
+	} else if (!strcmp(line, "gray") || !strcmp(line, "ink")) {
+		vg->state.gray = kind == 'g';
 	} else if (starts(line, "zone ") || !strcmp(line, "end")) {
 		vg->state.zone = kind == 'z';
 	} else if (starts(line, "part")) {

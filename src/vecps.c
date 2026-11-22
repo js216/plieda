@@ -54,6 +54,7 @@
 #define LABEL_LEAST 2.0 // The least and the most capital height of a
 #define LABEL_MOST 5.0 // label on the page, in points.
 #define NET_GRAY 0.15 // The gray of the name of a net.
+#define MARK_GRAY 0.5 // The gray of a mark over the drawing (vec(5)).
 #define TRACK_FIT 0.5 // A net's name on a track, to its width.
 #define PAD_FIT 0.43 // A net's name in a pad, to its shorter side,
 #define PAD_ROOM 0.85 // and the room beyond its width along the longer.
@@ -372,8 +373,10 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 	} else {
 		pn->nsp = 0;
 	}
-	if (starts(buf, "dark")) {
+	if (starts(buf, "dark") || starts(buf, "ink")) {
 		printf("%.3f %.3f %.3f setrgbcolor\n", rgb[0], rgb[1], rgb[2]);
+	} else if (starts(buf, "gray")) {
+		printf("%.3f setgray\n", MARK_GRAY);
 	} else if (starts(buf, "clear")) {
 		if (!lk->outline) {
 			printf("1 setgray\n");
