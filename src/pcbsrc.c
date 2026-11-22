@@ -636,6 +636,9 @@ static void netlist_part(struct pcb *b, int line, char **w, int n)
 		} else if (!strcmp(w[i], "dnp")) {
 			q.dnp = !strcmp(v, "yes");
 			free(v);
+		} else if (!strcmp(w[i], "bom")) {
+			q.nobom = !strcmp(v, "no");
+			free(v);
 		} else {
 			// A part of the bill of materials alone is not on
 			// the board.

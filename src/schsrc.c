@@ -4531,7 +4531,7 @@ static int lacks_word(char **w, int n, int i)
 		(dir_word(w[i]) >= 0 || !strcmp(w[i], "show") ||
 		 !strcmp(w[i], "by") || !strcmp(w[i], "hide") ||
 		 !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		 !strcmp(w[i], "between")));
+		 !strcmp(w[i], "between") || !strcmp(w[i], "bom")));
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
@@ -4685,9 +4685,9 @@ static int read_lie(struct reader *rd, const char *w, struct place *pl)
 	return 1;
 }
 
-// Reads the words of a field (field NAME VALUE) or of show or hide NAME
-// of a part statement from w[*i] on, into q, a show (1) or hide (-1)
-// marked in say at its name; *i is set to its last word.  Returns 1 if
+// Reads the words of a field (field NAME VALUE), of show or hide NAME or
+// of bom no of a part statement from w[*i] on, into q, a show (1) or
+// hide (-1) marked in say at its name; *i is set to its last word.  Returns 1 if
 // it is one, 0 if not, -1 on a fault.
 static int field_word(struct reader *rd, char **w, int *i, struct sch_part *q,
 		      signed char *say)
@@ -4703,6 +4703,15 @@ static int field_word(struct reader *rd, char **w, int *i, struct sch_part *q,
 	}
 	if (!strcmp(w[k], "show") || !strcmp(w[k], "hide")) {
 		say[k + 1] = w[k][0] == 's' ? 1 : -1;
+		*i = k + 1;
+		return 1;
+	}
+	if (!strcmp(w[k], "bom")) {
+		if (strcmp(w[k + 1], "no") != 0) {
+			fault(rd->faults, "%s: bom takes no", rd->where);
+			return -1;
+		}
+		q->nobom = 1;
 		*i = k + 1;
 		return 1;
 	}
@@ -5897,7 +5906,7 @@ static const char *value_word(char **w, int n)
 	for (int i = 2; i < n; i++) {
 		if (!strcmp(w[i], "show") || !strcmp(w[i], "hide") ||
 		    !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		    !strcmp(w[i], "by")) {
+		    !strcmp(w[i], "by") || !strcmp(w[i], "bom")) {
 			i++;
 		} else if (!strcmp(w[i], "field")) {
 			i += 2;

@@ -7,7 +7,8 @@
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and writes the bill of materials as CSV (RFC 4180): a row for each
 // set of parts of one value, footprint and fields, the parts of the
-// bill of materials alone (board no) and of unplaced groups among them.
+// bill of materials alone (board no) and of unplaced groups among them,
+// but none the schematic leaves off it (bom no).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value), Footprint, Quantity, and then one
 // for each name of a field of any part, headed by the name, in the
@@ -82,18 +83,21 @@ static int by_seq(const void *lhs, const void *rhs)
 	return a < c ? -1 : a > c;
 }
 
-// Gathers the parts of b, on the board and off it, in the order of the
-// netlist, and the names of their fields in the order of first sight.
+// Gathers the parts of b, on the board and off it, but those left off
+// the bill of materials (bom no), in the order of the netlist, and the
+// names of their fields in the order of first sight.
 static void gather(const struct pcb *b, struct bom *m)
 {
-	m->npart = b->npart + b->noff;
-	m->part = (const struct pcb_part **)xcalloc(m->npart + 1,
+	m->part = (const struct pcb_part **)xcalloc(b->npart + b->noff + 1,
 						    sizeof *m->part);
-	for (size_t i = 0; i < b->npart; i++) {
-		m->part[i] = &b->part[i];
-	}
-	for (size_t i = 0; i < b->noff; i++) {
-		m->part[b->npart + i] = &b->off[i];
+	m->npart = 0;
+	for (size_t i = 0; i < b->npart + b->noff; i++) {
+		const struct pcb_part *q = i < b->npart ? &b->part[i] :
+							  &b->off[i - b->npart];
+
+		if (!q->nobom) {
+			m->part[m->npart++] = q;
+		}
 	}
 	qsort((void *)m->part, m->npart, sizeof *m->part, by_seq);
 	m->name = (const char **)xcalloc(1, sizeof *m->name);

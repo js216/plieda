@@ -114,6 +114,18 @@ static void write_field(const char *name, const char *v)
 	field_put(stdout, v);
 }
 
+// Writes the keys of the lists a part is left off: board no, of the
+// bill of materials alone; bom no, left off the bill of materials.
+static void write_lists(const struct sch_part *q)
+{
+	if (q->dev->shape->offboard) {
+		printf(" board no");
+	}
+	if (q->nobom) {
+		printf(" bom no");
+	}
+}
+
 // Writes the part record of a part.
 static void write_part(const struct sch_part *q)
 {
@@ -156,9 +168,7 @@ static void write_part(const struct sch_part *q)
 			       q->dev->shape->pin[p].name, sch_pnum(q->dev, p));
 		}
 	}
-	if (q->dev->shape->offboard) {
-		printf(" board no");
-	}
+	write_lists(q);
 	printf(" name %s\n", q->name);
 }
 

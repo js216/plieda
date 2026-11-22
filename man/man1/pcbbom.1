@@ -16,7 +16,8 @@ pcbbom \- write the bill of materials of a board
 .SH DESCRIPTION
 .I Pcbbom
 writes the bill of materials of every part of the netlist, those of
-board no and of unplaced groups too, as CSV (RFC 4180, CRLF line ends).
+board no and of unplaced groups too, but not those of bom no, as CSV
+(RFC 4180, CRLF line ends).
 The columns are Designator (the row's designators, comma separated),
 Comment (the value), Footprint, Quantity, then one for each field name
 of any part, headed by the name, in the order the netlist first gives

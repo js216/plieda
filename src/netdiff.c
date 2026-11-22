@@ -6,7 +6,7 @@
 //
 // Reads two netlists (netlist(5)) and matches the parts of one to those
 // of the other by their type, value and fields, in any order (and board
-// no, a part of the bill of materials alone, and dnp), and by how
+// no, a part of the bill of materials alone, dnp and bom no), and by how
 // they are connected; designators and the names of nets play no part,
 // but a global net matches only the global net of its name, and the
 // class of a net plays no part.  Then
@@ -332,9 +332,10 @@ static int field_key(const char *k, const char *x, uint64_t *sum, int *fits)
 }
 
 // The marks of a part record, each of one value: board no, a part of the
-// bill of materials alone; dnp yes, one not fitted; "" for none.
+// bill of materials alone; dnp yes, one not fitted; bom no, one left off
+// the bill of materials; "" for none.
 struct marks {
-	const char *board, *dnp;
+	const char *board, *dnp, *bom;
 };
 
 // Whether the key k of the value x of a part record is a mark; then sets
@@ -342,16 +343,24 @@ struct marks {
 static int mark(const char *k, const char *x, struct marks *m, unsigned ln,
 		const char *file)
 {
-	int board = !strcmp(k, "board");
-	const char *one = board ? "no" : "yes";
+	const char **at = NULL;
+	const char *one = "no";
 
-	if (!board && strcmp(k, "dnp") != 0) {
+	if (!strcmp(k, "board")) {
+		at = &m->board;
+	} else if (!strcmp(k, "bom")) {
+		at = &m->bom;
+	} else if (!strcmp(k, "dnp")) {
+		at = &m->dnp;
+		one = "yes";
+	} else {
 		return 0;
 	}
 	if (strcmp(x, one) != 0) {
-		die(board ? "board takes no" : "dnp takes yes", file, ln);
+		die(at == &m->dnp ? "dnp takes yes" : "board and bom take no",
+		    file, ln);
 	}
-	*(board ? &m->board : &m->dnp) = one;
+	*at = one;
 	return 1;
 }
 
@@ -362,7 +371,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	char sig[SIG_LEN];
 	char v[VALUE_LEN] = "";
 	uint64_t fields = 0;
-	struct marks mk = { "", "" };
+	struct marks mk = { "", "", "" };
 	char show[SHOW_LEN];
 	size_t len = 0;
 	int fits = 1;
@@ -401,8 +410,8 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 					       i > 2 ? " " : "", w[i]);
 		}
 	}
-	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s", w[2], v,
-			       mk.board, mk.dnp);
+	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s", w[2], v,
+			       mk.board, mk.dnp, mk.bom);
 	if (!fits || len >= sizeof sig) {
 		die("a value of a part record is too long", file, ln);
 	}

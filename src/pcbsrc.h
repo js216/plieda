@@ -79,6 +79,7 @@ struct pcb_part {
 	size_t nfield;
 	size_t seq; // Its place among the part records of the netlist.
 	int dnp; // Not fitted (dnp yes): on the board, but not assembled.
+	int nobom; // Left off the bill of materials (bom no).
 	// The footprint the footprint statements give it, even if it is
 	// left off the board.
 	const struct fp *given;
