@@ -678,7 +678,6 @@ struct place {
 	char *by; // The pin of the part said to join by, or NULL,
 	size_t bypin; // and its index.
 	int near; // Whether it hangs right at its pin, said near.
-	int at; // How far along the pin's lead it stands, said at N; or 0.
 	char *ref[2], *scope;
 	size_t pid[2], part; // The pins or the part it is placed against.
 	char *group; // Or the group, as its path and a dot ("ch1.").
@@ -745,7 +744,6 @@ enum { PAIR_GAP = 2 }; // Between parts in parallel, in grid units.
 enum { BETWEEN_ROOM = 4 };
 enum { ROOT_GAP = 6 }; // Right of all placed, a part against nothing.
 enum { BOTTOM_GAP = 6 }; // From the drawing down to the row at the bottom.
-enum { AT_DIGITS = 5 }; // Past the most digits of the N of at N.
 enum { PORT_OFF = 3 }; // From its pin out to a port with no branches.
 enum { FLAG_ROWS = 2 }; // The rows a flag takes past the end of a part.
 
@@ -2133,7 +2131,7 @@ static int place_from(struct reader *rd, size_t k)
 		ex = pin_at.x;
 		ey = pin_at.y;
 	}
-	start = pl->at ? pl->at : from_start(rd, pl->pid[0], dir, pd, pl->near);
+	start = from_start(rd, pl->pid[0], dir, pd, pl->near);
 	if (pl->near && dir != pd) {
 		out = near_out(rd, pl->pid[0], dir, reach_past(q, entry, dir));
 	}
@@ -2158,15 +2156,9 @@ static int place_from(struct reader *rd, size_t k)
 		q->x = tx - ex;
 		q->y = ty - ey;
 		if ((past || out_of_loops(rd, k, ld)) && clear_unit(rd, k)) {
-			// A part said at N may stand short of others.
-			a->reach = pl->at && a->reach > off ? a->reach : off;
+			a->reach = off;
 			a->series = dir == pd;
 			break;
-		}
-		if (pl->at) {
-			fault(rd->faults, "%s: no room for %s at %d", rd->where,
-			      q->name, pl->at);
-			return 0;
 		}
 	}
 	rd->anchor_of[k] = (long)pl->pid[0];
@@ -4125,8 +4117,7 @@ static void place_all(struct reader *rd)
 
 // Reads a part statement: KIND NAME [VALUE] [rating R] [mpn M]
 // [side WAY] [flip] [flat | upright] [WAY from PIN | beside PART [WAY]
-// | WAY of PART | between PIN and PIN WAY | bottom] [near] [at N]
-// [by PIN].
+// | WAY of PART | between PIN and PIN WAY | bottom] [near] [by PIN].
 // Whether a value is as sch(5) has it for the kind: a resistor's, a
 // capacitor's or an inductor's a number with its capital unit letter
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
@@ -4180,31 +4171,12 @@ static int lacks_word(char **w, int n, int i)
 	       (dir_word(w[i]) >= 0 || !strcmp(w[i], "rating") ||
 		!strcmp(w[i], "by") || !strcmp(w[i], "mpn") ||
 		!strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		!strcmp(w[i], "between") || !strcmp(w[i], "at"));
-}
-
-// Reads the N of at N, how far along its pin's lead a part stands, into
-// pl; returns 0 on a fault.
-static int read_at(struct reader *rd, const char *v, struct place *pl)
-{
-	size_t len = strlen(v);
-
-	pl->at = 0;
-	if (strspn(v, "0123456789") == len && len < AT_DIGITS) {
-		pl->at = (int)strtol(v, NULL, DECIMAL);
-	}
-	if (pl->at < 1) {
-		fault(rd->faults,
-		      "%s: at N takes a whole number of grid units, 1 or more",
-		      rd->where);
-		return 0;
-	}
-	return 1;
+		!strcmp(w[i], "between"));
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
 // into pl: WAY from PIN, WAY of PART, beside PART [WAY], between PIN
-// and PIN WAY or bottom, or at N; *i is set to its last word.  Returns 1 if it is one,
+// and PIN WAY or bottom; *i is set to its last word.  Returns 1 if it is one,
 // 0 if not, -1 on a fault.
 static int read_placement(struct reader *rd, char **w, int n, int *i,
 			  struct place *pl)
@@ -4223,10 +4195,6 @@ static int read_placement(struct reader *rd, char **w, int n, int *i,
 		    strspn(w[k + 1], "0123456789") == strlen(w[k + 1])) {
 			fault(rd->faults, "%s: WAY of PART takes no number",
 			      rd->where);
-			return -1;
-		}
-	} else if (!strcmp(w[k], "at")) {
-		if (!read_at(rd, w[++k], pl)) {
 			return -1;
 		}
 	} else if (!strcmp(w[k], "bottom")) {
@@ -4445,9 +4413,8 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 		free_draft(&q, &pl);
 		return;
 	}
-	if ((pl.near || pl.at) && pl.kind != FROM) {
-		fault(rd->faults, "%s: %s goes with from", rd->where,
-		      pl.near ? "near" : "at");
+	if (pl.near && pl.kind != FROM) {
+		fault(rd->faults, "%s: near goes with from", rd->where);
 		free_draft(&q, &pl);
 		return;
 	}
@@ -5345,7 +5312,7 @@ static const char *value_word(char **w, int n)
 	for (int i = 2; i < n; i++) {
 		if (!strcmp(w[i], "rating") || !strcmp(w[i], "mpn") ||
 		    !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		    !strcmp(w[i], "by") || !strcmp(w[i], "at")) {
+		    !strcmp(w[i], "by")) {
 			i++;
 		} else if (!strcmp(w[i], "between")) {
 			i += 4;
