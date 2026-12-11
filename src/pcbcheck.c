@@ -24,6 +24,9 @@
 //   the copper between two pins of a width statement, and each
 //   connection of every net, is no narrower than its width
 //   (pcb_pads_width between two pads; a neck, pcb_neck_width);
+//   every via and plated hole is drilled no smaller than rule drill,
+//   its annular ring no narrower than rule viaring or ring, and every
+//   unplated hole no smaller than rule unplated;
 //   every via keeps the via gap from the pads of its net, so a neck
 //   joins them; the solder mask keeps its web between two openings and
 //   between an opening and a via; a small part of two pins with one pad
@@ -1859,6 +1862,53 @@ static void check_drillgap(struct check *ck)
 			fault(ck, msg, (d[i].x + d[j].x) / 2,
 			      (d[i].y + d[j].y) / 2);
 		}
+	}
+	free(d);
+}
+
+// Tells drill d if its size v (a diameter or a ring) is under the rule
+// of the name and least.
+static void under_fab(struct check *ck, const struct pcb_drill *d,
+		      const char *what, double v, const char *rule,
+		      double least)
+{
+	char msg[MSG_LEN];
+
+	if (v >= least - SLACK) {
+		return;
+	}
+	(void)snprintf(msg, sizeof msg, "%s has %s %.3f mm, under rule %s %.3f",
+		       drill_name(ck, d), what, v, rule, least);
+	fault(ck, msg, d->x, d->y);
+}
+
+// The holes against the fab: a via's and a plated hole's drill no less
+// than rule drill and their annular rings than rule viaring and rule
+// ring, an unplated hole no smaller than rule unplated.
+static void check_fab_holes(struct check *ck)
+{
+	size_t n = 0;
+	struct pcb_drill *d = pcb_drills(&ck->b, &n);
+
+	for (size_t i = 0; i < n; i++) {
+		const struct pcb_drill *h = &d[i];
+		struct pcb_spot s;
+
+		if (h->npth) {
+			under_fab(ck, h, "a drill of", h->d, "unplated",
+				  ck->b.unplated);
+			continue;
+		}
+		under_fab(ck, h, "a drill of", h->d, "drill", ck->b.drillmin);
+		if (h->via >= 0) {
+			under_fab(ck, h, "an annular ring of",
+				  (ck->b.via[h->via].dia - h->d) / 2, "viaring",
+				  ck->b.viaring);
+			continue;
+		}
+		pcb_spot(&ck->b, &ck->b.part[h->q], h->k, &s);
+		under_fab(ck, h, "an annular ring of",
+			  (fmin(s.w, s.h) - h->d) / 2, "ring", ck->b.ring);
 	}
 	free(d);
 }
@@ -5019,6 +5069,7 @@ int main(int argc, char **argv)
 	check_copper(&ctx);
 	check_viagap(&ctx);
 	check_drillgap(&ctx);
+	check_fab_holes(&ctx);
 	check_npth(&ctx);
 	check_keepouts(&ctx);
 	check_maskweb(&ctx);

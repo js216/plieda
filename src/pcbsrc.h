@@ -279,6 +279,9 @@ struct pcb {
 	// unplated hole, copper of any net on any layer; of a plated hole
 	// (a pad's or a via's), copper of other nets.
 	double holegap;
+	// The fab's least: the annular ring of a plated hole and of a via,
+	// the drill of a plated hole or a via, and an unplated hole.
+	double ring, viaring, drillmin, unplated;
 	// The longest track of a supply in one connection, on a board with
 	// inner layers, where a rail is a plane, a region or an area.
 	double railtrack;

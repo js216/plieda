@@ -2458,6 +2458,14 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->drillgap = v[0];
 	} else if (!strcmp(w[1], "holegap") && n == 3) {
 		b->holegap = v[0];
+	} else if (!strcmp(w[1], "ring") && n == 3) {
+		b->ring = v[0];
+	} else if (!strcmp(w[1], "viaring") && n == 3) {
+		b->viaring = v[0];
+	} else if (!strcmp(w[1], "drill") && n == 3) {
+		b->drillmin = v[0];
+	} else if (!strcmp(w[1], "unplated") && n == 3) {
+		b->unplated = v[0];
 	} else if (!strcmp(w[1], "planemargin") && n == 3) {
 		b->planemargin = v[0];
 	} else if (!strcmp(w[1], "railtrack") && n == 3) {
@@ -2493,7 +2501,7 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		pcb_error(
 			b, st->line,
 			"rule clearance|track|via|viagap|maskweb|drillgap|"
-			"holegap|planemargin|railtrack|decap|probe|refsize|"
+			"holegap|ring|viaring|drill|unplated|planemargin|railtrack|decap|probe|refsize|"
 			"silkwidth|silktext|silkgap|zonegap|edge ... (rule zonegap "
 			"D [on LAYER])");
 	}
@@ -3839,6 +3847,14 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define MASKWEB 0.1
 #define DRILLGAP 0.25
 #define HOLEGAP 0.25
+// The fab's least, KiCad's board setup defaults raised to JLCPCB's
+// least where they fall short: a plated hole's annular ring (KiCad
+// 0.1, JLCPCB 0.18 on two layers), a via's (KiCad 0.1), a plated drill
+// (KiCad's least through hole 0.3) and an unplated hole (JLCPCB 0.5).
+#define RING 0.18
+#define VIARING 0.1
+#define DRILLMIN 0.3
+#define UNPLATED 0.5
 #define PLANEMARGIN 0.5
 #define RAILTRACK 10.0
 #define DECAP 2.5
@@ -6359,6 +6375,10 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	b->maskweb = MASKWEB;
 	b->drillgap = DRILLGAP;
 	b->holegap = HOLEGAP;
+	b->ring = RING;
+	b->viaring = VIARING;
+	b->drillmin = DRILLMIN;
+	b->unplated = UNPLATED;
 	b->planemargin = PLANEMARGIN;
 	b->railtrack = RAILTRACK;
 	b->decap = DECAP;

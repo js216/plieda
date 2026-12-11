@@ -31,6 +31,7 @@ layer NAME plane                     a plane layer of regions alone
 layer NAME plane NET over THING...   a region of the plane
 rule clearance D | track W | via DIA DRILL
 rule viagap D | maskweb D | drillgap D | holegap D
+rule ring D | viaring D | drill D | unplated D
 rule planemargin D
 rule edge D [except PART...]
 rule railtrack L | decap L | probe D | refsize S
@@ -119,6 +120,17 @@ between the walls of any two drills (0.25);
 .B holegap
 from a hole's wall to copper: of an unplated hole, copper of any net on
 any layer; of a plated hole or a via, copper of other nets (0.25);
+.B ring
+the annular ring of a plated hole, its copper's narrow side less its
+drill, halved (0.18);
+.B viaring
+the annular ring of a via (0.1);
+.B drill
+the drill of a plated hole or a via (0.3);
+.B unplated
+the drill of an unplated hole (0.5);
+KiCad's board setup defaults, raised to JLCPCB's least where they fall
+short.
 .B edge
 copper to outline and cutouts (0.5); a part excepted may stand over
 the outline or a cutout, its courtyard, pads, holes and silkscreen
