@@ -3673,13 +3673,16 @@ static int join_signals(struct reader *rd)
 
 // The part that part k hangs from: at the end of its places from a
 // pin, beside a part or between pins (from the first), the first part
-// placed otherwise; k itself if it is.
-static size_t hung_from(const struct reader *rd, size_t k)
+// placed otherwise or set apart; k itself if it is.
+static size_t hung_from(const struct reader *rd, size_t k,
+			const unsigned char *apart)
 {
 	for (size_t n = 0; n < rd->s->npart && !rd->dead[k]; n++) {
 		const struct place *pl = &rd->places[k];
 
-		if (pl->kind == FROM || pl->kind == BETWEEN) {
+		if (apart[k]) {
+			break;
+		} else if (pl->kind == FROM || pl->kind == BETWEEN) {
 			k = rd->pins[pl->pid[0]].part;
 		} else if (pl->kind == BESIDE) {
 			k = pl->part;
@@ -3701,7 +3704,8 @@ static void sort_units(struct reader *rd, const unsigned char *apart)
 	}
 	for (size_t k = 0; k < n; k++) {
 		const char *name = rd->s->part[k].name;
-		size_t len = apart[hung_from(rd, k)] ? 0 : group_len(name);
+		size_t len = apart[hung_from(rd, k, apart)] ? 0 :
+							      group_len(name);
 
 		if (rd->dead[k] || rd->s->part[k].dev->shape->flag) {
 			continue;
@@ -3718,7 +3722,7 @@ static void sort_units(struct reader *rd, const unsigned char *apart)
 			const char *other = rd->s->part[m].name;
 
 			if (!rd->s->part[m].dev->shape->flag &&
-			    !apart[hung_from(rd, m)] &&
+			    !apart[hung_from(rd, m, apart)] &&
 			    group_len(other) == len &&
 			    !strncmp(name, other, len)) {
 				join_units(rd, k, m);
@@ -3731,13 +3735,43 @@ static void sort_units(struct reader *rd, const unsigned char *apart)
 	}
 }
 
+// Whether part k is placed from a pin of a part of another group, and
+// a part of its own group comes before it in the source.
+static int hung_out(const struct reader *rd, size_t k)
+{
+	const char *name = rd->s->part[k].name;
+	size_t len = group_len(name);
+	const char *other = NULL;
+
+	if (rd->dead[k] || rd->s->part[k].dev->shape->flag ||
+	    rd->places[k].kind != FROM) {
+		return 0;
+	}
+	other = rd->s->part[rd->pins[rd->places[k].pid[0]].part].name;
+	if (!len || (group_len(other) == len && !strncmp(name, other, len))) {
+		return 0;
+	}
+	for (size_t m = 0; m < k; m++) {
+		const char *o = rd->s->part[m].name;
+
+		if (!rd->dead[m] && !rd->s->part[m].dev->shape->flag &&
+		    rd->places[m].kind != BOTTOM && group_len(o) == len &&
+		    !strncmp(name, o, len)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int placed_out(const struct reader *rd, size_t k);
 
 // Sorts the parts into units: the parts of one group, those placed
 // against one another and the flags of their pins are one unit.  Of the
 // parts of a unit placed of a part or a group of another, each after
 // the first in the source is set apart: it and what hangs from it are
-// a unit of their own.
+// a unit of their own.  So is a part placed from a pin of a part of
+// another group, after the first part of its own: it and what hangs
+// from it join the unit of that part alone.
 static void units(struct reader *rd)
 {
 	size_t n = rd->s->npart;
@@ -3745,6 +3779,9 @@ static void units(struct reader *rd)
 	unsigned char *out = sch_alloc(n + 1);
 
 	rd->unit = sch_alloc((n + 1) * sizeof *rd->unit);
+	for (size_t k = 0; k < n; k++) {
+		apart[k] = (unsigned char)hung_out(rd, k);
+	}
 	for (int more = 1; more;) {
 		more = 0;
 		sort_units(rd, apart);
