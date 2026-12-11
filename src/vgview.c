@@ -48,6 +48,7 @@
 #define CENTER_ZOOM 2.0 // The zoom of c, in; of C, out.
 #define FIT_MARGIN 0.25 // The margin of F a side, a share of the box.
 #define BAND_SHADE 0.15F // The opacity of the inside of a box dragged.
+#define PAUSE_MS 120 // A drag still this long gets its drawing anew.
 #define PIXEL_MIDDLE 0.5 // The middle of a pixel, from its corner.
 #define FAR 1e300 // Past any box: where one to grow starts.
 enum {
@@ -336,6 +337,99 @@ static double across(const struct vg *vg)
 
 // A frame: the viewer's drawing in linear light, multisampled, over its
 // ground; its overlay and the help as they are; the picture asked for.
+// The picture, moved by (sx, sy) pixels, over the window cleared.
+static void moved_picture(struct vg *vg, int sx, int sy)
+{
+	glMatrixMode(GL_PROJECTION);
+	glPushMatrix();
+	glLoadIdentity();
+	glOrtho(0, vg->w, 0, vg->h, -1, 1);
+	glDisable(GL_BLEND);
+	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glEnable(GL_TEXTURE_2D);
+	glBindTexture(GL_TEXTURE_2D, vg->tex);
+	glColor3f(1, 1, 1);
+	glBegin(GL_QUADS);
+	glTexCoord2i(0, 0);
+	glVertex2i(sx, sy);
+	glTexCoord2i(1, 0);
+	glVertex2i(sx + vg->w, sy);
+	glTexCoord2i(1, 1);
+	glVertex2i(sx + vg->w, sy + vg->h);
+	glTexCoord2i(0, 1);
+	glVertex2i(sx, sy + vg->h);
+	glEnd();
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDisable(GL_TEXTURE_2D);
+	glEnable(GL_BLEND);
+	glPopMatrix();
+}
+
+// Keeps the window's drawing as the picture, made at the view now.
+static void keep_picture(struct vg *vg)
+{
+	if (!vg->fbo) {
+		glGenFramebuffers(1, &vg->fbo);
+		glGenTextures(1, &vg->tex);
+	}
+	if (!vg->fbo || !vg->tex) {
+		return;
+	}
+	if (vg->tw != vg->w || vg->th != vg->h) {
+		glBindTexture(GL_TEXTURE_2D, vg->tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+				GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+				GL_NEAREST);
+		glTexImage2D(GL_TEXTURE_2D, 0,
+			     vg->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, vg->w,
+			     vg->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, vg->fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				       GL_TEXTURE_2D, vg->tex, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		vg->tw = vg->w;
+		vg->th = vg->h;
+	}
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vg->fbo);
+	glBlitFramebuffer(0, 0, vg->w, vg->h, 0, 0, vg->w, vg->h,
+			  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	vg->cx = vg->x;
+	vg->cy = vg->y;
+	vg->scene_ok = 1;
+}
+
+// The viewer's drawing.  While a button is down it is kept as a
+// picture, and a frame of a drag shows the picture moved with the view,
+// the edge it uncovers blank, so a pan or a box grows at the speed of
+// the window, not of the drawing; the drawing is made anew when the
+// drag pauses (vg_loop) or ends.  The picture is sRGB as the window is,
+// so its samples are resolved as the window's are and come back as
+// they were.
+static void draw_scene(struct vg *vg)
+{
+	if (!vg->down || !vg->scene_ok) {
+		vg->viewer->draw(vg);
+		if (vg->down) {
+			keep_picture(vg);
+		} else {
+			vg->scene_ok = 0;
+		}
+		return;
+	}
+	moved_picture(vg, (int)lround((vg->cx - vg->x) * vg->zoom * across(vg)),
+		      (int)lround((vg->cy - vg->y) * vg->zoom));
+}
+
+// Whether the picture shown is of a view moved since: the drawing is
+// due when the drag pauses.
+static int picture_moved(const struct vg *vg)
+{
+	return vg->down && vg->scene_ok && (vg->cx != vg->x || vg->cy != vg->y);
+}
+
 static void frame(struct vg *vg)
 {
 	// The help's lines, as the note of schview: a capital and two thirds
@@ -366,7 +460,7 @@ static void frame(struct vg *vg)
 		vg->x + (across(vg) * vg->w / (2 * vg->zoom)),
 		vg->y - (vg->h / (2 * vg->zoom)),
 		vg->y + (vg->h / (2 * vg->zoom)), -1, 1);
-	vg->viewer->draw(vg);
+	draw_scene(vg);
 	if (vg->searching && vg->find_file.nrun) {
 		vg_draw(vg, &vg->find_file, dark_run, find_ink);
 	}
@@ -1613,6 +1707,10 @@ static void event(struct vg *vg, XEvent *e)
 		vg->redraw; // A frame asked by an earlier event of the batch.
 
 	vg->redraw = 1;
+	// But the motion of a drag, any event may change the drawing.
+	if (e->type != MotionNotify || !vg->down) {
+		vg->scene_ok = 0;
+	}
 	if (e->type == ConfigureNotify) {
 		vg->w = e->xconfigure.width;
 		vg->h = e->xconfigure.height;
@@ -1658,8 +1756,14 @@ void vg_loop(struct vg *vg, const double box[4])
 			frame(vg);
 			continue;
 		}
-		if (poll(fd, 2, -1) < 0) {
+		r = poll(fd, 2, picture_moved(vg) ? PAUSE_MS : -1);
+		if (r < 0) {
 			exit(2);
+		}
+		if (!r) {
+			vg->scene_ok = 0; // A drag paused: the drawing anew.
+			vg->redraw = 1;
+			continue;
 		}
 		// The input of the window first: a command (a picture) sees
 		// all that came before it.
@@ -1680,6 +1784,7 @@ void vg_loop(struct vg *vg, const double box[4])
 			*nl = 0;
 			command(vg, buf);
 			vg->redraw = 1;
+			vg->scene_ok = 0;
 			have -= (size_t)(nl + 1 - buf);
 			memmove(buf, nl + 1, have + 1);
 		}

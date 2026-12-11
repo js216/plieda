@@ -172,6 +172,15 @@ struct vg {
 	// monitor of the pointer, the point it started at, and whether Shift
 	// was down (it adds to the selection).
 	int down, moved, lx, ly, mon[4], ax, ay, add;
+	// The picture of the drawing while a button is down, without what
+	// is drawn over it: a framebuffer and its texture (0 none yet),
+	// their size, the view's center it was made at, and whether it
+	// holds the drawing as it is.  A drag only pans the view or grows
+	// its box, so a frame of it moves the picture.
+	unsigned fbo, tex;
+	int tw, th;
+	double cx, cy;
+	int scene_ok;
 	// The names of the parts, nets and classes of nets (vecgl.c).
 	char **parts, **nets, **classes;
 	size_t nparts, nnets;
