@@ -179,51 +179,100 @@ static void segment(struct vg *vg, const double *a, const double *b, double hw)
 	(((b)[0] - (a)[0]) * ((c)[1] - (a)[1]) - \
 	 ((b)[1] - (a)[1]) * ((c)[0] - (a)[0]))
 
-// Cuts a polygon into triangles by its ears; the rest of one not simple
-// as a fan.
+#define same(a, b) ((a)[0] == (b)[0] && (a)[1] == (b)[1])
+
+// Whether corner b of the ring of points v (m of p) is an ear: it turns
+// as the polygon does (the sign of area) and its triangle holds no
+// corner that turns back, but on a point of its own (a flattened curve
+// comes back to a point it had).
+static int ear(const double *p, const int *v, int m, int b, double area)
+{
+	const double *pa = &p[2 * (size_t)v[(b + m - 1) % m]];
+	const double *pb = &p[2 * (size_t)v[b]];
+	const double *pc = &p[2 * (size_t)v[(b + 1) % m]];
+
+	if (!(cross(pa, pb, pc) * area > 0)) {
+		return 0;
+	}
+	for (int k = 0; k < m; k++) {
+		const double *q = &p[2 * (size_t)v[k]];
+
+		if (same(q, pa) || same(q, pb) || same(q, pc) ||
+		    cross(&p[2 * (size_t)v[(k + m - 1) % m]], q,
+			  &p[2 * (size_t)v[(k + 1) % m]]) *
+				    area >
+			    0) {
+			continue;
+		}
+		if (cross(pa, pb, q) * area >= 0 &&
+		    cross(pb, pc, q) * area >= 0 &&
+		    cross(pc, pa, q) * area >= 0) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Cuts a polygon into triangles by its ears: a point the same as the
+// one before it dropped, a corner on a line (or a spike) cut with no
+// triangle. Where no corner is an ear (a ring that crosses itself) the
+// smallest corner that turns as the polygon does goes, else the first.
 static void polygon(struct vg *vg, const double *p, int n)
 {
 	int *v = more(NULL, (size_t)n * sizeof *v);
-	int m = n;
-	int cut = 1;
+	int m = 0;
 	double area = 0;
 
 	for (int i = 0; i < n; i++) {
-		v[i] = i;
 		area += cross(p, &p[2 * (size_t)i],
 			      &p[2 * (size_t)((i + 1) % n)]);
+		if (!m || !same(&p[2 * (size_t)i], &p[2 * (size_t)v[m - 1]])) {
+			v[m++] = i;
+		}
 	}
-	while (m > 3 && cut) {
-		cut = 0;
-		for (int i = 0; i < m && m > 3; i++) {
+	if (m > 1 && same(&p[0], &p[2 * (size_t)v[m - 1]])) {
+		m--;
+	}
+	while (m > 3) {
+		int cut = 0;
+		int least = 0;
+		double small = -1;
+
+		for (int i = 0; i < m && m > 3;) {
 			const double *a = &p[2 * (size_t)v[(i + m - 1) % m]];
 			const double *b = &p[2 * (size_t)v[i]];
 			const double *c = &p[2 * (size_t)v[(i + 1) % m]];
-			int ear = cross(a, b, c) * area > 0;
+			double turn = cross(a, b, c) * area;
 
-			for (int k = 0; ear && k < m; k++) {
-				const double *q = &p[2 * (size_t)v[k]];
-
-				ear = q == a || q == b || q == c ||
-				      cross(a, b, q) * area < 0 ||
-				      cross(b, c, q) * area < 0 ||
-				      cross(c, a, q) * area < 0;
-			}
-			if (ear) {
-				point(vg, a);
-				point(vg, b);
-				point(vg, c);
+			if (turn == 0 || ear(p, v, m, i, area)) {
+				if (turn != 0) {
+					point(vg, a);
+					point(vg, b);
+					point(vg, c);
+				}
 				memmove(&v[i], &v[i + 1],
 					(size_t)(m - i - 1) * sizeof *v);
 				m--;
 				cut = 1;
+				continue;
 			}
+			if (turn > 0 && (small < 0 || turn < small)) {
+				least = i;
+				small = turn;
+			}
+			i++;
+		}
+		if (!cut) {
+			point(vg, &p[2 * (size_t)v[(least + m - 1) % m]]);
+			point(vg, &p[2 * (size_t)v[least]]);
+			point(vg, &p[2 * (size_t)v[(least + 1) % m]]);
+			memmove(&v[least], &v[least + 1],
+				(size_t)(m - least - 1) * sizeof *v);
+			m--;
 		}
 	}
-	for (int i = 1; i + 1 < m; i++) {
-		point(vg, &p[2 * (size_t)v[0]]);
+	for (int i = 0; m == 3 && i < 3; i++) {
 		point(vg, &p[2 * (size_t)v[i]]);
-		point(vg, &p[2 * (size_t)v[i + 1]]);
 	}
 	free(v);
 }
