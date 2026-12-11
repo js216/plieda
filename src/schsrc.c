@@ -2145,6 +2145,17 @@ static double loop_margin(const struct reader *rd, int branch)
 	return m;
 }
 
+// Whether a pin of part k is in the set st: joined to it by statements.
+static int part_in_set(struct reader *rd, size_t k, size_t st)
+{
+	for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
+		if (set_of(rd, rd->base[k] + p) == st) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether a pin of part k is on net.
 static int part_on_net(struct reader *rd, size_t k, size_t net)
 {
@@ -2158,12 +2169,13 @@ static int part_on_net(struct reader *rd, size_t k, size_t net)
 	return 0;
 }
 
-// The box of the loop of hint h, of net, into b: round its two pins, one
-// unit out from each, and round the parts placed of its net and their
-// labels.
-static void loop_box(struct reader *rd, const struct sch_hint *h, size_t net,
-		     double b[4])
+// The box of the loop of hint h into b: round its two pins, one unit out
+// from each, and round the parts placed that statements join to them,
+// not flags alone, and their labels.
+static void loop_box(struct reader *rd, const struct sch_hint *h, double b[4])
 {
+	size_t hs = set_of(rd, rd->base[h->part[0]] + h->pin[0]);
+
 	b[0] = b[1] = EMPTY_BOX;
 	b[2] = b[3] = -EMPTY_BOX;
 	for (int e = 0; e < 2; e++) {
@@ -2178,12 +2190,12 @@ static void loop_box(struct reader *rd, const struct sch_hint *h, size_t net,
 		b[2] = fmax(b[2], fmax(x, x + way_dx[d]));
 		b[3] = fmax(b[3], fmax(y, y + way_dy[d]));
 	}
-	// The loop takes in the parts of its net, and their labels.
+	// The loop takes in the parts joined to it, and their labels.
 	for (size_t j = 0; j < rd->s->npart; j++) {
 		const struct sch_part *o = &rd->s->part[j];
 		double c[4];
 
-		if (!rd->placed[j] || !part_on_net(rd, j, net) ||
+		if (!rd->placed[j] || !part_in_set(rd, j, hs) ||
 		    o->dev->shape->flag) {
 			continue;
 		}
@@ -2227,7 +2239,8 @@ static int faces_part(const struct sch_part *o, struct lead ld)
 // the room of a body (a branch, by more): each wire said in the source
 // between two parts of one group closes a loop through the parts it
 // joins, and the box round its two pins, one unit out from each, and
-// round the parts of its net and their labels, is kept for that net.  A
+// round the parts joined to its pins, not by flags alone, and their
+// labels, is kept for that net.  A
 // part joined to the net of the wire may stand in it; a wire of another
 // net may cross it.  So may a part whose lead points at one of the two
 // parts the wire joins: it stands between the two, where a longer lead
@@ -2254,7 +2267,7 @@ static int out_of_loops(struct reader *rd, size_t k, struct lead ld)
 		    faces_part(&rd->s->part[h->part[1]], ld)) {
 			continue;
 		}
-		loop_box(rd, h, net, b);
+		loop_box(rd, h, b);
 		if (overlap(a, b)) {
 			return 0;
 		}
