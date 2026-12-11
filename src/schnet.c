@@ -15,7 +15,9 @@
 // fitted dnp yes; its fields go
 // as they are, escaped (netlist(5)); each pin on no net is a pin record
 // of its own, after the nets, nc if the source leaves it unconnected on purpose, -
-// if not.  The parts and the pins of a net are sorted by designator and
+// if not; last, each layout note is a layout record, by its group's
+// full path (- outside any), in the order of the pages and the source.
+// The parts and the pins of a net are sorted by designator and
 // pin, the nets by name, so the output of a source is always the same.
 
 #include "schsrc.h"
@@ -343,6 +345,22 @@ static void write_lone_pins(const struct at *part, size_t npart)
 	}
 }
 
+// Writes a layout record for each layout note of the pages: layout
+// GROUP TEXT.
+static void write_layout(const struct sch *page, size_t npage)
+{
+	for (size_t k = 0; k < npage; k++) {
+		for (size_t j = 0; j < page[k].nnote; j++) {
+			const struct sch_note *nt = &page[k].note[j];
+
+			if (nt->layout) {
+				printf("layout %s %s\n",
+				       nt->group ? nt->group : "-", nt->text);
+			}
+		}
+	}
+}
+
 static void free_lib(struct sch_lib *sl)
 {
 	for (size_t k = 0; k < sl->ndir; k++) {
@@ -406,6 +424,7 @@ int main(int argc, char **argv)
 		write_net(&net[k], m);
 	}
 	write_lone_pins(part, npart);
+	write_layout(page, npage);
 	free(part);
 	free(net);
 	free_lib(&sl);

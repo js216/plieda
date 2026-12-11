@@ -18,8 +18,9 @@ reads every page of a schematic source,
 and writes its flat netlist,
 .IR netlist (5):
 a part record per part with designator, type, values, number and name
-(outputs.ch1.gain.rf), a net record per net, and a pin record for each
-pin on no net (nc or \-).
+(outputs.ch1.gain.rf), a net record per net, a pin record for each
+pin on no net (nc or \-), and a layout record per layout note, by its
+group.
 Flag and sheet-port nets are global, one net over all pages; classes
 are marked, power for flags; a net of two classes is a fault and no
 netlist is written.

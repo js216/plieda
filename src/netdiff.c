@@ -482,6 +482,8 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 			(*recs)[nrecs++] = r;
 		} else if (!strcmp(w[0], "pin") && n == 3) {
 			// A pin on no net: schcheck's, no difference here.
+		} else if (!strcmp(w[0], "layout") && n >= 2) {
+			// A layout note: the board's, no difference here.
 		} else {
 			die("bad record", l->file, ln);
 		}
