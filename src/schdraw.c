@@ -230,9 +230,11 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
-	// The box of the lines of the template, its frame, and of those
-	// that span neither its width nor its height, its title block, in
-	// points; a title block with title[2] < title[0] is none.
+	// The box of the closed lines of the template but the tips of
+	// their ticks (of all its lines if none is closed), its frame, and
+	// of those that reach into it and span neither its width nor its
+	// height, its title block, in points; a title block with title[2]
+	// < title[0] is none.
 	double frame[4];
 	double title[4];
 };
@@ -2776,15 +2778,49 @@ static void sheet_poly(const char *s)
 	printf(holes ? "\ndark\n" : "\n");
 }
 
-// Grows the title block by the line record s, unless it spans the
-// width or the height of the frame, a line of the border.
+// Grows the box b by the points of the line record s if it is closed,
+// its last point its first, but the tips of its ticks: the points it
+// goes out to and comes straight back from.  Returns whether it is.
+static int closed_box(double b[4], const char *s)
+{
+	double v[2] = { 0, 0 };
+	double *p = NULL;
+	const char *end = s;
+	size_t n = 0;
+	int closed = 0;
+
+	while (read_numbers(end, v, 2, &end) == 2) {
+		p = xrealloc(p, (n + 1) * 2 * sizeof *p);
+		p[2 * n] = v[0];
+		p[(2 * n) + 1] = v[1];
+		n++;
+	}
+	closed = n > 3 && p[0] == p[(2 * n) - 2] && p[1] == p[(2 * n) - 1];
+	for (size_t i = 0; closed && i < n; i++) {
+		if (i > 0 && i + 1 < n && p[(2 * i) - 2] == p[(2 * i) + 2] &&
+		    p[(2 * i) - 1] == p[(2 * i) + 3]) {
+			continue;
+		}
+		b[0] = fmin(b[0], p[2 * i]);
+		b[1] = fmin(b[1], p[(2 * i) + 1]);
+		b[2] = fmax(b[2], p[2 * i]);
+		b[3] = fmax(b[3], p[(2 * i) + 1]);
+	}
+	free(p);
+	return closed;
+}
+
+// Grows the title block by the line record s, if it reaches into the
+// frame, unless it spans the width or the height of the frame, a line
+// of the border.
 static void title_line(struct draw *dr, const char *s)
 {
 	double b[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
 	const double *f = dr->frame;
 
 	line_box(b, s);
-	if (b[2] - b[0] < f[2] - f[0] && b[3] - b[1] < f[3] - f[1]) {
+	if (b[2] - b[0] < f[2] - f[0] && b[3] - b[1] < f[3] - f[1] &&
+	    b[0] < f[2] && b[2] > f[0] && b[1] < f[3] && b[3] > f[1]) {
 		line_box(dr->title, s);
 	}
 }
@@ -2797,6 +2833,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 	char *buf = NULL;
 	size_t cap = 0;
 	FILE *f = NULL;
+	double closed[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
+	int any = 0;
 
 	room[0] = room[1] = room[2] = room[3] = 0;
 	dr->foot[0] = dr->foot[1] = dr->foot[2] = dr->foot[3] = 0;
@@ -2817,6 +2855,7 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 		buf[strcspn(buf, "\n")] = 0;
 		if (!strncmp(buf, "line ", strlen("line "))) {
 			line_box(dr->frame, buf + strlen("line"));
+			any = closed_box(closed, buf + strlen("line")) || any;
 		}
 		if (!strncmp(buf, "poly ", strlen("poly ")) &&
 		    !poly_rings(buf + strlen("poly"))) {
@@ -2844,6 +2883,9 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 		} else {
 			sheet_text(dr, buf);
 		}
+	}
+	if (any) {
+		memcpy(dr->frame, closed, sizeof closed);
 	}
 	rewind(f);
 	while (get_line(&buf, &cap, f) > 0) {
