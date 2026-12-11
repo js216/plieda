@@ -5,7 +5,7 @@
 // Usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... [-n]
 //              FILE[=R,G,B[,line]]... > out.ps
 //        vecps -b [-w X0 Y0 X1 Y1] [-s SHEET] [-f NAME=VALUE]...
-//              FILE[=R,G,B[,line]]... > out.ps
+//              FILE[=R,G,B[,line]][:NAME=VALUE]... > out.ps
 //
 // Draws each vec(5) file, the first underneath, in its color (each of
 // R, G, B from 0 to 1, black by default): filled, or with line, its
@@ -38,15 +38,18 @@
 // A board's layers (-b) are drawn a page each, in the order given, all
 // in one window (by default all the files) at one scale: the largest
 // whole enlargement (1:1, 2:1, ...) whose window fits the room of the
-// page, else reduced to fit, the reduction rounded up to a tenth.  The page is a sheet template's (-s, as
-// schdraw reads it: its paper, room, lines, polys and texts, each $NAME a
-// field of -f, $Page the page and $File the file by default), or a
-// letter page, landscape.  A file of layer Edge.Cuts, the outline, is
-// drawn on every page and a Drill file on every copper page, as holes;
-// neither has a page.  A layer is in its KiCad color, darkened to read
-// on paper, unless one is given; the outline is black, the holes white.  Atop the room
-// stand the layer's name, the note of the view and scale, and a scale
-// bar; each page is bookmarked by its layer.
+// page, else reduced to fit, the reduction rounded up to a tenth.  The
+// page is a sheet template's (-s, as schdraw reads it: its paper, room,
+// lines, polys and texts), or a letter page, landscape.  A text $NAME
+// is a field: the page's own (:NAME=VALUE after its file), else of -f,
+// else $Page the page, $Pages their number, $Scale the scale and $File
+// the file; $Bar is the scale bar.  A file of layer Edge.Cuts, the
+// outline, is drawn on every page and a Drill file on every copper
+// page, as holes; neither has a page.  A layer is in its KiCad color,
+// darkened to read on paper, unless one is given; the outline is black,
+// the holes white.  Atop the room stand the layer's name, the note of
+// the view and scale, and a scale bar, unless the template has $Scale;
+// each page is bookmarked by its layer.
 
 #include "stroke.h"
 #include "util.h"
@@ -869,7 +872,7 @@ static void usage(void)
 		"usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... "
 		"[-n] FILE[=R,G,B[,line]]... > out.ps\n"
 		"       vecps -b [-w X0 Y0 X1 Y1] [-s SHEET] [-f NAME=VALUE]... "
-		"FILE[=R,G,B[,line]]... > out.ps\n");
+		"FILE[=R,G,B[,line]][:NAME=VALUE]... > out.ps\n");
 	exit(2);
 }
 
@@ -1002,24 +1005,33 @@ static void parts_window(const struct parts *ps, struct opts *o)
 // The path of the file of argument k.
 static void path_of(char path[PATH_LEN], const char *arg)
 {
-	copy_prefix(path, PATH_LEN, arg, strcspn(arg, "="));
+	copy_prefix(path, PATH_LEN, arg, strcspn(arg, "=:"));
 }
 
-// Reads an argument FILE[=R,G,B[,line]]: its path, its color into rgb
-// if it gives one, and whether it is outlined.  Returns whether it gives
-// a color.
+// Reads an argument FILE[=R,G,B[,line]][:NAME=VALUE]...: its path, its
+// color into rgb if it gives one, whether it is outlined, and its fields
+// (after the first colon, or NULL).  Returns whether it gives a color.
 static int file_arg(const char *arg, char path[PATH_LEN], double rgb[3],
-		    int *outline)
+		    int *outline, const char **fields)
 {
-	const char *eq = strchr(arg, '=');
-	const char *r = eq ? eq + 1 : NULL;
+	size_t n = strcspn(arg, "=:");
+	const char *r = arg[n] == '=' ? arg + n + 1 : NULL;
 
-	copy_prefix(path, PATH_LEN, arg, eq ? (size_t)(eq - arg) : strlen(arg));
+	copy_prefix(path, PATH_LEN, arg, n);
+	*outline = 0;
 	if (r && scan(&r, "%lf,%lf,%lf", &rgb[0], &rgb[1], &rgb[2]) != 3) {
-		fail(arg, "FILE[=R,G,B[,line]]");
+		fail(arg, "FILE[=R,G,B[,line]][:NAME=VALUE]...");
 	}
-	*outline = eq && strstr(eq, ",line") != NULL;
-	return eq != NULL;
+	if (r && starts(r, ",line")) {
+		*outline = 1;
+		r += strlen(",line");
+	}
+	if (r && *r && *r != ':') {
+		fail(arg, "FILE[=R,G,B[,line]][:NAME=VALUE]...");
+	}
+	r = arg + n + strcspn(arg + n, ":");
+	*fields = *r ? r + 1 : NULL;
+	return arg[n] == '=';
 }
 
 // Draws the files of argv from o->a0 on, as page pg of k (0 all), at
@@ -1031,8 +1043,9 @@ static void draw_files(char **argv, int argc, const struct opts *o,
 		char path[PATH_LEN];
 		double rgb[3] = { 0, 0, 0 };
 		struct look lk = *page;
+		const char *fields = NULL;
 
-		(void)file_arg(argv[k], path, rgb, &lk.outline);
+		(void)file_arg(argv[k], path, rgb, &lk.outline, &fields);
 		lk.rgb = rgb;
 		lk.names = k == o->a0 ? page->names : 0;
 		lk.links = k == o->a0;
@@ -1147,22 +1160,25 @@ static void layer_of(const char *path, char name[LAYER_LEN])
 	free(buf);
 }
 
-// A file of a board's pages: its path, layer, color and whether it is
-// outlined.
+// A file of a board's pages: its path, layer, color, whether it is
+// outlined, and the fields of its page (NAME=VALUE, colon apart).
 struct sheet_file {
 	char path[PATH_LEN], layer[LAYER_LEN];
 	double rgb[3];
 	int outline;
+	const char *fields;
 };
 
 // A page of a board: its paper, the room of the drawing, the records of
-// its template, and the files of the outline and the holes.
+// its template and whether it fills $Scale (then no caption), the files
+// of the outline and the holes, and the number of pages.
 struct board_page {
 	double paper[2], room[4];
 	char **rec;
 	size_t nrec;
+	int own_scale;
 	struct sheet_file *edge, *drill;
-	size_t nedge, ndrill;
+	size_t nedge, ndrill, npages;
 };
 
 // Reads the sheet template: its paper, room, and line, poly and text
@@ -1195,6 +1211,13 @@ static void read_sheet(const char *path, struct board_page *bp)
 		    starts(buf, "text ")) {
 			add_arg(&bp->rec, &bp->nrec, xstrdup(buf));
 		}
+		if (starts(buf, "text ")) {
+			size_t n = strlen(buf);
+
+			bp->own_scale |=
+				n >= strlen(" $Scale") &&
+				!strcmp(buf + n - strlen(" $Scale"), " $Scale");
+		}
 	}
 	(void)fclose(f);
 	free(buf);
@@ -1215,6 +1238,30 @@ static const char *field_of(const struct opts *o, const char *name,
 		}
 	}
 	return dflt;
+}
+
+// The value of the field NAME of a page, the last of its fields (NAME=
+// VALUE, colon apart) that gives it, into v; else of -f, else dflt.
+static const char *page_field(const char *fields, const struct opts *o,
+			      const char *name, const char *dflt, char *v,
+			      size_t size)
+{
+	size_t n = strlen(name);
+	const char *found = NULL;
+	size_t len = 0;
+
+	for (const char *f = fields; f; f = strchr(f, ':')) {
+		f += *f == ':';
+		if (!strncmp(f, name, n) && f[n] == '=') {
+			found = f + n + 1;
+			len = strcspn(found, ":");
+		}
+	}
+	if (!found) {
+		return field_of(o, name, dflt);
+	}
+	copy_prefix(v, size, found, len);
+	return v;
 }
 
 // Writes s as a PostScript string, its parentheses and backslashes
@@ -1256,14 +1303,40 @@ static void sheet_poly(const char *s)
 	}
 }
 
-// Draws the template of page pg, the page of file, its fields filled.
-static void put_sheet(const struct board_page *bp, const struct opts *o, int pg,
-		      const char *file)
+// Draws the 10 mm scale bar of a text $Bar at (x, y), turned a
+// degrees, flush as align, its ticks size high, at the scale.
+static void put_bar(double size, double a, int align, struct pt at,
+		    double scale)
+{
+	double bar = BAR_MM * scale;
+
+	printf("gsave %.3f %.3f translate %.3f rotate %.2f setlinewidth "
+	       "newpath %.3f %.3f moveto 0 %.3f rlineto %.3f 0 rlineto "
+	       "0 %.3f rlineto stroke grestore\n",
+	       at.x, at.y, a, BAR_LW, -bar * align / 2, size, -size, bar, size);
+}
+
+// What a page of a board's fills its template with: its number, the
+// fields of its file, the scale's ratio and the scale.
+struct page_fill {
+	int pg;
+	const struct sheet_file *sf;
+	const char *ratio;
+	double scale;
+};
+
+// Draws the template of a page, its fields filled.
+static void put_sheet(const struct board_page *bp, const struct opts *o,
+		      const struct page_fill *pf)
 {
 	char page[FIELD_LEN];
+	char pages[FIELD_LEN];
+	char own[NAME_LEN];
+	const char *file = pf->sf->path;
 	const char *base = strrchr(file, '/');
 
-	(void)snprintf(page, sizeof page, "%d", pg);
+	(void)snprintf(page, sizeof page, "%d", pf->pg);
+	(void)snprintf(pages, sizeof pages, "%zu", bp->npages);
 	printf("0 setgray\n");
 	for (size_t i = 0; i < bp->nrec; i++) {
 		char *rec = bp->rec[i];
@@ -1282,13 +1355,25 @@ static void put_sheet(const struct board_page *bp, const struct opts *o, int pg,
 				&align, &v[2], &v[3], &at) == TEXT_FIELDS &&
 			   at > 0) {
 			const char *t = rec + at;
+			const char *dflt = "";
 
+			if (!strcmp(t, "$Bar")) {
+				put_bar(v[0], v[1], align,
+					(struct pt){ v[2], v[3] }, pf->scale);
+				continue;
+			}
 			if (!strcmp(t, "$Page")) {
-				t = field_of(o, "Page", page);
+				dflt = page;
+			} else if (!strcmp(t, "$Pages")) {
+				dflt = pages;
+			} else if (!strcmp(t, "$Scale")) {
+				dflt = pf->ratio;
 			} else if (!strcmp(t, "$File")) {
-				t = field_of(o, "File", base ? base + 1 : file);
-			} else if (*t == '$') {
-				t = field_of(o, t + 1, "");
+				dflt = base ? base + 1 : file;
+			}
+			if (*t == '$') {
+				t = page_field(pf->sf->fields, o, t + 1, dflt,
+					       own, sizeof own);
 			}
 			if (*t) {
 				strokes(t, v[0], v[1], align, v[2], v[3]);
@@ -1346,7 +1431,7 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 		       const struct sheet_file *sf, int pg)
 {
 	double room[4] = { bp->room[0], bp->room[1], bp->room[2],
-			   bp->room[3] - CAPTION_H };
+			   bp->room[3] - (bp->own_scale ? 0 : CAPTION_H) };
 	double need =
 		fmax((o->win[2] - o->win[0]) * MM_PT / (room[2] - room[0]),
 		     (o->win[3] - o->win[1]) * MM_PT / (room[3] - room[1]));
@@ -1354,6 +1439,7 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 				 floor(1 / need);
 	double scale = MM_PT * grow;
 	char ratio[FIELD_LEN];
+	struct page_fill pf = { pg, sf, ratio, scale };
 
 	(void)snprintf(ratio, sizeof ratio, grow < 1 ? "1:%g" : "%g:1",
 		       grow < 1 ? 1 / grow : grow);
@@ -1362,8 +1448,10 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 	printf("<< /PageSize [ %.0f %.0f ] >> setpagedevice\n", bp->paper[0],
 	       bp->paper[1]);
 	printf("1 setlinecap 1 setlinejoin\n");
-	put_sheet(bp, o, pg, sf->path);
-	caption(bp, sf, scale, ratio);
+	put_sheet(bp, o, &pf);
+	if (!bp->own_scale) {
+		caption(bp, sf, scale, ratio);
+	}
 	printf("gsave newpath %.3f %.3f %.3f %.3f rectclip\n", room[0], room[1],
 	       room[2] - room[0], room[3] - room[1]);
 	printf("%.4f %.4f translate %.6f dup scale %.4f %.4f translate\n",
@@ -1406,7 +1494,8 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		int given = 0;
 
 		memset(&sf, 0, sizeof sf);
-		given = file_arg(argv[k], sf.path, sf.rgb, &sf.outline);
+		given = file_arg(argv[k], sf.path, sf.rgb, &sf.outline,
+				 &sf.fields);
 
 		layer_of(sf.path, sf.layer);
 		if (!given) {
@@ -1429,6 +1518,7 @@ static void board_pages(int argc, char **argv, struct opts *o)
 	if (!np) {
 		fail("vecps", "no layer to draw a page of");
 	}
+	bp.npages = np;
 	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
 	       "%%%%EndComments\n",

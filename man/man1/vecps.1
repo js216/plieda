@@ -32,7 +32,7 @@ vecps \- draw vector files as pages of PostScript
 .B \-f
 .IR name = value
 ] ...
-.IR file [= r , g , b [, line ]]
+.IR file [= r , g , b [, line ]][: name = value [:...]]
 \&...
 .SH DESCRIPTION
 .I Vecps
@@ -77,13 +77,23 @@ draws each page on the sheet template
 .I sheet
 .RI ( schsym (5)):
 its paper and room, its lines, polys (their holes open to the paper)
-and texts, each
+and texts.
+A text that is
 .BI $ name
-in a text the value of
+is the value of the field: the page's own, given after its file, each
+.BI : name = value
+up to the next colon, the last given; else that of
 .BR \-f ,
-the last given, or nothing; $Page is the page by default and $File
-the file.
-Without it the page is letter, landscape.
+the last given; else, for these alone, the value made: $Page the page,
+$Pages the number of pages, $Scale the scale (2:1, 1:1.7) and $File the
+file; else nothing.
+A text $Bar is the 10 mm scale bar instead, its ticks as high as the
+text's capitals, turned and flush as the text.
+A template with a text $Scale has no caption: the room is all the
+drawing's.
+Without
+.B \-s
+the page is letter, landscape.
 Each page is bookmarked by its layer, and a Title field is the title of
 the document.
 .PP
@@ -105,6 +115,8 @@ cd vec && vecps -b -s $LIB/sheets/sch_a.sheet -f Title=ch1 -f Rev=A \e
 	edge.vec drill.vec topsilk.vec toppaste.vec topmask.vec top.vec \e
 	bottom.vec bottommask.vec bottompaste.vec bottomsilk.vec |
 	ps2pdf - ch1-board.pdf
+vecps -b -s framed.sheet -f View=top top.vec=.8,.2,.2:Layer=F.Cu \e
+	bottom.vec:Layer=B.Cu:View=bottom edge.vec > layers.ps
 .fi
 .SH SEE ALSO
 vec(5), schsym(5), gbrvec(1), pcbvec(1), ps2pdf(1)
