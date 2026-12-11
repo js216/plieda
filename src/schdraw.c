@@ -101,7 +101,8 @@
 #define SLIDE_COST 0.4 // and of a point of slide.
 #define OVER_COST 1.0 // A point of a name past the ends of its piece,
 #define UNDER_COST 1e4 // and a name under it, beyond any slide,
-#define SPACE_COST 50.0 // and one less than a space off other text.
+#define SPACE_COST 50.0 // and one too near other text (level_near).
+#define LEVEL_GAP 3.0 // The spaces a label keeps from text level with it.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
@@ -2312,36 +2313,94 @@ static double clash(const struct draw *dr, const double a[4], size_t self)
 	return clash_but(dr, a, self, -1);
 }
 
-// Whether the label of part self in the box b stands less than a space
-// (the height of its text) across from the text of a flag, a name or
-// another label beside it, so that the two would read as one.
-static int label_near(const struct draw *dr, const double b[4], size_t self)
+// The box of line l of the label b standing in the box at, on side s
+// of its part, as label_lines writes it, into c.
+static void label_line_box(const struct label *b, const double at[4], int s,
+			   int l, double c[4])
 {
-	const double a[4] = { b[0] - TEXT, b[1], b[2] + TEXT, b[3] };
+	double w = 0;
+	double y = at[1] + b->h - TEXT - (l * LEAD);
+
+	for (int r = 0; r < b->nrun[l]; r++) {
+		w += sch_text_width(b->run[l][r].s, b->run[l][r].size);
+	}
+	c[0] = at[0];
+	if (s == SCH_U || s == SCH_D) {
+		c[0] += (b->w - w) / 2;
+	} else if (s == SCH_L) {
+		c[0] += b->w - w;
+	}
+	c[1] = y - DESCENT;
+	c[2] = c[0] + w;
+	c[3] = y + TEXT;
+}
+
+// Whether the text in the box c stands too near a line of the label b
+// in the box at, on side s, so that the two would read as one: level
+// with it (sharing half the height of the lower) nearer than LEVEL_GAP
+// spaces (a space the height of the text) end to end, else nearer than
+// a space beside, above or below it.
+static int level_near(const struct label *b, const double at[4], int s,
+		      const double c[4])
+{
+	for (int l = 0; l < b->nline; l++) {
+		double t[4];
+		double h = 0;
+		double gap = 0;
+
+		label_line_box(b, at, s, l, t);
+		h = fmin(t[3] - t[1], c[3] - c[1]);
+		gap = (fmin(t[3], c[3]) - fmax(t[1], c[1]) >= h / 2 ?
+			       LEVEL_GAP :
+			       1) *
+		      TEXT;
+		if (cover((double[4]){ t[0] - gap, t[1], t[2] + gap, t[3] },
+			  c) > 0 ||
+		    cover((double[4]){ t[0], t[1] - TEXT, t[2], t[3] + TEXT },
+			  c) > 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the label of part self in the box b, on side s, stands too
+// near the text of a flag, a name or a line of another label, as
+// level_near has it.
+static int label_near(const struct draw *dr, const double b[4], int s,
+		      size_t self)
+{
+	const struct label *lb = &dr->labels[self];
 	double c[4];
 	struct text_at ta = { NAN, NAN, 0 };
 
 	for (size_t k = 0; k < dr->sch.nnetname; k++) {
-		if (name_box(dr, k, c) && cover(a, c) > 0) {
+		if (name_box(dr, k, c) && level_near(lb, b, s, c)) {
 			return 1;
 		}
 	}
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
 		const struct label *l = &dr->labels[i];
+		double at[4];
 
 		if (q->dev->shape->flag) {
-			if (flag_box(dr, q, c, &ta) && cover(a, c) > 0) {
+			if (flag_box(dr, q, c, &ta) &&
+			    level_near(lb, b, s, c)) {
 				return 1;
 			}
 			continue;
 		}
-		if (i != self && l->nline && l->side >= 0) {
-			c[0] = l->x;
-			c[1] = l->y;
-			c[2] = l->x + l->w;
-			c[3] = l->y + l->h;
-			if (cover(a, c) > 0) {
+		if (i == self || !l->nline || l->side < 0) {
+			continue;
+		}
+		at[0] = l->x;
+		at[1] = l->y;
+		at[2] = l->x + l->w;
+		at[3] = l->y + l->h;
+		for (int n = 0; n < l->nline; n++) {
+			label_line_box(l, at, l->side, n, c);
+			if (level_near(lb, b, s, c)) {
 				return 1;
 			}
 		}
@@ -2438,7 +2497,7 @@ static void place_label(struct draw *dr, size_t i)
 				c = (c > 0 ? CLASH_RULE + c : 0) +
 				    r * SIDE_COST + fabs(lt.t) * SLIDE_COST +
 				    lt.out +
-				    label_near(dr, box, i) * SPACE_COST;
+				    label_near(dr, box, s, i) * SPACE_COST;
 				// Only a place that would win is checked.
 				if (c < best && c < CLASH_RULE &&
 				    !label_fits(dr, i, box, m, nm)) {
