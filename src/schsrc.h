@@ -168,10 +168,11 @@ struct sch_page {
 };
 
 // A note of the source: the group it is said in, by its path (NULL
-// outside any group), its text and its line.
+// outside any group), its text, its line, and whether it is a layout
+// note (layout TEXT), a brief for the board, not a note for the reader.
 struct sch_note {
 	char *group, *text;
-	int line;
+	int line, layout;
 };
 
 // A part outside a group that the group's notes speak of: the group by

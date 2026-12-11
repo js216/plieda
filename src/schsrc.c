@@ -80,16 +80,16 @@ void sch_warn(const char *fmt, ...)
 }
 
 // Whether word n of the line, its words before it w, may be quoted: a
-// name of a show statement, or, on a line that is no note, title or
-// field of the title block, the name or the value of a part's field
-// (field NAME VALUE) or the name of its show or hide.
+// name of a show statement, or, on a line that is no note, layout,
+// title or field of the title block, the name or the value of a part's
+// field (field NAME VALUE) or the name of its show or hide.
 static int quotable(char **w, int n)
 {
 	if (n >= 1 && !strcmp(w[0], "show")) {
 		return 1;
 	}
-	if (n < 2 || !strcmp(w[0], "note") || !strcmp(w[0], "title") ||
-	    !strcmp(w[0], "field")) {
+	if (n < 2 || !strcmp(w[0], "note") || !strcmp(w[0], "layout") ||
+	    !strcmp(w[0], "title") || !strcmp(w[0], "field")) {
 		return 0;
 	}
 	return !strcmp(w[n - 1], "field") || !strcmp(w[n - 1], "show") ||
@@ -5659,7 +5659,8 @@ static void read_end(struct reader *rd)
 }
 
 // note TEXT: for the people and the agents that read the source, and
-// for the viewer, which shows it by its group.
+// for the viewer, which shows it by its group; layout TEXT alike, a
+// brief for whoever lays out the board.
 static void read_note(struct reader *rd, char **w, int n)
 {
 	struct sch_note nt;
@@ -5667,6 +5668,7 @@ static void read_note(struct reader *rd, char **w, int n)
 	nt.group = rd->depth ? sch_strdup(rd->group_path) : NULL;
 	nt.text = join(w + 1, n - 1);
 	nt.line = rd->line_no;
+	nt.layout = !strcmp(w[0], "layout");
 	rd->s->note = grow(rd->s->note, rd->s->nnote, sizeof *rd->s->note);
 	rd->s->note[rd->s->nnote++] = nt;
 }
@@ -5871,7 +5873,7 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_group(rd, w[1]);
 	} else if (!strcmp(w[0], "end") && n == 1) {
 		read_end(rd);
-	} else if (!strcmp(w[0], "note")) {
+	} else if (!strcmp(w[0], "note") || !strcmp(w[0], "layout")) {
 		read_note(rd, w, n);
 	} else if (!strcmp(w[0], "port") && n == 3) {
 		read_port(rd, w);
@@ -6760,7 +6762,7 @@ static void count_part(struct reader *rd, char **w, int n)
 	static const char *const said[] = { "group", "end",   "note",  "port",
 					    "nc",    "class", "about", "wire",
 					    "field", "title", "sheet", "scale",
-					    "badge" };
+					    "badge", "layout" };
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;
 	const char *prefix = NULL;

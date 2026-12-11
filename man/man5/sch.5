@@ -25,6 +25,7 @@ group NAME
 end
 port NAME PIN
 note TEXT
+layout TEXT
 about PART...
 badge SIDE [of PART...]
 show NAME...
@@ -95,6 +96,10 @@ pages listed, BUF(1,2); one on a single page of several is warned of.
 .B note
 is for the reader, shown by the viewers, not printed, and never names
 designators.
+.B layout
+is a layout note, a brief for whoever lays out the board (positions,
+sides, orientations): as a note, but its badge marked L, not N, after
+the group's note badges, and carried into the netlist.
 .B about
 names parts outside the group its notes speak of, lit with them.
 .B badge
@@ -104,6 +109,7 @@ parts' box, or of the parts named; one per group, inside a group.
 .nf
 group first
   note the 10N capacitors of the first row go right at the pins
+  layout the 10N capacitors on the bottom, under the pins
   about c1 c2 c3 c4
   badge left of c1 c2
 end
