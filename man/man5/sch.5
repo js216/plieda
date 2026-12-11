@@ -52,7 +52,8 @@ PLACE is one of
 .nf
 WAY from PIN [near] [by PIN]
                         joined to the pin
-WAY of PART [by PIN]    next to the part, not joined
+WAY of PART[.PIN] [by PIN]
+                        next to the part, not joined
 beside PART [WAY]       in parallel with the part
 between PIN and PIN WAY [by PIN]
                         joined to both pins, out the way past them
@@ -163,6 +164,8 @@ pull-up).
 .B of
 next to the part, not joined, a shared net's pins in line; of a part of
 another group it starts a new block.
+Of PART.PIN, that pin is the part's pin lined up; a pin that shares
+no net with the part is a fault.
 Where the part's pin points across the way and the other's faces back,
 that one stands out past the pin's end, by the length of the pin's name
 if it has one, what of its block stands past the end keeps beyond the

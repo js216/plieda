@@ -806,6 +806,8 @@ struct place {
 	int near; // Whether it hangs right at its pin, said near.
 	char *ref[2], *scope;
 	size_t pid[2], part; // The pins or the part it is placed against.
+	int onpin; // Whether of names a pin of the part, PART.PIN,
+	size_t opin; // and its index.
 	char *group; // Or the group, as its path and a dot ("ch1.").
 };
 
@@ -1041,9 +1043,9 @@ static long pin_named(struct reader *rd, const char *full)
 
 // Looks a name up in its group, then in each group round it, out to
 // the page.  kind 0 finds a part, kind 1 a pin (PART.PIN or a port).
-// Returns the part or the pin, -1 for a port not yet known, or -2 (the
-// fault told).
-static long lookup(struct reader *rd, struct scoped sn, int kind)
+// Returns the part or the pin, -1 for a port not yet known, -2 (the
+// fault told) or NOT_HERE.
+static long seek(struct reader *rd, struct scoped sn, int kind)
 {
 	char prefix[LINE];
 
@@ -1069,9 +1071,20 @@ static long lookup(struct reader *rd, struct scoped sn, int kind)
 			*prefix = 0;
 		}
 	}
-	fault(rd->faults, "%s: no %s %s here", rd->where, kind ? "pin" : "part",
-	      sn.name);
-	return -2;
+	return NOT_HERE;
+}
+
+// As seek, but NOT_HERE is a fault: -2.
+static long lookup(struct reader *rd, struct scoped sn, int kind)
+{
+	long q = seek(rd, sn, kind);
+
+	if (q == NOT_HERE) {
+		fault(rd->faults, "%s: no %s %s here", rd->where,
+		      kind ? "pin" : "part", sn.name);
+		return -2;
+	}
+	return q;
 }
 
 // The pin of a name, or -1 (the fault told).
@@ -2978,7 +2991,7 @@ static int power_net(struct reader *rd, size_t i)
 // of class power.  Of the pins of k only the pin only, unless it is -1.
 // Returns whether there is one.
 static int shared_pins(struct reader *rd, size_t k, size_t o, size_t only,
-		       size_t pr[2])
+		       size_t oonly, size_t pr[2])
 {
 	size_t nk = rd->s->part[k].dev->shape->npin;
 	size_t no = rd->s->part[o].dev->shape->npin;
@@ -2988,6 +3001,7 @@ static int shared_pins(struct reader *rd, size_t k, size_t o, size_t only,
 		size_t r = n % no;
 
 		if ((only != (size_t)-1 && p != only) ||
+		    (oonly != (size_t)-1 && r != oonly) ||
 		    root(rd, rd->base[k] + p) != root(rd, rd->base[o] + r) ||
 		    (n < nk * no && power_net(rd, rd->base[k] + p))) {
 			continue;
@@ -3136,7 +3150,8 @@ static int of_pins(struct reader *rd, size_t k, long o, size_t pr[2])
 
 	return o >= 0 &&
 	       shared_pins(rd, k, (size_t)o,
-			   lies_along(pl->lie, pl->dir) ? e : (size_t)-1, pr);
+			   lies_along(pl->lie, pl->dir) ? e : (size_t)-1,
+			   pl->onpin ? pl->opin : (size_t)-1, pr);
 }
 
 // Turns part k, placed of the part o (or of a group, o -1), as its
@@ -3156,6 +3171,10 @@ static int turn_of(struct reader *rd, size_t k, long o, size_t pr[2])
 	int along = lies_along(pl->lie, pl->dir);
 	int got = of_pins(rd, k, o, pr);
 
+	if (pl->onpin && !got) {
+		fault(rd->faults, "%s: %s shares no net with %s", rd->where,
+		      pl->ref[0], q->name);
+	}
 	if (along && got) {
 		e = pr[0];
 	}
@@ -5495,7 +5514,7 @@ static int lacks_word(char **w, int n, int i)
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
-// into pl: WAY from PIN, WAY of PART, beside PART [WAY], between PIN
+// into pl: WAY from PIN, WAY of PART[.PIN], beside PART [WAY], between PIN
 // and PIN WAY or bottom; *i is set to its last word.  Returns 1 if it is one,
 // 0 if not, -1 on a fault.
 static int read_placement(struct reader *rd, char **w, int n, int *i,
@@ -6373,6 +6392,22 @@ static void resolve_ports(struct reader *rd)
 	}
 }
 
+// The part said with of PART, or of PART.PIN, the pin noted in pl; -2
+// if neither is (the fault told).
+static long of_part(struct reader *rd, struct place *pl)
+{
+	struct scoped sn = { pl->ref[0], pl->scope };
+	long a = seek(rd, sn, 0);
+	long p = a == NOT_HERE ? seek(rd, sn, 1) : NOT_HERE;
+
+	if (p >= 0) {
+		pl->onpin = 1;
+		pl->opin = rd->pins[p].pin;
+		return (long)rd->pins[p].part;
+	}
+	return p == -2 ? -2 : a == NOT_HERE ? lookup(rd, sn, 0) : a;
+}
+
 // Looks up the anchor of part k, and makes the joins it makes; a part
 // whose anchor is not found is left out.
 static void resolve_anchor(struct reader *rd, size_t k)
@@ -6395,8 +6430,11 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			return;
 		}
 	}
-	if (pl->kind == BESIDE || pl->kind == OF) {
+	if (pl->kind == BESIDE) {
 		a = lookup(rd, (struct scoped){ pl->ref[0], pl->scope }, 0);
+	}
+	if (pl->kind == OF) {
+		a = of_part(rd, pl);
 	}
 	if (a < 0 || b < 0) {
 		rd->dead[k] = 1;
@@ -6465,31 +6503,9 @@ static long part_or_pin(struct reader *rd, struct scoped sn)
 // The part named sn, as seen from its scope, or -1.
 static long part_in_scope(struct reader *rd, struct scoped sn)
 {
-	char prefix[LINE];
+	long q = seek(rd, sn, 0);
 
-	(void)snprintf(prefix, sizeof prefix, "%s", sn.scope);
-	for (;;) {
-		char full[2 * LINE];
-		char *dot = NULL;
-		long q = 0;
-
-		(void)snprintf(full, sizeof full, "%s%s%s", prefix,
-			       *prefix ? "." : "", sn.name);
-		q = part_named(rd, full);
-		if (q >= 0) {
-			return q;
-		}
-		if (!*prefix) {
-			break;
-		}
-		dot = strrchr(prefix, '.');
-		if (dot) {
-			*dot = 0;
-		} else {
-			*prefix = 0;
-		}
-	}
-	return -1;
+	return q >= 0 ? q : -1;
 }
 
 // Records the part of the about statement l, of the group it is said
