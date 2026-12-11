@@ -5156,7 +5156,9 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	// A copy of the rings, a piece of them a set of its own: its
 	// outline, then its holes.
 	rs = pcb_alloc((cut->n + 1) * sizeof *rs);
-	memcpy(rs, cut->r, cut->n * sizeof *rs);
+	if (cut->n) {
+		memcpy(rs, cut->r, cut->n * sizeof *rs);
+	}
 	for (size_t i = 0; i < cut->n; i++) {
 		struct pg_set piece = { &rs[i], 1, 1 };
 		struct pg_set both = { NULL, 0, 0 };
