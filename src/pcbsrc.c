@@ -72,8 +72,17 @@ enum {
 // The narrowest copper of an area: KiCad's zone minimum width
 // (ZONE_THICKNESS_MM, pcbnew/zones.h).
 #define FILLWIDTH 0.25
+// A thermal relief as KiCad's zones make it: the gap round a pad and
+// the width of a spoke (ZONE_THERMAL_RELIEF_GAP_MM and
+// ZONE_THERMAL_RELIEF_COPPER_WIDTH_MM, pcbnew/zones.h), and the least
+// spokes that join it, fewer a starved thermal (DEFAULT_MINRESOLVEDSPOKES,
+// include/board_design_settings.h).
+#define THERMALGAP 0.5
+#define SPOKEWIDTH 0.5
+#define SPOKES 2
 #define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
+#define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 #define OUT 1e4 // Past the edge of any board, in mm.
 #define PARALLEL 0.05 // The sine of the angle of two segments run parallel.
 #define GROUND "GND" // A net whose name holds this is a ground.
@@ -2019,6 +2028,36 @@ int pcb_relieved(const struct pcb *b, size_t q, size_t k)
 	return s.layer >= 0 && pcb_region_at(b, n, s.layer, s.x, s.y, 0);
 }
 
+int pcb_solid(const struct pcb *b, size_t q, size_t k)
+{
+	const struct fp *f = b->part[q].fp;
+
+	for (size_t i = 0; i < b->nsolid; i++) {
+		const struct pcb_end *e = &b->solid[i];
+
+		if (e->part == q &&
+		    (e->pad == PCB_ALL_PADS ||
+		     !strcmp(f->pad[e->pad].name, f->pad[k].name))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_spoked(const struct pcb *b, const struct pcb_region *r, size_t q,
+	       size_t k)
+{
+	struct pcb_spot s;
+
+	if (r->net < 0 || !b->part[q].placed || !b->part[q].fp ||
+	    pcb_net_of(b, q, k) != r->net) {
+		return 0;
+	}
+	pcb_spot(b, &b->part[q], k, &s);
+	return (s.layer < 0 || s.layer == r->layer) && !pcb_solid(b, q, k) &&
+	       !pcb_relieved(b, q, k);
+}
+
 int pcb_ground(const struct pcb *b, int n)
 {
 	return n >= 0 && strstr(b->net[n].name, GROUND) != NULL;
@@ -2625,6 +2664,13 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	} else if (!strcmp(w[1], "zonegap") && n == 3) {
 		b->zonegap = v[0];
 		b->zoneline = st->line;
+	} else if (!strcmp(w[1], "thermalgap") && n == 3 && v[0] >= 0) {
+		b->thermalgap = v[0];
+	} else if (!strcmp(w[1], "spokewidth") && n == 3 && v[0] > 0) {
+		b->spokewidth = v[0];
+	} else if (!strcmp(w[1], "spokes") && n == 3 && v[0] >= 0 &&
+		   v[0] <= PCB_SPOKES && v[0] == floor(v[0])) {
+		b->spokes = (int)v[0];
 	} else if (!strcmp(w[1], "fillwidth") && n == 3) {
 		b->fillwidth = v[0];
 		if (v[0] < 0) {
@@ -2642,8 +2688,9 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 			b, st->line,
 			"rule clearance|track|via|viagap|maskweb|drillgap|"
 			"holegap|ring|viaring|drill|unplated|planemargin|railtrack|decap|probe|refsize|"
-			"silkwidth|silktext|silkgap|zonegap|fillwidth|edge ... "
-			"(rule zonegap D [on LAYER])");
+			"silkwidth|silktext|silkgap|zonegap|fillwidth|thermalgap|"
+			"spokewidth|spokes|edge ... (rule zonegap D [on LAYER]; "
+			"rule spokes 0 to 4)");
 	}
 }
 
@@ -5241,6 +5288,100 @@ static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 	}
 }
 
+double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
+		  size_t k, struct pg_set *gap, struct pg_set *spokes,
+		  double in[PCB_SPOKES][2], double out[PCB_SPOKES][2])
+{
+	struct pcb_spot s;
+	double g = b->thermalgap;
+	double w = 0;
+	int round = 0;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	round = s.shape == PAD_CIRCLE;
+	if (round) {
+		pg_disk(gap, s.x, s.y, (s.w / 2) + g);
+	} else {
+		const double c[4] = { s.x - (s.w / 2), s.y - (s.h / 2),
+				      s.x + (s.w / 2), s.y + (s.h / 2) };
+
+		pg_box(gap, c, g);
+	}
+	w = fmin(b->spokewidth, fmin(s.w, s.h));
+	if (r->area && b->fillwidth > 0 && w < b->fillwidth) {
+		return 0;
+	}
+	for (int i = 0; i < PCB_SPOKES; i++) {
+		// Along x and y, or of a round pad at 45 degrees.
+		double a = (i * HALF_PI) + (round ? HALF_PI / 2 : 0);
+		double dx = cos(a);
+		double dy = sin(a);
+		double e =
+			round ? s.w / 2 :
+				fmin(fabs(dx) > EPS ? s.w / 2 / fabs(dx) : FAR,
+				     fabs(dy) > EPS ? s.h / 2 / fabs(dy) : FAR);
+		double len = e + g + w;
+		double xy[2 * BOX_PTS] = {
+			s.x - (dy * w / 2),
+			s.y + (dx * w / 2),
+			s.x + (dy * w / 2),
+			s.y - (dx * w / 2),
+			s.x + (dx * len) + (dy * w / 2),
+			s.y + (dy * len) - (dx * w / 2),
+			s.x + (dx * len) - (dy * w / 2),
+			s.y + (dy * len) + (dx * w / 2),
+		};
+
+		pg_poly(spokes, xy, BOX_PTS);
+		in[i][0] = s.x + (dx * (e + (g / 2)));
+		in[i][1] = s.y + (dy * (e + (g / 2)));
+		out[i][0] = s.x + (dx * (e + g + (w / 2)));
+		out[i][1] = s.y + (dy * (e + g + (w / 2)));
+	}
+	return w;
+}
+
+// Takes into s the thermal reliefs of region r near box c: of each pad
+// it joins by spokes (pcb_spoked), its gap less the spokes of them all.
+static void pour_reliefs(const struct pcb *b, const struct pcb_region *r,
+			 const double c[4], struct pg_set *s)
+{
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set spokes = { NULL, 0, 0 };
+	struct pg_set less = { NULL, 0, 0 };
+	double in[PCB_SPOKES][2];
+	double out[PCB_SPOKES][2];
+
+	for (size_t q = 0; r->net >= 0 && q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			struct pcb_spot sp;
+			double t[4];
+
+			if (!pcb_spoked(b, r, q, k)) {
+				continue;
+			}
+			pcb_spot(b, p, k, &sp);
+			t[0] = sp.x - (sp.w / 2);
+			t[1] = sp.y - (sp.h / 2);
+			t[2] = sp.x + (sp.w / 2);
+			t[3] = sp.y + (sp.h / 2);
+			if (boxes_meet(t, b->thermalgap, c)) {
+				(void)pcb_relief(b, r, q, k, &gap, &spokes, in,
+						 out);
+			}
+		}
+	}
+	if (gap.n) {
+		less = pg_op(&gap, &spokes, PG_DIFF);
+		pg_add(s, &less);
+	}
+	pg_free(&gap);
+	pg_free(&spokes);
+	pg_free(&less);
+}
+
 // Takes into s the cutouts of the board grown by e: each the box of its
 // corners' centers grown by their radius and e.
 static void pour_cutouts(const struct pcb *b, double e, struct pg_set *s)
@@ -5411,6 +5552,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 		pour_cutouts(b, e, &less);
 	}
 	pour_cuts(b, r, c, &less);
+	pour_reliefs(b, r, c, &less);
 	for (const struct pcb_region *o = b->region; r->area && o < r; o++) {
 		const struct pcb_area *d = &done[o - b->region];
 
@@ -5469,6 +5611,62 @@ struct pcb_area *pcb_areas(const struct pcb *b, int planes)
 		}
 	}
 	return a;
+}
+
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_region *r,
+		      const struct pcb_area *a, size_t q, size_t k, int *all)
+{
+	struct pcb_spot s;
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set spokes = { NULL, 0, 0 };
+	struct pg_set shape = { NULL, 0, 0 };
+	struct pcb_area near = { { NULL, 0, 0 }, NULL };
+	double in[PCB_SPOKES][2];
+	double out[PCB_SPOKES][2];
+	int joined = 0;
+	int inside = 1;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	if (r->area) {
+		pour_shape(b, r, &shape);
+		inside = pg_piece_at(&shape, s.x, s.y) >= 0;
+		pg_free(&shape);
+	} else if (!r->whole) {
+		inside = pcb_region_holds(b, r, s.x, s.y, 0);
+	}
+	*all = -1;
+	if (!inside) {
+		return 0;
+	}
+	*all = pcb_relief(b, r, q, k, &gap, &spokes, in, out) > 0 ? PCB_SPOKES :
+								    0;
+	if (!a) {
+		// The plane round the pad as drawn: a region of a box that
+		// holds the relief and some way past it.
+		struct pcb_region here = *r;
+		double m = (fmax(s.w, s.h) / 2) + b->thermalgap +
+			   (2 * b->spokewidth);
+		const double c[4] = { s.x - m, s.y - m, s.x + m, s.y + m };
+
+		here.whole = 0;
+		here.area = 0;
+		here.cut = (struct pg_set){ NULL, 0, 0 };
+		pg_box(&here.cut, c, 0);
+		near = pour(b, &here, NULL);
+		pg_free(&here.cut);
+		a = &near;
+	}
+	for (int i = 0; i < *all; i++) {
+		long p = pg_piece_at(&a->cut, in[i][0], in[i][1]);
+		long o = pg_piece_at(&a->cut, out[i][0], out[i][1]);
+
+		joined += p >= 0 && p == o && a->kept[p];
+	}
+	pg_free(&gap);
+	pg_free(&spokes);
+	pg_free(&near.cut);
+	free(near.kept);
+	return joined;
 }
 
 void pcb_free_areas(const struct pcb *b, struct pcb_area *a)
@@ -6486,6 +6684,41 @@ static void known_blocks(struct pcb *b, const double own[2])
 	}
 }
 
+// Reads the solid statements (solid PART|PIN...), the source's own told
+// their faults: a word that is no part or pin.
+static void read_solids(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int tell = i < b->nown;
+
+		if (strcmp(st->w[0], "solid") != 0) {
+			continue;
+		}
+		if (st->n < 2 && tell) {
+			pcb_error(b, st->line, "solid PART|PIN...");
+		}
+		for (int j = 1; j < st->n; j++) {
+			struct pcb_end e = { 0, PCB_ALL_PADS };
+			long q = part_named(b, st->w[j]);
+
+			if (q >= 0) {
+				e.part = (size_t)q;
+			} else if (!pcb_pin(b, st->w[j], &e)) {
+				if (tell) {
+					pcb_error(b, st->line,
+						  "solid %s: no part or pin",
+						  st->w[j]);
+				}
+				continue;
+			}
+			b->solid =
+				pcb_grow(b->solid, b->nsolid, sizeof *b->solid);
+			b->solid[b->nsolid++] = e;
+		}
+	}
+}
+
 // Reads the overlap statements, the source's own told their faults: a
 // part not of the board, a part named twice, a pair stated twice.
 static void read_overlaps(struct pcb *b)
@@ -6583,6 +6816,9 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	b->silkgap = SILKGAP;
 	b->zonegap = NAN;
 	b->fillwidth = FILLWIDTH;
+	b->thermalgap = THERMALGAP;
+	b->spokewidth = SPOKEWIDTH;
+	b->spokes = SPOKES;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
 	fs.dir[0] = pcb_alloc(dn + sizeof(own));
@@ -6632,6 +6868,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	give_pads(b, &pd);
 	read_copies(b);
 	read_overlaps(b);
+	read_solids(b);
 	read_rooted(b);
 	net_widths(b);
 	read_widths(b);
@@ -6752,6 +6989,7 @@ void pcb_free(struct pcb *b)
 	}
 	free(b->closed);
 	free(b->overlap);
+	free(b->solid);
 	for (size_t i = 0; i < b->nsec; i++) {
 		free(b->sec_name[i]);
 		free(b->sec_text[i]);

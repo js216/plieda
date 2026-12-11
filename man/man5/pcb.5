@@ -38,6 +38,7 @@ rule railtrack L | decap L | probe D | refsize S
 rule silkwidth W | silktext H | silkgap D
 rule zonegap D [on LAYER]
 rule fillwidth W
+rule thermalgap D | spokewidth W | spokes N
 footprint MPN FP                     footprint of a part number or type
 block GROUP                          a group laid out alone
 block GROUP as GROUP                 a copy of the second block
@@ -70,6 +71,7 @@ hop PIN PIN under NET... [on LAYER]
 track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of PART
 area NET on LAYER over THING... [GAP]
 area NET on LAYER poly X Y X Y X Y... of PART
+solid PART|PIN...
 clear PART|GROUP
 unplaced GROUP
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
@@ -156,6 +158,12 @@ at least rule clearance, less is a fault), per layer with on LAYER, the
 last line holding;
 .B fillwidth
 the narrowest copper of an area (0.25, 0 for none);
+.B thermalgap
+the gap of a thermal relief round its pad (0.5);
+.B spokewidth
+the width of its spokes (0.5);
+.B spokes
+the least spokes that join a pad, 0 to 4 (2; fewer is a fault);
 .B refsize
 designator size, 0.5 to 2.0 (1.0; outside is a fault);
 .B silkwidth
@@ -223,6 +231,18 @@ A via in no region is a fault: name another thing in over, or turn the
 via.
 A block with no fixed part lays no regions; one with a fixed part lays
 those whose things all stand in its round.
+.PP
+A zone (a plane, a region or an area) joins each pad of its net on its
+layer, through-hole or surface, by a thermal relief: a gap of rule
+thermalgap round the pad's shape, crossed by 4 spokes of rule
+spokewidth (no wider than the pad's narrow side) from the pad's middle,
+along x and y, of a round pad at 45 degrees.
+An area draws no spokes narrower than rule fillwidth.
+A pad of a solid statement joins solid; a pad the plane joins by a
+neck (Widths) is cleared of it by the clearance.
+A pad in a zone joined by fewer spokes than rule spokes (a spoke joins
+where its copper crosses the gap to the zone) is a starved thermal, a
+fault.
 .SS Placement
 fix puts a part where the mechanics put it.
 .TP
@@ -327,10 +347,15 @@ more, not crossing).
 Cut by clearance round other nets, zonegap round earlier areas,
 edge from the outline; then what is narrower than rule fillwidth
 (what no disk of that width inside it covers) is taken off; pads of
-its net lie in it solid; pieces holding nothing of its net are dropped.
+its net join it by thermal reliefs (Planes); pieces holding nothing of
+its net are dropped.
 It is no plane: tracks are still routed, then taken off where they lie
 on it.
 A block's round lays it only if it knows all its things.
+.TP
+.B solid
+the pads of the parts and pins named join the zones of their net
+solid, with no thermal relief.
 .TP
 .B clear
 no track of a net with no pad on the part enters its courtyard on its

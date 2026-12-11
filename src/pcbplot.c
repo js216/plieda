@@ -167,9 +167,33 @@ static int in_region(const struct reg *rg, const double c[4], double g)
 	return 0;
 }
 
+// Clears the thermal relief of pad k of part q in the region: its gap
+// less its spokes (pcb_relief).
+static void plane_relief(const struct plotter *pl, const struct reg *rg,
+			 size_t q, size_t k)
+{
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set spokes = { NULL, 0, 0 };
+	struct pg_set clear = { NULL, 0, 0 };
+	double in[PCB_SPOKES][2];
+	double out[PCB_SPOKES][2];
+
+	(void)pcb_relief(pl->b, rg->r, q, k, &gap, &spokes, in, out);
+	clear = pg_op(&gap, &spokes, PG_DIFF);
+	for (size_t i = 0; i < clear.n; i++) {
+		double *xy = pg_ring_xy(&clear.r[i]);
+
+		pl->p->region(pl->ctx, xy, clear.r[i].n + 1);
+		free(xy);
+	}
+	pg_free(&gap);
+	pg_free(&spokes);
+	pg_free(&clear);
+}
+
 // Clears the region round the pads of other nets, by the clearance and
-// round a plated hole by rule holegap, and round its own pads that join
-// it by a neck (a thermal relief).
+// round a plated hole by rule holegap, round its own pads that join it
+// by a neck, and the thermal relief of each pad it joins by spokes.
 static void plane_pads(const struct plotter *pl, const struct reg *rg)
 {
 	const struct pcb *b = pl->b;
@@ -187,6 +211,11 @@ static void plane_pads(const struct plotter *pl, const struct reg *rg)
 			c[1] = s.y - (s.h / 2);
 			c[2] = s.x + (s.w / 2);
 			c[3] = s.y + (s.h / 2);
+			if (pcb_spoked(b, r, q, k) &&
+			    in_region(rg, c, b->thermalgap)) {
+				plane_relief(pl, rg, q, k);
+				continue;
+			}
 			if ((s.layer == r->layer || s.layer < 0) &&
 			    (n < 0 || strcmp(b->net[n].name, r->name) != 0 ||
 			     pcb_relieved(b, q, k)) &&

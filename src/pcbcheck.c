@@ -14,7 +14,8 @@
 //   where its footprint's joined record says so, else by copper;
 //   the zones of two nets on one layer, the regions of planes and the
 //   areas as drawn, keep rule zonegap apart; the copper of an area is
-//   no narrower than rule fillwidth;
+//   no narrower than rule fillwidth; a pad a zone joins by a thermal
+//   relief is joined by rule spokes or more;
 //   copper of two nets keeps the clearance apart (the larger of their
 //   classes' clearances, where one is past it), and the edge rule from
 //   the outline and the cutouts, measured from the copper itself to the
@@ -4807,6 +4808,53 @@ static void check_fillwidth(struct check *ck)
 	}
 }
 
+// Each pad a zone joins by spokes (an area, a region of a plane or a
+// whole plane; pcb_spoked), lying in the zone, joined by no fewer spokes
+// than rule spokes (pcb_spokes_joined, of the zones as drawn), else a
+// starved thermal, one fault a pad and zone.
+static void check_spokes(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	struct pcb_area *drawn = pcb_areas(b, 1);
+
+	for (size_t l = 0; l < b->nregion; l++) {
+		const struct pcb_region *r = &b->region[l];
+		const struct pcb_area *a = r->whole ? NULL : &drawn[l];
+
+		if (r->net < 0 || r->open || (a && !a->cut.n)) {
+			continue;
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			const struct pcb_part *p = &b->part[q];
+
+			for (size_t k = 0;
+			     p->placed && p->fp && k < p->fp->npad; k++) {
+				struct pcb_spot s;
+				char msg[LONG_MSG_LEN];
+				int all = 0;
+				int n = 0;
+
+				if (!pcb_spoked(b, r, q, k)) {
+					continue;
+				}
+				n = pcb_spokes_joined(b, r, a, q, k, &all);
+				if (all < 0 || n >= b->spokes) {
+					continue;
+				}
+				pcb_spot(b, p, k, &s);
+				(void)snprintf(msg, sizeof msg,
+					       "starved thermal: pad %s joins "
+					       "%s by %d of its %d spokes, "
+					       "fewer than rule spokes %d",
+					       pad_name(ck, q, k), r->by, n,
+					       all, b->spokes);
+				fault(ck, msg, s.x, s.y);
+			}
+		}
+	}
+	pcb_free_areas(b, drawn);
+}
+
 // The name of piece it of copper for a fault: pad PART.PAD (REF), a
 // track of NET, or a via of NET.
 static const char *piece_name(struct check *ck, const struct pcb_piece *it)
@@ -5272,6 +5320,7 @@ int main(int argc, char **argv)
 	check_rails(&ctx);
 	check_zonegap(&ctx);
 	check_fillwidth(&ctx);
+	check_spokes(&ctx);
 	decaps(&ctx);
 	check_probes(&ctx);
 	notes(&ctx);

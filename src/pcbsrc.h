@@ -181,14 +181,16 @@ struct pcb_region {
 // (pcb_areas): cut, its pieces, each one outline and its holes; kept[p]
 // whether piece p is copper.  An area is its polygon or box, cut back by
 // rule edge from the outline and the cutouts, less the clearance round
-// the pads, holes, tracks and vias of other nets on its layer, and less
+// the pads, holes, tracks and vias of other nets on its layer, less the
+// thermal relief of each pad of its net it joins by spokes (pcb_relief:
+// its gap less the spokes), and less
 // rule zonegap round the copper of each area before it of another net
 // there, then opened by a disk of rule fillwidth (pg_open), so none of
 // it is narrower; a piece of it that holds no pad or hole of its net,
 // nor a via of a connection of the round, is dropped.  A region is
 // its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
 // round what is not of its net and round each pad of its net it
-// relieves; every piece of it is copper.
+// relieves, and less the thermal reliefs; every piece of it is copper.
 struct pcb_area {
 	struct pg_set cut;
 	char *kept;
@@ -310,6 +312,14 @@ struct pcb {
 	int zoneline; // The line of rule zonegap, 0 for none.
 	// The narrowest copper of an area, 0 for no least.
 	double fillwidth;
+	// A thermal relief: the gap round a pad its zone keeps, the width of
+	// its spokes, and the least spokes that must join it.
+	double thermalgap, spokewidth;
+	int spokes;
+	// The pads that join their zones solid, of solid statements: each
+	// a part's pad, or with pad PCB_ALL_PADS all of its pads.
+	struct pcb_end *solid;
+	size_t nsolid;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;
@@ -583,6 +593,13 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 // pcb_free_areas.
 struct pcb_area *pcb_areas(const struct pcb *b, int planes);
 void pcb_free_areas(const struct pcb *b, struct pcb_area *a);
+// The spokes that join pad k of part q to zone r, a pad pcb_spoked: of
+// the copper a as laid, or for a whole plane (a NULL) of the plane as
+// drawn round the pad; a spoke joins where its copper crosses the gap
+// to the zone.  *all is how many are drawn, or -1 where the pad lies
+// outside r's shape (no relief is asked of it).
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_region *r,
+		      const struct pcb_area *a, size_t q, size_t k, int *all);
 // Whether box c is closed to the tracks of net n.
 int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // Makes of a box the strip a net passing it on the way (0 right, 1 up,
@@ -858,6 +875,30 @@ int pcb_small_two_pin(const struct pcb_part *q);
 // instead (a thermal relief): a pad of a small part of two pins, so it
 // heats as its other pad does.
 int pcb_relieved(const struct pcb *b, size_t q, size_t k);
+// The pad of a solid statement naming a whole part.
+#define PCB_ALL_PADS ((size_t)-1)
+// The spokes of a thermal relief drawn round a pad, and the width of
+// each, 0 for none.
+#define PCB_SPOKES 4
+// Whether pad k of part q joins its zone solid: a solid statement names
+// it or its part.
+int pcb_solid(const struct pcb *b, size_t q, size_t k);
+// Whether pad k of placed part q joins zone r (an area, a region of a
+// plane or a whole plane) by a thermal relief: of r's net, on r's layer
+// or a hole, not solid, and not relieved by a neck (pcb_relieved).
+int pcb_spoked(const struct pcb *b, const struct pcb_region *r, size_t q,
+	       size_t k);
+// The thermal relief of pad k of part q in zone r: into gap the pad's
+// shape grown by rule thermalgap (a disk of a round pad, a box with
+// round corners of another), into spokes, if any, PCB_SPOKES strips of
+// width w from the pad's middle out past the gap (along x and y, of a
+// round pad at 45 degrees); w is rule spokewidth, no wider than the
+// pad's narrow side, and none (0) narrower than rule fillwidth in an
+// area.  For each spoke, a point in the middle of the gap and one just
+// past it, in in and out.  Returns w.
+double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
+		  size_t k, struct pg_set *gap, struct pg_set *spokes,
+		  double in[PCB_SPOKES][2], double out[PCB_SPOKES][2]);
 // Whether net n is a ground: its name holds GND.
 int pcb_ground(const struct pcb *b, int n);
 // A decoupling capacitor: the part, its pad on the supply net, and the
