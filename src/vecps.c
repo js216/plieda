@@ -304,6 +304,7 @@ struct look {
 	double names;
 	int k;
 	int links;
+	int paper; // Drawn first on white paper: a clear record paints white.
 };
 
 // Keeps the texts before a flag of a port as its spans, and writes the
@@ -586,7 +587,7 @@ static void draw_run(const struct lines *ls, struct run ru,
 // Draws a file as lk has it: its page lk->k (from 1), or all of it for
 // k 0.  What it clears (vec(5)) erases what it drew before and nothing
 // of the other files: each run of its dark records is drawn clipped off
-// every clear record after it.
+// every clear record after it; drawn first on paper, painted white.
 static void draw(const char *path, const struct look *lk)
 {
 	struct lines ls = read_lines(path, lk->k);
@@ -597,7 +598,7 @@ static void draw(const char *path, const struct look *lk)
 	if (lk->outline) {
 		printf("%.4f setlinewidth\n", OUTLINE_W);
 	}
-	if (!ls.nclear || lk->outline) {
+	if (!ls.nclear || lk->outline || lk->paper) {
 		for (size_t i = 0; i < ls.n; i++) {
 			record(ls.line[i], lk, &pn);
 		}
@@ -1294,11 +1295,13 @@ static int copper(const char *layer)
 	return n > 3 && !strcmp(layer + n - 3, ".Cu");
 }
 
-// Draws the files of fs, each in its color.
-static void draw_set(const struct sheet_file *fs, size_t n)
+// Draws the files of fs, each in its color; paper if the first is drawn
+// first, on white.
+static void draw_set(const struct sheet_file *fs, size_t n, int paper)
 {
 	for (size_t i = 0; i < n; i++) {
-		struct look lk = { fs[i].rgb, fs[i].outline, 0, 0, 0 };
+		struct look lk = { fs[i].rgb, fs[i].outline, 0, 0,
+				   0,	      paper && !i };
 
 		draw(fs[i].path, &lk);
 	}
@@ -1333,11 +1336,11 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 	printf("%.4f %.4f translate %.6f dup scale %.4f %.4f translate\n",
 	       (room[0] + room[2]) / 2, (room[1] + room[3]) / 2, scale,
 	       -(o->win[0] + o->win[2]) / 2, -(o->win[1] + o->win[3]) / 2);
-	draw_set(sf, 1);
+	draw_set(sf, 1, 1);
 	if (copper(sf->layer)) {
-		draw_set(bp->drill, bp->ndrill);
+		draw_set(bp->drill, bp->ndrill, 0);
 	}
-	draw_set(bp->edge, bp->nedge);
+	draw_set(bp->edge, bp->nedge, 0);
 	printf("grestore showpage\n");
 }
 
@@ -1461,7 +1464,7 @@ int main(int argc, char **argv)
 	for (int pg = 1; pg <= (page ? page : 1); pg++) {
 		double pw = NAN;
 		double ph = NAN;
-		struct look lk = { NULL, 0, 0, page ? pg : 0, 0 };
+		struct look lk = { NULL, 0, 0, page ? pg : 0, 0, 0 };
 		struct region rg = { o.win, 0 };
 
 		if (page) {
