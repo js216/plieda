@@ -440,6 +440,12 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	free(f->elem);
 	free(f->tri);
 	free(f->seg);
+	for (size_t i = 0; i < f->nabout; i++) {
+		free(f->ref[i]);
+		free(f->about[i]);
+	}
+	free((void *)f->ref);
+	free((void *)f->about);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -467,12 +473,83 @@ static void start_file(struct vg *vg, struct vg_file *f)
 	}
 }
 
+// Room in the file read for what it says of part p.
+static void about_room(struct vg *vg, int p)
+{
+	struct vg_file *f = vg->file;
+	size_t n = (size_t)p + 1;
+
+	if (n <= f->nabout) {
+		return;
+	}
+	f->ref = (char **)more((void *)f->ref, n * sizeof *f->ref);
+	f->about = (char **)more((void *)f->about, n * sizeof *f->about);
+	for (size_t i = f->nabout; i < n; i++) {
+		f->ref[i] = f->about[i] = NULL;
+	}
+	f->nabout = n;
+}
+
 // The index of the part of a part record, s the text after "part ":
-// NAME [REF], the name keying the part; cuts s at its name.
+// NAME [REF], the name keying the part, its designator kept; cuts s at
+// its name.
 static int part_record(struct vg *vg, char *s)
 {
-	s[strcspn(s, " ")] = 0;
-	return vg_part(vg, s);
+	char *r = s + strcspn(s, " ");
+	int p = 0;
+
+	if (*r) {
+		*r++ = 0;
+	}
+	r[strcspn(r, " ")] = 0;
+	p = vg_part(vg, s);
+	about_room(vg, p);
+	if (*r && !vg->file->ref[p]) {
+		vg->file->ref[p] = copy(r);
+	}
+	return p;
+}
+
+// A field record, s the text after "field ": NAME KEY TEXT, the line
+// KEY TEXT added to the part's.
+static void field_record(struct vg *vg, char *s)
+{
+	char *t = s + strcspn(s, " ");
+	char **a = NULL;
+	size_t n = 0;
+	size_t m = 0;
+	int p = 0;
+
+	if (!*t || !t[1]) {
+		return;
+	}
+	*t++ = 0;
+	p = vg_part(vg, s);
+	about_room(vg, p);
+	a = &vg->file->about[p];
+	n = *a ? strlen(*a) : 0;
+	m = strlen(t);
+	*a = more(*a, n + m + 2);
+	if (n) {
+		(*a)[n++] = '\n';
+	}
+	memcpy(*a + n, t, m + 1);
+}
+
+void vg_about(const struct vg *vg, int part, const char **ref,
+	      const char **fields)
+{
+	*ref = *fields = NULL;
+	for (size_t i = 0; part >= 0 && i < vg->nfiles; i++) {
+		const struct vg_file *f = vg->files[i];
+
+		if ((size_t)part < f->nabout &&
+		    (f->ref[part] || f->about[part])) {
+			*ref = f->ref[part];
+			*fields = f->about[part];
+			return;
+		}
+	}
 }
 
 // A record that sets the state (or a text, drawn as it is read).
@@ -494,6 +571,8 @@ static void state_record(struct vg *vg, char *line)
 			line[4] ? part_record(vg, line + strlen("part ")) : -1;
 		vg->state.frame = 0;
 		vg->open_elem = -1;
+	} else if (starts(line, "field ")) {
+		field_record(vg, line + strlen("field "));
 	} else if (starts(line, "net") && (!line[3] || line[3] == ' ')) {
 		vg->state.net = line[3] ? vg_net_record(vg, line + 4) : -1;
 		vg->state.frame = 0;
@@ -616,7 +695,7 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	f->ntri = vg->npt / TRI_FLOATS;
 	f->nseg = vg->nsv / SEG_CORNERS;
 	keep(vg, f);
-	if (f->nelem && vg->nfiles < VG_FILES) {
+	if ((f->nelem || f->nabout) && vg->nfiles < VG_FILES) {
 		vg->files[vg->nfiles++] = f; // It names parts.
 	}
 	free(line);

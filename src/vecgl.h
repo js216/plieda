@@ -52,6 +52,11 @@ struct vg_file {
 	// (x y, ntri * 3 of them), and each segment as x0 y0 x1 y1 and its
 	// half width (in pixels, as -W, if below 0).
 	float *tri, *seg;
+	// What its records say of the parts, by part (nabout of them): the
+	// designator of its part records, and its field records, a line
+	// "KEY TEXT" each; NULL for none.
+	char **ref, **about;
+	size_t nabout;
 };
 
 struct vg;
@@ -293,6 +298,10 @@ void vg_net_box(const struct vg_file *f, int n, double b[4]);
 // aside, touches box b; a width in pixels is px units a pixel.
 void vg_touching(const struct vg_file *f, const double b[4], double px,
 		 unsigned char *hit);
+// What the files read say of the part, the first that says anything:
+// its designator and its fields, "KEY TEXT" lines (NULL for none).
+void vg_about(const struct vg *vg, int part, const char **ref,
+	      const char **fields);
 // Whether the part is selected.
 int vg_selected(const struct vg *vg, int part);
 // Selects the part alone; -1 clears the selection.

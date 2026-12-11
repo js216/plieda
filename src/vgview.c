@@ -219,6 +219,72 @@ void vg_corner(struct vg *vg, const char *s)
 	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
+// The part selected alone, as its files say (vg_about), in a black box
+// in the upper right corner, lines as the help's apart: its designator
+// and value, its name, then its other fields, "KEY TEXT" each.
+static void part_info(struct vg *vg)
+{
+	const char *ref = NULL;
+	const char *about = NULL;
+	const char *name = vg_part_name(vg, vg->sel);
+	const char *value = "";
+	int nv = 0;
+	char *t = NULL;
+	char *e = NULL;
+	size_t len = 0;
+	size_t k = 0;
+	size_t n = 1;
+	double w = 0;
+	double h = 0;
+
+	vg_about(vg, vg->sel, &ref, &about);
+	if (vg->nsel != 1 || (!ref && !about)) {
+		return;
+	}
+	ref = ref ? ref : name;
+	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
+		k = strcspn(a, "\n");
+		if (!strncmp(a, "value ", strlen("value "))) {
+			value = a + strlen("value ");
+			nv = (int)(k - strlen("value "));
+		}
+	}
+	// The lines, each ending in a 0: room for the first two, the value
+	// in about once more, and the gap after the designator.
+	len = strlen(ref) + strlen(name) + (2 * (about ? strlen(about) : 0)) +
+	      sizeof "  \n\n";
+	t = xrealloc(NULL, len);
+	e = t + snprintf(t, len, "%s%s%.*s", ref, nv ? "  " : "", nv, value) +
+	    1;
+	if (strcmp(name, ref) != 0) {
+		e += snprintf(e, len - (size_t)(e - t), "%s", name) + 1;
+		n++;
+	}
+	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
+		k = strcspn(a, "\n");
+		if (strncmp(a, "value ", strlen("value ")) != 0) {
+			memcpy(e, a, k);
+			e[k] = 0;
+			e += k + 1;
+			n++;
+		}
+	}
+	e = t;
+	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
+		w = fmax(w, stroke_width(e, VG_CAP) + (2 * PAD_X));
+	}
+	h = ((double)n * HELP_LEAD) + (2 * PAD_Y);
+	glColor3d(0, 0, 0);
+	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
+	glColor3d(1, 1, 1);
+	e = t;
+	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
+		vg_stroke(vg, vg->w - w + PAD_X,
+			  vg->h - PAD_Y - VG_CAP - ((double)i * HELP_LEAD), e);
+	}
+	free(t);
+}
+
 // Draws text in the stroke font in a black box in the lower right
 // corner of the window (a search).
 static void lower_corner(struct vg *vg, const char *s)
@@ -658,6 +724,7 @@ static void frame(struct vg *vg)
 	}
 	band(vg);
 	ruler(vg);
+	part_info(vg);
 	if (vg->nsel > 1) {
 		char t[COUNT_LEN];
 
