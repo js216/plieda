@@ -195,6 +195,14 @@ struct draw {
 	size_t npolys;
 	struct label *labels; // One for each part, if it has one.
 	struct name_text *names; // One for each name statement.
+	// Of each part, a flag that underlines its name: the units its text
+	// stands back toward the pin it hangs from, to start where a name
+	// would (back), and the part of that pin (hang, -1 none); of each
+	// part, the descent of the names and such flags on its pins, which
+	// all keep, on one baseline over their wires (descent).
+	int *back;
+	long *hang;
+	double *descent;
 	int failed;
 	int verbose; // Whether -v tells the routes too.
 	// The grid of the router: the bodies, the pins (the net of each, -1
@@ -1916,10 +1924,14 @@ static int underlines(const struct sch_part *q, double l[4])
 
 // The box of the text of a flag, in points, and where its text goes,
 // into *ta: beyond its end, the way out from the part; over the line
-// that underlines it, as a name over its wire, if it has one.  Returns
-// 0 for a flag without text.
-static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
+// that underlines it, as a name over its wire, if it has one, from the
+// pin it hangs from once hang_flags has told.  Returns 0 for a flag
+// without text.
+static int flag_box(const struct draw *dr, const struct sch_part *q,
+		    double b[4], struct text_at *ta)
 {
+	size_t i = (size_t)(q - dr->sch.part);
+	long h = dr->hang ? dr->hang[i] : -1;
 	struct sch_at pin_at = sch_pin_at(q, 0);
 	int out = (pin_at.dir + 2) % 4;
 	double px = NAN;
@@ -1935,8 +1947,10 @@ static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
 	w = sch_text_width(q->text, FLAG_TEXT);
 	if (underlines(q, b)) {
 		ta->align = out == SCH_L ? 2 : 0;
-		ta->x = b[0] + (way_dx[out] * NAME_PAD);
-		ta->y = b[1] + NAME_GAP + name_descent(q->text);
+		ta->x = b[0] + (way_dx[out] *
+				(NAME_PAD - (h < 0 ? 0 : dr->back[i] * GRID)));
+		ta->y = b[1] + NAME_GAP +
+			(h < 0 ? name_descent(q->text) : dr->descent[h]);
 		b[0] = out == SCH_L ? ta->x - w : ta->x;
 		b[1] += NAME_GAP;
 		b[2] = b[0] + w;
@@ -2146,6 +2160,7 @@ static double clash_but(const struct draw *dr, const double a[4], size_t self,
 {
 	double c = wires_clash(dr, a, n);
 	double b[4];
+	double ul[4];
 
 	for (size_t k = 0; k < dr->sch.nnetname; k++) {
 		if ((long)k != n && name_box(dr, k, b)) {
@@ -2164,9 +2179,12 @@ static double clash_but(const struct draw *dr, const double a[4], size_t self,
 		for (int k = 0; k < 4; k++) {
 			b[k] = b[k] * GRID + (k < 2 ? -m : m);
 		}
-		c += cover(a, b);
+		// But a flag that underlines: its body is a point on its wire.
+		if (!q->dev->shape->flag || !underlines(q, ul)) {
+			c += cover(a, b);
+		}
 		if (q->dev->shape->flag) {
-			if (flag_box(q, b, &ta)) {
+			if (flag_box(dr, q, b, &ta)) {
 				grow(b, dr->sch.clear_text);
 				c += cover(a, b);
 			}
@@ -2460,7 +2478,7 @@ static int text_near(const struct draw *dr, int up, const double b[4], long n)
 		const struct label *l = &dr->labels[i];
 
 		if (q->dev->shape->flag) {
-			if (flag_box(q, c, &ta) && cover(a, c) > 0) {
+			if (flag_box(dr, q, c, &ta) && cover(a, c) > 0) {
 				return 1;
 			}
 			continue;
@@ -2554,7 +2572,7 @@ static void place_name(struct draw *dr, size_t n)
 	struct name_text *t = &dr->names[n];
 	struct sch_at at = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
 	const double wt[2] = { sch_text_width(nn->text, FLAG_TEXT),
-			       FLAG_TEXT + name_descent(nn->text) };
+			       FLAG_TEXT + dr->descent[nn->part] };
 	struct name_try nt = { BEST_NONE, { 0, 0, 0, 0 }, 0, 0 };
 	unsigned char *in = sch_alloc(dr->npolys + 1);
 	double reach[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
@@ -2606,6 +2624,108 @@ static void place_name(struct draw *dr, size_t n)
 	t->placed = 1;
 }
 
+// The part of net net whose pin stands at a, facing the way d, or -1.
+static long pin_part(const struct draw *dr, int net, struct gpt a, int d)
+{
+	const struct sch_net *t = &dr->sch.net[net];
+
+	for (size_t j = 0; j < t->nend; j++) {
+		const struct sch_part *q = &dr->sch.part[t->end[j].part];
+		struct sch_at at = sch_pin_at(q, t->end[j].pin);
+
+		if (!q->dev->shape->flag && at.x == a.x && at.y == a.y &&
+		    at.dir == d) {
+			return (long)t->end[j].part;
+		}
+	}
+	return -1;
+}
+
+// Hangs the text of each flag q that underlines its name from the pin
+// it stands out from in line, to start as a name on that pin's wire
+// would, where its own wire runs straight from the pin to it and on
+// under the text with nothing joining or crossing it.  Then gives each
+// part the deepest descent of the names and such flags on its pins.
+static void hang_flags(struct draw *dr)
+{
+	size_t n = dr->sch.npart;
+
+	dr->back = sch_alloc((n + 1) * sizeof *dr->back);
+	dr->hang = sch_alloc((n + 1) * sizeof *dr->hang);
+	dr->descent = sch_alloc((n + 1) * sizeof *dr->descent);
+	for (size_t i = 0; i < n; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		double l[4];
+		struct sch_at f = { 0, 0, 0 };
+		int net = 0;
+		int k = 1;
+		int ok = 1;
+		int span = 0;
+
+		dr->hang[i] = -1;
+		if (!q->dev->shape->flag || !underlines(q, l)) {
+			continue;
+		}
+		f = sch_pin_at(q, 0);
+		net = net_of(dr, i, 0);
+		for (; ok && net >= 0; k++) {
+			int x = f.x + (way_dx[f.dir] * k);
+			int y = f.y + (way_dy[f.dir] * k);
+			int e = 0;
+
+			if (!inside(dr, x, y)) {
+				ok = 0;
+				break;
+			}
+			e = edge(dr, (struct gstep){ idx(dr, x, y),
+						     (f.dir + 2) % 4 });
+			ok = e >= 0 && dr->eown[e] >= 0 &&
+			     (int)dr->groups[dr->eown[e]].net == net;
+			if (dr->pinnet[idx(dr, x, y)] != -1) {
+				break;
+			}
+			ok = ok && ways(dr, idx(dr, x, y), NULL) == WAYS_X;
+		}
+		if (!ok || net < 0) {
+			continue;
+		}
+		dr->hang[i] =
+			pin_part(dr, net,
+				 (struct gpt){ f.x + (way_dx[f.dir] * k),
+					       f.y + (way_dy[f.dir] * k) },
+				 (f.dir + 2) % 4);
+		span = hi((NAME_PAD + sch_text_width(q->text, FLAG_TEXT)) /
+			  GRID) -
+		       k;
+		for (int j = 0; dr->hang[i] >= 0 && j <= span; j++) {
+			int x = f.x - (way_dx[f.dir] * j);
+			int y = f.y - (way_dy[f.dir] * j);
+
+			if (!inside(dr, x, y) ||
+			    (ways(dr, idx(dr, x, y), NULL) &
+			     ~(unsigned)WAYS_X)) {
+				dr->hang[i] = -1;
+			}
+		}
+		dr->back[i] = k;
+	}
+	for (size_t i = 0; i < dr->sch.nnetname; i++) {
+		size_t k = dr->sch.netname[i].part;
+
+		dr->descent[k] = fmax(dr->descent[k],
+				      name_descent(dr->sch.netname[i].text));
+	}
+	for (size_t i = 0; i < n; i++) {
+		long h = dr->hang[i];
+
+		if (h >= 0) {
+			dr->descent[h] =
+				fmax(dr->descent[h],
+				     name_descent(dr->sch.part[i].text));
+		}
+	}
+}
+
 // Places the text of each name statement of the page on its wire.
 static void names_all(struct draw *dr)
 {
@@ -2634,8 +2754,8 @@ static void net_names(struct draw *dr, size_t k)
 				 dr->sc),
 		       dr->oy + ((dr->names[n].up ?
 					  b[1] :
-					  b[1] + name_descent(dr->sch.netname[n]
-								      .text)) *
+					  b[1] + dr->descent[dr->sch.netname[n]
+								     .part]) *
 				 dr->sc),
 		       dr->sch.netname[n].text);
 	}
@@ -3133,7 +3253,7 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 	char piece[RUNS_MOST][PIECE_LEN];
 	const char *t = q->text + (strncmp(q->text, q->name, len) ? 0 : len);
 
-	if (!flag_box(q, b, &ta)) {
+	if (!flag_box(dr, q, b, &ta)) {
 		return;
 	}
 	if (underlines(q, b) && !wire_under(dr, q)) {
@@ -3278,7 +3398,8 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 	if (boxes_meet(b, c)) {
 		return 1;
 	}
-	if (q->dev->shape->flag && flag_box(q, c, &ta) && boxes_meet(b, c)) {
+	if (q->dev->shape->flag && flag_box(dr, q, c, &ta) &&
+	    boxes_meet(b, c)) {
 		return 1;
 	}
 	if (l->nline) {
@@ -4557,7 +4678,7 @@ static void text_edges(struct draw *dr)
 			said_label_edges(dr, i);
 		}
 
-		if (q->dev->shape->flag && flag_box(q, b, &ta)) {
+		if (q->dev->shape->flag && flag_box(dr, q, b, &ta)) {
 			text_box_edges(dr, b, sch_pin_at(q, 0));
 		}
 		for (size_t p = 0; p < q->dev->shape->npin; p++) {
@@ -4618,7 +4739,7 @@ static void part_marks(struct draw *dr, size_t i, struct marks *ms)
 		add_mark(ms, mk);
 	}
 	mk.kind = MARK_FLAG;
-	if (q->dev->shape->flag && flag_box(q, mk.b, &ta)) {
+	if (q->dev->shape->flag && flag_box(dr, q, mk.b, &ta)) {
 		add_mark(ms, mk);
 	}
 	mk.kind = MARK_PINNUM;
@@ -5698,7 +5819,7 @@ static size_t spans(struct draw *dr, size_t a, struct span *sp)
 			b[3] = fmax(b[3], py * GRID);
 		}
 		if (label(dr, i, t) ||
-		    (flag && flag_box(&dr->sch.part[i], t, &ta))) {
+		    (flag && flag_box(dr, &dr->sch.part[i], t, &ta))) {
 			b[0] = fmin(b[0], t[0]);
 			b[1] = fmin(b[1], t[1]);
 			b[2] = fmax(b[2], t[2]);
@@ -6357,6 +6478,12 @@ static void clear_page(struct draw *dr)
 	free(dr->labels);
 	free(dr->names);
 	dr->names = NULL;
+	free(dr->back);
+	free(dr->hang);
+	free(dr->descent);
+	dr->back = NULL;
+	dr->hang = NULL;
+	dr->descent = NULL;
 	free(dr->blocked);
 	free(dr->lead);
 	free(dr->namerun);
@@ -6532,6 +6659,7 @@ int main(int argc, char **argv)
 		make_groups(&ctx);
 		route_all(&ctx);
 		trace(&ctx);
+		hang_flags(&ctx);
 		names_all(&ctx);
 		labels_all(&ctx);
 		find_row(&ctx);
