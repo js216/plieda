@@ -7266,11 +7266,11 @@ static size_t tee_ends(const struct router *rt, int n, long l,
 	return m;
 }
 
-// Of each connection kept whose copper keeps every rule but its shape
-// (keep_legal), once the rest is routed: from pad to pad, it is laid
-// anew, square, if the round finds a way that keeps the tees on it;
-// else, and of a neck or a tee, the copper stays, its shape a fault of pcbcheck(1), so no
-// connection is lost for its shape.
+// Of each connection kept whose copper keeps every rule but its shape,
+// or turns sharp (keep_legal), once the rest is routed: from pad to
+// pad, it is laid anew, square, if the round finds a way that keeps the
+// tees on it; else, and of a neck or a tee, the copper stays, its shape
+// a fault of pcbcheck(1), so no connection is lost for its shape.
 static void reshape(struct router *rt)
 {
 	for (size_t l = 0; l < rt->nkept && !spent(rt); l++) {
@@ -7505,39 +7505,46 @@ static void put_point(double *xy, size_t *m, const double q[2])
 	(*m)++;
 }
 
+// Whether an end of the track of mt is in piece o.
+static int end_in(const struct miter *mt, const struct pcb_piece *o)
+{
+	for (int e = 0; e < 2; e++) {
+		const double *q = mt->p + (e ? (2 * mt->n) - 2 : 0);
+		struct pcb_seg qs = { { q[0], q[1] }, { q[0], q[1] } };
+		struct pcb_piece qp =
+			pcb_new_piece(mt->t->net, mt->t->layer, qs, 0);
+
+		if (pcb_gap(&qp, o) < PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether point v of the track of mt may go (or move): it is in no pad
 // or via of its net (but, with ends set, one an end of the track is in,
-// which stays joined there), on no other track's run of its net, nor in
-// an area of its net: copper is joined there.
+// which stays joined there), on no other track's run of its net (but,
+// with ends set, in such a pad or via: the run touches what stays,
+// keeps_joins), nor in an area of its net: copper is joined there.
 static int point_free(const struct router *rt, const struct miter *mt,
 		      const double v[2], int ends)
 {
 	const struct pcb_track *t = mt->t;
 	struct pcb_seg at = { { v[0], v[1] }, { v[0], v[1] } };
 	struct pcb_piece pt = pcb_new_piece(t->net, t->layer, at, 0);
+	int in_end = 0;
 
+	for (size_t j = 0; ends && j < mt->nown; j++) {
+		in_end |= mt->kind[j] != OWN_RUN &&
+			  pcb_gap(&pt, &mt->own[j]) < PCB_ON &&
+			  end_in(mt, &mt->own[j]);
+	}
 	for (size_t j = 0; j < mt->nown; j++) {
 		const struct pcb_piece *o = &mt->own[j];
 
-		if (pcb_gap(&pt, o) >= PCB_ON) {
+		if (pcb_gap(&pt, o) >= PCB_ON ||
+		    (in_end && (mt->kind[j] == OWN_RUN || end_in(mt, o)))) {
 			continue;
-		}
-		if (mt->kind[j] != OWN_RUN && ends) {
-			int held = 0;
-
-			for (int e = 0; e < 2; e++) {
-				const double *q =
-					mt->p + (e ? (2 * mt->n) - 2 : 0);
-				struct pcb_seg qs = { { q[0], q[1] },
-						      { q[0], q[1] } };
-				struct pcb_piece qp =
-					pcb_new_piece(t->net, t->layer, qs, 0);
-
-				held |= pcb_gap(&qp, o) < PCB_TOUCH;
-			}
-			if (held) {
-				continue;
-			}
 		}
 		return 0;
 	}
@@ -7640,6 +7647,33 @@ static size_t right_turns(const double *xy, size_t n)
 	return r;
 }
 
+// The sharp turns (pcb_sharp_turn) of the points xy (n of them) into
+// c[0], their short runs (pcb_short_run) into c[1].
+static void unfair(const double *xy, size_t n, size_t c[2])
+{
+	c[0] = c[1] = 0;
+	for (size_t k = 1; k < n; k++) {
+		if (k + 1 < n && pcb_sharp_turn(xy, k)) {
+			c[0]++;
+		}
+		if (pcb_short_run(xy[2 * k] - xy[(2 * k) - 2],
+				  xy[(2 * k) + 1] - xy[(2 * k) - 1])) {
+			c[1]++;
+		}
+	}
+}
+
+// Whether the points xy (n of them) turn sharp and run short no more
+// often (unfair) than the points was (nwas of them).
+static int no_worse(const double *xy, size_t n, const double *was, size_t nwas)
+{
+	size_t c[2], d[2];
+
+	unfair(xy, n, c);
+	unfair(was, nwas, d);
+	return c[0] <= d[0] && c[1] <= d[1];
+}
+
 // The length of the points xy from point i to point j.
 static double run_length(const double *xy, size_t i, size_t j)
 {
@@ -7705,8 +7739,8 @@ static int in_one_pad(const struct miter *mt, const double a[2],
 // as they are: the points that go free (point_free), the copper joined
 // as it was (keeps_joins), the runs no longer and legal (run_legal),
 // in no pad at 45 degrees (in_one_pad), the track square and with no
-// more turns at right angles; if so, lays it so in mt->p (from
-// mt->try).
+// more turns at right angles, sharp turns or short runs (no_worse); if
+// so, lays it so in mt->p (from mt->try).
 static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 		   const double *q, size_t nq)
 {
@@ -7738,6 +7772,7 @@ static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 		put_point(mt->try, &m, mt->p + (2 * k));
 	}
 	if (right_turns(mt->try, m) > right_turns(mt->p, mt->n) ||
+	    !no_worse(mt->try, m, mt->p, mt->n) ||
 	    !track_square(rt, mt, mt->try, m)) {
 		return 0;
 	}
@@ -7884,7 +7919,8 @@ static size_t straighten_track(struct router *rt, const struct net_pads *np,
 // Whether the cut of corner k from a to c keeps every rule: the point
 // of the corner may go (point_free, in no pad of its net at all), the
 // copper joined as it was (keeps_joins), its run at 45 degrees legal
-// (run_legal) and the track square (pad stubs not shortened).
+// (run_legal) and the track square (pad stubs not shortened), with no
+// more sharp turns or short runs (no_worse).
 static int cut_ok(struct router *rt, struct miter *mt, size_t k,
 		  const double a[2], const double c[2])
 {
@@ -7909,7 +7945,8 @@ static int cut_ok(struct router *rt, struct miter *mt, size_t k,
 	for (size_t j = k + 1; j < mt->n; j++) {
 		put_point(mt->try, &m, mt->p + (2 * j));
 	}
-	return track_square(rt, mt, mt->try, m);
+	return no_worse(mt->try, m, mt->p, mt->n) &&
+	       track_square(rt, mt, mt->try, m);
 }
 
 // The ends of the cut of corner k of the track of mt with legs leg
@@ -8072,12 +8109,34 @@ static void net_pads(const struct pcb *b, struct net_pads *np)
 	}
 }
 
+// Whether the tracks of connection l, tidied, turn sharp and run short
+// no more often than as they were (was, in their order).
+static int tidier(const struct router *rt, size_t l,
+		  const struct pcb_track *was)
+{
+	size_t k = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->link != (long)l) {
+			continue;
+		}
+		if (!no_worse(t->xy, t->n, was[k].xy, was[k].n)) {
+			return 0;
+		}
+		k++;
+	}
+	return 1;
+}
+
 // Tidies the round's copper, kept or laid anew, connection by
 // connection: each track laid with the fewest runs that keep every
 // rule (straighten_track), then each corner at right angles cut with a
 // run at 45 degrees where it fits (miter_track); the connection then
-// held to every rule of its copper as a whole (pcb_link_legal), else
-// laid back as it was.  Stops short of the round's budget: what is
+// held to every rule of its copper as a whole (pcb_link_legal), and
+// each track to no more sharp turns or short runs (no_worse), else laid
+// back as it was.  Stops short of the round's budget: what is
 // left is tidied in the next round.
 static void tidy(struct router *rt)
 {
@@ -8112,7 +8171,8 @@ static void tidy(struct router *rt)
 			got[1] += miter_track(rt, &np, i, !alone(rt));
 		}
 		if ((got[0] || got[1]) &&
-		    !pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL)) {
+		    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
+		     !tidier(rt, l, was))) {
 			size_t k = 0;
 
 			for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -8147,6 +8207,25 @@ static void tidy(struct router *rt)
 	}
 }
 
+// Whether a track of connection l, of no statement or neck, turns
+// sharp (pcb_sharp_turn).
+static int turns_sharp(const struct router *rt, long l)
+{
+	if (pcb_link_stated(&rt->b, l) || pcb_is_neck(&rt->b, l)) {
+		return 0;
+	}
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		for (size_t k = 1; t->link == l && k + 1 < t->n; k++) {
+			if (pcb_sharp_turn(t->xy, k)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
@@ -8155,7 +8234,9 @@ static void tidy(struct router *rt)
 // it, and this round wires round the blocks.  The copper goes, and the
 // connection is made anew; but a neck of the round's own that is not
 // square is first laid square to its via (square_neck).  A block's
-// that comes on another block's stays, a fault (block_on_block).  Returns whether it dropped any.
+// that comes on another block's stays, a fault (block_on_block).  One
+// of the round's own that is legal but turns sharp (turns_sharp) is laid
+// anew (reshape).  Returns whether it dropped any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
@@ -8197,6 +8278,11 @@ static int keep_legal(struct router *rt)
 			// Its net stays, for the fork, pair and tee kept with it.
 			rt->b.link[l].net = n;
 			changed = 1;
+		} else if (rt->kept[l] && n >= 0 && l < rt->ours &&
+			   turns_sharp(rt, (long)l)) {
+			// Legal, but laid before tidying kept from sharp
+			// turns: laid anew (reshape).
+			rt->square[l] = 1;
 		}
 	}
 	return changed;

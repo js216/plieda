@@ -1177,6 +1177,20 @@ int pcb_square_run(double dx, double dy)
 	return x < PCB_SQUARE || y < PCB_SQUARE || fabs(x - y) < PCB_SQUARE;
 }
 
+int pcb_sharp_turn(const double *xy, size_t k)
+{
+	const double *a = xy + (2 * k) - 2;
+	double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2], a[5] - a[3] };
+
+	return (d[0] * d[2]) + (d[1] * d[3]) <
+	       -PCB_SQUARE * fmax(hypot(d[0], d[1]), hypot(d[2], d[3]));
+}
+
+int pcb_short_run(double dx, double dy)
+{
+	return hypot(dx, dy) < PCB_SHORT_RUN - PCB_SLACK;
+}
+
 int pcb_exit_axes(const struct pcb_spot *s)
 {
 	double e[2][2];

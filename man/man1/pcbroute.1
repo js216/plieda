@@ -39,9 +39,10 @@ unchanged and it is still legal.
 Blocks' copper comes from their sections and is not rerouted, but
 where it breaks the edge rule or its via has no room; where the round's
 own copper meets a block's, the block's stays.
-A kept connection that is legal but for its shape is laid anew square
-after the others, where a way is found that keeps every tee on it;
-else its copper stays.
+A kept connection that is legal but for its shape, or of the round's
+own and bending at an acute angle, is laid anew square after the
+others, where a way is found that keeps every tee on it; else its
+copper stays.
 .PP
 A round lays, in order: kept copper, decoupling tracks, plane vias,
 vias for on LAYER PIN PIN, track statements, then the tracks of fork,
@@ -65,7 +66,9 @@ Last, the round's own copper, kept or laid anew, is tidied (pcb(5)
 Shape): each track is laid with the fewest runs that fit, no longer,
 and each corner of two runs at right angles is cut with a run at 45
 degrees where it fits, its legs the longest that fit up to three times
-the track's width; a round short of time leaves the rest to the next.
+the track's width; neither leaves a track more bends at an acute angle
+or more runs under 0.05 mm long than it had; a round short of time
+leaves the rest to the next.
 .PP
 Each connection keeps clearance and the edge rule, stays out of pass
 strips, clear courtyards and, for other nets, screw keep-outs

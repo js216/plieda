@@ -18,6 +18,8 @@
 // What a run of a track may be off along x or y, or off 45 degrees to
 // them, in mm: the rounding of the layout and more.
 #define PCB_SQUARE 1e-3
+// A run of a track shorter than this is short, in mm.
+#define PCB_SHORT_RUN 0.05
 
 // A piece of copper: a segment from a to b (a point, for a round pad or
 // a via) grown by r, or with rect the box a-b; on a layer (-1 every
@@ -128,6 +130,12 @@ size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
 int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 		   struct pcb_end *oblique);
 int pcb_square_run(double dx, double dy);
+// Whether the track along points xy turns sharp at point k (of 1 to the
+// last but one): its runs there meet at under 90 degrees, the one going
+// back along the other by more than PCB_SQUARE.
+int pcb_sharp_turn(const double *xy, size_t k);
+// Whether a run dx dy of a track is short: under PCB_SHORT_RUN long.
+int pcb_short_run(double dx, double dy);
 // The axes a track leaves pad s along: 1 x, 2 y, 3 either.
 int pcb_exit_axes(const struct pcb_spot *s);
 // How far a track w wide from point p of pad s runs straight the way
