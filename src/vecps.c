@@ -35,12 +35,14 @@
 
 #include "stroke.h"
 #include "util.h"
+#include "version.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define PI 3.14159265358979323846
+#define CREATOR "PliEDA vecps " PLIEDA_VERSION // In the header.
 #define HALF_TURN 180.0 // In degrees,
 #define FULL_TURN 360.0 // a full turn,
 #define QUARTER 90.0 // a quarter,
@@ -1042,11 +1044,13 @@ int main(int argc, char **argv)
 	if (!o.have) {
 		page = whole_window(argv, argc, &o, size);
 	}
-	printf("%%!PS-Adobe-3.0\n%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %d\n"
+	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
+	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %d\n"
 	       "%%%%EndComments\n",
-	       size[0], size[1], page ? page : 1);
+	       CREATOR, size[0], size[1], page ? page : 1);
 	printf("/pdfmark where { pop } { userdict /pdfmark /cleartomark load "
 	       "put } ifelse\n");
+	printf("[ /Creator (%s) /DOCINFO pdfmark\n", CREATOR);
 	// A sheet is drawn page by page, each at its size and scale 1.
 	for (int pg = 1; pg <= (page ? page : 1); pg++) {
 		double pw = NAN;

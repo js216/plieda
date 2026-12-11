@@ -42,6 +42,10 @@ to the boxes of the parts named, by name, designator, group or page
 labels each part's designator and each track, pad and wire's net.
 .B \-n
 writes the first file's names in their boxes.
+The Creator of the document, and of a PDF made from it, is PliEDA vecps
+and the version,
+.BR "git describe \-\-always \-\-dirty"
+of the tree built.
 .SH EXAMPLES
 .nf
 schdraw ch1.sch > ch1.vec && vecps ch1.vec > ch1.ps && ps2pdf ch1.ps

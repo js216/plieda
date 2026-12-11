@@ -21,10 +21,15 @@
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
+#include "version.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// A drill file's maker, as a Gerber's X2 attribute in a comment.
+#define DRILL_STAMP \
+	"; #@! TF.GenerationSoftware,PliEDA,pcbgerber," PLIEDA_VERSION
 
 #define UNITS 1e6 // The units of a coordinate in a mm: format 4.6.
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
@@ -88,9 +93,9 @@ static void close_out(const struct gerber_out *g, FILE *f)
 static void kicad_layer(struct plot_file f, char *s, size_t len)
 {
 	static const char *const ours[][2] = {
-		{ "edge", "Edge_Cuts" },	   { "topmask", "F_Mask" },
-		{ "bottommask", "B_Mask" },	   { "toppaste", "F_Paste" },
-		{ "bottompaste", "B_Paste" },	   { "topsilk", "F_Silkscreen" },
+		{ "edge", "Edge_Cuts" },	  { "topmask", "F_Mask" },
+		{ "bottommask", "B_Mask" },	  { "toppaste", "F_Paste" },
+		{ "bottompaste", "B_Paste" },	  { "topsilk", "F_Silkscreen" },
 		{ "bottomsilk", "B_Silkscreen" }, { "topcourt", "F_Courtyard" },
 		{ "bottomcourt", "B_Courtyard" },
 	};
@@ -119,8 +124,7 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 // The name of the file of g: ours, of the extension ext, or with -n
 // KiCad's, NAME-KIND.ext.
 static void file_name(const struct gerber_out *g, const char *ours,
-		      const char *kind, const char *ext, char *file,
-		      size_t len)
+		      const char *kind, const char *ext, char *file, size_t len)
 {
 	int n = g->name ? snprintf(file, len, "%s-%s.%s", g->name, kind, ext) :
 			  snprintf(file, len, "%s.%s", ours, ext);
@@ -142,7 +146,10 @@ static void g_begin(void *ctx, struct plot_file f)
 	free(g->aps);
 	g->aps = NULL;
 	g->naps = 0;
-	(void)fprintf(g->out, "%%TF.GenerationSoftware,PliEDA,pcbgerber*%%\n");
+	(void)fprintf(g->out,
+		      "%%TF.GenerationSoftware,PliEDA,pcbgerber,"
+		      "%s*%%\n",
+		      PLIEDA_VERSION);
 	(void)fprintf(g->out, "%%TF.FileFunction,%s*%%\n", f.function);
 	(void)fprintf(g->out, "%%FSLAX46Y46*%%\n%%MOMM*%%\n%%LPD*%%\nG01*\n");
 	g->attrs = 0;
@@ -318,7 +325,7 @@ static void drill(const struct gerber_out *g)
 	f = open_out(g, file);
 
 	drill_sizes(g->b, &t);
-	(void)fprintf(f, "M48\nMETRIC,TZ\n");
+	(void)fprintf(f, "M48\n%s\nMETRIC,TZ\n", DRILL_STAMP);
 	for (size_t k = 0; k < t.n; k++) {
 		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
 	}
@@ -367,7 +374,7 @@ static void npth_drill(const struct gerber_out *g)
 	}
 	file_name(g, "npth", "NPTH", "drl", file, sizeof file);
 	f = open_out(g, file);
-	(void)fprintf(f, "M48\nMETRIC,TZ\n");
+	(void)fprintf(f, "M48\n%s\nMETRIC,TZ\n", DRILL_STAMP);
 	for (size_t k = 0; k < t.n; k++) {
 		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
 	}

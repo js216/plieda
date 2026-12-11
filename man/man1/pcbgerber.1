@@ -46,6 +46,10 @@ Planes reach 0.3 mm in from the outline; regions and areas are drawn as
 .IR pcb (5)
 cuts them, as G36 regions with clear holes.
 Pads carry TO.C, objects TO.N.
+Each file names the PliEDA version that wrote it,
+.BR "git describe \-\-always \-\-dirty"
+of the tree built: in TF.GenerationSoftware, which a drill file carries
+in a comment after M48.
 .SH EXAMPLES
 pcbgerber -o gerber ch1.pcb < ch1.layout
 .br

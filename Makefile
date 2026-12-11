@@ -19,6 +19,21 @@ build/schview build/pcbview: LDLIBS += -lXinerama
 
 all: $(addprefix build/,$(PROGS))
 
+# The version the outputs name: of the tree built, -dirty with changes
+# not committed.  Rewritten only when it changes.
+VERSION := $(shell git -C $(CURDIR) describe --always --dirty 2>/dev/null \
+	|| echo unknown)
+VERSION_LINE := \#define PLIEDA_VERSION "$(VERSION)"
+ifneq ($(VERSION_LINE),$(shell cat build/version.h 2>/dev/null))
+build/version.h: FORCE
+endif
+build/version.h:
+	@mkdir -p build
+	echo '$(VERSION_LINE)' > $@
+
+build/pcbgerber.o build/vecps.o: build/version.h
+build/pcbgerber.o build/vecps.o: CFLAGS += -iquote build
+
 build/%.o: src/%.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -66,6 +81,6 @@ build/tidy/%.o: src/%.c
 clean:
 	rm -rf build
 
-.PHONY: all check format cppcheck analyze tidy tidy-objs clean
+.PHONY: FORCE all check format cppcheck analyze tidy tidy-objs clean
 
 -include $(wildcard build/*.d)
