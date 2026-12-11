@@ -352,13 +352,15 @@ struct lib_line {
 	size_t ln;
 };
 
-// A symbol being read: its shape, its file and line, and the width of
-// its lines so far.
+// A symbol being read: its shape, its file and line, the width of its
+// lines so far, and the line of each pin and each drawing record.
 struct sym_read {
 	struct sch_shape *s;
 	const char *path;
 	size_t ln;
 	double width;
+	size_t *pin_ln;
+	size_t *draw_ln;
 };
 
 // The record pin NAME X Y DIR of a symbol.
@@ -373,6 +375,8 @@ static void sym_pin(struct sym_read *sr, char **w)
 		sch_die("%s:%zu: bad pin", sr->path, sr->ln);
 	}
 	s->pin = grow(s->pin, s->npin, sizeof *s->pin);
+	sr->pin_ln = grow(sr->pin_ln, s->npin, sizeof *sr->pin_ln);
+	sr->pin_ln[s->npin] = sr->ln;
 	s->pin[s->npin++] = p;
 }
 
@@ -417,6 +421,8 @@ static void sym_draw(struct sym_read *sr, char **w, int n, const int kw[2])
 		d.xy[i] = strtod(w[k + 1 + (int)i], NULL);
 	}
 	s->draw = grow(s->draw, s->ndraw, sizeof *s->draw);
+	sr->draw_ln = grow(sr->draw_ln, s->ndraw, sizeof *sr->draw_ln);
+	sr->draw_ln[s->ndraw] = sr->ln;
 	s->draw[s->ndraw++] = d;
 }
 
@@ -490,6 +496,148 @@ static int sym_line(char *buf, size_t n, FILE *f, size_t *ln)
 	return 1;
 }
 
+#define LEAD_EPS 0.01 // How near two ends of a drawing meet, in points.
+
+// The pieces of a line or loop record d: a straight line each between
+// its points, and for a loop the one back to the first; 0 for others.
+static size_t pieces(const struct sch_draw *d)
+{
+	size_t n = d->n / 2;
+
+	if (d->kind == SCH_LINE) {
+		return n - 1;
+	}
+	return d->kind == SCH_LOOP ? n : 0;
+}
+
+// The ends of piece j of d, a and b.
+static void piece(const struct sch_draw *d, size_t j, const double **a,
+		  const double **b)
+{
+	*a = d->xy + (2 * j);
+	*b = d->xy + (2 * ((j + 1) % (d->n / 2)));
+}
+
+// The way (SCH_R ... SCH_D) straight from a to b, or -1.
+static int way_to(const double *a, const double *b)
+{
+	double dx = b[0] - a[0];
+	double dy = b[1] - a[1];
+
+	if (fabs(dy) < LEAD_EPS && fabs(dx) >= LEAD_EPS) {
+		return dx > 0 ? SCH_R : SCH_L;
+	}
+	if (fabs(dx) < LEAD_EPS && fabs(dy) >= LEAD_EPS) {
+		return dy > 0 ? SCH_U : SCH_D;
+	}
+	return -1;
+}
+
+// Whether pin p of shape s has its lead: a piece from its end straight
+// in, against the way it points.
+static int has_lead(const struct sch_shape *s, const struct sch_pin *p)
+{
+	double at[2] = { p->x * SCH_GRID, p->y * SCH_GRID };
+
+	for (size_t i = 0; i < s->ndraw; i++) {
+		for (size_t j = 0; j < pieces(&s->draw[i]); j++) {
+			const double *e[2];
+
+			piece(&s->draw[i], j, &e[0], &e[1]);
+			for (int k = 0; k < 2; k++) {
+				if (fabs(e[k][0] - at[0]) < LEAD_EPS &&
+				    fabs(e[k][1] - at[1]) < LEAD_EPS &&
+				    way_to(e[k], e[!k]) == (p->dir + 2) % 4) {
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+// The way out of box (points) from a on its side straight to b beyond
+// it, within the side's span; or -1.
+static int lead_way(const double box[4], const double *a, const double *b)
+{
+	int w = way_to(a, b);
+	int ax = 0; // Along the lead: x (0) or y (1).
+	double side = 0;
+
+	if (w < 0) {
+		return -1;
+	}
+	ax = w % 2;
+	side = box[w == SCH_R || w == SCH_U ? ax + 2 : ax];
+	if (fabs(a[ax] - side) >= LEAD_EPS || b[!ax] < box[!ax] - LEAD_EPS ||
+	    b[!ax] > box[!ax + 2] + LEAD_EPS) {
+		return -1;
+	}
+	return w;
+}
+
+// Whether a pin of shape s stands at x y (points), pointing way w.
+static int pin_at(const struct sch_shape *s, const double *at, int w)
+{
+	for (size_t i = 0; i < s->npin; i++) {
+		const struct sch_pin *p = &s->pin[i];
+
+		if (p->dir == w && fabs(p->x * SCH_GRID - at[0]) < LEAD_EPS &&
+		    fabs(p->y * SCH_GRID - at[1]) < LEAD_EPS) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells the faults of the leads of the symbol read (schsym(5)): a pin
+// without its lead, where some pin has one, and a lead out of the box
+// where no pin stands.  Returns them.
+static int sym_leads(const struct sym_read *sr)
+{
+	const struct sch_shape *s = sr->s;
+	double box[4];
+	int any = 0;
+	int faults = 0;
+
+	for (size_t i = 0; i < s->npin; i++) {
+		any |= has_lead(s, &s->pin[i]);
+	}
+	for (size_t i = 0; any && i < s->npin; i++) {
+		if (!has_lead(s, &s->pin[i])) {
+			sch_warn("%s:%zu: pin %s has no lead", sr->path,
+				 sr->pin_ln[i], s->pin[i].name);
+			faults++;
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		box[i] = s->box[i] * SCH_GRID;
+	}
+	if (box[0] >= box[2] || box[1] >= box[3]) {
+		return faults;
+	}
+	for (size_t i = 0; i < s->ndraw; i++) {
+		for (size_t j = 0; j < pieces(&s->draw[i]); j++) {
+			const double *e[2];
+
+			piece(&s->draw[i], j, &e[0], &e[1]);
+			for (int k = 0; k < 2; k++) {
+				int w = lead_way(box, e[k], e[!k]);
+
+				if (w >= 0 && !pin_at(s, e[!k], w)) {
+					sch_warn("%s:%zu: a lead where no pin "
+						 "stands (%g %g)",
+						 sr->path, sr->draw_ln[i],
+						 e[!k][0] / SCH_GRID,
+						 e[!k][1] / SCH_GRID);
+					faults++;
+				}
+			}
+		}
+	}
+	return faults;
+}
+
 static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 			       const char *name, const char *where)
 {
@@ -498,7 +646,7 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 	char *path = NULL;
 	char *file = NULL;
 	size_t room = strlen(name) + sizeof(".sym");
-	struct sym_read sr = { NULL, NULL, 0, SCH_LW };
+	struct sym_read sr = { NULL, NULL, 0, SCH_LW, NULL, NULL };
 	FILE *f = NULL;
 
 	for (size_t i = 0; i < rd->lib->nshape; i++) {
@@ -533,6 +681,9 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 	if (sr.s->flag ? sr.s->npin != 1 : sr.s->drawing && sr.s->npin != 1) {
 		sch_die("%s: a flag or a drawing has one pin", path);
 	}
+	rd->faults += sym_leads(&sr);
+	free(sr.pin_ln);
+	free(sr.draw_ln);
 	free(path);
 	free(file);
 	rd->lib->shape = (struct sch_shape **)grow((void *)rd->lib->shape,
