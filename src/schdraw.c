@@ -108,6 +108,7 @@
 #define ROW_GAP \
 	1 // Between the rows the row at the bottom wraps into, in units.
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
+#define CENTRE_TRIES 8 // The most moves centre makes of a block.
 enum {
 	MARGIN = 8, // Grid units round everything, for the router.
 	LABEL_OUTS = 4, // The steps a label moves out.
@@ -4475,6 +4476,9 @@ static void over_room(const struct draw *dr, size_t a, double len, double room)
 // Writes the sheet as vec(5): the template, then each net's wires and
 // dots and the wires of the joins of its pins, then each part, its
 // symbol and its text, and the flags.
+static void stand_in_room(struct draw *dr, const double room[4], double e[4]);
+static void centre_blocks(struct draw *dr, const double room[4], double e[4]);
+
 static void write_vec(struct draw *dr)
 {
 	double room[4];
@@ -4483,15 +4487,13 @@ static void write_vec(struct draw *dr)
 	struct source src;
 
 	sheet(dr, room, paper, 1);
-	extent(dr, e);
 	dr->sc = dr->sch.scale;
+	stand_in_room(dr, room, e);
+	centre_blocks(dr, room, e);
 	for (size_t a = 0; a < 2; a++) {
 		over_room(dr, a, (e[a + 2] - e[a]) * GRID * dr->sc,
 			  room[a + 2] - room[a]);
 	}
-	dr->ox = (room[0] + room[2]) / 2 - (e[0] + e[2]) / 2 * GRID * dr->sc;
-	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
-	clear_title(dr, room, e);
 	to_foot(dr);
 	read_source(dr->sch.file, &src);
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
@@ -6173,6 +6175,370 @@ static void spread(struct draw *dr, size_t a)
 	free(sp);
 	free(bl.lo);
 	free(bl.end);
+}
+
+// Marks in in the parts of the block of the group of centre statement
+// c: the group's parts (2), and the parts tied to one of them (1); no
+// flags.
+static void centre_parts(const struct draw *dr, const struct sch_centre *c,
+			 char *in)
+{
+	size_t len = strlen(c->group);
+	int more = 1;
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+
+		in[i] = (char)(!in_row(dr, 0, i) && !q->dev->shape->flag &&
+					       !strncmp(q->name, c->group,
+							len) &&
+					       q->name[len] == '.' ?
+				       2 :
+				       0);
+	}
+	while (more) {
+		more = 0;
+		for (size_t i = 0; i < dr->sch.npart; i++) {
+			long t = dr->sch.part[i].tie;
+
+			if (!in[i] && !in_row(dr, 0, i) && t >= 0 && in[t] &&
+			    !dr->sch.part[i].dev->shape->flag) {
+				in[i] = 1;
+				more = 1;
+			}
+		}
+	}
+}
+
+// Takes out of the block marked in in each part tied to it that a group
+// of wired pins joins to a part outside it, with what is tied to it,
+// until none is left; returns a part of the group's own (2) so wired,
+// which cannot be taken out, or -1.  Flags count for neither.
+static long wired_out(const struct draw *dr, char *in)
+{
+	int more = 1;
+
+	while (more) {
+		more = 0;
+		for (size_t g = 0; g < dr->ngroups; g++) {
+			const struct group *gr = &dr->groups[g];
+			const struct sch_net *t = &dr->sch.net[gr->net];
+			int any_in = 0;
+			int any_out = 0;
+
+			for (size_t j = 0; j < gr->nend; j++) {
+				size_t k = t->end[gr->end[j]].part;
+
+				if (!dr->sch.part[k].dev->shape->flag) {
+					any_in = any_in || in[k];
+					any_out = any_out || !in[k];
+				}
+			}
+			for (size_t j = 0; any_in && any_out && j < gr->nend;
+			     j++) {
+				size_t k = t->end[gr->end[j]].part;
+
+				if (in[k] == 2) {
+					return (long)k;
+				}
+				more = more || in[k];
+				in[k] = 0;
+			}
+		}
+		for (size_t i = 0; i < dr->sch.npart; i++) {
+			long t = dr->sch.part[i].tie;
+
+			if (in[i] == 1 && t >= 0 && !in[t]) {
+				in[i] = 0;
+				more = 1;
+			}
+		}
+	}
+	return -1;
+}
+
+// Marks in in the flags of the parts marked: each on a pin of one, or
+// wired with its pins alone.
+static void centre_flags(const struct draw *dr, char *in)
+{
+	for (size_t g = 0; g < dr->ngroups; g++) {
+		const struct group *gr = &dr->groups[g];
+		const struct sch_net *t = &dr->sch.net[gr->net];
+		int any_in = 0;
+		int any_out = 0;
+
+		for (size_t j = 0; j < gr->nend; j++) {
+			size_t k = t->end[gr->end[j]].part;
+
+			if (!dr->sch.part[k].dev->shape->flag) {
+				any_in = any_in || in[k];
+				any_out = any_out || !in[k];
+			}
+		}
+		for (size_t j = 0; any_in && !any_out && j < gr->nend; j++) {
+			size_t k = t->end[gr->end[j]].part;
+
+			in[k] = (char)(in[k] ? in[k] : 1);
+		}
+	}
+	for (size_t f = 0; f < dr->sch.npart; f++) {
+		struct sch_at fa;
+
+		if (!dr->sch.part[f].dev->shape->flag ||
+		    !dr->sch.part[f].dev->shape->npin) {
+			continue;
+		}
+		fa = sch_pin_at(&dr->sch.part[f], 0);
+		for (size_t k = 0; !in[f] && k < dr->sch.npart; k++) {
+			for (size_t p = 0;
+			     in[k] && !dr->sch.part[k].dev->shape->flag &&
+			     p < dr->sch.part[k].dev->shape->npin;
+			     p++) {
+				struct sch_at at =
+					sch_pin_at(&dr->sch.part[k], p);
+
+				if (at.x == fa.x && at.y == fa.y) {
+					in[f] = 1;
+				}
+			}
+		}
+	}
+}
+
+// Whether wire i is of the block marked in in: of a net all of whose
+// pins are of it, or on a pin of one of its parts.
+static int wire_in(const struct draw *dr, size_t i, const char *in)
+{
+	const struct sch_net *t = &dr->sch.net[dr->polys[i].net];
+	int all = 1;
+
+	for (size_t j = 0; j < t->nend; j++) {
+		all = all && in[t->end[j].part];
+	}
+	for (size_t k = 0; !all && k < dr->sch.npart; k++) {
+		for (size_t q = 0;
+		     in[k] && q < dr->sch.part[k].dev->shape->npin; q++) {
+			struct sch_at at = sch_pin_at(&dr->sch.part[k], q);
+
+			all = on_poly(&dr->polys[i], at.x, at.y);
+			if (all) {
+				break;
+			}
+		}
+	}
+	return all;
+}
+
+// The box of wire i in points.
+static void wire_box(const struct draw *dr, size_t i, double b[4])
+{
+	b[0] = b[1] = FAR_PT;
+	b[2] = b[3] = -FAR_PT;
+	for (size_t j = 0; j < dr->polys[i].n; j++) {
+		for (size_t x = 0; x < 2; x++) {
+			double v = dr->polys[i].xy[(2 * j) + x] * GRID;
+
+			b[x] = fmin(b[x], v);
+			b[x + 2] = fmax(b[x + 2], v);
+		}
+	}
+}
+
+// The box of thing i in points: of the parts, the body with its pins
+// and the text of a flag (i), then the labels (npart + i), then the
+// wires; empty for a part with no label.
+static void any_box(struct draw *dr, size_t i, double b[4])
+{
+	size_t np = dr->sch.npart;
+	struct text_at ta = { NAN, NAN, 0 };
+	double t[4];
+
+	if (i >= 2 * np) {
+		wire_box(dr, i - (2 * np), b);
+	} else if (i >= np) {
+		if (!label(dr, i - np, b)) {
+			b[0] = b[1] = FAR_PT;
+			b[2] = b[3] = -FAR_PT;
+		}
+	} else {
+		body(dr, i, b);
+		for (size_t p = 0; p < dr->sch.part[i].dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(&dr->sch.part[i], p);
+
+			b[0] = fmin(b[0], at.x * GRID);
+			b[1] = fmin(b[1], at.y * GRID);
+			b[2] = fmax(b[2], at.x * GRID);
+			b[3] = fmax(b[3], at.y * GRID);
+		}
+		if (dr->sch.part[i].dev->shape->flag &&
+		    flag_box(dr, &dr->sch.part[i], t, &ta)) {
+			b[0] = fmin(b[0], t[0]);
+			b[1] = fmin(b[1], t[1]);
+			b[2] = fmax(b[2], t[2]);
+			b[3] = fmax(b[3], t[3]);
+		}
+	}
+}
+
+// The free room on axis a, in points of the page, before (r[0]) and
+// past (r[1]) the block of the parts marked in in and the wires marked
+// in win: the least, over the things of the block, between each and
+// the nearest thing outside it level with it on the other axis, or
+// the edge of the room of the sheet, or of the title block level with
+// it.  Returns 0 if a thing outside stands on one of the block's.
+static int free_room(struct draw *dr, size_t a, const double room[4],
+		     const char *in, const char *win, double r[2])
+{
+	size_t o = 1 - a;
+	size_t np = dr->sch.npart;
+	size_t n = (2 * np) + dr->npolys;
+	double u = GRID * dr->sc;
+	double org[2] = { dr->ox, dr->oy };
+	double *bx = sch_alloc((4 * n + 1) * sizeof *bx);
+	char *mine = sch_alloc(n + 1);
+	int ok = 1;
+
+	r[0] = r[1] = FAR_PT;
+	for (size_t i = 0; i < n; i++) {
+		int wire = i >= 2 * np;
+		size_t k = wire ? i - (2 * np) : i % np;
+
+		any_box(dr, i, &bx[4 * i]);
+		for (size_t x = 0; x < 4; x++) {
+			bx[(4 * i) + x] =
+				org[x % 2] + (bx[(4 * i) + x] / GRID * u);
+		}
+		mine[i] = (char)(wire ? win[k] : in[k] != 0);
+	}
+	for (size_t i = 0; ok && i < n; i++) {
+		const double *m = &bx[4 * i];
+
+		if (!mine[i] || m[2] < m[0]) {
+			continue;
+		}
+		r[0] = fmin(r[0], m[a] - room[a]);
+		r[1] = fmin(r[1], room[a + 2] - m[a + 2]);
+		if (dr->title[2] > dr->title[0] && dr->title[o] < m[o + 2] &&
+		    dr->title[o + 2] > m[o]) {
+			if (dr->title[a] >= m[a + 2]) {
+				r[1] = fmin(r[1], dr->title[a] - m[a + 2]);
+			} else if (dr->title[a + 2] <= m[a]) {
+				r[0] = fmin(r[0], m[a] - dr->title[a + 2]);
+			}
+		}
+		for (size_t j = 0; ok && j < n; j++) {
+			const double *c = &bx[4 * j];
+			int wire = j >= 2 * np;
+
+			if (mine[j] || c[2] < c[0] ||
+			    in_row(dr, wire, wire ? j - (2 * np) : j % np) ||
+			    c[o] >= m[o + 2] || c[o + 2] <= m[o]) {
+				continue;
+			}
+			if (c[a + 2] <= m[a]) {
+				r[0] = fmin(r[0], m[a] - c[a + 2]);
+			} else if (c[a] >= m[a + 2]) {
+				r[1] = fmin(r[1], c[a] - m[a + 2]);
+			} else {
+				ok = 0;
+			}
+		}
+	}
+	free(bx);
+	free(mine);
+	return ok;
+}
+
+// Moves the parts marked in in and the wires marked in win by d grid
+// units along axis a.
+static void move_marked(struct draw *dr, size_t a, const char *in,
+			const char *win, int d)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		struct span sp = { 0, 0, i, 0, 0, 0 };
+
+		if (in[i]) {
+			move_span(dr, a, &sp, d);
+		}
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		struct span sp = { 0, 0, i, 1, 0, 0 };
+
+		if (win[i]) {
+			move_span(dr, a, &sp, d);
+		}
+	}
+}
+
+// Stands the drawing in the room: its middle on the room's, then off
+// the title block (clear_title); its extent into e.
+static void stand_in_room(struct draw *dr, const double room[4], double e[4])
+{
+	extent(dr, e);
+	dr->ox = (room[0] + room[2]) / 2 - (e[0] + e[2]) / 2 * GRID * dr->sc;
+	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
+	clear_title(dr, room, e);
+}
+
+// Stands the block of the group of each centre statement midway in the
+// free room beside it on its axis (free_room), as the drawing stands in
+// the room, its wires with it, the drawing standing in the room again
+// each time it moves.  Parts tied to the group whose wires join parts
+// outside stay.  A group wired to a part outside it, or with something
+// standing across it, is a fault and stays.
+static void centre_blocks(struct draw *dr, const double room[4], double e[4])
+{
+	char *in = sch_alloc(dr->sch.npart + 1);
+	char *win = sch_alloc(dr->npolys + 1);
+
+	for (size_t c = 0; c < dr->sch.ncentre; c++) {
+		const struct sch_centre *ce = &dr->sch.centre[c];
+		size_t a = (size_t)ce->axis;
+		double r[2];
+		long out = -1;
+		int moved = 0;
+		int ok = 1;
+
+		centre_parts(dr, ce, in);
+		out = wired_out(dr, in);
+		centre_flags(dr, in);
+		for (size_t i = 0; i < dr->npolys; i++) {
+			win[i] =
+				(char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
+		}
+		ok = out < 0 && free_room(dr, a, room, in, win, r);
+		for (int k = 0; ok && k < CENTRE_TRIES; k++) {
+			int d = (int)lround((r[1] - r[0]) / 2 /
+					    (GRID * dr->sc));
+
+			if (!d) {
+				break;
+			}
+			move_marked(dr, a, in, win, d);
+			stand_in_room(dr, room, e);
+			if (!free_room(dr, a, room, in, win, r)) {
+				move_marked(dr, a, in, win, -d);
+				stand_in_room(dr, room, e);
+				break;
+			}
+			moved += d;
+		}
+		if (!ok) {
+			(void)fprintf(
+				stderr,
+				"%s:%d: group %s cannot stand centred%s%s\n",
+				dr->sch.file, ce->line, ce->group,
+				out >= 0 ? ": wired to " : "",
+				out >= 0 ? dr->sch.part[out].name : "");
+			dr->failed = 1;
+		} else if (dr->verbose) {
+			(void)fprintf(stderr, "%s:%d: %s moved %d grid %s\n",
+				      dr->sch.file, ce->line, ce->group, moved,
+				      a ? "up" : "across");
+		}
+	}
+	free(in);
+	free(win);
 }
 
 // Finds the top of the row at the bottom, if the sheet has a foot for

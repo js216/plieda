@@ -28,6 +28,7 @@ note TEXT
 layout TEXT
 about PART...
 badge SIDE [of PART...]
+centre horizontal|vertical
 show NAME...
 require NAME...
 KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
@@ -114,6 +115,14 @@ names parts outside the group its notes speak of, lit with them.
 .B badge
 puts the group's note badges on SIDE (left, right, above, below) of its
 parts' box, or of the parts named; one per group, inside a group.
+.B centre
+stands the group's block, once all is drawn, midway across (horizontal)
+or up (vertical) the free room beside it: between what stands level
+with it on each side, or the edge of the room of the sheet or the
+title block; its wires go with it, and parts placed of it but wired
+to parts outside stay.
+One per group, inside a group; a group wired to a part outside it,
+or with something standing on it, is a fault and stays.
 .PP
 .nf
 group first

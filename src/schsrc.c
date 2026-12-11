@@ -6678,6 +6678,41 @@ static void read_badge(struct reader *rd, char **w, int n)
 	}
 }
 
+// A centre statement: centre horizontal|vertical, of the group open,
+// whose block the drawing stands midway across or up the free room
+// beside it.  One to a group.
+static void read_centre(struct reader *rd, char **w, int n)
+{
+	struct sch_centre c = { NULL, -1, rd->line_no };
+
+	if (!rd->depth) {
+		fault(rd->faults, "%s: centre is said in a group", rd->where);
+		return;
+	}
+	if (n == 2 && !strcmp(w[1], "horizontal")) {
+		c.axis = 0;
+	} else if (n == 2 && !strcmp(w[1], "vertical")) {
+		c.axis = 1;
+	} else {
+		fault(rd->faults, "%s: centre horizontal or vertical",
+		      rd->where);
+		return;
+	}
+	for (size_t i = 0; i < rd->s->ncentre; i++) {
+		if (!strcmp(rd->s->centre[i].group, rd->group_path)) {
+			fault(rd->faults,
+			      "%s: group %s has a centre statement already "
+			      "(line %d)",
+			      rd->where, rd->group_path, rd->s->centre[i].line);
+			return;
+		}
+	}
+	c.group = sch_strdup(rd->group_path);
+	rd->s->centre =
+		grow(rd->s->centre, rd->s->ncentre, sizeof *rd->s->centre);
+	rd->s->centre[rd->s->ncentre++] = c;
+}
+
 // An about statement: about PART..., the parts outside the group open
 // that its notes speak of, each looked up once all are read.
 static void read_about(struct reader *rd, char **w, int n)
@@ -6757,6 +6792,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_about(rd, w, n);
 	} else if (!strcmp(w[0], "badge")) {
 		read_badge(rd, w, n);
+	} else if (!strcmp(w[0], "centre")) {
+		read_centre(rd, w, n);
 	} else if (!strcmp(w[0], "align")) {
 		read_align(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
@@ -7625,10 +7662,10 @@ static const char *value_word(char **w, int n)
 // Every page read counts the whole file alike, so all number alike.
 static void count_part(struct reader *rd, char **w, int n)
 {
-	static const char *const said[] = { "group", "end",   "note",  "port",
-					    "nc",    "class", "about", "wire",
-					    "field", "title", "sheet", "scale",
-					    "badge", "layout" };
+	static const char *const said[] = { "group", "end",    "note",	"port",
+					    "nc",    "class",  "about", "wire",
+					    "field", "title",  "sheet", "scale",
+					    "badge", "layout", "centre" };
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;
 	const char *prefix = NULL;
