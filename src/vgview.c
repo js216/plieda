@@ -328,6 +328,12 @@ static void find_ink(struct vg *vg, const struct vg_run *r)
 	vg_color(vg, lime, 1);
 }
 
+// The way of the drawing's x along the window's: -1 seen from behind.
+static double across(const struct vg *vg)
+{
+	return vg->flip ? -1 : 1;
+}
+
 // A frame: the viewer's drawing in linear light, multisampled, over its
 // ground; its overlay and the help as they are; the picture asked for.
 static void frame(struct vg *vg)
@@ -356,8 +362,8 @@ static void frame(struct vg *vg)
 		GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
-	glOrtho(vg->x - (vg->w / (2 * vg->zoom)),
-		vg->x + (vg->w / (2 * vg->zoom)),
+	glOrtho(vg->x - (across(vg) * vg->w / (2 * vg->zoom)),
+		vg->x + (across(vg) * vg->w / (2 * vg->zoom)),
 		vg->y - (vg->h / (2 * vg->zoom)),
 		vg->y + (vg->h / (2 * vg->zoom)), -1, 1);
 	vg->viewer->draw(vg);
@@ -543,7 +549,7 @@ static struct pixel from_middle(const struct vg *vg, int px, int py)
 struct vg_point vg_point_at(const struct vg *vg, int px, int py)
 {
 	struct pixel p = from_middle(vg, px, py);
-	struct vg_point w = { vg->x + (p.x / vg->zoom),
+	struct vg_point w = { vg->x + (across(vg) * p.x / vg->zoom),
 			      vg->y - (p.y / vg->zoom) };
 
 	return w;
@@ -552,18 +558,18 @@ struct vg_point vg_point_at(const struct vg *vg, int px, int py)
 // Zooms n steps of the wheel about the pixel p from the middle.
 static void wheel(struct vg *vg, struct pixel p, int n)
 {
-	double x = vg->x + (p.x / vg->zoom);
+	double x = vg->x + (across(vg) * p.x / vg->zoom);
 	double y = vg->y - (p.y / vg->zoom);
 
 	vg->zoom *= pow(WHEEL_ZOOM, n);
-	vg->x = x - p.x / vg->zoom;
+	vg->x = x - (across(vg) * p.x / vg->zoom);
 	vg->y = y + p.y / vg->zoom;
 	vg->fresh = 0;
 }
 
 static void drag(struct vg *vg, int dx, int dy)
 {
-	vg->x -= dx / vg->zoom;
+	vg->x -= across(vg) * dx / vg->zoom;
 	vg->y += dy / vg->zoom;
 	vg->fresh = vg->fresh && !dx && !dy;
 }

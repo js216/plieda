@@ -132,6 +132,9 @@ struct vg {
 	double x, y, zoom;
 	// The share of the window that fit gives the box, 0.95 unless set.
 	double fill;
+	// The drawing seen from behind: mirrored left for right about the
+	// center of the view (a board from below).
+	int flip;
 	int w, h, sel, top;
 	// A line thinner than a pixel is drawn a pixel wide at full
 	// strength, not fainter (a board's outline).
