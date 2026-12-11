@@ -148,12 +148,17 @@ void vg_select(struct vg *vg, int part)
 	choose(vg, part, 1);
 }
 
+void vg_report_part(struct vg *vg)
+{
+	printf("select %s\n", vg_part_name(vg, vg->sel));
+}
+
 // Prints the parts selected for the other viewer: a part alone as
 // "select NAME"; else "select", then "add NAME" for each.
 static void report(struct vg *vg, int alone)
 {
 	if (alone) {
-		printf("select %s\n", vg_part_name(vg, vg->sel));
+		vg_report_part(vg);
 		return;
 	}
 	printf("select\n");

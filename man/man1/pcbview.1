@@ -37,9 +37,9 @@ A middle click without moving prints nothing.
 .PP
 A left drag selects parts: to the right a window (wholly inside), to the
 left a crossing (touching); Shift adds.
-A click selects the part under the pointer (Shift toggles), else a
-track (its connected track, showing net, width and routed length), else
-a zone (net and layer).
+A click selects the net of a via under the pointer, else a track (its
+connected track, showing net, width and routed length), else the part
+under the pointer (Shift toggles), else a zone (net and layer).
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
 The board is seen from above at first; from below, it is mirrored left
@@ -54,9 +54,21 @@ Selections print
 and
 .B add
 .I NAME
-lines on stdout, a track or zone selected
+lines on stdout, a via, track or zone selected
 .B net
 .IR NAME .
+A click adds a line after it of what it hit:
+.B track
+.I "NET LAYER W X Y X Y ..."
+(the track clicked as its layer's file draws it: width and points),
+.B via
+.I "NET X Y D"
+.RI [ DRILL ]
+(center, diameter of copper and of the hole, if a hole is there), or
+.B pad
+.I "REF.PIN LAYER X Y"
+.RI [ NET ]
+(the pad of a pin, at its center), in mm.
 Zoomed in, pads, tracks and vias show their nets.
 .PP
 Keys: t, b top and bottom copper; 1 ... 9 inner layers; y courtyards;

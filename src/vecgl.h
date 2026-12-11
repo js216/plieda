@@ -318,6 +318,8 @@ int vg_net_find(const struct vg *vg, const char *s);
 // Prints the net selected here for the other viewer, "net NAME", on
 // stdout; nothing for a name "".
 void vg_report_net(const char *name);
+// Prints the part selected alone for the other viewer, "select NAME".
+void vg_report_part(struct vg *vg);
 const char *vg_net_class(struct vg *vg, int i);
 // Sets the color, in sRGB and opacity; the frame blends in linear light.
 void vg_color(struct vg *vg, const double c[3], double a);

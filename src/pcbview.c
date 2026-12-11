@@ -218,7 +218,7 @@ struct names {
 	struct vg_file pad[2][NAMES], track[2][NAMES]; // From above, below.
 	struct track *tracks;
 	size_t ntracks;
-	double (*pads)[4]; // The boxes of the pads.
+	struct pad *pads;
 	size_t npads;
 	struct via *vias;
 	size_t nvias;
@@ -917,10 +917,11 @@ static void overlay(struct vg *vg)
 	}
 }
 
-// A pad of a layer's file: its box, its net and its pin's number.
+// A pad of a layer's file: its box, its net, its pin's number and the
+// pin (REF.PIN, "" for none) at its middle (x, y).
 struct pad {
-	double b[4];
-	char net[NET_NAME_LEN], num[NUM_LEN];
+	double b[4], x, y;
+	char net[NET_NAME_LEN], num[NUM_LEN], pin[PIN_LEN];
 };
 
 // The files of the names of one kind, of pads or of tracks: the text of
@@ -1034,18 +1035,18 @@ static void via_name(struct sizes *o, const struct via *v, int flip)
 	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)), flip);
 }
 
-// Whether (x, y) is in a pad of the layer.
-static int in_pad(const struct names *nm, double x, double y)
+// The pad of the layer (x, y) is in, NULL for none.
+static const struct pad *pad_at(const struct names *nm, double x, double y)
 {
 	for (size_t i = 0; i < nm->npads; i++) {
-		const double *b = nm->pads[i];
+		const double *b = nm->pads[i].b;
 
 		if (x >= b[0] - PAD_SLACK && x <= b[2] + PAD_SLACK &&
 		    y >= b[1] - PAD_SLACK && y <= b[3] + PAD_SLACK) {
-			return 1;
+			return &nm->pads[i];
 		}
 	}
-	return 0;
+	return NULL;
 }
 
 // The end e (0 the first, 1 the last) of track t.
@@ -1065,7 +1066,7 @@ static int ends_meet(const struct names *nm, const struct track *a,
 			const double *q = end_of(b, f);
 
 			if (hypot(p[0] - q[0], p[1] - q[1]) < JOIN_TOL &&
-			    !in_pad(nm, p[0], p[1])) {
+			    !pad_at(nm, p[0], p[1])) {
 				return 1;
 			}
 		}
@@ -1157,6 +1158,9 @@ static void pin_record(struct reader *rd, const char *line)
 		if (fabs(((b[0] + b[2]) / 2) - px) < PIN_TOL &&
 		    fabs(((b[1] + b[3]) / 2) - py) < PIN_TOL) {
 			xsnprintf(rd->pads[i].num, "%s", strrchr(pin, '.') + 1);
+			xsnprintf(rd->pads[i].pin, "%s", pin);
+			rd->pads[i].x = px;
+			rd->pads[i].y = py;
 		}
 	}
 }
@@ -1421,14 +1425,10 @@ static struct names *make_names(struct pcbv *pv, const char *path)
 		pad_names(&rd.out[0][0], &rd.pads[i], 0);
 		pad_names(&rd.out[1][0], &rd.pads[i], 1);
 	}
-	rd.nm->pads = malloc((rd.npad + 1) * sizeof *rd.nm->pads);
-	for (size_t i = 0; rd.nm->pads && i < rd.npad; i++) {
-		memcpy(rd.nm->pads[i], rd.pads[i].b, sizeof rd.pads[i].b);
-	}
-	rd.nm->npads = rd.nm->pads ? rd.npad : 0;
+	rd.nm->pads = rd.pads;
+	rd.nm->npads = rd.npad;
 	group_tracks(rd.nm);
 	load_names(pv, rd.nm, rd.out);
-	free(rd.pads);
 	free(line);
 	(void)fclose(in);
 	return rd.nm;
@@ -1702,7 +1702,7 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 				const double *b = &r->xy[2 * (size_t)j];
 
 				if (seg_dist(x, y, a, b) <= r->w / 2 + tol &&
-				    !in_pad(nm, x, y)) {
+				    !pad_at(nm, x, y)) {
 					*layer = i;
 					return r;
 				}
@@ -1802,7 +1802,7 @@ static int zone_under(struct pcbv *pv, double x, double y, size_t *layer)
 		const struct names *nm = pv->ls[top].names;
 		int z = -1;
 
-		if (in_pad(nm, x, y) || in_via(nm, x, y)) {
+		if (pad_at(nm, x, y) || in_via(nm, x, y)) {
 			return -1;
 		}
 		z = zone_at(nm, x, y);
@@ -2039,19 +2039,131 @@ static void select_track(struct pcbv *pv, size_t l, const struct track *t)
 	corner_text(pv, t);
 }
 
-// A click: on a key of the bar, as the key; on a track, out of the pads,
-// its connected track selected, the part cleared; else on an element of
-// a part (within a courtyard too), the part the viewer's to pick; else
-// on the copper of a zone, out of the pads and vias, the zone selected,
-// the part cleared; on none, the track or zone cleared.
+// The via under a point of the board within tol, on the copper shown
+// from the layer on top down; NULL for none.
+static const struct via *via_at(struct pcbv *pv, double x, double y, double tol)
+{
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		const struct names *nm = pv->ls[pv->order[o]].names;
+
+		for (size_t k = 0;
+		     nm && pv->ls[pv->order[o]].shown && k < nm->nvias; k++) {
+			const struct via *v = &nm->vias[k];
+
+			if (hypot(x - v->x, y - v->y) <= v->d / 2 + tol) {
+				return v;
+			}
+		}
+	}
+	return NULL;
+}
+
+// The pad under a point of the board that is a pin's, on the copper
+// shown from the layer on top down, and its layer into *layer; NULL for
+// none.
+static const struct pad *pin_pad_at(struct pcbv *pv, double x, double y,
+				    size_t *layer)
+{
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		size_t i = pv->order[o];
+		const struct names *nm = pv->ls[i].names;
+		const struct pad *p = nm && pv->ls[i].shown ? pad_at(nm, x, y) :
+							      NULL;
+
+		if (p && *p->pin) {
+			*layer = i;
+			return p;
+		}
+	}
+	return NULL;
+}
+
+// The diameter of the hole of the drill layers centered at (x, y), 0
+// for none.
+static double drill_at(const struct pcbv *pv, double x, double y)
+{
+	double d = 0;
+
+	for (size_t i = 0; !d && i < pv->nls; i++) {
+		FILE *in = pv->ls[i].key == 'd' ? fopen(pv->paths[i], "r") :
+						  NULL;
+		char *line = NULL;
+		size_t cap = 0;
+
+		while (in && !d && get_line(&line, &cap, in) > 0) {
+			const char *r = line;
+			double hx = NAN;
+			double hy = NAN;
+			double hr = NAN;
+
+			if (scan(&r, "disk %lf %lf %lf", &hx, &hy, &hr) == 3 &&
+			    fabs(hx - x) < PIN_TOL && fabs(hy - y) < PIN_TOL) {
+				d = 2 * hr;
+			}
+		}
+		free(line);
+		if (in) {
+			(void)fclose(in);
+		}
+	}
+	return d;
+}
+
+// What a click selected, besides its net or part, on stdout: track t
+// of layer l, as its file draws it, "track NET LAYER W X Y X Y ...".
+static void report_track(const struct pcbv *pv, size_t l, const struct track *t)
+{
+	char layer[LAYER_LEN];
+
+	vg_layer(pv->paths[l], layer, sizeof layer);
+	printf("track %s %s %.4f", t->net, layer, t->w);
+	for (int j = 0; j < 2 * t->n; j++) {
+		printf(" %.4f", t->xy[j]);
+	}
+	printf("\n");
+}
+
+// Via v, "via NET X Y D [DRILL]", the drill of the hole there.
+static void report_via(const struct pcbv *pv, const struct via *v)
+{
+	double d = drill_at(pv, v->x, v->y);
+
+	printf("via %s %.4f %.4f %.4f", v->net, v->x, v->y, v->d);
+	if (d > 0) {
+		printf(" %.4f", d);
+	}
+	printf("\n");
+}
+
+// Pad p of layer l, "pad REF.PIN LAYER X Y [NET]".
+static void report_pad(const struct pcbv *pv, size_t l, const struct pad *p)
+{
+	char layer[LAYER_LEN];
+
+	vg_layer(pv->paths[l], layer, sizeof layer);
+	printf("pad %s %s %.4f %.4f%s%s\n", p->pin, layer, p->x, p->y,
+	       *p->net ? " " : "", p->net);
+}
+
+// A click: on a key of the bar, as the key; on a via, its net selected
+// whole, the part cleared; on a track, out of the pads, its connected
+// track selected, the part cleared; else on an element of a part
+// (within a courtyard too), the part; else on the copper of a zone, out
+// of the pads and vias, the zone selected, the part cleared; on none,
+// the track or zone cleared.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
 
 	int k = bar_at(pv, x, y);
 	struct vg_point w = vg_point_at(&pv->vg, x, y);
+	double tol = 3 / pv->vg.zoom;
 	size_t l = 0;
 	const struct track *t = NULL;
+	const struct via *v = NULL;
+	const struct pad *p = NULL;
 	int z = -1;
 
 	if (k) {
@@ -2059,15 +2171,30 @@ static int click(struct vg *vg, int x, int y)
 	}
 	pv->sel_layer = -1;
 	drop_net(pv);
-	t = track_at(pv, w.x, w.y, 3 / pv->vg.zoom, &l);
+	v = via_at(pv, w.x, w.y, tol);
+	if (v) {
+		vg_select(&pv->vg, -1);
+		net(vg, v->net);
+		vg_report_net(v->net);
+		report_via(pv, v);
+		return 1;
+	}
+	t = track_at(pv, w.x, w.y, tol, &l);
 	if (t) {
 		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
 		vg_report_net(t->net);
+		report_track(pv, l, t);
 		return 1;
 	}
-	if (pick(vg, w.x, w.y, 3 / pv->vg.zoom) >= 0) {
-		return 0;
+	vg_select(vg, pick(vg, w.x, w.y, tol));
+	if (vg->sel >= 0) {
+		vg_report_part(vg);
+		p = pin_pad_at(pv, w.x, w.y, &l);
+		if (p) {
+			report_pad(pv, l, p);
+		}
+		return 1;
 	}
 	z = zone_under(pv, w.x, w.y, &l);
 	if (z >= 0) {
@@ -2230,6 +2357,7 @@ static void reload(struct vg *vg)
 			}
 			free(pv->ls[i].names->tracks);
 			free(pv->ls[i].names->vias);
+			free(pv->ls[i].names->pads);
 			for (size_t z = 0; z < pv->ls[i].names->nzrecs; z++) {
 				free(pv->ls[i].names->zrecs[z].v);
 			}
