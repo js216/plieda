@@ -2737,7 +2737,17 @@ static int from_fixed(struct reader *rd, size_t k, const struct from_try *ft,
 	return 0;
 }
 
+static int place_from_upto(struct reader *rd, size_t k, int last);
+
 static int place_from(struct reader *rd, size_t k)
+{
+	return place_from_upto(rd, k, -1);
+}
+
+// Places part k from its pin, as place_from, but no further along the
+// lead than last, if last is 0 or more: if it finds no place there, it
+// places nothing, with no fault.
+static int place_from_upto(struct reader *rd, size_t k, int last)
 {
 	struct sch_part *q = &rd->s->part[k];
 	const struct place *pl = &rd->places[k];
@@ -2796,6 +2806,9 @@ static int place_from(struct reader *rd, size_t k)
 				 FIRST;
 	}
 	for (int off = ft.start;; off++) {
+		if (last >= 0 && off > last) {
+			return 0;
+		}
 		if (off > a->reach + FAR) {
 			fault(rd->faults, "%s: no room for %s", rd->where,
 			      q->name);
@@ -5690,10 +5703,156 @@ static void pin_lines(struct reader *rd)
 	}
 }
 
+// Whether part j hangs alone from pin e of part k: the only part
+// there, with nothing placed against it.
+static int hung_on(const struct reader *rd, size_t k, size_t e, size_t j)
+{
+	const struct place *pl = &rd->places[j];
+
+	if (j == k || !rd->placed[j] || rd->dead[j] || pl->kind != FROM ||
+	    rd->s->part[j].dev->shape->flag || pl->pid[0] != rd->base[k] + e) {
+		return 0;
+	}
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		const struct place *o = &rd->places[i];
+
+		if (i != j && rd->placed[i] &&
+		    !rd->s->part[i].dev->shape->flag &&
+		    ((o->kind == FROM && (rd->pins[o->pid[0]].part == j ||
+					  o->pid[0] == pl->pid[0])) ||
+		     (o->kind == BETWEEN && (rd->pins[o->pid[0]].part == j ||
+					     rd->pins[o->pid[1]].part == j)) ||
+		     ((o->kind == OF || o->kind == BESIDE) && o->part == j))) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Where part k and the flags of its pins stand, to be put back.
+struct kept {
+	size_t k;
+	int n;
+	// The part's x and y, then each pin's flag's x, y and turn,
+	int *xy;
+	// and whether each flag stands placed (1) and among the parts
+	// placed (2).
+	int *placed;
+};
+
+// The parts an align statement WAY of PART moves as one: the parts it
+// slides, and those hung alone from the pins they join their leads by,
+// placed again from there.
+struct edge_move {
+	struct kept *kp;
+	size_t n;
+};
+
+static void keep_unit(const struct reader *rd, size_t k, struct kept *kp)
+{
+	const struct sch_part *q = &rd->s->part[k];
+
+	kp->k = k;
+	kp->n = (int)q->dev->shape->npin;
+	kp->xy = sch_alloc((size_t)(2 + (3 * kp->n)) * sizeof *kp->xy);
+	kp->placed = sch_alloc((size_t)(kp->n + 1) * sizeof *kp->placed);
+	kp->xy[0] = q->x;
+	kp->xy[1] = q->y;
+	for (int p = 0; p < kp->n; p++) {
+		long f = rd->pins[rd->base[k] + (size_t)p].flagpart;
+
+		if (f >= 0) {
+			kp->xy[2 + (3 * p)] = rd->s->part[f].x;
+			kp->xy[3 + (3 * p)] = rd->s->part[f].y;
+			kp->xy[4 + (3 * p)] = rd->s->part[f].rot;
+			kp->placed[p] = rd->s->part[f].placed |
+					(rd->placed[f] << 1);
+		}
+	}
+}
+
+static void put_back(struct reader *rd, const struct kept *kp)
+{
+	struct sch_part *q = &rd->s->part[kp->k];
+
+	q->x = kp->xy[0];
+	q->y = kp->xy[1];
+	for (int p = 0; p < kp->n; p++) {
+		long f = rd->pins[rd->base[kp->k] + (size_t)p].flagpart;
+
+		if (f >= 0) {
+			rd->s->part[f].x = kp->xy[2 + (3 * p)];
+			rd->s->part[f].y = kp->xy[3 + (3 * p)];
+			rd->s->part[f].rot = kp->xy[4 + (3 * p)];
+			rd->s->part[f].placed = kp->placed[p] & 1;
+			rd->placed[f] = kp->placed[p] >> 1;
+		}
+	}
+}
+
+// Frees what the kept em holds.
+static void free_kept(struct edge_move *em)
+{
+	for (size_t i = 0; i < em->n; i++) {
+		free(em->kp[i].xy);
+		free(em->kp[i].placed);
+	}
+	free(em->kp);
+	em->kp = NULL;
+	em->n = 0;
+}
+
+// Takes the flag of pin i, if it has one, out of the parts placed.
+static void unplace_flag(struct reader *rd, size_t i)
+{
+	long f = rd->pins[i].flagpart;
+
+	if (f >= 0) {
+		rd->placed[f] = 0;
+		rd->s->part[f].placed = 0;
+	}
+}
+
+// Places part j again from its pin, as it hangs alone there, no further
+// along the lead than last; its flags placed again with it.  Returns 0,
+// placing nothing, if it finds no place.
+static int hang_again(struct reader *rd, size_t j, int last)
+{
+	struct sch_part *q = &rd->s->part[j];
+	struct pinrec *a = &rd->pins[rd->places[j].pid[0]];
+	int reach = a->reach;
+	int series = a->series;
+
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		unplace_flag(rd, rd->base[j] + p);
+	}
+	a->reach = 0;
+	rd->placed[j] = 0;
+	q->placed = 0;
+	if (!place_from_upto(rd, j, last)) {
+		a->reach = reach;
+		a->series = series;
+		rd->placed[j] = 1;
+		q->placed = 1;
+		return 0;
+	}
+	mark(rd, j, 1);
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		if (rd->pins[rd->base[j] + p].flagpart >= 0 &&
+		    !grounds(rd, rd->base[j] + p)) {
+			place_flag(rd, rd->base[j] + p);
+		}
+	}
+	return 1;
+}
+
 // Slides part k along the lead it hangs from, as align statement a,
-// WAY of PART, says, until its body stands that way of PART's, OF_GAP
-// apart.  What cannot be done is a fault.
-static void edge_line(struct reader *rd, const struct align_st *a, size_t k)
+// WAY of PART, says, until its body stands that way of PART's, its gap
+// and more apart; then places again each part hung alone from the pin
+// it joins its lead by, before the end of the lead.  Keeps what it
+// moves in em.  Returns 0 if any does not stand clear.
+static int edge_line(struct reader *rd, const struct align_st *a, size_t k,
+		     int more, struct edge_move *em)
 {
 	static const int far[4] = { ALIGN_RIGHT, ALIGN_TOP, ALIGN_LEFT,
 				    ALIGN_BOTTOM };
@@ -5702,39 +5861,101 @@ static void edge_line(struct reader *rd, const struct align_st *a, size_t k)
 	const struct sch_part *o = &rd->s->part[a->part[a->n - 1]];
 	int ax = align_axis(a->how);
 	int sg = a->way < 2 ? 1 : -1;
-	struct sch_at at = { 0, 0, 0 };
-	size_t e = 0;
-	int d = 0;
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				      rd->pins[pl->pid[0]].pin);
+	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	struct sch_at to;
+	int len = 0; // How far along the lead the part's pin stands.
+	int d = (int)lround(align_at(o, far[a->way]) + (sg * (OF_GAP + more)) -
+			    align_at(q, a->how));
+	int ok = 1;
+	int again = 0;
+
+	em->kp = grow(em->kp, em->n, sizeof *em->kp);
+	keep_unit(rd, k, &em->kp[em->n++]);
+	move_unit(rd, k, ax ? 0 : d, ax ? d : 0);
+	ok = !d || hang_clear(rd, k, at, e);
+	to = sch_pin_at(q, e);
+	len = abs(to.x - at.x) + abs(to.y - at.y);
+	for (size_t j = 0; ok && j < rd->s->npart; j++) {
+		if (hung_on(rd, k, e, j)) {
+			unplace_flag(rd, rd->base[k] + e);
+			em->kp = grow(em->kp, em->n, sizeof *em->kp);
+			keep_unit(rd, j, &em->kp[em->n++]);
+			ok = hang_again(rd, j, len - 1);
+			again = 1;
+		}
+	}
+	if (ok && again && rd->pins[rd->base[k] + e].flagpart >= 0) {
+		place_flag(rd, rd->base[k] + e);
+	}
+	return ok;
+}
+
+// Whether part k of align statement a, WAY of PART, hangs from a lead
+// that runs WAY or back; if not, that is a fault.
+static int edge_hangs(struct reader *rd, const struct align_st *a, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *r = &rd->pins[pl->pid[0]];
 
 	at_line(rd, a->line);
-	if (pl->kind == FROM) {
-		at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
-				rd->pins[pl->pid[0]].pin);
-	}
-	if (pl->kind != FROM || at.dir % 2 != a->way % 2) {
+	if (pl->kind != FROM ||
+	    sch_pin_at(&rd->s->part[r->part], r->pin).dir % 2 != a->way % 2) {
 		fault(rd->faults,
 		      "%s: %s does not hang from a lead that runs %s or "
 		      "back, so it cannot slide along it",
-		      rd->where, q->name, way_name[a->way]);
-		return;
+		      rd->where, rd->s->part[k].name, way_name[a->way]);
+		return 0;
 	}
-	e = joining_pin(q, pl, (pl->dir + 2) % 4);
-	d = (int)lround(align_at(o, far[a->way]) + (sg * OF_GAP) -
-			align_at(q, a->how));
-	move_unit(rd, k, ax ? 0 : d, ax ? d : 0);
-	if (d && !hang_clear(rd, k, at, e)) {
-		long w = in_way(rd, q, (long)k);
-
-		move_unit(rd, k, ax ? 0 : -d, ax ? -d : 0);
-		fault(rd->faults, "%s: %s cannot stand %s of %s%s%s", rd->where,
-		      q->name, way_name[a->way], o->name,
-		      w >= 0 ? ": in the way, " : "",
-		      w >= 0 ? rd->s->part[w].name : "");
-	}
+	return 1;
 }
 
-// Carries out the align statements WAY of PART, once all stand: each
-// part named before of slides onto its line (edge_line).
+// Carries out align statement a, WAY of PART, once all stand: its
+// parts slide as one onto its line (edge_line), or further, the least
+// that lets all stand clear.  If none does, that is a fault, and they
+// stay.
+static void edge_slide(struct reader *rd, const struct align_st *a)
+{
+	struct edge_move em = { NULL, 0 };
+	const struct sch_part *o = &rd->s->part[a->part[a->n - 1]];
+	long w = -1;
+	long bad = -1;
+
+	for (int j = 0; j < a->n - 1; j++) {
+		if (a->part[j] < 0 || !edge_hangs(rd, a, (size_t)a->part[j])) {
+			return;
+		}
+	}
+	for (int more = 0; more <= FAR; more++) {
+		int ok = 1;
+
+		for (int j = 0; j < a->n - 1; j++) {
+			if (!edge_line(rd, a, (size_t)a->part[j], more, &em) &&
+			    ok) {
+				ok = 0;
+				bad = a->part[j];
+				w = more ? w :
+					   in_way(rd, &rd->s->part[bad], bad);
+			}
+		}
+		for (size_t i = em.n; !ok && i > 0; i--) {
+			put_back(rd, &em.kp[i - 1]);
+		}
+		free_kept(&em);
+		if (ok) {
+			return;
+		}
+	}
+	at_line(rd, a->line);
+	fault(rd->faults, "%s: %s cannot stand %s of %s%s%s", rd->where,
+	      rd->s->part[bad].name, way_name[a->way], o->name,
+	      w >= 0 ? ": in the way, " : "",
+	      w >= 0 ? rd->s->part[w].name : "");
+}
+
+// Carries out the align statements WAY of PART, once all stand
+// (edge_slide).
 static void edge_lines(struct reader *rd)
 {
 	for (size_t i = 0; i < rd->naligns; i++) {
@@ -5749,10 +5970,8 @@ static void edge_lines(struct reader *rd)
 				      rd->where, a->name[j]);
 			}
 		}
-		for (int j = 0; a->way >= 0 && j < a->n - 1; j++) {
-			if (a->part[j] >= 0 && a->part[a->n - 1] >= 0) {
-				edge_line(rd, a, (size_t)a->part[j]);
-			}
+		if (a->way >= 0 && a->part[a->n - 1] >= 0) {
+			edge_slide(rd, a);
 		}
 	}
 }
