@@ -8,8 +8,10 @@
 // first underneath, in the colors of KiCad's default theme; each file's
 // layer comes from its layer record, by KiCad's name of it (F.Cu,
 // In1.Cu, F.Silkscreen, Edge.Cuts, ...), as pcbvec and gbrvec write it.  It
-// opens fitted to all the layers; the wheel zooms, the right or middle
-// button drags, the left button drags a box that selects (vecgl.h).  A
+// opens fitted to all the layers; the wheel zooms, the right button
+// drags, the left button drags a box that selects, the middle button a
+// ruler (vecgl.h): dx, dy, length and angle as the board is seen, shown
+// while it is held and printed when let go.  A
 // click within 3 pixels of the box of an element of a part on
 // a layer shown (a pad, its silk), or in its courtyard or within 3
 // pixels of its outline, selects the part, of the smallest such
@@ -68,7 +70,8 @@
 #include <string.h>
 
 static const char *const help[] = {
-	"right drag      move (or middle drag)",
+	"right drag      move",
+	"middle drag     measure: dx, dy, r, theta as seen; print them",
 	"wheel           zoom",
 	"click           select a part, print its name; on none, clear",
 	"left drag right select the parts wholly inside (labels aside)",
@@ -2250,6 +2253,7 @@ int main(int argc, char **argv)
 {
 	static const struct vg_viewer v = { .name = "pcbview",
 					    .dir_title = 1,
+					    .ruler = 1,
 					    .reload = reload,
 					    .clear = clear,
 					    .net = net,

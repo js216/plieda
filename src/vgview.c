@@ -51,6 +51,10 @@
 #define PAUSE_MS 120 // A drag still this long gets its drawing anew.
 #define PIXEL_MIDDLE 0.5 // The middle of a pixel, from its corner.
 #define FAR 1e300 // Past any box: where one to grow starts.
+#define MM_PER_MIL 0.0254 // The units of the ruler, in mm.
+#define MM_PER_INCH 25.4
+#define HALF_TURN 180.0 // Degrees.
+#define PI 3.14159265358979323846
 enum {
 	VG_WIDTH = 1000, // The first size of the window.
 	VG_HEIGHT = 700,
@@ -64,7 +68,8 @@ enum {
 	ATTR_SAMPLE_BUFFERS = 19, // sRGB, the sample buffers and the samples.
 	ATTR_SAMPLES = 21,
 	PROP_LONGS = 32, // The format of a property of longs.
-	BUTTON_SELECT = 1, // A drag of it selects a box, of the others pans.
+	BUTTON_SELECT = 1, // A drag of it selects a box, of the others pans,
+	BUTTON_RULER = 2, // of this one measures if the viewer's ruler is.
 	BUTTON_PAN_LAST = 3,
 	BUTTON_WHEEL_UP = 4,
 	BUTTON_WHEEL_DOWN = 5,
@@ -74,7 +79,12 @@ enum {
 	COUNT_LEN = 32, // Room for the count of the parts selected.
 	TEXT_NUMS = 5, // The numbers of a text record before its text.
 	UTF8_TOP = 0xC0, // The top bits of a byte of UTF-8, and those of
-	UTF8_ON = 0x80 // a byte that goes on a character.
+	UTF8_ON = 0x80, // a byte that goes on a character.
+	RULER_TICK = 6, // The pixels of a tick of the ruler from its line,
+	RULER_GAP = 16, // and of its numbers from the pointer.
+	RULER_LINES = 4, // The lines of its numbers, and room for each.
+	RULER_LEN = 64,
+	RULER_UNDER = 3 // The width of the black under its line.
 };
 
 void vg_setup(struct vg *vg, void *user)
@@ -312,6 +322,110 @@ static void band(struct vg *vg)
 	glDisable(GL_LINE_STIPPLE);
 }
 
+// Whether the drag under way measures.
+static int measuring(const struct vg *vg)
+{
+	return vg->down == BUTTON_RULER && vg->viewer->ruler;
+}
+
+// The ruler from the pixel of the press to (px, py), as the drawing is
+// seen (x mirrored from below): dx, dy and the length in mm, and the
+// angle in degrees counterclockwise from x.
+static void measure(const struct vg *vg, int px, int py, double m[4])
+{
+	m[0] = (px - vg->ax) / vg->zoom;
+	m[1] = (vg->ay - py) / vg->zoom;
+	m[2] = hypot(m[0], m[1]);
+	m[3] = atan2(m[1], m[0]) * HALF_TURN / PI;
+}
+
+// The line of the ruler and its ticks across its ends, white over
+// black, in pixels from (x0, y0) to (x1, y1).
+static void ruler_line(double x0, double y0, double x1, double y1)
+{
+	double d = hypot(x1 - x0, y1 - y0);
+	double nx = -(y1 - y0) / d * RULER_TICK;
+	double ny = (x1 - x0) / d * RULER_TICK;
+
+	for (int k = 0; k < 2; k++) {
+		glLineWidth(k ? 1 : RULER_UNDER);
+		glColor3f((float)k, (float)k, (float)k);
+		glBegin(GL_LINES);
+		glVertex2d(x0, y0);
+		glVertex2d(x1, y1);
+		glVertex2d(x0 - nx, y0 - ny);
+		glVertex2d(x0 + nx, y0 + ny);
+		glVertex2d(x1 - nx, y1 - ny);
+		glVertex2d(x1 + nx, y1 + ny);
+		glEnd();
+	}
+	glLineWidth(1);
+}
+
+// The ruler of a middle drag under way, over the picture unmoved: its
+// line from the middle of the pixel of the press to that of the
+// pointer, and dx, dy, r in mm, mil and inches and theta in degrees in
+// a black box beyond the pointer, away from the line, in the window.
+static void ruler(struct vg *vg)
+{
+	static const char *const name[] = { "dx", "dy", "r" };
+	double x0 = vg->ax + PIXEL_MIDDLE;
+	double y0 = vg->h - vg->ay - PIXEL_MIDDLE;
+	double x1 = vg->lx + PIXEL_MIDDLE;
+	double y1 = vg->h - vg->ly - PIXEL_MIDDLE;
+	char t[RULER_LINES][RULER_LEN];
+	double m[4];
+	double w = 0;
+	double h = (RULER_LINES * HELP_LEAD) + (2 * PAD_Y);
+	double left = 0;
+	double top = 0;
+
+	if (!measuring(vg) || (vg->lx == vg->ax && vg->ly == vg->ay)) {
+		return;
+	}
+	ruler_line(x0, y0, x1, y1);
+	measure(vg, vg->lx, vg->ly, m);
+	// Each fits: a name and three numbers of a board.
+	for (int k = 0; k < RULER_LINES - 1; k++) {
+		(void)snprintf(t[k], sizeof t[k],
+			       "%-5s %8.3f mm %8.1f mil %8.4f in", name[k],
+			       m[k], m[k] / MM_PER_MIL, m[k] / MM_PER_INCH);
+	}
+	(void)snprintf(t[RULER_LINES - 1], sizeof t[RULER_LINES - 1],
+		       "theta %8.1f deg", m[3]);
+	for (int k = 0; k < RULER_LINES; k++) {
+		w = fmax(w, stroke_width(t[k], VG_CAP) + (2 * PAD_X));
+	}
+	left = vg->lx >= vg->ax ? x1 + RULER_GAP : x1 - RULER_GAP - w;
+	top = vg->ly <= vg->ay ? y1 + RULER_GAP + h : y1 - RULER_GAP;
+	left = fmax(0, fmin(left, vg->w - w));
+	top = fmin(vg->h - vg->top, fmax(top, h));
+	glColor3f(0, 0, 0);
+	glRectd(left, top, left + w, top - h);
+	glColor3f(1, 1, 1);
+	for (int k = 0; k < RULER_LINES; k++) {
+		vg_stroke(vg, left + PAD_X,
+			  top - PAD_Y - VG_CAP - (k * HELP_LEAD), t[k]);
+	}
+}
+
+// A middle drag let go at (px, py) away from the press: the ruler
+// printed, "ruler X0 Y0 X1 Y1 DX DY R THETA", its ends in the
+// drawing's coordinates, the rest as ruler shows them.
+static void print_ruler(const struct vg *vg, int px, int py)
+{
+	struct vg_point a = vg_point_at(vg, vg->ax, vg->ay);
+	struct vg_point b = vg_point_at(vg, px, py);
+	double m[4];
+
+	if (px == vg->ax && py == vg->ay) {
+		return;
+	}
+	measure(vg, px, py, m);
+	printf("ruler %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.1f\n", a.x, a.y, b.x,
+	       b.y, m[0], m[1], m[2], m[3]);
+}
+
 // The dark runs of a file.
 static int dark_run(struct vg *vg, const struct vg_run *r)
 {
@@ -471,6 +585,7 @@ static void frame(struct vg *vg)
 		vg->viewer->overlay(vg);
 	}
 	band(vg);
+	ruler(vg);
 	if (vg->nsel > 1) {
 		char t[COUNT_LEN];
 
@@ -1596,11 +1711,12 @@ static KeySym key_of(XEvent *e)
 	return kp >= XK_KP_1 && kp <= XK_KP_9 ? kp - XK_KP_1 + XK_1 : k;
 }
 
-// A drag goes on to the pointer of e: the left button's box grows;
-// another button pans the view, the pointer going round its monitor.
+// A drag goes on to the pointer of e: the left button's box grows, the
+// ruler stretches; another button pans the view, the pointer going
+// round its monitor.
 static void drag_to(struct vg *vg, const XMotionEvent *e)
 {
-	int pan = vg->down != BUTTON_SELECT;
+	int pan = vg->down != BUTTON_SELECT && !measuring(vg);
 
 	vg->moved = vg->moved || e->x != vg->lx || e->y != vg->ly;
 	if (pan) {
@@ -1625,7 +1741,8 @@ static void press(struct vg *vg, const XButtonEvent *e)
 }
 
 // A mouse event: the wheel, a drag (of the left button a box, of the
-// others the view), a click, or a move; returns 0 for another event.
+// middle the ruler if the viewer's, of the others the view), a click,
+// or a move; returns 0 for another event.
 // asked is whether a frame is asked by an earlier event of the batch.
 static int mouse(struct vg *vg, XEvent *e, int asked)
 {
@@ -1641,6 +1758,9 @@ static int mouse(struct vg *vg, XEvent *e, int asked)
 	} else if (e->type == MotionNotify && vg->down) {
 		drag_to(vg, &e->xmotion);
 	} else if (e->type == ButtonRelease && vg->down == (int)b) {
+		if (measuring(vg)) {
+			print_ruler(vg, e->xbutton.x, e->xbutton.y);
+		}
 		vg->down = 0;
 		if (b == BUTTON_SELECT && !vg->moved) {
 			click(vg, e->xbutton.x, e->xbutton.y);

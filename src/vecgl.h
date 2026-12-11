@@ -114,6 +114,9 @@ struct vg_viewer {
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
 	int dir_title;
+	// A middle drag measures from the press to the pointer, in mm, mil
+	// and inches (a board), as it is seen; else it pans.
+	int ruler;
 };
 
 enum {
@@ -175,8 +178,8 @@ struct vg {
 	// The picture of the drawing while a button is down, without what
 	// is drawn over it: a framebuffer and its texture (0 none yet),
 	// their size, the view's center it was made at, and whether it
-	// holds the drawing as it is.  A drag only pans the view or grows
-	// its box, so a frame of it moves the picture.
+	// holds the drawing as it is.  A drag only pans the view, grows
+	// its box or measures, so a frame of it moves the picture.
 	unsigned fbo, tex;
 	int tw, th;
 	double cx, cy;
