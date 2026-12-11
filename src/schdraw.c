@@ -230,10 +230,10 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
-	// The box of the closed lines of the template but the tips of
-	// their ticks (of all its lines if none is closed), its frame, and
-	// of those that reach into it and span neither its width nor its
-	// height, its title block, in points; a title block with title[2]
+	// The box of the closed lines of the template (of all its lines
+	// if none is closed), its frame, and of those that reach into it
+	// and span neither its width nor its height, its title block,
+	// each line but the tips of its ticks, in points; a title block with title[2]
 	// < title[0] is none.
 	double frame[4];
 	double title[4];
@@ -2778,10 +2778,11 @@ static void sheet_poly(const char *s)
 	printf(holes ? "\ndark\n" : "\n");
 }
 
-// Grows the box b by the points of the line record s if it is closed,
-// its last point its first, but the tips of its ticks: the points it
-// goes out to and comes straight back from.  Returns whether it is.
-static int closed_box(double b[4], const char *s)
+// Grows the box b by the points of the line record s but the tips of
+// its ticks, the points it goes out to and comes straight back from;
+// only if it is closed, its last point its first, for closed set.
+// Returns whether it is closed.
+static int tip_box(double b[4], const char *s, int closed_only)
 {
 	double v[2] = { 0, 0 };
 	double *p = NULL;
@@ -2796,7 +2797,7 @@ static int closed_box(double b[4], const char *s)
 		n++;
 	}
 	closed = n > 3 && p[0] == p[(2 * n) - 2] && p[1] == p[(2 * n) - 1];
-	for (size_t i = 0; closed && i < n; i++) {
+	for (size_t i = 0; (closed || !closed_only) && i < n; i++) {
 		if (i > 0 && i + 1 < n && p[(2 * i) - 2] == p[(2 * i) + 2] &&
 		    p[(2 * i) - 1] == p[(2 * i) + 3]) {
 			continue;
@@ -2818,7 +2819,7 @@ static void title_line(struct draw *dr, const char *s)
 	double b[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
 	const double *f = dr->frame;
 
-	line_box(b, s);
+	(void)tip_box(b, s, 0);
 	if (b[2] - b[0] < f[2] - f[0] && b[3] - b[1] < f[3] - f[1] &&
 	    b[0] < f[2] && b[2] > f[0] && b[1] < f[3] && b[3] > f[1]) {
 		line_box(dr->title, s);
@@ -2854,8 +2855,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 
 		buf[strcspn(buf, "\n")] = 0;
 		if (!strncmp(buf, "line ", strlen("line "))) {
-			line_box(dr->frame, buf + strlen("line"));
-			any = closed_box(closed, buf + strlen("line")) || any;
+			(void)tip_box(dr->frame, buf + strlen("line"), 0);
+			any = tip_box(closed, buf + strlen("line"), 1) || any;
 		}
 		if (!strncmp(buf, "poly ", strlen("poly ")) &&
 		    !poly_rings(buf + strlen("poly"))) {
