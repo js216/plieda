@@ -79,7 +79,7 @@
 #define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
 #define PORT_TIP 1.7 // and the tip of a port before it,
 #define GLOBAL_TIP 1.2 // and of a global.
-#define NAME_GAP 1.0 // The text of a name off its wire, in points,
+#define NAME_GAP SCH_NAME_GAP // The text of a name off its wire, in points,
 #define NAME_PAD SCH_NAME_PAD // and in from the ends of its piece, at least.
 #define PINNUM_IN \
 	0.45 // A pin number in from the end of its pin, in grid units,
@@ -1721,9 +1721,31 @@ static double flag_off(const char *fl)
 	return FLAG_TEXT_OFF;
 }
 
+static double name_descent(const char *s);
+
+// Whether the flag q is a supply on a pin across, which underlines its
+// name: the line under it, from the end of the flag out, in points.
+static int underlines(const struct sch_part *q, double l[4])
+{
+	struct sch_at at = sch_pin_at(q, 0);
+	int out = (at.dir + 2) % 4;
+	double run = NAN;
+
+	if (strcmp(q->dev->shape->flag, "supply") != 0 ||
+	    (out != SCH_L && out != SCH_R)) {
+		return 0;
+	}
+	run = (2 * NAME_PAD) + sch_text_width(q->text, FLAG_TEXT);
+	l[0] = l[2] = at.x * GRID;
+	l[1] = l[3] = at.y * GRID;
+	l[2] += way_dx[out] * run;
+	return 1;
+}
+
 // The box of the text of a flag, in points, and where its text goes,
-// into *ta: beyond its end, the way out from the part.  Returns 0 for a
-// flag without text.
+// into *ta: beyond its end, the way out from the part; over the line
+// that underlines it, as a name over its wire, if it has one.  Returns
+// 0 for a flag without text.
 static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
 {
 	struct sch_at pin_at = sch_pin_at(q, 0);
@@ -1738,10 +1760,20 @@ static int flag_box(const struct sch_part *q, double b[4], struct text_at *ta)
 	    strcmp(fl, "global") != 0 && strcmp(fl, "label") != 0) {
 		return 0;
 	}
+	w = sch_text_width(q->text, FLAG_TEXT);
+	if (underlines(q, b)) {
+		ta->align = out == SCH_L ? 2 : 0;
+		ta->x = b[0] + (way_dx[out] * NAME_PAD);
+		ta->y = b[1] + NAME_GAP + name_descent(q->text);
+		b[0] = out == SCH_L ? ta->x - w : ta->x;
+		b[1] += NAME_GAP;
+		b[2] = b[0] + w;
+		b[3] = ta->y + FLAG_TEXT;
+		return 1;
+	}
 	off = flag_off(fl);
 	px = pin_at.x * GRID + way_dx[out] * off;
 	py = pin_at.y * GRID + way_dy[out] * off;
-	w = sch_text_width(q->text, FLAG_TEXT);
 	ta->x = px;
 	if (out == SCH_U || out == SCH_D) {
 		ta->align = 1;
@@ -2861,6 +2893,11 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 
 	if (!flag_box(q, b, &ta)) {
 		return;
+	}
+	if (underlines(q, b)) {
+		printf("line %.3f %.3f %.3f %.3f %.3f\n", LW * dr->sc,
+		       dr->ox + (b[0] * dr->sc), dr->oy + (b[1] * dr->sc),
+		       dr->ox + (b[2] * dr->sc), dr->oy + (b[3] * dr->sc));
 	}
 	r[0].s = q->name;
 	r[0].size = FLAG_TEXT;

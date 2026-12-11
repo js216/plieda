@@ -23,6 +23,7 @@ enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
 #define SCH_FLAG_DESCENT 1.6
 // The text of a name in from the ends of the piece of wire it lies on.
 #define SCH_NAME_PAD (SCH_GRID / 2)
+#define SCH_NAME_GAP 1.0 // and off it, in points.
 #define SCH_LW 0.5 // The weight of every line but the bold ones.
 
 // A pin of a shape: its name, where its end lies in grid units from the

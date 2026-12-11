@@ -1213,7 +1213,8 @@ static int overlap(const double a[4], const double b[4])
 // side; empty for a part without one.  A flag's text counts as its
 // label.
 // The box of the label of flag q, its text, out from its pin, with the
-// room text keeps of the page s above and below it; 0 if it has none.
+// room text keeps of the page s above and below it (of a supply on a
+// pin across, over the line that underlines it); 0 if it has none.
 static int flag_label_box(const struct sch *s, const struct sch_part *q,
 			  double b[4])
 {
@@ -1233,6 +1234,17 @@ static int flag_label_box(const struct sch *s, const struct sch_part *q,
 	}
 	at = sch_pin_at(q, 0);
 	out = (at.dir + 2) % 4;
+	if (!strcmp(flag, "supply") && (out == SCH_L || out == SCH_R)) {
+		// Over the line that underlines it, from the end out.
+		w = ((2 * SCH_NAME_PAD) +
+		     sch_text_width(q->text, SCH_FLAG_TEXT)) /
+		    SCH_GRID;
+		b[0] = out == SCH_L ? at.x - w : at.x;
+		b[1] = at.y - (s->clear_text / SCH_GRID);
+		b[2] = b[0] + w;
+		b[3] = at.y + h + (SCH_NAME_GAP / SCH_GRID);
+		return 1;
+	}
 	w = (sch_text_width(q->text, SCH_FLAG_TEXT) / SCH_GRID) + FLAG_PAD;
 	ox = w / 2;
 	if (out == SCH_L) {
