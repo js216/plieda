@@ -9,11 +9,11 @@
 // source) and the library directories (LIB/symbols, LIB/sheets; by
 // default ../lib next to the program); routes the wires; and writes the
 // pages as vec(5), each from its page record: the template of the sheet,
-// each net's wires and dots, and each part's symbol and text, the parts
-// and nets named, the text as text, and where each pin and flag meets
-// its wire, so a test (schconn) can tell from the drawing alone that it
-// joins what the netlist joins.  Each port of the sheet names the other
-// pages it is on, as BUF(2,5).  vecps prints it.
+// each net's wires, dots and names, and each part's symbol and text,
+// the parts and nets named, the text as text, and where each pin and
+// flag meets its wire, so a test (schconn) can tell from the drawing
+// alone that it joins what the netlist joins.  Each port of the sheet
+// names the other pages it is on, as BUF(2,5).  vecps prints it.
 //
 // The wires run on the grid of the source, 0.1 in at scale 1.  The pins
 // of a net are wired in groups: each pin with a flag of its own and the
@@ -51,6 +51,7 @@
 // stderr, with its line and the rule it came from.
 
 #include "schsrc.h"
+#include "stroke.h"
 #include <limits.h>
 #include <ctype.h>
 #include <math.h>
@@ -77,6 +78,8 @@
 #define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
 #define PORT_TIP 1.7 // and the tip of a port before it,
 #define GLOBAL_TIP 1.2 // and of a global.
+#define NAME_GAP 1.0 // The text of a name off its wire, in points,
+#define NAME_PAD (GRID / 2) // and in from the ends of its piece, at least.
 #define PINNUM_IN \
 	0.45 // A pin number in from the end of its pin, in grid units,
 #define PINNUM_UP 1.2 // above a pin across, in points,
@@ -91,6 +94,7 @@
 #define CLASH_RULE 1e6 // The cost of a place too near to something,
 #define SIDE_COST 8.0 // of each side past the label's own,
 #define SLIDE_COST 0.4 // and of a point of slide.
+#define OVER_COST 1.0 // A point of a name past the ends of its piece.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
@@ -165,6 +169,16 @@ struct group {
 	size_t nedge;
 };
 
+// The text of a name statement (sch.netname) placed on the wire of
+// its net, net, that leaves its pin: whether the piece of wire under it
+// runs up (1) or across (0), and its line (x or y) in grid units from
+// the end of the pin; whether a place was found; and the box of the
+// text in points from the end of the pin, which it moves with.
+struct name_text {
+	int net, up, line, placed;
+	double rel[4];
+};
+
 // The drawing under way.
 struct draw {
 	struct sch sch; // The page drawn,
@@ -172,6 +186,7 @@ struct draw {
 	struct poly *polys;
 	size_t npolys;
 	struct label *labels; // One for each part, if it has one.
+	struct name_text *names; // One for each name statement.
 	int failed;
 	int verbose; // Whether -v tells the routes too.
 	// The grid of the router: the bodies, the pins (the net of each, -1
@@ -1754,11 +1769,33 @@ static double cover(const double a[4], const double b[4])
 	return ox > 0 && oy > 0 ? (ox * oy) + COVER_ANY : 0;
 }
 
+// Whether the piece of a wire of the net from p to q, in points, is of
+// the wire the name n sits on: of its net, on the line of its pin.
+static int under_name(const struct draw *dr, size_t n, size_t net,
+		      const double *p, const double *q)
+{
+	const struct sch_netname *nn = &dr->sch.netname[n];
+	const struct name_text *t = &dr->names[n];
+	struct sch_at at = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
+
+	if ((int)net != t->net) {
+		return 0;
+	}
+	if (t->up) {
+		double x = (at.x + t->line) * GRID;
+
+		return p[0] == x && q[0] == x;
+	}
+	return p[1] == (at.y + t->line) * GRID &&
+	       q[1] == (at.y + t->line) * GRID;
+}
+
 // How much of the box a (points) the wires take, with the room round
 // them; a wire that runs right across the box, not only through that
 // room, takes far more, so a text that cannot keep its room from all
-// stands near a wire rather than across one.
-static double wires_clash(const struct draw *dr, const double a[4])
+// stands near a wire rather than across one.  The wire the name n sits
+// on takes none of the box of its text (n is -1 for no name).
+static double wires_clash(const struct draw *dr, const double a[4], long n)
 {
 	double c = 0;
 	double b[4];
@@ -1771,7 +1808,13 @@ static double wires_clash(const struct draw *dr, const double a[4])
 			double ay = p->xy[(2 * j) - 1] * GRID;
 			double bx = p->xy[2 * j] * GRID;
 			double by = p->xy[(2 * j) + 1] * GRID;
+			const double pa[2] = { ax, ay };
+			const double pb[2] = { bx, by };
 
+			if (n >= 0 &&
+			    under_name(dr, (size_t)n, p->net, pa, pb)) {
+				continue;
+			}
 			b[0] = fmin(ax, bx) - dr->sch.clear_text;
 			b[1] = fmin(ay, by) - dr->sch.clear_text;
 			b[2] = fmax(ax, bx) + dr->sch.clear_text;
@@ -1863,13 +1906,25 @@ static double numbers_clash(const struct draw *dr, const struct sch_part *q,
 	return c;
 }
 
+static int name_box(const struct draw *dr, size_t n, double b[4]);
+
 // How much of the box a (points) the drawing already takes: wires,
-// bodies, the text of flags, pin numbers and the labels placed before,
-// but that of part self, each with the room round it.
-static double clash(const struct draw *dr, const double a[4], size_t self)
+// bodies, the text of flags, pin numbers, the labels placed before, but
+// that of part self, and the names placed before, but the name n (-1
+// for none), each with the room round it; the wire the name n sits on
+// takes none.
+static double clash_but(const struct draw *dr, const double a[4], size_t self,
+			long n)
 {
-	double c = wires_clash(dr, a);
+	double c = wires_clash(dr, a, n);
 	double b[4];
+
+	for (size_t k = 0; k < dr->sch.nnetname; k++) {
+		if ((long)k != n && name_box(dr, k, b)) {
+			grow(b, dr->sch.clear_text);
+			c += cover(a, b);
+		}
+	}
 
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
@@ -1902,6 +1957,11 @@ static double clash(const struct draw *dr, const double a[4], size_t self)
 		}
 	}
 	return c;
+}
+
+static double clash(const struct draw *dr, const double a[4], size_t self)
+{
+	return clash_but(dr, a, self, -1);
 }
 
 // A place for a label to try: on side s, the r-th in order, out from
@@ -2043,6 +2103,272 @@ static void make_labels(struct draw *dr)
 			free(v);
 		}
 		measure(b);
+	}
+}
+
+// How far the text of a name reaches under its baseline, in points.
+static double name_descent(const char *s)
+{
+	double *seg = NULL;
+	size_t n = stroke_text(s, FLAG_TEXT, &seg);
+	double d = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		d = fmax(d, -fmin(seg[(4 * i) + 1], seg[(4 * i) + 3]));
+	}
+	free(seg);
+	return d;
+}
+
+// The box of the text of the name n, in points, into b; 0 if it found
+// no place.
+static int name_box(const struct draw *dr, size_t n, double b[4])
+{
+	const struct sch_netname *nn = &dr->sch.netname[n];
+	struct sch_at at;
+
+	if (!dr->names || !dr->names[n].placed) {
+		return 0;
+	}
+	at = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
+	for (int k = 0; k < 4; k++) {
+		b[k] = dr->names[n].rel[k] + ((k % 2 ? at.y : at.x) * GRID);
+	}
+	return 1;
+}
+
+// Marks in into the polylines of the wire of the name n: those of its
+// net joined to its pin, through one another; returns how many.
+static size_t name_wire(const struct draw *dr, size_t n, struct sch_at at,
+			unsigned char *in)
+{
+	int net = dr->names[n].net;
+	size_t count = 0;
+
+	for (int more = 1; more;) {
+		more = 0;
+		for (size_t i = 0; i < dr->npolys; i++) {
+			const struct poly *p = &dr->polys[i];
+			int touch = 0;
+
+			if (in[i] || (int)p->net != net || p->n < 2) {
+				continue;
+			}
+			touch = on_poly(p, at.x, at.y);
+			for (size_t k = 0; !touch && k < dr->npolys; k++) {
+				const struct poly *o = &dr->polys[k];
+				size_t e = (2 * o->n) - 2;
+				size_t f = (2 * p->n) - 2;
+
+				touch = in[k] &&
+					(on_poly(p, o->xy[0], o->xy[1]) ||
+					 on_poly(p, o->xy[e], o->xy[e + 1]) ||
+					 on_poly(o, p->xy[0], p->xy[1]) ||
+					 on_poly(o, p->xy[f], p->xy[f + 1]));
+			}
+			if (touch) {
+				in[i] = 1;
+				count++;
+				more = 1;
+			}
+		}
+	}
+	return count;
+}
+
+// Whether the text of the name n, in the box b, passes the checks
+// against the n marks m and the wires: none would tell it too near.
+static int name_fits(const struct draw *dr, size_t n, const double b[4],
+		     const struct mark *m, size_t nm);
+
+// The box of the text of a name, wt[0] long and wt[1] high, from
+// lv[1] along the piece of wire on the line at lv[0] (points), which runs up or
+// across, on side s of it: above or on the left (0), below or on the
+// right (1).
+static void name_spot(int up, int s, const double lv[2], const double wt[2],
+		      double r[4])
+{
+	double cl = (s == 0) != up ? NAME_GAP : -(NAME_GAP + wt[1]);
+
+	r[up] = lv[1];
+	r[up + 2] = lv[1] + wt[0];
+	r[!up] = lv[0] + cl;
+	r[!up + 2] = lv[0] + cl + wt[1];
+}
+
+// What the junction dots on the line at l (grid units), which runs up
+// or across, under the text of a name in the box b cost: as much as an
+// overlap each, for the text stands nearer its wire than a dot reaches.
+static double dots_under(struct draw *dr, int up, int l, const double b[4])
+{
+	double c = 0;
+
+	for (int v = hi(b[up] / GRID); v <= lo(b[up + 2] / GRID); v++) {
+		if (dot_at(dr, up ? l : v, up ? v : l)) {
+			c += COVER_ANY;
+		}
+	}
+	return c;
+}
+
+// A place tried for the text of a name: its cost, and of the best so
+// far, the box and the line it sits on.
+struct name_try {
+	double best, box[4];
+	int up, line;
+};
+
+// Tries the text of the name n, wt[0] long and wt[1] high, at each
+// place along the piece of wire from a to b, both sides of it, keeping
+// the best in *nt.
+static void name_piece(struct draw *dr, size_t n, const int *a, const int *b,
+		       const double wt[2], struct name_try *nt,
+		       const struct mark *m, size_t nm)
+{
+	const struct sch_netname *nn = &dr->sch.netname[n];
+	struct name_text *t = &dr->names[n];
+	struct sch_at at = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
+	int up = a[0] == b[0];
+	double first = fmin(a[up], b[up]) * GRID;
+	double last = fmax(a[up], b[up]) * GRID;
+	double from = fmin(first + NAME_PAD, last - NAME_PAD - wt[0]);
+	double to = fmax(first + NAME_PAD, last - NAME_PAD - wt[0]);
+	int nslide = steps_upto(to - from, LABEL_SLIDE);
+	double over =
+		fmax(0, wt[0] + (2 * NAME_PAD) - (last - first)) * OVER_COST;
+	double px = at.x * GRID;
+	double py = at.y * GRID;
+
+	if (a[0] == b[0] && a[1] == b[1]) {
+		return;
+	}
+	t->up = up;
+	t->line = a[!up] - (up ? at.x : at.y);
+	for (int s = 0; s < 2; s++) {
+		for (int j = 0; j < nslide; j++) {
+			const double lv[2] = { a[!up] * GRID,
+					       from + (LABEL_SLIDE * j) };
+			double box[4];
+			double c = NAN;
+
+			name_spot(up, s, lv, wt, box);
+			c = clash_but(dr, box, (size_t)-1, (long)n) +
+			    dots_under(dr, up, a[!up], box);
+			c = (c > 0 ? CLASH_RULE + c : 0) + s * SIDE_COST +
+			    over +
+			    hypot(fmax(0, fmax(box[0] - px, px - box[2])),
+				  fmax(0, fmax(box[1] - py, py - box[3]))) *
+				    SLIDE_COST;
+			if (c < nt->best && c < CLASH_RULE &&
+			    !name_fits(dr, n, box, m, nm)) {
+				c += 2 * CLASH_RULE;
+			}
+			if (c < nt->best) {
+				nt->best = c;
+				memcpy(nt->box, box, sizeof nt->box);
+				nt->up = up;
+				nt->line = t->line;
+			}
+		}
+	}
+}
+
+// Places the text of the name n on the wire of its net that leaves its
+// pin: over a piece of it, or else under it (left of one that runs up,
+// else right of it), anywhere along the wire, at the place of least
+// clash, near the pin and within the ends of the piece rather than not;
+// a place the checks of the
+// drawing would tell too near clashes.
+static void place_name(struct draw *dr, size_t n)
+{
+	const struct sch_netname *nn = &dr->sch.netname[n];
+	struct name_text *t = &dr->names[n];
+	struct sch_at at = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
+	const double wt[2] = { sch_text_width(nn->text, FLAG_TEXT),
+			       FLAG_TEXT + name_descent(nn->text) };
+	struct name_try nt = { BEST_NONE, { 0, 0, 0, 0 }, 0, 0 };
+	unsigned char *in = sch_alloc(dr->npolys + 1);
+	double reach[4] = { FAR_PT, FAR_PT, -FAR_PT, -FAR_PT };
+	struct mark *m = NULL;
+	size_t nm = 0;
+
+	t->net = net_of(dr, nn->part, nn->pin);
+	if (t->net < 0) {
+		free(in); // The reader told it: no wire at the pin.
+		return;
+	}
+	if (!name_wire(dr, n, at, in)) {
+		(void)fprintf(stderr,
+			      "%s:%d: no wire leaves the pin of name %s, page "
+			      "%d\n",
+			      dr->sch.file, nn->line, nn->text, dr->sch.page);
+		dr->failed = 1;
+		free(in);
+		return;
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		for (size_t j = 0; in[i] && j < dr->polys[i].n; j++) {
+			for (int k = 0; k < 4; k++) {
+				double v =
+					dr->polys[i]
+						.xy[(2 * j) + (size_t)(k % 2)] *
+					GRID;
+
+				reach[k] = k < 2 ? fmin(reach[k], v) :
+						   fmax(reach[k], v);
+			}
+		}
+	}
+	grow(reach, wt[0] + wt[1] + NAME_GAP + (2 * dr->sch.clear_text) + 1);
+	m = marks_now(dr, reach, &nm);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		for (size_t j = 1; in[i] && j < dr->polys[i].n; j++) {
+			name_piece(dr, n, &dr->polys[i].xy[(2 * j) - 2],
+				   &dr->polys[i].xy[2 * j], wt, &nt, m, nm);
+		}
+	}
+	free(m);
+	free(in);
+	t->up = nt.up;
+	t->line = nt.line;
+	for (int k = 0; k < 4; k++) {
+		t->rel[k] = nt.box[k] - ((k % 2 ? at.y : at.x) * GRID);
+	}
+	t->placed = 1;
+}
+
+// Places the text of each name statement of the page on its wire.
+static void names_all(struct draw *dr)
+{
+	dr->names = sch_alloc((dr->sch.nnetname + 1) * sizeof *dr->names);
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		dr->names[n].net = -1;
+	}
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		place_name(dr, n);
+	}
+}
+
+// Writes the text of each name on net k: over its wire, or turned to
+// read upward beside it.
+static void net_names(struct draw *dr, size_t k)
+{
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		double b[4];
+
+		if (dr->names[n].net != (int)k || !name_box(dr, n, b)) {
+			continue;
+		}
+		printf("text %.3f %d 0 %.3f %.3f %s\n", FLAG_TEXT * dr->sc,
+		       dr->names[n].up ? TURN : 0,
+		       dr->ox + ((dr->names[n].up ? b[0] + FLAG_TEXT : b[0]) *
+				 dr->sc),
+		       dr->oy + ((dr->names[n].up ?
+					  b[1] :
+					  b[1] + name_descent(dr->sch.netname[n]
+								      .text)) *
+				 dr->sc),
+		       dr->sch.netname[n].text);
 	}
 }
 
@@ -2370,6 +2696,17 @@ static void extent(struct draw *dr, double e[4])
 				    (dr->labels[i].y + dr->labels[i].h) / GRID);
 		}
 	}
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		double b[4];
+
+		if (!in_row(dr, 0, dr->sch.netname[n].part) &&
+		    name_box(dr, n, b)) {
+			for (int k = 0; k < 4; k++) {
+				e[k] = k < 2 ? fmin(e[k], b[k] / GRID) :
+					       fmax(e[k], b[k] / GRID);
+			}
+		}
+	}
 	for (size_t i = 0; i < dr->npolys; i++) {
 		for (size_t j = 0; !in_row(dr, 1, i) && j < dr->polys[i].n;
 		     j++) {
@@ -2607,6 +2944,13 @@ static int note_clear(struct draw *dr, const double nb[4],
 	}
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		if (meets_part(dr, i, b)) {
+			return 0;
+		}
+	}
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		double c[4];
+
+		if (name_box(dr, n, c) && boxes_meet(b, c)) {
 			return 0;
 		}
 	}
@@ -3248,6 +3592,7 @@ static void write_vec(struct draw *dr)
 
 		net_dots(dr, k);
 		if (any) {
+			net_names(dr, k);
 			printf("net\n");
 		}
 	}
@@ -3551,8 +3896,17 @@ static void text_edges(struct draw *dr)
 // The things of the drawing that keep room from one another, each a
 // box in points of the drawing: the body of a part or a flag, the label
 // of a part, the text of a flag, the number of a pin, the name of a pin
-// and the badge of a note.  Of each, the part (or the note) and the pin.
-enum { MARK_BODY, MARK_LABEL, MARK_FLAG, MARK_PINNUM, MARK_PINNAME, MARK_NOTE };
+// the badge of a note and the text of a name statement.  Of each, the
+// part (or the note, or the name) and the pin.
+enum {
+	MARK_BODY,
+	MARK_LABEL,
+	MARK_FLAG,
+	MARK_PINNUM,
+	MARK_PINNAME,
+	MARK_NOTE,
+	MARK_NAME
+};
 struct mark {
 	double b[4];
 	int kind;
@@ -3606,11 +3960,19 @@ static void part_marks(struct draw *dr, size_t i, struct marks *ms)
 	}
 }
 
-// The marks of the page: of each part, then the badges of the notes.
+// The marks of the page: of each part, then the badges of the notes,
+// then the names placed.
 static void page_marks(struct draw *dr, struct marks *ms)
 {
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		part_marks(dr, i, ms);
+	}
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		struct mark mk = { { 0, 0, 0, 0 }, MARK_NAME, n, 0 };
+
+		if (name_box(dr, n, mk.b)) {
+			add_mark(ms, mk);
+		}
 	}
 	for (size_t k = 0; k < dr->nnote_box; k++) {
 		struct mark mk = {
@@ -3712,7 +4074,8 @@ static void clear_title(struct draw *dr, const double room[4],
 
 static int is_flag(const struct draw *dr, const struct mark *m)
 {
-	return m->kind != MARK_NOTE && dr->sch.part[m->i].dev->shape->flag;
+	return m->kind != MARK_NOTE && m->kind != MARK_NAME &&
+	       dr->sch.part[m->i].dev->shape->flag;
 }
 
 // Whether the flag f stands at the end of the pin of the mark m.
@@ -3728,6 +4091,9 @@ static int flag_on_pin(const struct draw *dr, const struct mark *f,
 // The source line of the mark m.
 static int mark_line(const struct draw *dr, const struct mark *m)
 {
+	if (m->kind == MARK_NAME) {
+		return dr->sch.netname[m->i].line;
+	}
 	return m->kind == MARK_NOTE ? dr->sch.note[m->i].line :
 				      dr->sch.part[m->i].line;
 }
@@ -3740,7 +4106,9 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 		      size_t n)
 {
 	const struct sch_part *q =
-		&dr->sch.part[m->kind == MARK_NOTE ? 0 : m->i];
+		&dr->sch.part[m->kind == MARK_NOTE || m->kind == MARK_NAME ?
+				      0 :
+				      m->i];
 	const char *g = NULL;
 
 	switch (m->kind) {
@@ -3766,6 +4134,9 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 			       m->kind == MARK_PINNUM ? "number" : "name",
 			       q->name, q->dev->shape->pin[m->pin].name, q->ref,
 			       sch_pnum(q->dev, m->pin));
+		break;
+	case MARK_NAME:
+		(void)snprintf(s, n, "the name %s", dr->sch.netname[m->i].text);
 		break;
 	default:
 		g = dr->sch.note[m->i].group;
@@ -3813,7 +4184,7 @@ static int body_text_near(const struct draw *dr, const struct mark *b,
 {
 	double room = dr->sch.clear_text - ROOM_SLACK;
 
-	if ((b->i == t->i && t->kind != MARK_LABEL) ||
+	if ((b->i == t->i && t->kind != MARK_LABEL && t->kind != MARK_NAME) ||
 	    (t->kind == MARK_PINNUM && is_flag(dr, b) &&
 	     flag_on_pin(dr, b, t))) {
 		return 0;
@@ -3904,7 +4275,11 @@ static double piece_apart(const struct draw *dr, const struct piece *w,
 {
 	const double *b = t->b;
 
-	if (t->kind != MARK_LABEL && piece_ends_at(dr, w, t)) {
+	if (t->kind == MARK_NAME) {
+		if (under_name(dr, t->i, w->net, w->p, w->q)) {
+			return BEST_NONE;
+		}
+	} else if (t->kind != MARK_LABEL && piece_ends_at(dr, w, t)) {
 		return BEST_NONE;
 	}
 	xy[0] = (fmax(b[0], fmin(w->p[0], w->q[0])) +
@@ -4010,6 +4385,26 @@ static int label_fits(const struct draw *dr, size_t i, const double b[4],
 	return 1;
 }
 
+static int name_fits(const struct draw *dr, size_t n, const double b[4],
+		     const struct mark *m, size_t nm)
+{
+	struct mark t = { { b[0], b[1], b[2], b[3] }, MARK_NAME, n, 0 };
+	double d = NAN;
+	double at[2] = { 0, 0 };
+
+	for (size_t k = 0; k < nm; k++) {
+		if (pair_near(dr, &m[k], &t, &d)) {
+			return 0;
+		}
+	}
+	for (size_t k = 0; k < dr->npolys; k++) {
+		if (poly_text_near(dr, &dr->polys[k], &t, &d, at)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Measures the room the polyline p keeps from every text.
 static void check_texts(struct draw *dr, const struct marks *ms,
 			const struct poly *p)
@@ -4018,7 +4413,8 @@ static void check_texts(struct draw *dr, const struct marks *ms,
 		int kind = ms->m[k].kind;
 
 		if (kind == MARK_LABEL || kind == MARK_FLAG ||
-		    kind == MARK_PINNUM || kind == MARK_PINNAME) {
+		    kind == MARK_PINNUM || kind == MARK_PINNAME ||
+		    kind == MARK_NAME) {
 			check_poly_text(dr, p, &ms->m[k]);
 		}
 	}
@@ -4344,6 +4740,49 @@ static void join_joints(struct draw *dr, struct joints *js)
 	}
 }
 
+// Whether joint t is the pin of the name n, or a flag of its text.
+static int name_joint(const struct draw *dr, const struct joint *t, size_t n)
+{
+	const struct sch_netname *nn = &dr->sch.netname[n];
+
+	if (t->kind == JOINT_FLAG) {
+		return !strcmp(dr->sch.part[t->part].name, nn->text);
+	}
+	return t->kind == JOINT_PIN && t->part == nn->part && t->pin == nn->pin;
+}
+
+// Joins the pins of the names of one text drawn, and the flags of that
+// name: the names join them as flags of one name do.
+static void join_names(struct draw *dr, struct joints *js)
+{
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		size_t first = js->n;
+		double b[4];
+
+		if (!name_box(dr, n, b)) {
+			continue;
+		}
+		for (size_t i = 0; i < js->n; i++) {
+			int same = 0;
+
+			for (size_t m = 0; m < dr->sch.nnetname; m++) {
+				same = same ||
+				       (!strcmp(dr->sch.netname[m].text,
+						dr->sch.netname[n].text) &&
+					name_box(dr, m, b) &&
+					name_joint(dr, &js->j[i], m));
+			}
+			if (!same && !name_joint(dr, &js->j[i], n)) {
+				continue;
+			}
+			if (first == js->n) {
+				first = i;
+			}
+			js->up[joint_root(js, i)] = joint_root(js, first);
+		}
+	}
+}
+
 // Tells each pin and flag of a net that is not on the wires of the net,
 // and each wire of a net that joins none of its pins: all but those of
 // the piece of the drawing that holds the most pins and flags of the
@@ -4457,7 +4896,8 @@ static void tell_ends(struct draw *dr, struct joints *js)
 // drawn alone: a pin or a flag is on each wire that runs through or ends
 // at it, two wires join where the end of one lies on the other (a dot
 // where three arms or more meet), pins at one point join, and flags of
-// one name join.  Each touch of two nets is a fault, so are a pin or a
+// one name join, and so do the names of one text drawn on wires and the
+// flags of that name.  Each touch of two nets is a fault, so are a pin or a
 // flag not on the wires of its net, a wire that joins none of its net's
 // pins, a junction dot on a wire of another net and a wire that ends in
 // mid-air.
@@ -4473,6 +4913,7 @@ static void check_joins(struct draw *dr)
 		js.up[i] = i;
 	}
 	join_joints(dr, &js);
+	join_names(dr, &js);
 	tell_apart(dr, &js, count);
 	tell_ends(dr, &js);
 	free(count);
@@ -4533,6 +4974,15 @@ static size_t spans(struct draw *dr, size_t a, struct span *sp)
 			b[1] = fmin(b[1], t[1]);
 			b[2] = fmax(b[2], t[2]);
 			b[3] = fmax(b[3], t[3]);
+		}
+		for (size_t k = 0; k < dr->sch.nnetname; k++) {
+			if (dr->sch.netname[k].part == i &&
+			    name_box(dr, k, t)) {
+				b[0] = fmin(b[0], t[0]);
+				b[1] = fmin(b[1], t[1]);
+				b[2] = fmax(b[2], t[2]);
+				b[3] = fmax(b[3], t[3]);
+			}
 		}
 		sp[n++] = (struct span){ b[a] / GRID, b[a + 2] / GRID,
 					 i,	      0,
@@ -4916,6 +5366,16 @@ static void drop_unplaced(struct draw *dr)
 		}
 	}
 	dr->sch.nhint = m;
+	m = 0;
+	for (size_t k = 0; k < dr->sch.nnetname; k++) {
+		struct sch_netname nn = dr->sch.netname[k];
+
+		if (to[nn.part] != (size_t)-1) {
+			nn.part = to[nn.part];
+			dr->sch.netname[m++] = nn;
+		}
+	}
+	dr->sch.nnetname = m;
 	free(to);
 }
 
@@ -4990,6 +5450,8 @@ static void clear_page(struct draw *dr)
 	free(dr->polys);
 	free(dr->groups);
 	free(dr->labels);
+	free(dr->names);
+	dr->names = NULL;
 	free(dr->blocked);
 	free(dr->lead);
 	free(dr->etext);
@@ -5163,6 +5625,7 @@ int main(int argc, char **argv)
 		make_groups(&ctx);
 		route_all(&ctx);
 		trace(&ctx);
+		names_all(&ctx);
 		labels_all(&ctx);
 		find_row(&ctx);
 		spread(&ctx, 0);

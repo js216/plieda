@@ -131,6 +131,14 @@ struct sch_net {
 	int global, line, class_line, clash;
 };
 
+// A name statement: the name it gives a net, written on the wire that
+// leaves its pin, part and the index of its pin, and its line.
+struct sch_netname {
+	char *text;
+	size_t part, pin;
+	int line;
+};
+
 // A wire said in the source between two pins, with the side its path
 // keeps to (SCH_R ... SCH_D), or -1; or the lead of a part hung near
 // its pin, from that pin to the part's, which crosses the wires of the
@@ -144,12 +152,19 @@ struct sch_hint {
 
 // A page of the file: its number (its place in the file) and name, the line of its page
 // statement, and its sheet ports (the ports outside any group) by name,
-// each with the line it is first said on.
+// each with the line it is first said on; the names its name statements
+// give, each with its line; and the names its flags give (supply,
+// global, GND, CHASSIS).
 struct sch_page {
 	int num, line;
 	char *name, **port;
 	int *port_line;
 	size_t nport;
+	char **named;
+	int *named_line;
+	size_t nnamed;
+	char **flagname;
+	size_t nflagname;
 };
 
 // A note of the source: the group it is said in, by its path (NULL
@@ -194,6 +209,8 @@ struct sch {
 	size_t nnet;
 	struct sch_hint *hint;
 	size_t nhint;
+	struct sch_netname *netname;
+	size_t nnetname;
 	struct sch_note *note;
 	size_t nnote;
 	struct sch_about *about;

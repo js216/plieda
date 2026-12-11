@@ -39,6 +39,7 @@ chassis at PIN
 supply NAME at PIN
 global NAME at PIN
 label NAME at PIN
+name NAME at PIN
 nc PIN
 class CLASS PIN...
 .fi
@@ -211,6 +212,13 @@ page; a global is drawn as a diamond.
 joins the pins labelled NAME on its page into one net, named as if
 wired; it is drawn as NAME at the end of a short lead from the pin, and
 a label alone on its page is warned of.
+.B name
+calls the net of PIN NAME, in the netlist too, and writes NAME on the
+wire of PIN, adding none; it joins the nets named or labelled NAME on
+its page, as a label does.
+A pin no wire leaves, two names of one net, a name of a net a flag
+names, a name said on two pages or given by a flag or a sheet port,
+and one beginning with a page's name and a dot are faults.
 .B nc
 marks a pin unconnected on purpose.
 .B class

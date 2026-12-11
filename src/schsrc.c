@@ -822,6 +822,10 @@ struct pinrec {
 	struct sch_shape *flag;
 	const char *global; // The global name the pin is on, if any.
 	long flagpart; // The part that draws the flag, or -1.
+	// The name a name statement gives the pin's net, if any, and the
+	// line of the statement.
+	const char *named;
+	int named_line;
 };
 
 struct alias {
@@ -839,7 +843,7 @@ struct later {
 	int straight; // Of a wire, whether it is said straight.
 };
 
-enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE };
+enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE, NAME };
 
 static const int way_dx[4] = { 1, 0, -1, 0 };
 static const int way_dy[4] = { 0, 1, 0, -1 };
@@ -5888,6 +5892,13 @@ static void read_statement(struct reader *rd, char **w, int n)
 	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
 		   !strcmp(w[2], "to")) {
 		read_wire(rd, w, n);
+	} else if (!strcmp(w[0], "name") && n == 4 && !strcmp(w[2], "at")) {
+		// The name of the net of a pin, written on its wire.
+		struct later l = new_later(rd, NAME);
+
+		l.ref[0] = sch_strdup(w[3]);
+		l.name = sch_strdup(w[1]);
+		push_later(rd, &l);
 	} else if (is_flag(w, n)) {
 		read_flag(rd, w, n);
 	} else {
@@ -5993,6 +6004,63 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 		if (i != pid && joins_by_name(rd, i, name, label)) {
 			join_nets(rd, pid, i);
 			break;
+		}
+	}
+}
+
+// Gives pin pid the name of the name statement l, and keeps the
+// statement for the drawing; one name to a pin.
+static void name_pin(struct reader *rd, size_t pid, const struct later *l)
+{
+	struct pinrec *r = &rd->pins[pid];
+	struct sch_netname nn;
+
+	if (r->named) {
+		fault(rd->faults, "%s: the pin has a name already (line %d)",
+		      rd->where, r->named_line);
+		return;
+	}
+	r->named = l->name;
+	r->named_line = l->line;
+	nn.text = sch_strdup(l->name);
+	nn.part = r->part;
+	nn.pin = r->pin;
+	nn.line = l->line;
+	rd->s->netname =
+		grow(rd->s->netname, rd->s->nnetname, sizeof *rd->s->netname);
+	rd->s->netname[rd->s->nnetname++] = nn;
+}
+
+// Joins the nets of the pins of one name on the page, by name
+// statements or labels, as labels of one name are joined; tells each
+// named pin that no statement wires to anything.
+static void join_named(struct reader *rd)
+{
+	for (size_t i = 0; i < rd->npins; i++) {
+		const char *name = rd->pins[i].named;
+		int wired = 0;
+
+		if (!name) {
+			continue;
+		}
+		for (size_t j = 0; j < rd->npins; j++) {
+			if (j == i) {
+				continue;
+			}
+			wired = wired || (set_of(rd, j) == set_of(rd, i) &&
+					  rd->pins[j].used &&
+					  !rd->s->part[rd->pins[j].part]
+						   .dev->shape->flag);
+			if ((rd->pins[j].named &&
+			     !strcmp(rd->pins[j].named, name)) ||
+			    joins_by_name(rd, j, name, 1)) {
+				join_nets(rd, i, j);
+			}
+		}
+		if (!wired) {
+			at_line(rd, rd->pins[i].named_line);
+			fault(rd->faults, "%s: name %s at a pin no wire leaves",
+			      rd->where, name);
 		}
 	}
 }
@@ -6249,6 +6317,8 @@ static void resolve_later(struct reader *rd, size_t i)
 			q->nc = sch_alloc(q->dev->shape->npin + 1);
 		}
 		q->nc[rd->pins[a].pin] = 1;
+	} else if (l->kind == NAME) {
+		name_pin(rd, (size_t)a, l);
 	} else {
 		flag_pin(rd, (size_t)a, (struct flag_of){ l->ref[1], l->name });
 	}
@@ -6281,6 +6351,7 @@ static void resolve_all(struct reader *rd)
 						   rd->aliases[i].name });
 		}
 	}
+	join_named(rd);
 }
 
 // Leaves the value off each ferrite of the kind the page uses most; its
@@ -6380,13 +6451,16 @@ static void net_class(struct reader *rd, struct sch_net *t, size_t r,
 // with the first of them, wherever it stands among them.
 // A net being made: the net, its name so far, the depth of the port it
 // is named after, its pins, and whether a flag is on it and one of
-// supply or ground.
+// supply or ground; the name a name statement gives it, if any, and the
+// line of that statement.
 struct net_draft {
 	struct sch_net t;
 	const char *name;
 	int best;
 	size_t n;
 	int flagged, power;
+	const char *local;
+	int local_line;
 };
 
 // Adds an end to the net t.
@@ -6402,6 +6476,16 @@ static void name_by_pin(struct reader *rd, struct net_draft *nd, size_t j)
 {
 	const struct pinrec *pj = &rd->pins[j];
 
+	if (pj->named) {
+		if (nd->local && strcmp(nd->local, pj->named) != 0) {
+			fault(rd->faults,
+			      "%s:%d: names %s and %s are of one net",
+			      rd->s->file, pj->named_line, nd->local,
+			      pj->named);
+		}
+		nd->local = pj->named;
+		nd->local_line = pj->named_line;
+	}
 	if (pj->global) {
 		if (nd->t.global && strcmp(nd->name, pj->global) != 0) {
 			fault(rd->faults, "%s: nets %s and %s are joined",
@@ -6489,6 +6573,13 @@ static void make_nets(struct reader *rd)
 			free(nd.t.end);
 			continue;
 		}
+		if (nd.local && nd.t.global) {
+			fault(rd->faults,
+			      "%s:%d: name %s is of net %s, named by a flag",
+			      rd->s->file, nd.local_line, nd.local, nd.name);
+		} else if (nd.local) {
+			nd.name = nd.local;
+		}
 		nd.t.name = nd.name ? sch_strdup(nd.name) : pin_net_name(rd, i);
 		net_class(rd, &nd.t, r, nd.power ? "power" : NULL);
 		rd->s->net = grow(rd->s->net, rd->s->nnet, sizeof *rd->s->net);
@@ -6515,6 +6606,9 @@ static void label_nets(struct reader *rd)
 		for (size_t j = 0; j < s->npart; j++) {
 			n += s->part[j].dev == q->dev &&
 			     !strcmp(s->part[j].text, q->text);
+		}
+		for (size_t j = 0; j < s->nnetname; j++) {
+			n += !strcmp(s->netname[j].text, q->text);
 		}
 		if (n < 2) {
 			sch_warn("%s:%d: warning: label %s is alone on page %d",
@@ -6768,9 +6862,86 @@ static void note_port(struct reader *rd, struct sch_page *pg, char **w, int n,
 	}
 }
 
+// Notes the name a statement of the page pg gives a net, by its words:
+// of a name statement, or of a flag.
+static void note_names(struct reader *rd, struct sch_page *pg, char **w, int n)
+{
+	const char *f = NULL;
+
+	if (!strcmp(w[0], "name") && n == 4 && !strcmp(w[2], "at")) {
+		pg->named = (char **)grow((void *)pg->named, pg->nnamed,
+					  sizeof *pg->named);
+		pg->named_line = grow(pg->named_line, pg->nnamed,
+				      sizeof *pg->named_line);
+		pg->named[pg->nnamed] = sch_strdup(w[1]);
+		pg->named_line[pg->nnamed++] = rd->line_no;
+		return;
+	}
+	if (!is_flag(w, n) || !strcmp(w[0], "label")) {
+		return;
+	}
+	f = n == 4 ? w[1] : !strcmp(w[0], "ground") ? "GND" : "CHASSIS";
+	pg->flagname = (char **)grow((void *)pg->flagname, pg->nflagname,
+				     sizeof *pg->flagname);
+	pg->flagname[pg->nflagname++] = sch_strdup(f);
+}
+
+// Whether name is among the n names of the list l.
+static int listed(char *const *l, size_t n, const char *name)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (!strcmp(l[i], name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells the faults of the names that name statements give: one said on
+// two pages, one a flag or a port of the sheet gives too, and one that
+// begins as the name of a page, as the names of the wired nets do.
+static void check_named(struct reader *rd, const struct sch *s)
+{
+	for (size_t j = 0; j < s->npages; j++) {
+		const struct sch_page *b = &s->pages[j];
+
+		for (size_t k = 0; k < b->nnamed; k++) {
+			const char *nm = b->named[k];
+			int line = b->named_line[k];
+
+			for (size_t i = 0; i < s->npages; i++) {
+				const struct sch_page *a = &s->pages[i];
+				size_t pn = strlen(a->name);
+
+				if (i < j && listed(a->named, a->nnamed, nm)) {
+					fault(rd->faults,
+					      "%s:%d: name %s is said on page "
+					      "%d too",
+					      s->file, line, nm, a->num);
+				}
+				if (listed(a->flagname, a->nflagname, nm) ||
+				    listed(a->port, a->nport, nm)) {
+					fault(rd->faults,
+					      "%s:%d: name %s is the name of a "
+					      "flag or a port on page %d",
+					      s->file, line, nm, a->num);
+				}
+				if (*a->name && !strncmp(nm, a->name, pn) &&
+				    nm[pn] == '.') {
+					fault(rd->faults,
+					      "%s:%d: name %s begins as the "
+					      "name of page %d",
+					      s->file, line, nm, a->num);
+				}
+			}
+		}
+	}
+}
+
 // Tells the faults of the pages of the file: a name of a page twice, and, as a warning, a sheet port on one page alone.
 static void check_pages(struct reader *rd, const struct sch *s)
 {
+	check_named(rd, s);
 	if (!s->npages) {
 		fault(rd->faults, "%s: no page statement", s->file);
 	}
@@ -6882,6 +7053,7 @@ static void page_record(struct reader *rd, char **w, int n,
 		return;
 	}
 	note_port(rd, &s->pages[s->npages - 1], w, n, &ps->open);
+	note_names(rd, &s->pages[s->npages - 1], w, n);
 	count_part(rd, w, n);
 	if (s->npages != k + 1) {
 		return;
