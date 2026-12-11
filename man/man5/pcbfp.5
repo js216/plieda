@@ -15,6 +15,7 @@ Turning and mirroring are as in
 .nf
 pad NAME rect|rrect|circle X Y W H [nopaste]
 hole NAME X Y D DRILL [keep K]
+drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
 court circle X Y R
 silk W X Y X Y ...
@@ -26,6 +27,12 @@ A pad is soldered copper; nopaste makes a contact pad.
 A hole is plated, copper D, drill DRILL; keep K keeps a circle of K
 clear of courtyards, vias and, on the outer layers, other nets'
 copper.
+A drill is an unplated hole of diameter DRILL, no pin: no copper, the
+mask open over it as wide as the drill on both sides, no copper of any
+net on any layer, the part's own pads included, within rule holegap of
+its wall
+.RI ( pcb (5)),
+no silkscreen on it; keep K is as for a hole, of every net.
 Pads of one name are one pin, joined inside the part.
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
@@ -52,6 +59,14 @@ A radial electrolytic can, 10 mm across, its leads 5 mm apart:
 hole 1 0 0 2 1
 hole 2 5 0 2 1
 court circle 2.5 0 5.25
+.fi
+.PP
+A back-mount LED, shining through a hole between its pads:
+.PP
+.nf
+pad 1 rect -1.8 0 1.0 1.6
+pad 2 rect 1.8 0 1.0 1.6
+drill 0 0 2.1
 .fi
 .PP
 A body outline with a mark at pin 1:

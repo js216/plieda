@@ -198,7 +198,8 @@ static long part_named(struct placer *pl, const char *name)
 }
 
 // Whether the courtyard of part q comes on the copper of a plated hole
-// of part o, which is copper on both sides.
+// of part o, which is copper on both sides (1), or within rule holegap
+// of an unplated hole of it, which goes through both (2).
 static int on_hole(const struct placer *pl, const struct pcb_part *q,
 		   const struct pcb_part *o)
 {
@@ -216,6 +217,20 @@ static int on_hole(const struct placer *pl, const struct pcb_part *q,
 		h[3] = s.y + (s.h / 2) + pl->b.clearance;
 		if (pcb_court_meets_box(q, h, TOUCH)) {
 			return 1;
+		}
+	}
+	for (size_t k = 0; o->placed && o->fp && k < o->fp->nnpth; k++) {
+		struct pcb_disk d;
+		double h[4];
+
+		pcb_npth_at(o, k, &d);
+		d.r += pl->b.holegap;
+		h[0] = d.x - d.r;
+		h[1] = d.y - d.r;
+		h[2] = d.x + d.r;
+		h[3] = d.y + d.r;
+		if (pcb_court_meets_box(q, h, TOUCH)) {
+			return 2;
 		}
 	}
 	return 0;
@@ -291,7 +306,8 @@ static int on_foreign(const struct placer *pl, size_t k, char *why, size_t n)
 
 // Whether part k stands clear of the other parts: its courtyard off
 // every other placed part's on its side, off the keep-out of every hole
-// and off every plated hole; the fault, if not, goes to why.
+// and off every plated and unplated hole; the fault, if not, goes to
+// why.
 static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 {
 	if (on_foreign(pl, k, why, n)) {
@@ -309,7 +325,10 @@ static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 			return 0;
 		}
 		if (on_hole(pl, &pl->b.part[k], o)) {
-			(void)snprintf(why, n, "on a plated hole of %s (%s)",
+			(void)snprintf(why, n, "on %s hole of %s (%s)",
+				       on_hole(pl, &pl->b.part[k], o) == 2 ?
+					       "an unplated" :
+					       "a plated",
 				       o->name, pcb_ref(o));
 			return 0;
 		}
@@ -382,7 +401,7 @@ static int keeps_off(const struct placer *pl, const struct pcb_part *o,
 
 // Whether part o is in the way of part q where q stands: what of it,
 // if so, goes to what: its courtyard, the keep-out of a hole of it, or
-// a plated hole of it.
+// a plated or unplated hole of it.
 static int part_in_way(const struct placer *pl, const struct pcb_part *q,
 		       const struct pcb_part *o, char *what, size_t n)
 {
@@ -400,8 +419,10 @@ static int part_in_way(const struct placer *pl, const struct pcb_part *q,
 		return 1;
 	}
 	if (on_hole(pl, q, o)) {
-		(void)snprintf(what, n, "a plated hole of %s (%s)", o->name,
-			       pcb_ref(o));
+		(void)snprintf(what, n, "%s hole of %s (%s)",
+			       on_hole(pl, q, o) == 2 ? "an unplated" :
+							"a plated",
+			       o->name, pcb_ref(o));
 		return 1;
 	}
 	return 0;

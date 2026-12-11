@@ -167,8 +167,9 @@ static int in_region(const struct reg *rg, const double c[4], double g)
 	return 0;
 }
 
-// Clears the region round the pads of other nets, and round its own
-// pads that join it by a neck (a thermal relief).
+// Clears the region round the pads of other nets, by the clearance and
+// round a plated hole by rule holegap, and round its own pads that join
+// it by a neck (a thermal relief).
 static void plane_pads(const struct plotter *pl, const struct reg *rg)
 {
 	const struct pcb *b = pl->b;
@@ -191,6 +192,43 @@ static void plane_pads(const struct plotter *pl, const struct reg *rg)
 			     pcb_relieved(b, q, k)) &&
 			    in_region(rg, c, b->clearance)) {
 				pad(pl, &s, b->clearance);
+				if (s.layer < 0 && (s.drill / 2) + b->holegap >
+							   (fmin(s.w, s.h) /
+							    2) + b->clearance) {
+					struct plot_flash f = {
+						0, s.x, s.y,
+						s.drill + (2 * b->holegap), 0
+					};
+
+					pl->p->flash(pl->ctx, f);
+				}
+			}
+		}
+	}
+}
+
+// Clears the region round the unplated holes, by rule holegap.
+static void plane_npth(const struct plotter *pl, const struct reg *rg)
+{
+	const struct pcb *b = pl->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+			double c[4];
+
+			pcb_npth_at(p, k, &d);
+			c[0] = c[2] = d.x;
+			c[1] = c[3] = d.y;
+			if (in_region(rg, c, d.r + b->holegap)) {
+				struct plot_flash f = { 0, d.x, d.y,
+							2 * (d.r + b->holegap),
+							0 };
+
+				pl->p->flash(pl->ctx, f);
 			}
 		}
 	}
@@ -398,13 +436,17 @@ static void plane(const struct plotter *pl, const struct pcb_region *r)
 		}
 	}
 	plane_pads(pl, &rg);
+	plane_npth(pl, &rg);
 	for (size_t i = 0; i < b->nvia; i++) {
 		const struct pcb_via *v = &b->via[i];
 		const double c[4] = { v->x, v->y, v->x, v->y };
 
+		double vd = fmax(v->dia + (2 * b->clearance),
+				 v->drill + (2 * b->holegap));
+
 		if (strcmp(b->net[v->net].name, r->name) != 0 &&
-		    in_region(&rg, c, (v->dia / 2) + b->clearance)) {
-			via_disk(pl, v, v->dia + (2 * b->clearance));
+		    in_region(&rg, c, vd / 2)) {
+			via_disk(pl, v, vd);
 		}
 	}
 	plane_tracks(pl, &rg);
@@ -498,7 +540,7 @@ static void copper(const struct plotter *pl, int l)
 // The solder mask or paste of one side, of layer t: the pads of its
 // side, where they stand on the board seen from the top (a part on the
 // bottom is mirrored by its place, pcb_spot), and for the mask the
-// holes.
+// holes, an unplated hole's opening as wide as its drill.
 static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 {
 	const struct pcb *b = pl->b;
@@ -520,6 +562,17 @@ static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 				pad(pl, &s, t->grow);
 				p->part(pl->ctx, NULL);
 			}
+		}
+		for (size_t k = 0;
+		     !t->smd_only && pt->placed && pt->fp && k < pt->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+
+			pcb_npth_at(pt, k, &d);
+			p->part(pl->ctx, pt->name);
+			p->flash(pl->ctx, (struct plot_flash){ 0, d.x, d.y,
+							       2 * d.r, 0 });
+			p->part(pl->ctx, NULL);
 		}
 	}
 	p->end(pl->ctx);
@@ -574,7 +627,8 @@ static void ref_text(const struct plotter *pl, const struct pcb_strokes *ss,
 	}
 }
 
-// The silkscreen of one side, cut where the mask opens.
+// The silkscreen of one side, cut where the mask opens and at the
+// unplated holes.
 static void silk(const struct plotter *pl, int bottom)
 {
 	const struct pcb *b = pl->b;
@@ -619,6 +673,15 @@ static void silk(const struct plotter *pl, int bottom)
 
 				p->flash(pl->ctx, fl);
 			}
+		}
+		for (size_t k = 0; b->part[q].placed && b->part[q].fp &&
+				   k < b->part[q].fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+
+			pcb_npth_at(&b->part[q], k, &d);
+			p->flash(pl->ctx, (struct plot_flash){ 0, d.x, d.y,
+							       2 * d.r, 0 });
 		}
 	}
 	p->dark(pl->ctx, 1);

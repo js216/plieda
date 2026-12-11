@@ -28,6 +28,15 @@ struct fp_pad {
 	double x, y, w, h, drill, keep;
 };
 
+// An unplated hole of a footprint (drill X Y DRILL [keep K]): its
+// center from the origin of the footprint, as seen from the top, its
+// drill and its keep-out (0 for none), as of a hole pad.  It is no pin
+// and has no copper: copper of every net keeps rule clearance from its
+// wall, on every layer.
+struct fp_npth {
+	double x, y, drill, keep;
+};
+
 // A line of the silkscreen of a footprint: its width and points.
 struct fp_line {
 	double w, *xy;
@@ -45,6 +54,8 @@ struct fp {
 	char *name;
 	struct fp_pad *pad;
 	size_t npad;
+	struct fp_npth *npth; // The unplated holes.
+	size_t nnpth;
 	// The courtyard, which keeps other parts off: the union of its
 	// pieces, and their box.
 	struct fp_court *court_piece;
@@ -255,6 +266,10 @@ struct pcb {
 	// The least web of board between the walls of two drills, of any
 	// nets: vias, plated and unplated holes.
 	double drillgap;
+	// The least distance from the wall of a hole to copper: of an
+	// unplated hole, copper of any net on any layer; of a plated hole
+	// (a pad's or a via's), copper of other nets.
+	double holegap;
 	// The longest track of a supply in one connection, on a board with
 	// inner layers, where a rail is a plane, a region or an area.
 	double railtrack;
@@ -634,6 +649,15 @@ int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 		struct pcb_disk *d);
+// Unplated hole k of part q as it stands on the board: its center and
+// radius, the drill's.
+void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
+// The keep-out of unplated hole k of part q, as pcb_keepout's; returns
+// 0 if it has none.
+int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
+// The name of an unplated hole of part q for a message, "the unplated
+// hole of PART (REF)", into buf of room n.
+void pcb_npth_name(const struct pcb_part *q, char *buf, size_t n);
 // Whether placed parts q and o clash: their courtyards overlap on one
 // side, or a keep-out of either overlaps the courtyard of the other
 // (a keep-out is on both sides), whatever their nets.  The fault, in
@@ -778,12 +802,14 @@ int pcb_soldered(const struct pcb_part *q, size_t k);
 // The gap from the box c (x0 y0 x1 y1) to the disk at (x, y) of
 // radius r, a via's ring: 0 where they meet.
 double pcb_box_disk_gap(const double c[4], double x, double y, double r);
-// A drill of the board: a via's or a pad's hole, at (x, y) of diameter
-// d; of via (an index of b->via) or, for -1, of pad k of part q.
+// A drill of the board: a via's or a pad's hole, or an unplated hole,
+// at (x, y) of diameter d; of via (an index of b->via) or, for -1, of
+// pad k of part q, or with npth of its unplated hole k.
 struct pcb_drill {
 	double x, y, d;
 	long via;
 	size_t q, k;
+	int npth;
 };
 // The drills of the board, *n of them, each once (a via and a hole
 // stand at one point but once); freed by the caller.

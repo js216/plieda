@@ -30,7 +30,8 @@ layer NAME signal | plane NET        copper layers, top first
 layer NAME plane                     a plane layer of regions alone
 layer NAME plane NET over THING...   a region of the plane
 rule clearance D | track W | via DIA DRILL
-rule viagap D | maskweb D | drillgap D | planemargin D
+rule viagap D | maskweb D | drillgap D | holegap D
+rule planemargin D
 rule edge D [except PART...]
 rule railtrack L | decap L | probe D | refsize S
 rule zonegap D [on LAYER]
@@ -106,6 +107,9 @@ mask between openings, and between a soldered pad's opening and a via
 (0.1);
 .B drillgap
 between the walls of any two drills (0.25);
+.B holegap
+from a hole's wall to copper: of an unplated hole, copper of any net on
+any layer; of a plated hole or a via, copper of other nets (0.25);
 .B edge
 copper to outline and cutouts (0.5); a part excepted may stand over
 the outline or a cutout, its courtyard, pads, holes and silkscreen

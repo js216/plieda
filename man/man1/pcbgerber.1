@@ -22,9 +22,10 @@ RS-274X files, in mm, seen from the top: each copper layer (top.gbr,
 in1.gbr, ..., bottom.gbr), edge.gbr, topmask.gbr, toppaste.gbr,
 bottommask.gbr, bottompaste.gbr, topsilk.gbr, bottomsilk.gbr,
 topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
-drill.drl.
-The mask opens 0.05 mm round each pad and over plated holes; vias are
-tented.
+drill.drl, of the vias and plated holes, and npth.drl, of the unplated
+holes, written only if there are any.
+The mask opens 0.05 mm round each pad and over plated holes, and over
+an unplated hole as wide as its drill; vias are tented.
 Paste covers each pad that takes it (not nopaste pads or holes).
 The silkscreen is footprint silk and designators, cut by the mask.
 Planes reach 0.3 mm in from the outline; regions and areas are drawn as

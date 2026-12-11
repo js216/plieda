@@ -46,6 +46,7 @@ enum {
 	WHY_LEN = 2048, // Room for a fault of a copy.
 	PAD_REC_WORDS = 7, // The words of a pad record of a footprint,
 	HOLE_REC_WORDS = 6, // of a hole record,
+	NPTH_REC_WORDS = 4, // of an unplated hole's (drill X Y DRILL),
 	SILK_REC_WORDS = 6, // the least of a silk record,
 	COURT_REC_WORDS = 5, // of a court record,
 	ASM_REC_WORDS = 6, // and of an assembly record,
@@ -374,6 +375,25 @@ static int pad_record(char **w, int n, struct fp_pad *p)
 	return 0;
 }
 
+// Reads a record of an unplated hole (drill X Y DRILL [keep K]) of the
+// n words w into f; returns 0 if it is bad.
+static int npth_record(struct fp *f, char **w, int n)
+{
+	struct fp_npth h = { 0, 0, 0, 0 };
+
+	if ((n != NPTH_REC_WORDS &&
+	     (n != NPTH_REC_WORDS + 2 ||
+	      strcmp(w[NPTH_REC_WORDS], "keep") != 0 ||
+	      !number(w[NPTH_REC_WORDS + 1], &h.keep) || !(h.keep > 0))) ||
+	    !number(w[1], &h.x) || !number(w[2], &h.y) ||
+	    !number(w[3], &h.drill) || !(h.drill > 0)) {
+		return 0;
+	}
+	f->npth = pcb_grow(f->npth, f->nnpth, sizeof *f->npth);
+	f->npth[f->nnpth++] = h;
+	return 1;
+}
+
 // Reads a silk record (silk W X Y X Y...) of the n words w into f;
 // returns 0 if it is bad.
 static int silk_record(struct fp *f, char **w, int n)
@@ -474,6 +494,11 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			   n % 2 == 0) {
 			if (!silk_record(f, w, n)) {
 				pcb_error(b, line, "%s: a bad silk line",
+					  f->name);
+			}
+		} else if (!strcmp(w[0], "drill")) {
+			if (!npth_record(f, w, n)) {
+				pcb_error(b, line, "%s: a bad drill line",
 					  f->name);
 			}
 		} else if (!strcmp(w[0], "court")) {
@@ -952,6 +977,32 @@ int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 	return 1;
 }
 
+void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d)
+{
+	const struct fp_npth *h = &q->fp->npth[k];
+	struct pcb_pt p = fp_at(q, (struct pcb_pt){ h->x, h->y });
+
+	d->x = q->x + p.x;
+	d->y = q->y + p.y;
+	d->r = h->drill / 2;
+}
+
+int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d)
+{
+	if (!(q->fp->npth[k].keep > 0)) {
+		return 0;
+	}
+	pcb_npth_at(q, k, d);
+	d->r = q->fp->npth[k].keep / 2;
+	return 1;
+}
+
+void pcb_npth_name(const struct pcb_part *q, char *buf, size_t n)
+{
+	(void)snprintf(buf, n, "the unplated hole of %s (%s)", q->name,
+		       pcb_ref(q));
+}
+
 // The distance from (x, y) to the box c, 0 inside it.
 static double box_dist(const double c[4], double x, double y)
 {
@@ -979,6 +1030,21 @@ static int keep_in(const struct pcb *b, const struct pcb_part *h,
 				"hole %s (%s)",
 				o->name, pcb_ref(o), key, pcb_ref(h));
 			free(key);
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < h->fp->nnpth; k++) {
+		struct pcb_disk d = { NAN, NAN, NAN };
+		char hole[WHY_LEN];
+
+		if (pcb_npth_keepout(h, k, &d) &&
+		    pcb_court_dist(o, d.x, d.y) < d.r - EPS) {
+			pcb_npth_name(h, hole, sizeof hole);
+			(void)snprintf(
+				why, n,
+				"the courtyard of %s (%s) in the keep-out of "
+				"%s",
+				o->name, pcb_ref(o), hole);
 			return 1;
 		}
 	}
@@ -1013,6 +1079,17 @@ int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
 			(void)snprintf(why, n, "the keep-out of hole %s (%s)",
 				       key, pcb_ref(o));
 			free(key);
+			return 1;
+		}
+	}
+	for (size_t k = 0; o->placed && o->fp && k < o->fp->nnpth; k++) {
+		struct pcb_disk d = { NAN, NAN, NAN };
+		char hole[WHY_LEN];
+
+		if (pcb_npth_keepout(o, k, &d) &&
+		    hypot(x - d.x, y - d.y) < d.r + rad - EPS) {
+			pcb_npth_name(o, hole, sizeof hole);
+			(void)snprintf(why, n, "the keep-out of %s", hole);
 			return 1;
 		}
 	}
@@ -1691,14 +1768,20 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n)
 	struct pcb_drill *d = NULL;
 
 	for (size_t q = 0; q < b->npart; q++) {
-		m += b->part[q].fp ? b->part[q].fp->npad : 0;
+		m += b->part[q].fp ?
+			     b->part[q].fp->npad + b->part[q].fp->nnpth :
+			     0;
 	}
 	d = pcb_alloc(m * sizeof *d);
 	*n = 0;
 	for (size_t i = 0; i < b->nvia; i++) {
-		const struct pcb_drill a = {
-			b->via[i].x, b->via[i].y, b->via[i].drill, (long)i, 0, 0
-		};
+		const struct pcb_drill a = { b->via[i].x,
+					     b->via[i].y,
+					     b->via[i].drill,
+					     (long)i,
+					     0,
+					     0,
+					     0 };
 
 		if (!drill_known(d, *n, &a)) {
 			d[(*n)++] = a;
@@ -1709,13 +1792,26 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n)
 
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			struct pcb_spot s;
-			struct pcb_drill a = { 0, 0, 0, -1, q, k };
+			struct pcb_drill a = { 0, 0, 0, -1, q, k, 0 };
 
 			pcb_spot(b, p, k, &s);
 			a.x = s.x;
 			a.y = s.y;
 			a.d = s.drill;
 			if (s.drill > 0 && !drill_known(d, *n, &a)) {
+				d[(*n)++] = a;
+			}
+		}
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_drill a = { 0, 0, 0, -1, q, k, 1 };
+			struct pcb_disk c;
+
+			pcb_npth_at(p, k, &c);
+			a.x = c.x;
+			a.y = c.y;
+			a.d = 2 * c.r;
+			if (!drill_known(d, *n, &a)) {
 				d[(*n)++] = a;
 			}
 		}
@@ -2283,6 +2379,8 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 		b->maskweb = v[0];
 	} else if (!strcmp(w[1], "drillgap") && n == 3) {
 		b->drillgap = v[0];
+	} else if (!strcmp(w[1], "holegap") && n == 3) {
+		b->holegap = v[0];
 	} else if (!strcmp(w[1], "planemargin") && n == 3) {
 		b->planemargin = v[0];
 	} else if (!strcmp(w[1], "railtrack") && n == 3) {
@@ -2309,10 +2407,11 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
 		rule_except(b, st);
 	} else {
-		pcb_error(b, st->line,
-			  "rule clearance|track|via|viagap|maskweb|drillgap|"
-			  "planemargin|railtrack|decap|probe|refsize|zonegap|"
-			  "edge ... (rule zonegap D [on LAYER])");
+		pcb_error(
+			b, st->line,
+			"rule clearance|track|via|viagap|maskweb|drillgap|"
+			"holegap|planemargin|railtrack|decap|probe|refsize|zonegap|"
+			"edge ... (rule zonegap D [on LAYER])");
 	}
 }
 
@@ -3649,6 +3748,7 @@ char *pcb_section(const struct pcb *b, const char *group)
 #define VIAGAP 0.3
 #define MASKWEB 0.1
 #define DRILLGAP 0.25
+#define HOLEGAP 0.25
 #define PLANEMARGIN 0.5
 #define RAILTRACK 10.0
 #define DECAP 2.5
@@ -4717,8 +4817,11 @@ static int boxes_meet(const double c[4], double g, const double d[4])
 // Takes into s what is cut from region r near box c: the pads, holes,
 // tracks and vias of the other nets on its layer, each grown by the
 // clearance (a pad by its shape, its corners round; a track a stadium
-// along each segment; a via and a round pad a disk), and of a region of
-// a plane the pads of its net it relieves.
+// along each segment; a via and a round pad a disk), and the plated
+// holes of the other nets and all unplated holes by rule holegap (an
+// unplated hole, of an area on an outer layer, no less than its
+// keep-out); and of a region of a plane the pads of its net it
+// relieves.
 static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 		      const double c[4], struct pg_set *s)
 {
@@ -4760,6 +4863,33 @@ static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 			} else {
 				pg_box(s, t, g);
 			}
+			if (sp.layer < 0 &&
+			    (sp.drill / 2) + b->holegap >
+				    (fmin(sp.w, sp.h) / 2) + g) {
+				pg_disk(s, sp.x, sp.y,
+					(sp.drill / 2) + b->holegap);
+			}
+		}
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+			double at[4];
+
+			pcb_npth_at(p, k, &d);
+			d.r += b->holegap;
+			if (r->area &&
+			    (r->layer == 0 || r->layer + 1 == (int)b->nlayer)) {
+				struct pcb_disk e;
+
+				if (pcb_npth_keepout(p, k, &e)) {
+					d.r = fmax(d.r, e.r);
+				}
+			}
+			at[0] = at[2] = d.x;
+			at[1] = at[3] = d.y;
+			if (boxes_meet(at, d.r, c)) {
+				pg_disk(s, d.x, d.y, d.r);
+			}
 		}
 	}
 	for (size_t i = 0; i < b->ntrack; i++) {
@@ -4784,8 +4914,10 @@ static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 		const struct pcb_via *v = &b->via[i];
 		const double d[4] = { v->x, v->y, v->x, v->y };
 
-		if (v->net != r->net && boxes_meet(d, (v->dia / 2) + g, c)) {
-			pg_disk(s, v->x, v->y, (v->dia / 2) + g);
+		double vr = fmax((v->dia / 2) + g, (v->drill / 2) + b->holegap);
+
+		if (v->net != r->net && boxes_meet(d, vr, c)) {
+			pg_disk(s, v->x, v->y, vr);
 		}
 	}
 }
@@ -6050,6 +6182,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	b->viagap = VIAGAP;
 	b->maskweb = MASKWEB;
 	b->drillgap = DRILLGAP;
+	b->holegap = HOLEGAP;
 	b->planemargin = PLANEMARGIN;
 	b->railtrack = RAILTRACK;
 	b->decap = DECAP;
@@ -6435,6 +6568,20 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 	return 1;
 }
 
+// The box of unplated hole k of part q, its opening on both sides;
+// returns 1.
+static int npth_box(const struct pcb_part *q, size_t k, double box[4])
+{
+	struct pcb_disk d;
+
+	pcb_npth_at(q, k, &d);
+	box[0] = d.x - d.r;
+	box[1] = d.y - d.r;
+	box[2] = d.x + d.r;
+	box[3] = d.y + d.r;
+	return 1;
+}
+
 #define SILK_H 0.8 // The height of a designator.
 #define SILK_GAP 0.15 // From the courtyard to the designator.
 #define SILK_STEP 0.1 // The step of the sizes and gaps a designator tries.
@@ -6466,7 +6613,7 @@ static int off_board(const struct pcb *b, const double t[4])
 }
 
 // Whether box t of text on a side (bottom or not) runs into part p: its
-// courtyard, but for part q's own, or its openings.
+// courtyard, but for part q's own, or its openings and unplated holes.
 static int part_in_way(const struct pcb *b, size_t q, int bottom,
 		       const double t[4], size_t p)
 {
@@ -6490,6 +6637,11 @@ static int part_in_way(const struct pcb *b, size_t q, int bottom,
 		struct pcb_end at = { p, k };
 
 		if (pcb_opening(b, at, bottom, oc) && overlap(t, oc)) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; overlap(t, g) && k < o->fp->nnpth; k++) {
+		if (npth_box(o, k, oc) && overlap(t, oc)) {
 			return 1;
 		}
 	}
@@ -7135,7 +7287,8 @@ static void way_add(struct way *w, const char *what, const char *of,
 }
 
 // The things in the way of box t of text of part q (text_need): the
-// board edge, the designators and courtyards of its side, the openings.
+// board edge, the designators and courtyards of its side, the openings
+// and the unplated holes.
 static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 			 const struct texts *done)
 {
@@ -7168,6 +7321,12 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 			if (pcb_opening(b, at, bottom, r) && overlap(t, r)) {
 				way_add(&w, "the mask opening of ", pcb_ref(o),
 					o->fp->pad[k].name);
+			}
+		}
+		for (size_t k = 0; k < o->fp->nnpth; k++) {
+			if (npth_box(o, k, r) && overlap(t, r)) {
+				way_add(&w, "the unplated hole of ", pcb_ref(o),
+					"");
 			}
 		}
 	}

@@ -10,8 +10,9 @@
 // (edge.gbr), the solder mask and paste of each side (topmask.gbr,
 // toppaste.gbr, bottommask.gbr, bottompaste.gbr), the courtyards and
 // silkscreen of each side (topcourt, bottomcourt, topsilk, bottomsilk)
-// and the Excellon drill file (drill.drl), in mm with six decimals, all
-// seen from the top; what each layer draws is pcbplot's.  Each pad
+// and the Excellon drill file of the vias and plated holes (drill.drl),
+// and of the unplated holes (npth.drl, if the board has any), in mm with
+// six decimals, all seen from the top; what each layer draws is pcbplot's.  Each pad
 // carries the name of its part (TO.C, the name from the schematic) and
 // each object its net (TO.N), so a viewer can name what is under the
 // mouse.
@@ -278,6 +279,53 @@ static void drill(const struct gerber_out *g)
 	close_out(g, f);
 }
 
+// The unplated holes of b, as placed, into t, and of drill size d into
+// f (NULL: sizes only).
+static void npth_holes(FILE *f, const struct pcb *b, struct tools *t, double d)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_disk c;
+
+			pcb_npth_at(p, k, &c);
+			if (!f) {
+				add_size(t, 2 * c.r);
+			} else if (fabs((2 * c.r) - d) < SAME) {
+				(void)fprintf(f, "X%.3fY%.3f\n", c.x, c.y);
+			}
+		}
+	}
+}
+
+// The Excellon file of the unplated holes, if the board has any: a tool
+// for each size, then its holes.
+static void npth_drill(const struct gerber_out *g)
+{
+	FILE *f = NULL;
+	struct tools t;
+
+	t.n = 0;
+	npth_holes(NULL, g->b, &t, 0);
+	if (!t.n) {
+		return;
+	}
+	f = open_out(g, "npth.drl");
+	(void)fprintf(f, "M48\nMETRIC,TZ\n");
+	for (size_t k = 0; k < t.n; k++) {
+		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
+	}
+	(void)fprintf(f, "%%\nG90\nG05\n");
+	for (size_t k = 0; k < t.n; k++) {
+		(void)fprintf(f, "T%zu\n", k + 1);
+		npth_holes(f, g->b, &t, t.size[k]);
+	}
+	(void)fprintf(f, "T0\nM30\n");
+	close_out(g, f);
+}
+
 static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 					polarity, g_flash, g_line, g_region,
 					NULL,	  NULL };
@@ -308,5 +356,6 @@ int main(int argc, char **argv)
 	pcb_regions(&b, 0);
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
+	npth_drill(&g);
 	return b.failed;
 }

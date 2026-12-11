@@ -27,6 +27,7 @@ static struct pcb_piece pad_shape(const struct pcb *b, size_t q, size_t k)
 	it.pad = (long)k;
 	it.link = -1;
 	it.what = b->part[q].name;
+	it.drill = s.layer < 0 ? s.drill : 0;
 	if (s.shape == PAD_CIRCLE) {
 		it.ax = it.bx = s.x;
 		it.ay = it.by = s.y;
@@ -47,6 +48,26 @@ struct pcb_piece pcb_pad_piece(const struct pcb *b, size_t q, size_t k)
 
 	it.net = pcb_net_of(b, q, k);
 	return it;
+}
+
+// The piece of unplated hole k of part o (index q): a disk of its
+// drill, on every layer, of no net; no copper, but what keeps off it.
+static struct pcb_piece npth_piece(const struct pcb_part *o, size_t q, size_t k)
+{
+	struct pcb_piece h;
+	struct pcb_disk d;
+
+	pcb_npth_at(o, k, &d);
+	memset(&h, 0, sizeof h);
+	h.net = -1;
+	h.layer = -1;
+	h.ax = h.bx = d.x;
+	h.ay = h.by = d.y;
+	h.r = d.r;
+	h.part = (long)q;
+	h.pad = -1;
+	h.link = -1;
+	return h;
 }
 
 struct pcb_piece pcb_new_piece(int n, int l, struct pcb_seg s, double w)
@@ -85,6 +106,7 @@ struct pcb_piece pcb_via_piece(const struct pcb *b, const struct pcb_via *v)
 
 	(void)b;
 	it.what = "a via";
+	it.drill = v->drill;
 	it.link = v->link;
 	return it;
 }
@@ -162,6 +184,39 @@ double pcb_gap(const struct pcb_piece *a, const struct pcb_piece *b)
 	}
 }
 
+// The plated hole of piece p into h: a disk at its middle, of its
+// drill (of a via of none given, the rule's); returns 0 if it has none.
+static int piece_hole(const struct pcb *b, const struct pcb_piece *p,
+		      struct pcb_piece *h)
+{
+	double d = p->drill > 0 ? p->drill : p->via ? b->via_drill : 0;
+
+	if (!(d > 0)) {
+		return 0;
+	}
+	*h = *p;
+	h->rect = 0;
+	h->ax = h->bx = (p->ax + p->bx) / 2;
+	h->ay = h->by = (p->ay + p->by) / 2;
+	h->r = d / 2;
+	return 1;
+}
+
+double pcb_hole_gap(const struct pcb *b, const struct pcb_piece *a,
+		    const struct pcb_piece *c)
+{
+	struct pcb_piece h;
+	double g = INFINITY;
+
+	if (piece_hole(b, a, &h)) {
+		g = pcb_gap(&h, c);
+	}
+	if (piece_hole(b, c, &h)) {
+		g = fmin(g, pcb_gap(a, &h));
+	}
+	return g;
+}
+
 int pcb_same_layer(const struct pcb_piece *a, const struct pcb_piece *b)
 {
 	return a->layer < 0 || b->layer < 0 || a->layer == b->layer;
@@ -181,8 +236,9 @@ static void piece_box(const struct pcb_piece *p, double d, double c[4])
 // How far past a piece of copper a rule reaches, the farthest, in mm.
 static double reach(const struct pcb *b)
 {
-	return fmax(fmax(b->clearance, b->viagap),
-		    fmax(b->maskweb, b->drillgap)) +
+	return fmax(fmax(fmax(b->clearance, b->viagap),
+			 fmax(b->maskweb, b->drillgap)),
+		    b->holegap) +
 	       REACH;
 }
 
@@ -262,7 +318,8 @@ struct pcb_index {
 	struct ix_list always[IX_KINDS];
 	struct ix_pad *pad;
 	size_t npad;
-	// The parts with keep-outs (pcb_keepout), in order.
+	// The parts with keep-outs (pcb_keepout) or unplated holes, in
+	// order.
 	size_t *keep;
 	size_t nkeep;
 	// Of each segment its track and its point (from point j - 1 to j),
@@ -687,7 +744,8 @@ static int via_by_pad(const struct pcb *b, const struct pcb_piece *p,
 }
 
 // Piece p against pad k of part q, of net n: the clearance from a pad
-// of another net on its layer; of a via, via_by_pad.
+// of another net on its layer, and rule holegap between the plated hole
+// of either and the copper of the other; of a via, via_by_pad.
 static int pad_legal(const struct pcb *b, const struct pcb_piece *p,
 		     const struct pcb_piece *pad, int n, struct pcb_breach *br)
 {
@@ -708,6 +766,14 @@ static int pad_legal(const struct pcb *b, const struct pcb_piece *p,
 	    g < b->clearance - PCB_SLACK) {
 		name_pad(b, &o, br);
 		return breach(br, "clearance", b->clearance, g, p, &o);
+	}
+	if (o.net != p->net && g < b->holegap - PCB_SLACK) {
+		double hg = pcb_hole_gap(b, p, &o);
+
+		if (hg < b->holegap - PCB_SLACK) {
+			name_pad(b, &o, br);
+			return breach(br, "holegap", b->holegap, hg, p, &o);
+		}
 	}
 	return !p->via || via_by_pad(b, p, &o, g, br);
 }
@@ -764,12 +830,17 @@ static int seg_legal(const struct pcb *b, const struct pcb_piece *p,
 	double g = NAN;
 
 	if (!pcb_same_layer(p, &o) || out_of_reach(b, p, &o) ||
-	    box_gap(p, &o) > b->clearance) {
+	    box_gap(p, &o) > fmax(b->clearance, b->holegap)) {
 		return 1;
 	}
 	g = pcb_gap(p, &o);
 	if (g < b->clearance - PCB_SLACK) {
 		breach(br, "clearance", b->clearance, g, p, &o);
+		return name_copper(b, "a track", &o, br);
+	}
+	g = p->via ? pcb_hole_gap(b, p, &o) : INFINITY;
+	if (g < b->holegap - PCB_SLACK) {
+		breach(br, "holegap", b->holegap, g, p, &o);
 		return name_copper(b, "a track", &o, br);
 	}
 	return 1;
@@ -790,6 +861,11 @@ static int via_legal(const struct pcb *b, const struct pcb_piece *p,
 	g = pcb_gap(p, &o);
 	if (o.net != p->net && g < b->clearance - PCB_SLACK) {
 		breach(br, "clearance", b->clearance, g, p, &o);
+		return name_copper(b, "a via", &o, br);
+	}
+	g = o.net != p->net ? pcb_hole_gap(b, p, &o) : INFINITY;
+	if (g < b->holegap - PCB_SLACK) {
+		breach(br, "holegap", b->holegap, g, p, &o);
 		return name_copper(b, "a via", &o, br);
 	}
 	// Not itself: a via kept that stands there.
@@ -876,13 +952,83 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p, char *why,
 
 				breach(&br, "keepout", 0, 0, p, &h);
 				memcpy(at, br.at, sizeof br.at);
-				(void)snprintf(why, n, "%s.%s (%s)", o->name,
-					       o->fp->pad[k].name, pcb_ref(o));
+				(void)snprintf(why, n, "hole %s.%s (%s)",
+					       o->name, o->fp->pad[k].name,
+					       pcb_ref(o));
+				return (int)q + 1;
+			}
+		}
+		for (size_t k = 0; o->placed && o->fp && k < o->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+			struct pcb_pt c;
+
+			if (!pcb_npth_keepout(o, k, &d)) {
+				continue;
+			}
+			c.x = d.x;
+			c.y = d.y;
+			if (pcb_seg_dist(c, s) < d.r + p->r - PCB_SLACK) {
+				struct pcb_piece h = npth_piece(o, q, k);
+				struct pcb_breach br;
+
+				breach(&br, "keepout", 0, 0, p, &h);
+				memcpy(at, br.at, sizeof br.at);
+				pcb_npth_name(o, why, n);
 				return (int)q + 1;
 			}
 		}
 	}
 	return 0;
+}
+
+// Piece p against the unplated holes of the board, whatever its net and
+// on every layer: rule holegap from the wall; of a via, rule drillgap
+// from it too.
+static int npths_legal(const struct pcb *b, const struct pcb_piece *p,
+		       struct pcb_breach *br)
+{
+	const struct pcb_index *ix = b->index;
+	size_t m = ix ? ix->nkeep : b->npart;
+
+	for (size_t i = 0; i < m; i++) {
+		size_t q = ix ? ix->keep[i] : i;
+		const struct pcb_part *o = &b->part[q];
+
+		for (size_t k = 0; o->placed && o->fp && k < o->fp->nnpth;
+		     k++) {
+			struct pcb_piece h = npth_piece(o, q, k);
+			const char *rule = NULL;
+			double limit = NAN;
+			double g = NAN;
+
+			if (out_of_reach(b, p, &h)) {
+				continue;
+			}
+			g = pcb_gap(p, &h);
+			if (g < b->holegap - PCB_SLACK) {
+				rule = "holegap";
+				limit = b->holegap;
+			} else if (p->via) {
+				g = hypot(h.ax - p->ax, h.ay - p->ay) - h.r -
+				    (b->via_drill / 2);
+				if (g < b->drillgap - PCB_SLACK) {
+					rule = "drillgap";
+					limit = b->drillgap;
+				}
+			}
+			if (!rule) {
+				continue;
+			}
+			if (br) {
+				(void)snprintf(br->who, sizeof br->who,
+					       "%s (%s)", o->name, pcb_ref(o));
+				pcb_npth_name(o, br->what, sizeof br->what);
+			}
+			return breach(br, rule, limit, g, p, &h);
+		}
+	}
+	return 1;
 }
 
 // Piece p, a via, against the keep-outs of the holes, whatever its net;
@@ -902,7 +1048,7 @@ static int keepouts_legal(const struct pcb *b, const struct pcb_piece *p,
 				       b->part[h - 1].name,
 				       pcb_ref(&b->part[h - 1]));
 			(void)snprintf(br->what, sizeof br->what,
-				       "the keep-out of hole %.1100s", hole);
+				       "the keep-out of %.1100s", hole);
 		}
 		breach(br, "keepout", 0, 0, p, NULL);
 		if (br) {
@@ -939,7 +1085,7 @@ int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 		ix_look(b->index, b, p);
 	}
 	if (!pads_legal(b, p, br) || !copper_legal(b, p, br) ||
-	    !keepouts_legal(b, p, br)) {
+	    !npths_legal(b, p, br) || !keepouts_legal(b, p, br)) {
 		return 0;
 	}
 	d = edge ? pcb_edge_dist(b, 0, s, p->r, at) : INFINITY;
@@ -1112,6 +1258,7 @@ void pcb_index_build(struct pcb *b)
 			ix_over(c, e);
 			keep |= pt->fp->pad[k].hole && pt->fp->pad[k].keep > 0;
 		}
+		keep |= pt->placed && pt->fp && pt->fp->nnpth > 0;
 		if (keep) {
 			ix->keep =
 				pcb_grow(ix->keep, ix->nkeep, sizeof *ix->keep);

@@ -648,7 +648,7 @@ static void window_pads(struct router *rt, const struct conn *cn,
 			mk.box[2] = sp.x + (sp.w / 2);
 			mk.box[3] = sp.y + (sp.h / 2);
 			mk.round = sp.shape == PAD_CIRCLE;
-			mk.d = hypot(wo->d, wo->h) + SNAP;
+			mk.d = hypot((cn->w / 2) + rt->b.holegap, wo->h) + SNAP;
 			mark_box(rt, &mk);
 		}
 	}
@@ -682,6 +682,44 @@ static void window_keepouts(struct router *rt, const struct conn *cn,
 			mk.box[3] = d.y + d.r;
 			mk.round = 1;
 			mk.d = hypot(cn->w / 2, wo->h) + SNAP;
+			mark_box(rt, &mk);
+		}
+	}
+}
+
+// Marks the unplated holes in the window wo, on every layer, whatever
+// the net of cn: their walls grown by rule holegap, or on an outer
+// layer their keep-outs where larger.
+static void window_npth(struct router *rt, const struct conn *cn,
+			const struct win_of *wo)
+{
+	int outer = cn->layer == 0 || cn->layer + 1 == (int)rt->b.nlayer;
+
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+			struct pcb_disk e;
+			struct mark mk;
+
+			pcb_npth_at(p, k, &d);
+			mk.d = hypot(wo->d, wo->h) + SNAP;
+			if (outer && pcb_npth_keepout(p, k, &e) &&
+			    e.r + hypot(cn->w / 2, wo->h) > d.r + mk.d) {
+				d.r = e.r;
+				mk.d = hypot(cn->w / 2, wo->h) + SNAP;
+			}
+			if (fabs(d.x - wo->mid.x) > wo->r + d.r ||
+			    fabs(d.y - wo->mid.y) > wo->r + d.r) {
+				continue;
+			}
+			mk.box[0] = d.x - d.r;
+			mk.box[1] = d.y - d.r;
+			mk.box[2] = d.x + d.r;
+			mk.box[3] = d.y + d.r;
+			mk.round = 1;
 			mark_box(rt, &mk);
 		}
 	}
@@ -815,6 +853,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	memset(rt->cross, 0, sizeof rt->cross);
 	window_pads(rt, cn, &wo);
 	window_keepouts(rt, cn, &wo);
+	window_npth(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
 	window_closed(rt, cn, &wo);
 	window_edge(rt, cn->w);

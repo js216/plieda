@@ -15,7 +15,9 @@
 //   areas as drawn, keep rule zonegap apart;
 //   copper of two nets keeps the clearance apart, and the edge rule from
 //   the outline and the cutouts, measured from the copper itself to the
-//   round corners (but for the parts it excepts);
+//   round corners (but for the parts it excepts); copper of any net, on
+//   any layer, keeps rule holegap from the wall of an unplated hole, and
+//   copper of another net from the wall of a plated hole;
 //   each track ends at the center of a pad of its net (or an end of a
 //   long pad), at a via, on the copper a fork of its net feeds, or at
 //   the point of a tee on another track of its net;
@@ -43,8 +45,8 @@
 //   a test point is on the top, under no other part's courtyard and
 //   rule probe from every one that is not flat;
 //   no two courtyards on one side overlap, and no courtyard on either
-//   side, nor any via, comes into the keep-out of a hole (pcbfp(5)),
-//   whatever the nets;
+//   side, nor any via, comes into the keep-out of a hole or an unplated
+//   hole (pcbfp(5)), whatever the nets;
 //   no part, of either side, has its courtyard, a pad or a hole past the
 //   outline or in a cutout, but for the parts rule edge excepts; every
 //   part of the netlist that no unplaced statement leaves off has a
@@ -454,8 +456,8 @@ static const char *silk_of(struct check *ck, const struct pcb_stroke *s)
 
 // Whether stroke s runs into the opening o of the mask round the pad
 // at: of a round pad or a hole, a disk, as wide as the pad or the
-// drill, whichever is wider (an unplated hole's is its drill); of any
-// other pad, its box (stroke_in).
+// drill, whichever is wider; of any other pad, its box (stroke_in).  An
+// unplated hole's opening is its drill (silk_over_pad).
 static int stroke_on_opening(const struct check *ck, const struct pcb_stroke *s,
 			     struct pcb_end at, const double o[4])
 {
@@ -472,8 +474,8 @@ static int stroke_on_opening(const struct check *ck, const struct pcb_stroke *s,
 	       (fmax(sp.w, sp.drill) / 2) + grow + (s->w / 2) - INK_TOUCH;
 }
 
-// Whether stroke i of ss runs over a pad of its side; if so, tells it,
-// once for its part.
+// Whether stroke i of ss runs over a pad of its side, or an unplated
+// hole; if so, tells it, once for its part.
 static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 			 size_t i)
 {
@@ -497,6 +499,30 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 			(void)snprintf(msg, sizeof msg,
 				       "the silkscreen of %s runs over pad %s",
 				       silk_of(ck, s), pad_name(ck, q, k));
+			fault_hint(ck, msg, s->x0, s->y0, hint);
+			return 1;
+		}
+		for (size_t k = 0;
+		     ck->b.part[q].placed && k < ck->b.part[q].fp->nnpth; k++) {
+			const struct pcb_seg g = { { s->x0, s->y0 },
+						   { s->x1, s->y1 } };
+			struct pcb_disk d;
+			char hole[NAME_LEN];
+			char msg[MSG_LEN];
+			char hint[HINT_LEN] = "";
+
+			pcb_npth_at(&ck->b.part[q], k, &d);
+			if (pcb_seg_dist((struct pcb_pt){ d.x, d.y }, g) >=
+			    d.r + (s->w / 2) - INK_TOUCH) {
+				continue;
+			}
+			if (s->ref && s->part < ck->b.npart) {
+				source_hint(ck, ss, s->part, hint);
+			}
+			pcb_npth_name(&ck->b.part[q], hole, sizeof hole);
+			(void)snprintf(msg, sizeof msg,
+				       "the silkscreen of %s runs over %s",
+				       silk_of(ck, s), hole);
 			fault_hint(ck, msg, s->x0, s->y0, hint);
 			return 1;
 		}
@@ -935,7 +961,8 @@ static int one_pin(const struct check *ck, size_t i, size_t j)
 }
 
 // Joins pieces i and j of copper that touch; tells them if they are of
-// two nets and nearer than the clearance.
+// two nets and nearer than the clearance, or the plated hole of either
+// nearer the copper of the other than rule holegap.
 static void pair_gap(struct check *ck, size_t i, size_t j)
 {
 	const struct pcb_piece *a = &ck->items[i];
@@ -953,6 +980,16 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 
 		(void)snprintf(msg, sizeof msg, "%s and %s are %.3f mm apart",
 			       a->what, b->what, g);
+		fault(ck, msg, (a->ax + b->ax) / 2, (a->ay + b->ay) / 2);
+	} else if (a->net != b->net && g < ck->b.holegap - SLACK &&
+		   pcb_hole_gap(&ck->b, a, b) < ck->b.holegap - SLACK) {
+		char msg[MSG_LEN];
+
+		(void)snprintf(msg, sizeof msg,
+			       "%s and %s are %.3f mm apart hole to copper, "
+			       "under rule holegap %.3f",
+			       a->what, b->what, pcb_hole_gap(&ck->b, a, b),
+			       ck->b.holegap);
 		fault(ck, msg, (a->ax + b->ax) / 2, (a->ay + b->ay) / 2);
 	}
 }
@@ -1620,6 +1657,8 @@ static const char *drill_name(struct check *ck, const struct pcb_drill *d)
 	if (d->via >= 0) {
 		(void)snprintf(s, sizeof buf[0], "a via of %s",
 			       ck->b.net[ck->b.via[d->via].net].name);
+	} else if (d->npth) {
+		pcb_npth_name(&ck->b.part[d->q], s, sizeof buf[0]);
 	} else {
 		(void)snprintf(s, sizeof buf[0], "pad %s",
 			       pad_name(ck, d->q, d->k));
@@ -2225,7 +2264,7 @@ static void check_keepouts(struct check *ck)
 					      at)) {
 				(void)snprintf(msg, sizeof msg,
 					       "a track of %s runs in the "
-					       "keep-out of hole %s",
+					       "keep-out of %s",
 					       ck->b.net[t->net].name, hole);
 				fault(ck, msg, at[0], at[1]);
 				break;
@@ -3298,8 +3337,8 @@ static void rooms_to(const double c[4], const double o[4], double r[4])
 }
 
 // The room of each side r of courtyard c of a part on a side (bottom or
-// not) out to part op: its courtyard on that side, its openings, and the
-// keep-outs of its holes.
+// not) out to part op: its courtyard on that side, its openings, the
+// keep-outs of its holes, and its unplated holes.
 static void part_rooms(const struct pcb *b, const struct pcb_part *op,
 		       int bottom, const double c[4], double r[4])
 {
@@ -3323,6 +3362,21 @@ static void part_rooms(const struct pcb *b, const struct pcb_part *op,
 
 			rooms_to(c, kb, r);
 		}
+	}
+	for (size_t k = 0; k < op->fp->nnpth; k++) {
+		struct pcb_disk d = { NAN, NAN, NAN };
+		struct pcb_disk e = { NAN, NAN, NAN };
+		double kb[4];
+
+		pcb_npth_at(op, k, &d);
+		if (pcb_npth_keepout(op, k, &e)) {
+			d.r = fmax(d.r, e.r);
+		}
+		kb[0] = d.x - d.r;
+		kb[1] = d.y - d.r;
+		kb[2] = d.x + d.r;
+		kb[3] = d.y + d.r;
+		rooms_to(c, kb, r);
 	}
 }
 
@@ -4116,6 +4170,103 @@ static void check_zonegap(struct check *ck)
 	pcb_free_areas(b, a);
 }
 
+// The name of piece it of copper for a fault: pad PART.PAD (REF), a
+// track of NET, or a via of NET.
+static const char *piece_name(struct check *ck, const struct pcb_piece *it)
+{
+	static char buf[NAME_LEN];
+
+	if (it->part >= 0 && it->pad >= 0) {
+		(void)snprintf(buf, sizeof buf, "pad %s",
+			       pad_name(ck, (size_t)it->part, (size_t)it->pad));
+	} else {
+		(void)snprintf(buf, sizeof buf, "%s of %s",
+			       it->via ? "a via" : "a track",
+			       it->net >= 0 ? ck->b.net[it->net].name :
+					      "no net");
+	}
+	return buf;
+}
+
+// The copper of the area pieces kept of a against unplated hole d, of
+// the name hole: none within rule holegap of its wall, on any layer.
+static void npth_area(struct check *ck, const struct pcb_region *r,
+		      const struct pcb_area *a, const struct pcb_disk *d,
+		      const char *hole)
+{
+	const struct pcb_pt c = { d->x, d->y };
+	double far = FAR;
+	double at[2] = { d->x, d->y };
+	long in = pg_piece_at(&a->cut, d->x, d->y);
+	char msg[LONG_MSG_LEN];
+
+	for (size_t k = 0; k < a->cut.n; k++) {
+		const struct pg_ring *g = &a->cut.r[k];
+
+		for (size_t i = 0; a->kept[g->piece] && i < g->n; i++) {
+			double e[4];
+
+			foot(c, ring_edge(g, i, e), &far, at);
+		}
+	}
+	if ((in >= 0 && a->kept[in]) ||
+	    far - d->r < ck->b.holegap - ZONE_SLACK) {
+		(void)snprintf(msg, sizeof msg,
+			       "%s: its copper is %.3f mm from %s, under rule "
+			       "holegap %.3f",
+			       r->by, fmax(far - d->r, 0), hole, ck->b.holegap);
+		fault(ck, msg, at[0], at[1]);
+	}
+}
+
+// No copper of any net, on any layer, within rule holegap of the wall
+// of an unplated hole: no pad, track or via, and no area as laid.
+static void check_npth(struct check *ck)
+{
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_piece h;
+			struct pcb_disk d;
+			char hole[NAME_LEN];
+
+			pcb_npth_at(p, k, &d);
+			pcb_npth_name(p, hole, sizeof hole);
+			memset(&h, 0, sizeof h);
+			h.net = -1;
+			h.layer = -1;
+			h.ax = h.bx = d.x;
+			h.ay = h.by = d.y;
+			h.r = d.r;
+			for (size_t i = 0; i < ck->nitems; i++) {
+				const struct pcb_piece *it = &ck->items[i];
+				double g = pcb_gap(it, &h);
+				char msg[LONG_MSG_LEN];
+
+				if (g >= ck->b.holegap - SLACK) {
+					continue;
+				}
+				(void)snprintf(msg, sizeof msg,
+					       "%s is %.3f mm from %s, under "
+					       "rule holegap %.3f",
+					       piece_name(ck, it), g, hole,
+					       ck->b.holegap);
+				fault(ck, msg, (it->ax + it->bx) / 2,
+				      (it->ay + it->by) / 2);
+			}
+			for (size_t l = 0; ck->areas && l < ck->b.nregion;
+			     l++) {
+				if (ck->b.region[l].area) {
+					npth_area(ck, &ck->b.region[l],
+						  &ck->areas[l], &d, hole);
+				}
+			}
+		}
+	}
+}
+
 // Faults test point q against part o of the top: its pad under o's
 // courtyard, or nearer it than rule probe.
 static void probe_room(struct check *ck, size_t q, size_t o)
@@ -4463,6 +4614,7 @@ int main(int argc, char **argv)
 	check_copper(&ctx);
 	check_viagap(&ctx);
 	check_drillgap(&ctx);
+	check_npth(&ctx);
 	check_keepouts(&ctx);
 	check_maskweb(&ctx);
 	check_thermal(&ctx);

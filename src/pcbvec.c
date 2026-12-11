@@ -343,7 +343,8 @@ static void v_text(void *ctx, const struct pcb_text *t, const double box[4])
 static const struct pcb_plot vec = { v_begin, v_end,  v_part,	v_net, v_dark,
 				     v_flash, v_line, v_region, v_pin, v_text };
 
-// The holes: the vias' and the parts' plated holes, as disks.
+// The holes: the vias', the parts' plated holes and their unplated
+// holes, as disks.
 static void holes(struct vec_out *v)
 {
 	const struct pcb *b = v->b;
@@ -361,6 +362,15 @@ static void holes(struct vec_out *v)
 				v_flash(v, (struct plot_flash){ 0, s.x, s.y,
 								s.drill, 0 });
 			}
+		}
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
+		     k++) {
+			struct pcb_disk d;
+
+			pcb_npth_at(p, k, &d);
+			v_part(v, p->name);
+			v_flash(v,
+				(struct plot_flash){ 0, d.x, d.y, 2 * d.r, 0 });
 		}
 	}
 	v_part(v, NULL);

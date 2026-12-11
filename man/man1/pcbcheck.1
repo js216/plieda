@@ -29,7 +29,8 @@ Check a block by grepping the board's check for its name.
 .SS Faults
 Statements naming nothing known or malformed; a plane via in no region;
 zones nearer than rule zonegap; a net in pieces, or a piece of two
-nets; copper nearer than clearance or the edge rule; a track not ending
+nets; copper nearer than clearance or the edge rule, or a hole's wall
+than holegap; a track not ending
 on a pad, via, plane, fork or tee; copper narrower than its width; a
 track off the layer an on statement says, or a track statement not
 laid as written; a track in a pass strip or clear courtyard; a via
@@ -43,7 +44,8 @@ or in a cutout; a part with no place, or not as its statements now
 place it; copper not made by the current statements; a track lying on
 an area of its own net; a decoupling capacitor reaching its pin by
 more than rule decap (or its decap statement) or only by the plane;
-silkscreen overlaps, ink on exposed copper or off the board; a
+silkscreen overlaps, ink on exposed copper, an unplated hole or off the
+board; a
 designator shrunk below rule refsize, or off the board.
 .PP
 A decoupling capacitor has two pins, one on a GND net, one on a power
