@@ -3070,10 +3070,23 @@ static int turns_to(struct reader *rd, size_t k, size_t o, const size_t pr[2])
 	return b.dir % 2 != dir % 2 && a.dir == (dir + 2) % 4;
 }
 
+// Whether the wire from o's pin pr[1], which has a name, to the pin
+// pr[0] of part k, placed of o, turns though k's pin does not face
+// back: o's pin points across the way k stands.
+static int name_turns(struct reader *rd, size_t k, size_t o, const size_t pr[2])
+{
+	struct sch_at b = sch_pin_at(&rd->s->part[o], pr[1]);
+
+	return b.dir % 2 != rd->places[k].dir % 2 &&
+	       rd->pins[rd->base[o] + pr[1]].named && !turns_to(rd, k, o, pr);
+}
+
 // Moves where part k stands on part o, op, so that its pin pr[0] lines
 // up with o's pin pr[1] across the way, and the wire between them runs
 // straight; or, if it turns, stands out past the end of o's pin by its
-// turn room, and the wire turns once.
+// turn room, and the wire turns once; or, if o's pin points across the
+// way and has a name, but k's does not face back, stands out by the
+// turn room all the same, so the name lies on the run out of the pin.
 static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 		    struct of_place *op)
 {
@@ -3087,7 +3100,7 @@ static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 	b = sch_pin_at(&rd->s->part[o], pr[1]);
 	op->ox = b.x - a.x;
 	op->oy = b.y - a.y;
-	if (turns_to(rd, k, o, pr)) {
+	if (turns_to(rd, k, o, pr) || name_turns(rd, k, o, pr)) {
 		int t = turn_room(rd, o, pr[1], b, dir);
 
 		op->ox += t * way_dx[b.dir];
@@ -4641,7 +4654,8 @@ static void place_block(struct reader *rd, size_t k)
 	}
 	met = of && !pl->group ? pl->part : 0;
 	turn = of && !pl->group && of_pins(rd, k, (long)pl->part, pr) &&
-	       turns_to(rd, k, pl->part, pr);
+	       (turns_to(rd, k, pl->part, pr) ||
+		name_turns(rd, k, pl->part, pr));
 	if (turn) {
 		b = sch_pin_at(&rd->s->part[pl->part], pr[1]);
 	}

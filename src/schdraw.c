@@ -128,6 +128,7 @@ enum {
 	BEND = 30,
 	CROSS_STEPS = 16, // A crossing costs this many steps.
 	CROSS = STEP * CROSS_STEPS,
+	NAME_BEND = 8 * STEP, // A turn short of the run of a name.
 	NEAR = 4,
 	CROWD = 60,
 	SIDE = 40,
@@ -200,11 +201,13 @@ struct draw {
 	// takes each, -1 none): edge 2a runs right from point a, edge 2a+1
 	// up; and the edges within the room of a text (etext).  The points
 	// of the lead of a part hung near its pin (lead): a wire crosses
-	// there at no cost.
+	// there at no cost.  The points out from a named pin short of the
+	// run its name needs (namerun): a wire turns there at a cost.
 	int x0, y0, w, h;
 	unsigned char *blocked;
 	unsigned char *etext;
 	unsigned char *lead;
+	unsigned char *namerun;
 	int *pinnet;
 	int *eown;
 	struct group *groups;
@@ -379,6 +382,28 @@ static void mark_leads(struct draw *dr)
 	}
 }
 
+// Marks the points straight out from each named pin, from its end, up
+// to where the run of the wire is long enough for the name to lie on it.
+static void mark_name_runs(struct draw *dr)
+{
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		const struct sch_netname *nn = &dr->sch.netname[n];
+		struct sch_at b = sch_pin_at(&dr->sch.part[nn->part], nn->pin);
+		int run = hi(
+			((2 * NAME_PAD) + sch_text_width(nn->text, FLAG_TEXT)) /
+			GRID);
+
+		for (int i = 1; i < run; i++) {
+			b.x += way_dx[b.dir];
+			b.y += way_dy[b.dir];
+			if (!inside(dr, b.x, b.y)) {
+				break;
+			}
+			dr->namerun[idx(dr, b.x, b.y)] = 1;
+		}
+	}
+}
+
 // Sets up the grid: its extent, the bodies and the pins.
 static void grid(struct draw *dr)
 {
@@ -396,6 +421,7 @@ static void grid(struct draw *dr)
 	n = (size_t)dr->w * (size_t)dr->h;
 	dr->blocked = sch_alloc(n);
 	dr->lead = sch_alloc(n);
+	dr->namerun = sch_alloc(n);
 	dr->pinnet = sch_alloc(n * sizeof *dr->pinnet);
 	dr->eown = sch_alloc(2 * n * sizeof *dr->eown);
 	for (size_t i = 0; i < n; i++) {
@@ -409,6 +435,7 @@ static void grid(struct draw *dr)
 		mark_pins(dr, i);
 	}
 	mark_leads(dr);
+	mark_name_runs(dr);
 }
 
 // A point of the grid.
@@ -686,7 +713,8 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	if (bm && (bits(bm) > 2 || (bm & way_bit((nd + 2) % 4)))) {
 		return -1;
 	}
-	c = dr->cost[s] + STEP + (nd != d ? BEND : 0) +
+	c = dr->cost[s] + STEP +
+	    (nd != d ? BEND + (dr->namerun[s / 4] ? NAME_BEND : 0) : 0) +
 	    (crossing && !lg->free && !dr->lead[b] ? CROSS : 0) +
 	    near_cost(dr, p, gr) + stray(lg->k, p);
 	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, p))) {
@@ -5775,6 +5803,7 @@ static void clear_page(struct draw *dr)
 	dr->names = NULL;
 	free(dr->blocked);
 	free(dr->lead);
+	free(dr->namerun);
 	free(dr->etext);
 	free(dr->pinnet);
 	free(dr->eown);
@@ -5791,6 +5820,7 @@ static void clear_page(struct draw *dr)
 	dr->labels = NULL;
 	dr->blocked = NULL;
 	dr->lead = NULL;
+	dr->namerun = NULL;
 	dr->etext = NULL;
 	dr->pinnet = dr->eown = NULL;
 	dr->heap = dr->cost = dr->from = NULL;
