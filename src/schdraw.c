@@ -2211,6 +2211,43 @@ static double clash(const struct draw *dr, const double a[4], size_t self)
 	return clash_but(dr, a, self, -1);
 }
 
+// Whether the label of part self in the box b stands less than a space
+// (the height of its text) across from the text of a flag, a name or
+// another label beside it, so that the two would read as one.
+static int label_near(const struct draw *dr, const double b[4], size_t self)
+{
+	const double a[4] = { b[0] - TEXT, b[1], b[2] + TEXT, b[3] };
+	double c[4];
+	struct text_at ta = { NAN, NAN, 0 };
+
+	for (size_t k = 0; k < dr->sch.nnetname; k++) {
+		if (name_box(dr, k, c) && cover(a, c) > 0) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		const struct label *l = &dr->labels[i];
+
+		if (q->dev->shape->flag) {
+			if (flag_box(dr, q, c, &ta) && cover(a, c) > 0) {
+				return 1;
+			}
+			continue;
+		}
+		if (i != self && l->nline && l->side >= 0) {
+			c[0] = l->x;
+			c[1] = l->y;
+			c[2] = l->x + l->w;
+			c[3] = l->y + l->h;
+			if (cover(a, c) > 0) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // A place for a label to try: on side s, the r-th in order, out from
 // the side and slid t along it.
 struct label_try {
@@ -2299,7 +2336,8 @@ static void place_label(struct draw *dr, size_t i)
 				c = clash(dr, box, i);
 				c = (c > 0 ? CLASH_RULE + c : 0) +
 				    r * SIDE_COST + fabs(lt.t) * SLIDE_COST +
-				    lt.out;
+				    lt.out +
+				    label_near(dr, box, i) * SPACE_COST;
 				// Only a place that would win is checked.
 				if (c < best && c < CLASH_RULE &&
 				    !label_fits(dr, i, box, m, nm)) {
