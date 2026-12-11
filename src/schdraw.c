@@ -2992,6 +2992,12 @@ static const char *field(struct draw *dr, const char *name)
 		(void)snprintf(page, sizeof page, "%d", dr->sch.page);
 		return page;
 	}
+	if (strcmp(name, "Pages") == 0) {
+		static char pages[PAGE_LEN];
+
+		(void)snprintf(pages, sizeof pages, "%zu", dr->sch.npages);
+		return pages;
+	}
 	if (strcmp(name, "File") == 0) {
 		const char *base = strrchr(dr->sch.file, '/');
 
