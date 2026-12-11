@@ -163,9 +163,10 @@ struct about {
 // record, or else its place), and a page number being typed after g;
 // the flags; what a click selects a net by, and the net selected (-1
 // none); the notes, the boxes of each page drawn as a file of their
-// own, the note under the pointer (-1 none), and the badge of the note
-// under the pointer (of note badge_of), made anew when it changes; the
-// part selected that the page was last turned to.
+// own, the note under the pointer (-1 none), the pixel of the pointer
+// last moved to (-1 -1 none), and the badge of the note under the
+// pointer (of note badge_of), made anew when it changes; the part
+// selected that the page was last turned to.
 struct schv {
 	struct vg vg;
 	const char *path;
@@ -184,6 +185,7 @@ struct schv {
 	size_t nabouts;
 	struct vg_file **note_files;
 	long hover;
+	int px, py;
 	struct vg_file *open_file;
 	long badge_of;
 	int shown;
@@ -300,11 +302,16 @@ static size_t next_page(const struct schv *sv, int forward)
 	return sv->now ? sv->now - 1 : sv->now;
 }
 
+static long note_at(struct schv *sv, int px, int py);
+
 static void turn(struct schv *sv, size_t p)
 {
 	if (p < sv->npages && p != sv->now) {
 		sv->now = p;
 		vg_fit(&sv->vg, sv->pages[sv->now]->box);
+		// The note open was of the page left: the one under the
+		// pointer now, if any.
+		sv->hover = note_at(sv, sv->px, sv->py);
 	}
 }
 
@@ -325,6 +332,7 @@ static void seek(struct vg *vg)
 	if (p != sv->now) {
 		turn(sv, p);
 		sv->vg.zoom = z;
+		sv->hover = note_at(sv, sv->px, sv->py);
 	}
 }
 
@@ -681,6 +689,8 @@ static int move(struct vg *vg, int px, int py)
 	struct schv *sv = vg->user;
 	long was = sv->hover;
 
+	sv->px = px;
+	sv->py = py;
 	sv->hover = note_at(sv, px, py);
 	return sv->hover != was || sv->hover >= 0;
 }
@@ -1317,6 +1327,8 @@ int main(int argc, char **argv)
 	ctx.typing = -1;
 	ctx.sel_net = -1;
 	ctx.hover = -1;
+	ctx.px = -1;
+	ctx.py = -1;
 	ctx.badge_of = -1;
 	ctx.shown = -1;
 	i = vg_start(&ctx.vg, argc, argv, &v);
