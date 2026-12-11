@@ -37,7 +37,9 @@ name\-F_Cu.gbr, name\-In1_Cu.gbr, ..., name\-B_Cu.gbr,
 name\-Edge_Cuts.gbr, name\-F_Mask.gbr, name\-F_Paste.gbr,
 name\-B_Mask.gbr, name\-B_Paste.gbr, name\-F_Silkscreen.gbr,
 name\-B_Silkscreen.gbr, name\-F_Courtyard.gbr, name\-B_Courtyard.gbr,
-name\-PTH.drl and name\-NPTH.drl.
+name\-PTH.drl and name\-NPTH.drl; an empty
+.I name
+leaves the name and its dash off (F_Cu.gbr, PTH.drl).
 The mask opens 0.05 mm round each pad and over plated holes, and over
 an unplated hole as wide as its drill; vias are tented.
 Paste covers each pad that takes it (not nopaste pads or holes).
@@ -54,5 +56,7 @@ in a comment after M48.
 pcbgerber -o gerber ch1.pcb < ch1.layout
 .br
 pcbgerber \-n ch1 \-o fab ch1.pcb < ch1.layout
+.br
+pcbgerber \-n "" \-o fab ch1.pcb < ch1.layout
 .SH SEE ALSO
 pcb(5), gbrvec(1)

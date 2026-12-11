@@ -17,7 +17,8 @@
 // each object its net (TO.N), so a viewer can name what is under the
 // mouse.  With -n NAME the files are named as KiCad names them for a
 // board NAME (NAME-F_Cu.gbr, NAME-In1_Cu.gbr, NAME-Edge_Cuts.gbr,
-// NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect.
+// NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect;
+// an empty NAME leaves it and its dash off (F_Cu.gbr, PTH.drl).
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -126,8 +127,9 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 static void file_name(const struct gerber_out *g, const char *ours,
 		      const char *kind, const char *ext, char *file, size_t len)
 {
-	int n = g->name ? snprintf(file, len, "%s-%s.%s", g->name, kind, ext) :
-			  snprintf(file, len, "%s.%s", ours, ext);
+	int n = !g->name ? snprintf(file, len, "%s.%s", ours, ext) :
+		*g->name ? snprintf(file, len, "%s-%s.%s", g->name, kind, ext) :
+			   snprintf(file, len, "%s.%s", kind, ext);
 
 	if (n < 0 || (size_t)n >= len) {
 		pcb_die("%s: the name of a file is too long", ours);
