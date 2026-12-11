@@ -94,7 +94,9 @@
 #define CLASH_RULE 1e6 // The cost of a place too near to something,
 #define SIDE_COST 8.0 // of each side past the label's own,
 #define SLIDE_COST 0.4 // and of a point of slide.
-#define OVER_COST 1.0 // A point of a name past the ends of its piece.
+#define OVER_COST 1.0 // A point of a name past the ends of its piece,
+#define UNDER_COST 1e4 // and a name under it, beyond any slide,
+#define SPACE_COST 50.0 // and one less than a space off other text.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
@@ -2211,6 +2213,45 @@ static double dots_under(struct draw *dr, int up, int l, const double b[4])
 	return c;
 }
 
+// Whether the text of a name in the box b, along a wire that runs up
+// or across, stands less than a space (the height of the text) along
+// the wire off the text of a flag, a label or another name n.
+static int text_near(const struct draw *dr, int up, const double b[4], long n)
+{
+	double a[4] = { b[0], b[1], b[2], b[3] };
+	double c[4];
+	struct text_at ta = { NAN, NAN, 0 };
+
+	a[up] -= FLAG_TEXT;
+	a[up + 2] += FLAG_TEXT;
+	for (size_t k = 0; k < dr->sch.nnetname; k++) {
+		if ((long)k != n && name_box(dr, k, c) && cover(a, c) > 0) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		const struct label *l = &dr->labels[i];
+
+		if (q->dev->shape->flag) {
+			if (flag_box(q, c, &ta) && cover(a, c) > 0) {
+				return 1;
+			}
+			continue;
+		}
+		if (l->nline && l->side >= 0) {
+			c[0] = l->x;
+			c[1] = l->y;
+			c[2] = l->x + l->w;
+			c[3] = l->y + l->h;
+			if (cover(a, c) > 0) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // A place tried for the text of a name: its cost, and of the best so
 // far, the box and the line it sits on.
 struct name_try {
@@ -2254,7 +2295,8 @@ static void name_piece(struct draw *dr, size_t n, const int *a, const int *b,
 			name_spot(up, s, lv, wt, box);
 			c = clash_but(dr, box, (size_t)-1, (long)n) +
 			    dots_under(dr, up, a[!up], box);
-			c = (c > 0 ? CLASH_RULE + c : 0) + s * SIDE_COST +
+			c = (c > 0 ? CLASH_RULE + c : 0) + s * UNDER_COST +
+			    text_near(dr, up, box, (long)n) * SPACE_COST +
 			    over +
 			    hypot(fmax(0, fmax(box[0] - px, px - box[2])),
 				  fmax(0, fmax(box[1] - py, py - box[3]))) *
@@ -2274,9 +2316,10 @@ static void name_piece(struct draw *dr, size_t n, const int *a, const int *b,
 }
 
 // Places the text of the name n on the wire of its net that leaves its
-// pin: over a piece of it, or else under it (left of one that runs up,
-// else right of it), anywhere along the wire, at the place of least
-// clash, near the pin and within the ends of the piece rather than not;
+// pin: over a piece of it, or else, if no place over one is clear, under
+// it (left of one that runs up, else right of it), anywhere along the
+// wire, at the place of least clash, a space off other text, near the
+// pin and within the ends of the piece rather than not;
 // a place the checks of the
 // drawing would tell too near clashes.
 static void place_name(struct draw *dr, size_t n)
