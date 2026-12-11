@@ -37,6 +37,7 @@ rule edge D [except PART...]
 rule railtrack L | decap L | probe D | refsize S
 rule silkwidth W | silktext H | silkgap D
 rule zonegap D [on LAYER]
+rule fillwidth W
 footprint MPN FP                     footprint of a part number or type
 block GROUP                          a group laid out alone
 block GROUP as GROUP                 a copy of the second block
@@ -153,6 +154,8 @@ room from a top test point's pad to a non-flat part's courtyard (1.5);
 between zones (planes, regions, areas) of two nets on one layer (0.5,
 at least rule clearance, less is a fault), per layer with on LAYER, the
 last line holding;
+.B fillwidth
+the narrowest copper of an area (0.25, 0 for none);
 .B refsize
 designator size, 0.5 to 2.0 (1.0; outside is a fault);
 .B silkwidth
@@ -322,8 +325,9 @@ fills copper of a net on a signal layer: the things' box grown by GAP
 (planemargin; 0 the box), or a polygon of PART's frame (3 points or
 more, not crossing).
 Cut by clearance round other nets, zonegap round earlier areas,
-edge from the outline; pads of its net lie in it solid; pieces holding
-nothing of its net are dropped.
+edge from the outline; then what is narrower than rule fillwidth
+(what no disk of that width inside it covers) is taken off; pads of
+its net lie in it solid; pieces holding nothing of its net are dropped.
 It is no plane: tracks are still routed, then taken off where they lie
 on it.
 A block's round lays it only if it knows all its things.

@@ -69,6 +69,9 @@ enum {
 #define SILKTEXT 1.0
 #define SILKGAP 0.15
 #define REFSIZE SILKTEXT
+// The narrowest copper of an area: KiCad's zone minimum width
+// (ZONE_THICKNESS_MM, pcbnew/zones.h).
+#define FILLWIDTH 0.25
 #define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 #define OUT 1e4 // Past the edge of any board, in mm.
@@ -2622,6 +2625,14 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	} else if (!strcmp(w[1], "zonegap") && n == 3) {
 		b->zonegap = v[0];
 		b->zoneline = st->line;
+	} else if (!strcmp(w[1], "fillwidth") && n == 3) {
+		b->fillwidth = v[0];
+		if (v[0] < 0) {
+			pcb_error(b, st->line,
+				  "rule fillwidth %s: a width, 0 or more",
+				  w[2]);
+			b->fillwidth = FILLWIDTH;
+		}
 	} else if (on) {
 		keep_stmt(b, st);
 	} else if (!strcmp(w[1], "edge") && number(w[2], &b->edge)) {
@@ -2631,8 +2642,8 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 			b, st->line,
 			"rule clearance|track|via|viagap|maskweb|drillgap|"
 			"holegap|ring|viaring|drill|unplated|planemargin|railtrack|decap|probe|refsize|"
-			"silkwidth|silktext|silkgap|zonegap|edge ... (rule zonegap "
-			"D [on LAYER])");
+			"silkwidth|silktext|silkgap|zonegap|fillwidth|edge ... "
+			"(rule zonegap D [on LAYER])");
 	}
 }
 
@@ -5410,6 +5421,14 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 		}
 	}
 	a.cut = pg_op(&on, &less, PG_DIFF);
+	// An area keeps no copper narrower than rule fillwidth: what a disk
+	// of that width inside it covers.
+	if (r->area && b->fillwidth > 0) {
+		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
+
+		pg_free(&a.cut);
+		a.cut = wide;
+	}
 	a.kept = pcb_alloc(a.cut.npiece + 1);
 	memset(a.kept, !r->area, a.cut.npiece + 1);
 	// A piece of an area is kept by a pad or hole of its net that it
@@ -6563,6 +6582,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	b->silktext = SILKTEXT;
 	b->silkgap = SILKGAP;
 	b->zonegap = NAN;
+	b->fillwidth = FILLWIDTH;
 	// The project's own footprints come first: those next to the source.
 	fs.dir = (char **)pcb_alloc(fs.ndir * sizeof *fs.dir);
 	fs.dir[0] = pcb_alloc(dn + sizeof(own));

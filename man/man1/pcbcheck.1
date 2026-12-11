@@ -28,7 +28,9 @@ draws them.
 Check a block by grepping the board's check for its name.
 .SS Faults
 Statements naming nothing known or malformed; a plane via in no region;
-zones nearer than rule zonegap; a net in pieces, or a piece of two
+zones nearer than rule zonegap; area copper narrower than rule
+fillwidth, longer than the rule's width, with about how wide and how
+long; a net in pieces, or a piece of two
 nets; pads of one pin on a net that no joined record of the footprint
 .RI ( pcbfp (5))
 names and no copper joins; copper nearer than clearance (rule

@@ -183,8 +183,9 @@ struct pcb_region {
 // rule edge from the outline and the cutouts, less the clearance round
 // the pads, holes, tracks and vias of other nets on its layer, and less
 // rule zonegap round the copper of each area before it of another net
-// there; a piece of it that holds no pad or hole of its net, nor a via
-// of a connection of the round, is dropped.  A region is
+// there, then opened by a disk of rule fillwidth (pg_open), so none of
+// it is narrower; a piece of it that holds no pad or hole of its net,
+// nor a via of a connection of the round, is dropped.  A region is
 // its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
 // round what is not of its net and round each pad of its net it
 // relieves; every piece of it is copper.
@@ -307,6 +308,8 @@ struct pcb {
 	// planes, the regions of planes and the areas.
 	double zonegap;
 	int zoneline; // The line of rule zonegap, 0 for none.
+	// The narrowest copper of an area, 0 for no least.
+	double fillwidth;
 	char **edge_except;
 	size_t nexcept;
 	struct pcb_layer *layer;

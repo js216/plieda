@@ -33,6 +33,7 @@
 #define FULL_TURN (2 * PI)
 #define HALF_TURN PI
 #define QUARTER_TURN (PI / 2)
+#define BAND_EDGES 32 // The edges of a run of stadiums joined first.
 enum {
 	MIN_DISK = 8, // The least chords of a circle.
 	ROUNDS = 16, // How often the edges are cut, at most.
@@ -308,6 +309,82 @@ void pg_grown(struct pg_set *s, const struct pg_set *o, double r)
 {
 	pg_add(s, o);
 	edge_stadiums(s, o, r);
+}
+
+// The stadiums of radius r along the edges of the rings of o, as one
+// clean set: those of a run of BAND_EDGES edges of a ring joined first,
+// then the runs two and two, so few edges cross in each join.
+static struct pg_set edge_band(const struct pg_set *o, double r)
+{
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set *band = NULL;
+	size_t n = 0;
+
+	for (size_t i = 0; i < o->n; i++) {
+		const struct pg_ring *g = &o->r[i];
+
+		for (size_t j = 0; j < g->n; j += BAND_EDGES) {
+			struct pg_set run = { NULL, 0, 0 };
+
+			for (size_t k = j; k < g->n && k < j + BAND_EDGES;
+			     k++) {
+				struct pg_pt u = g->p[k];
+				struct pg_pt v = g->p[(k + 1) % g->n];
+				const double xy[4] = { (double)u.x * PG_UNIT,
+						       (double)u.y * PG_UNIT,
+						       (double)v.x * PG_UNIT,
+						       (double)v.y * PG_UNIT };
+
+				pg_stadium(&run, xy, r);
+			}
+			band = xrealloc(band, (n + 1) * sizeof *band);
+			band[n++] = pg_op(&run, &none, PG_UNION);
+			pg_free(&run);
+		}
+	}
+	while (n > 1) {
+		size_t m = 0;
+
+		for (size_t i = 0; i < n; i += 2) {
+			if (i + 1 < n) {
+				struct pg_set two =
+					pg_op(&band[i], &band[i + 1], PG_UNION);
+
+				pg_free(&band[i]);
+				pg_free(&band[i + 1]);
+				band[m] = two;
+			} else {
+				band[m] = band[i];
+			}
+			m++;
+		}
+		n = m;
+	}
+	if (n) {
+		none = band[0];
+	}
+	free(band);
+	return none;
+}
+
+struct pg_set pg_open(const struct pg_set *s, double r)
+{
+	struct pg_set edges = { NULL, 0, 0 };
+	struct pg_set grown = { NULL, 0, 0 };
+	struct pg_set core = { NULL, 0, 0 };
+	struct pg_set out = { NULL, 0, 0 };
+
+	// Its core, the centers of the disks that fit: s less r round its
+	// rings; the core grown back by r, within s.
+	edges = edge_band(s, r);
+	core = pg_op(s, &edges, PG_DIFF);
+	grown = edge_band(&core, r);
+	pg_add(&grown, &core);
+	out = pg_op(&grown, s, PG_COMMON);
+	pg_free(&edges);
+	pg_free(&grown);
+	pg_free(&core);
+	return out;
 }
 
 static void push(struct edges *es, struct pg_pt p, struct pg_pt q,

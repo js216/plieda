@@ -13,7 +13,8 @@
 //   two nets (a short); the pads of one pin join inside the part only
 //   where its footprint's joined record says so, else by copper;
 //   the zones of two nets on one layer, the regions of planes and the
-//   areas as drawn, keep rule zonegap apart;
+//   areas as drawn, keep rule zonegap apart; the copper of an area is
+//   no narrower than rule fillwidth;
 //   copper of two nets keeps the clearance apart (the larger of their
 //   classes' clearances, where one is past it), and the edge rule from
 //   the outline and the cutouts, measured from the copper itself to the
@@ -4732,6 +4733,80 @@ static void check_zonegap(struct check *ck)
 	pcb_free_areas(b, a);
 }
 
+// The copper of an area as laid no narrower than rule fillwidth: what
+// of its pieces kept a disk of the rule's width inside them does not
+// cover (pg_open, PG_CHORD less, which the pour's own opening may take
+// off), each part of it longer round than twice the rule, a nib at a
+// corner being shorter, one fault, about as wide as twice its area over
+// its length round, at the middle of its longest edge; a part thinner
+// than PG_CHORD on the whole is the opening's own rounding.
+static void check_fillwidth(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	double w = b->fillwidth;
+
+	for (size_t l = 0; w > 2 * PG_CHORD && l < b->nregion; l++) {
+		const struct pcb_region *r = &b->region[l];
+		const struct pcb_area *a = &ck->areas[l];
+		struct pg_set kept = { NULL, 0, 0 };
+		struct pg_set open = { NULL, 0, 0 };
+		struct pg_set thin = { NULL, 0, 0 };
+
+		if (!r->area || !a->cut.n) {
+			continue;
+		}
+		// The rings of the kept pieces, borrowed.
+		kept.r = pcb_alloc(a->cut.n * sizeof *kept.r);
+		for (size_t k = 0; k < a->cut.n; k++) {
+			if (a->kept[a->cut.r[k].piece]) {
+				kept.r[kept.n++] = a->cut.r[k];
+			}
+		}
+		open = pg_open(&kept, (w / 2) - PG_CHORD);
+		thin = pg_op(&kept, &open, PG_DIFF);
+		for (size_t k = 0; k < thin.n; k++) {
+			const struct pg_ring *g = &thin.r[k];
+			double *xy = NULL;
+			double len = 0;
+			double twice = 0;
+			double at[2] = { 0, 0 };
+			double most = -1;
+			char msg[LONG_MSG_LEN];
+
+			if (g->hole) {
+				continue;
+			}
+			xy = pg_ring_xy(g);
+			for (size_t i = 0; i < g->n; i++) {
+				const double *u = &xy[2 * i];
+
+				double e = hypot(u[2] - u[0], u[3] - u[1]);
+
+				len += e;
+				twice += (u[0] * u[3]) - (u[2] * u[1]);
+				if (e > most) {
+					most = e;
+					at[0] = (u[0] + u[2]) / 2;
+					at[1] = (u[1] + u[3]) / 2;
+				}
+			}
+			free(xy);
+			if (len <= 2 * w || fabs(twice) / len < PG_CHORD) {
+				continue;
+			}
+			(void)snprintf(msg, sizeof msg,
+				       "%s: its copper is about %.3f mm wide "
+				       "for %.3f mm, narrower than rule "
+				       "fillwidth %.3f",
+				       r->by, fabs(twice) / len, len / 2, w);
+			fault(ck, msg, at[0], at[1]);
+		}
+		free(kept.r);
+		pg_free(&open);
+		pg_free(&thin);
+	}
+}
+
 // The name of piece it of copper for a fault: pad PART.PAD (REF), a
 // track of NET, or a via of NET.
 static const char *piece_name(struct check *ck, const struct pcb_piece *it)
@@ -5196,6 +5271,7 @@ int main(int argc, char **argv)
 	check_nets(&ctx);
 	check_rails(&ctx);
 	check_zonegap(&ctx);
+	check_fillwidth(&ctx);
 	decaps(&ctx);
 	check_probes(&ctx);
 	notes(&ctx);
