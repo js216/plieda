@@ -167,6 +167,8 @@ struct sch_page {
 	size_t nnamed;
 	char **flagname;
 	size_t nflagname;
+	char *rev; // Its field Rev, and the line of it; NULL, 0 for none.
+	int rev_line;
 };
 
 // A note of the source: the group it is said in, by its path (NULL
@@ -204,6 +206,7 @@ struct sch {
 	size_t npages;
 	char *field[8][2]; // Name and text of the fields of the title block.
 	size_t nfield;
+	const char *rev; // The board's revision, its pages' Rev, or NULL.
 	char *sheet;
 	double scale;
 	struct sch_part *part;

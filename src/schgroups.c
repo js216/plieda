@@ -2,7 +2,7 @@
 // schgroups.c -- Print the groups of a schematic in the order of layout
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: schgroups [-L LIB]... [-l GROUP] sheet.sch
+// Usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch
 //
 // Reads the source (sch(5)), every page of it, and its symbols, as
 // schnet does, and prints its groups one name a line, as pcbplace(1)
@@ -13,13 +13,15 @@
 // a part, past the page, short of the part's own.  With -l GROUP it
 // prints instead the layout notes said in the group of that name (of
 // board, those outside any group), a text a line, in source order.
+// With -r it prints instead the board's revision, the Rev of its pages,
+// and nothing but faults if there is none or the source has any.
 
 #include "schsrc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define USAGE "usage: schgroups [-L LIB]... [-l GROUP] sheet.sch"
+#define USAGE "usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch"
 
 // A group: its name and depth (the dots in it), and its place in the
 // source.
@@ -29,9 +31,9 @@ struct group {
 };
 
 // Reads the options; *argi is set to the sheet's argument, *layout to
-// the group of -l (NULL without).
+// the group of -l (NULL without), *rev to whether -r is given.
 static struct sch_lib read_options(int argc, char **argv, int *argi,
-				   const char **layout)
+				   const char **layout, int *rev)
 {
 	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
 	int i = 1;
@@ -51,11 +53,13 @@ static struct sch_lib read_options(int argc, char **argv, int *argi,
 				       argv[++i]);
 		} else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
 			*layout = argv[++i];
+		} else if (strcmp(argv[i], "-r") == 0) {
+			*rev = 1;
 		} else {
 			sch_die(USAGE);
 		}
 	}
-	if (i != argc - 1) {
+	if (i != argc - 1 || (*rev && *layout)) {
 		sch_die(USAGE);
 	}
 	if (!sl.ndir) {
@@ -135,12 +139,25 @@ int main(int argc, char **argv)
 {
 	int i = 0;
 	const char *layout = NULL;
-	struct sch_lib sl = read_options(argc, argv, &i, &layout);
+	int rev = 0;
+	struct sch_lib sl = read_options(argc, argv, &i, &layout, &rev);
 	struct sch first;
 	struct group *g = NULL;
 	size_t ng = 0;
 	int faults = sch_read(&first, argv[i], 0, &sl);
 	size_t npage = first.npages ? first.npages : 1;
+
+	if (rev) {
+		if (!first.rev) {
+			sch_warn("%s: no page has a field Rev", argv[i]);
+			return 1;
+		}
+		if (faults) {
+			return 1;
+		}
+		printf("%s\n", first.rev);
+		return 0;
+	}
 
 	for (size_t k = 0; k < npage; k++) {
 		struct sch s;

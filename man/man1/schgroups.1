@@ -13,6 +13,8 @@ schgroups \- print the groups of a schematic in the order of layout
 [
 .B \-l
 .I group
+|
+.B \-r
 ]
 .I sheet.sch
 .SH DESCRIPTION
@@ -32,10 +34,18 @@ With
 it prints instead the layout notes of the group of that name (of
 .BR board ,
 those outside any group), a text a line, in source order.
+With
+.BR \-r ,
+it prints instead the board's revision, the text of its pages'
+.B field Rev
+(they agree, or the schematic is at fault); a schematic with none is a
+fault.
+On a fault it prints nothing.
 .SH EXAMPLES
 .nf
 schgroups outputs.sch
 schgroups \-l outputs.ch1.gain outputs.sch
+pcbgerber \-n ch1\-rev$(schgroups \-r ch1.sch) \-o fab ch1.pcb < ch1.layout
 .fi
 .SH SEE ALSO
 sch(5), pcb(5), pcbplace(1), pcbroute(1), pcb-howto(7)

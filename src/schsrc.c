@@ -7082,9 +7082,44 @@ static void check_named(struct reader *rd, const struct sch *s)
 }
 
 // Tells the faults of the pages of the file: a name of a page twice, and, as a warning, a sheet port on one page alone.
-static void check_pages(struct reader *rd, const struct sch *s)
+// The first page of s that gives a Rev, or NULL.
+static const struct sch_page *rev_page(const struct sch *s)
+{
+	for (size_t j = 0; j < s->npages; j++) {
+		if (s->pages[j].rev) {
+			return &s->pages[j];
+		}
+	}
+	return NULL;
+}
+
+// The Rev of the pages must agree; a page with none, when another has
+// one, is a fault.
+static void check_rev(struct reader *rd, const struct sch *s)
+{
+	const struct sch_page *first = rev_page(s);
+
+	for (size_t j = 0; first && j < s->npages; j++) {
+		const struct sch_page *b = &s->pages[j];
+
+		if (!b->rev) {
+			fault(rd->faults,
+			      "%s:%d: page %s has no Rev; line %d "
+			      "has Rev %s",
+			      s->file, b->line, b->name, first->rev_line,
+			      first->rev);
+		} else if (strcmp(b->rev, first->rev) != 0) {
+			fault(rd->faults, "%s:%d: Rev %s; line %d has Rev %s",
+			      s->file, b->rev_line, b->rev, first->rev_line,
+			      first->rev);
+		}
+	}
+}
+
+static void check_pages(struct reader *rd, struct sch *s)
 {
 	check_named(rd, s);
+	check_rev(rd, s);
 	if (!s->npages) {
 		fault(rd->faults, "%s: no page statement", s->file);
 	}
@@ -7160,6 +7195,16 @@ static void read_show(struct reader *rd, char **w, int n,
 	}
 }
 
+// Notes the revision of page pg, if w of n words is its field Rev.
+static void note_rev(struct reader *rd, struct sch_page *pg, char **w, int n)
+{
+	if (n >= 3 && !strcmp(w[0], "field") && !strcmp(w[1], "Rev") &&
+	    !pg->rev) {
+		pg->rev = join(w + 2, n - 2);
+		pg->rev_line = rd->line_no;
+	}
+}
+
 // Takes the statement w of n words on its page, of ps: a page, a field
 // or title, a sheet, a scale, or one read_statement reads.
 static void page_record(struct reader *rd, char **w, int n,
@@ -7197,6 +7242,7 @@ static void page_record(struct reader *rd, char **w, int n,
 	}
 	note_port(rd, &s->pages[s->npages - 1], w, n, &ps->open);
 	note_names(rd, &s->pages[s->npages - 1], w, n);
+	note_rev(rd, &s->pages[s->npages - 1], w, n);
 	count_part(rd, w, n);
 	if (s->npages != k + 1) {
 		return;
@@ -7312,6 +7358,7 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 		fault(rd->faults, "%s: group %s has no end", file,
 		      rd->group_path);
 	}
+	s->rev = rev_page(s) ? rev_page(s)->rev : NULL;
 	if (!k) {
 		check_pages(rd, s);
 	}
