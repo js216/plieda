@@ -109,11 +109,19 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p, char *why,
 // pcb_pad_ends, its length alone) and on straight past the edge by the
 // track's width before a bend, or straight to the track's other end,
 // or to a bend in the ring of the via it ends at; runs inside the pad
-// are the pad's copper.  Returns 0 if track t breaks this, told in br:
+// are the pad's copper; a bridge (pcb_bridge) is square as it is.
+// Returns 0 if track t breaks this, told in br:
 // rule angle (d, the angle in degrees), exit (d, the angle out of the
 // pad) or stub (d, how far past the edge it bends, limit, its width).
 int pcb_track_square(const struct pcb *b, const struct pcb_track *t,
 		     struct pcb_breach *br);
+// Whether track t is a bridge, square though it leaves a long pad
+// across its length: one straight run along x or y from the center of
+// a pad of its net to the center of another, on its layer, one of them
+// at least a long pad (pcb_exit_axes) the run crosses, the pads facing
+// each other across a gap no longer than either pad along the run, and
+// the track no wider than either pad across it.
+int pcb_bridge(const struct pcb *b, const struct pcb_track *t);
 // Every way track t breaks the shape of pcb_track_square, up to max of
 // them into br (NULL: none told): each end that leaves its pad off the
 // axis or turns short of the stub, each run askew besides; returns

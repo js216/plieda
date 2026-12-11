@@ -2594,14 +2594,43 @@ static int decap_bend(struct router *rt, const struct conn *cn,
 	return -1;
 }
 
+// Of pads sp of cn that face each other across a gap (pcb_bridge): the
+// one straight run between their centers, if it is legal, the fault
+// of none in stuck as it was; returns its connection, or -1.
+static int bridge(struct router *rt, const struct conn *cn,
+		  const struct pcb_spot sp[2], const char *ka, const char *kb)
+{
+	double xy[4] = { sp[0].x, sp[0].y, sp[1].x, sp[1].y };
+	struct pcb_track t = { cn->net, cn->layer, -1, cn->w, xy, 2 };
+	struct path all = { NULL, 2 };
+	char *was = NULL;
+	int l = -1;
+
+	if (!pcb_bridge(&rt->b, &t)) {
+		return -1;
+	}
+	was = pcb_alloc(sizeof rt->stuck);
+	memcpy(was, rt->stuck, sizeof rt->stuck);
+	all.xy = pcb_alloc(sizeof xy);
+	memcpy(all.xy, xy, sizeof xy);
+	l = add_link_track(rt, cn, ka, kb, all);
+	if (l < 0) {
+		memcpy(rt->stuck, was, sizeof rt->stuck);
+	}
+	free(was);
+	return l;
+}
+
 // Joins pad a to pad b by the connection cn, on its layer: from the
 // center of a to the center of b (of a long pad, from any point of the
 // line between its ends, the nearest the other pad first; of a pad not
 // on the layer, from its via, end_spot), in sections (run_sections),
 // each within the window; or, with at, from the point at on copper of
 // the net, left any way, to a, on a grid laid through at, the
-// connection named by a and b all the same.  A decoupling capacitor and
-// its pin with no square way joined are joined as decap_bend says.
+// connection named by a and b all the same.  Pads facing each other
+// across a gap are joined straight, where that is legal (bridge).  A
+// decoupling capacitor and its pin with no square way joined are
+// joined as decap_bend says.
 // Returns 0 if there is no way, and stuck says where.
 static int connect_once(struct router *rt, const struct conn *cn,
 			const struct pcb_end *a, const struct pcb_end *b,
@@ -2628,7 +2657,18 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	connect_ends(rt, cn, sp, at, &sn);
 	ka = pcb_pad_key(&rt->b, a->part, a->pad);
 	kb = pcb_pad_key(&rt->b, b->part, b->pad);
-	l = -1;
+	l = at ? -1 : bridge(rt, cn, sp, ka, kb);
+	if (l >= 0) {
+		if (rt->all->verbose) {
+			(void)fprintf(stderr,
+				      "%s: %s to %s, %.3f wide, a bridge\n",
+				      rt->b.net[cn->net].name, pad_label(rt, a),
+				      pad_label(rt, b), cn->w);
+		}
+		free(ka);
+		free(kb);
+		return 1;
+	}
 	if (!pad_sections(rt, cn, &sn, !at)) {
 		tell_stuck(rt, cn, a, b, "to", sn.near);
 		free(sn.all.xy);
@@ -8226,6 +8266,44 @@ static int turns_sharp(const struct router *rt, long l)
 	return 0;
 }
 
+// Whether connection l joins two pads that face each other across a
+// gap (pcb_bridge) by a track of its own that is not that bridge, and
+// the bridge would keep every rule of copper.
+static int bridges(const struct router *rt, long l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	const struct pcb_track *one = NULL;
+	struct pcb_spot s[2];
+	size_t pad[2] = { 0, 0 };
+	long q[2] = { -1, -1 };
+
+	if (k->tee || pcb_link_stated(&rt->b, l) || pcb_is_neck(&rt->b, l) ||
+	    in_pair(rt, k->net)) {
+		return 0;
+	}
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].link == l) {
+			if (one) {
+				return 0;
+			}
+			one = &rt->b.track_[i];
+		}
+	}
+	q[0] = part_of_key(rt, k->net, k->a, &pad[0]);
+	q[1] = part_of_key(rt, k->net, k->b, &pad[1]);
+	if (!one || q[0] < 0 || q[1] < 0 || pcb_bridge(&rt->b, one)) {
+		return 0;
+	}
+	pcb_spot(&rt->b, &rt->b.part[q[0]], pad[0], &s[0]);
+	pcb_spot(&rt->b, &rt->b.part[q[1]], pad[1], &s[1]);
+	double xy[4] = { s[0].x, s[0].y, s[1].x, s[1].y };
+	struct pcb_track t = { k->net, one->layer, one->link, k->w, xy, 2 };
+	struct pcb_piece p = pcb_seg_piece(&rt->b, &t, 1);
+
+	return pcb_bridge(&rt->b, &t) &&
+	       pcb_piece_legal(&rt->b, &p, !alone(rt), NULL);
+}
+
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
@@ -8235,8 +8313,9 @@ static int turns_sharp(const struct router *rt, long l)
 // connection is made anew; but a neck of the round's own that is not
 // square is first laid square to its via (square_neck).  A block's
 // that comes on another block's stays, a fault (block_on_block).  One
-// of the round's own that is legal but turns sharp (turns_sharp) is laid
-// anew (reshape).  Returns whether it dropped any.
+// of the round's own that is legal but turns sharp (turns_sharp), or
+// joins facing pads other than by a bridge (bridges), is laid anew
+// (reshape).  Returns whether it dropped any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
@@ -8279,9 +8358,9 @@ static int keep_legal(struct router *rt)
 			rt->b.link[l].net = n;
 			changed = 1;
 		} else if (rt->kept[l] && n >= 0 && l < rt->ours &&
-			   turns_sharp(rt, (long)l)) {
+			   (turns_sharp(rt, (long)l) || bridges(rt, (long)l))) {
 			// Legal, but laid before tidying kept from sharp
-			// turns: laid anew (reshape).
+			// turns, or before bridges: laid anew (reshape).
 			rt->square[l] = 1;
 		}
 	}

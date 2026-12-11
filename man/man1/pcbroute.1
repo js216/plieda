@@ -40,7 +40,8 @@ Blocks' copper comes from their sections and is not rerouted, but
 where it breaks the edge rule or its via has no room; where the round's
 own copper meets a block's, the block's stays.
 A kept connection that is legal but for its shape, or of the round's
-own and bending at an acute angle, is laid anew square after the
+own and bending at an acute angle or joining two pads by other than
+the bridge that fits between them, is laid anew square after the
 others, where a way is found that keeps every tee on it; else its
 copper stays.
 .PP
@@ -55,6 +56,8 @@ statement lines is the order their tracks wall each other in.
 All copper laid is square
 .RI ( pcb (5),
 Shape).
+Two pads that a bridge may join are joined by it where it keeps every
+rule.
 A plane pad's via goes on a neck at the nearest clear place straight
 out of the pad, else straight along x or y another way, keeping viagap,
 maskweb, drillgap and clearance; via statements turn it, and vias at

@@ -1316,6 +1316,50 @@ static double degrees(double dx, double dy)
 	return atan2(dy, dx) * 180 / 3.14159265358979323846;
 }
 
+int pcb_bridge(const struct pcb *b, const struct pcb_track *t)
+{
+	const double *p = t->xy;
+	const double *q = t->xy + (2 * t->n) - 2;
+	struct pcb_spot s[2];
+	struct pcb_end at[2];
+	int alx = fabs(q[1] - p[1]) < PCB_SQUARE; // The run along x.
+	double d = alx ? q[0] - p[0] : q[1] - p[1];
+	double u = d < 0 ? -1 : 1;
+	double last = 0;
+
+	if (t->n < 2 || (!alx && fabs(q[0] - p[0]) >= PCB_SQUARE) ||
+	    fabs(d) < PCB_SQUARE ||
+	    !end_pad(b, t->net, t->layer, p, &s[0], &at[0]) ||
+	    !end_pad(b, t->net, t->layer, q, &s[1], &at[1]) ||
+	    (at[0].part == at[1].part && at[0].pad == at[1].pad) ||
+	    hypot(p[0] - s[0].x, p[1] - s[0].y) >= PCB_ON ||
+	    hypot(q[0] - s[1].x, q[1] - s[1].y) >= PCB_ON) {
+		return 0;
+	}
+	// Each point on the run, onward from p to q.
+	for (size_t k = 1; k < t->n; k++) {
+		const double *c = t->xy + (2 * k);
+		double on = (alx ? c[0] - p[0] : c[1] - p[1]) * u;
+
+		if (fabs(alx ? c[1] - p[1] : c[0] - p[0]) >= PCB_SQUARE ||
+		    on < last - PCB_SQUARE) {
+			return 0;
+		}
+		last = on;
+	}
+	// Of a long pad left across its length, one at least.
+	if ((pcb_exit_axes(&s[0]) & (alx ? 1 : 2)) &&
+	    (pcb_exit_axes(&s[1]) & (alx ? 1 : 2))) {
+		return 0;
+	}
+	double len[2] = { alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h };
+	double wide[2] = { alx ? s[0].h : s[0].w, alx ? s[1].h : s[1].w };
+	double gap = fabs(d) - ((len[0] + len[1]) / 2);
+
+	return gap > PCB_SQUARE && gap <= fmin(len[0], len[1]) + PCB_SQUARE &&
+	       t->w <= fmin(wide[0], wide[1]) + PCB_SQUARE;
+}
+
 // Of track t, the end e (0 its first, 1 its last): whether, at a pad,
 // it leaves the pad square (pcb_track_square); else 0, told in br.  The
 // run that crosses the pad's edge ends at point *out of the track (not
@@ -1397,6 +1441,9 @@ size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
 	size_t cross[2] = { t->n, t->n };
 	int bad[2] = { 0, 0 };
 
+	if (pcb_bridge(b, t)) {
+		return 0;
+	}
 	// Its ends first: a run askew across a pad's edge is told as the
 	// way it leaves the pad, not again as askew.
 	for (size_t e = 0; e < 2 && nb < max; e++) {
