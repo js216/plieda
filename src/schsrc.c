@@ -9,6 +9,7 @@
 #include "stroke.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -2983,21 +2984,112 @@ static int shared_pins(struct reader *rd, size_t k, size_t o, size_t only,
 	return 0;
 }
 
+// How far out the way w from the line l (grid units) the flag of pin
+// pid reaches, its text too; 0 if it has none or none out there.
+static double flag_reach(struct reader *rd, size_t pid, int w, double l)
+{
+	long f = rd->pins[pid].flagpart;
+	double r = 0;
+	double e[4];
+
+	if (f < 0) {
+		return 0;
+	}
+	for (int pass = 0; pass < 2; pass++) {
+		if (pass == 0) {
+			sch_box(&rd->s->part[f], e);
+		} else if (!label_box(rd->s, &rd->s->part[f], e)) {
+			break;
+		}
+		r = fmax(r, w == SCH_R ? e[2] - l :
+			    w == SCH_L ? l - e[0] :
+			    w == SCH_U ? e[3] - l :
+					 l - e[1]);
+	}
+	return r;
+}
+
+// How far out its way the pin of part o that stands at b runs before
+// it turns toward a part that stands the way dir of o: a unit
+// past the flags of o's pins beside it on k's side; and, if the pin has
+// a name, past the flag of the next pin over the side the name takes
+// first (above a wire across, left of one up) and a space, by the name
+// and its room at both ends.
+static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
+		     int dir)
+{
+	const struct sch_part *p = &rd->s->part[o];
+	const char *name = rd->pins[rd->base[o] + pin].named;
+	int ax = b.dir % 2 == 0; // The pin points across x.
+	double l = ax ? b.x : b.y;
+	double run = 1;
+	double over = 0; // The flag of the next pin over the name.
+	int near = INT_MAX; // How far off that pin stands.
+
+	for (size_t i = 0; i < p->dev->shape->npin; i++) {
+		struct sch_at c = sch_pin_at(p, i);
+		int d = ax ? c.y - b.y : c.x - b.x;
+		double r = 0;
+
+		if (i == pin || c.dir != b.dir ||
+		    (ax ? c.x != b.x : c.y != b.y)) {
+			continue;
+		}
+		r = flag_reach(rd, rd->base[o] + i, b.dir, l);
+		if (d * (way_dx[dir] + way_dy[dir]) > 0) {
+			run = fmax(run, r + 1);
+		}
+		if ((ax ? d > 0 : d < 0) && abs(d) < near) {
+			near = abs(d);
+			over = r;
+		}
+	}
+	if (name) {
+		double lead = over > 0 ? (over * SCH_GRID) + SCH_FLAG_TEXT :
+					 SCH_NAME_PAD;
+
+		run = fmax(run, (lead + sch_text_width(name, SCH_FLAG_TEXT) +
+				 SCH_NAME_PAD) /
+					SCH_GRID);
+	}
+	return (int)ceil(run);
+}
+
+// Whether the wire from o's pin pr[1] to the pin pr[0] of part k,
+// placed of o, turns: o's pin points across the way k stands and k's
+// faces back.
+static int turns_to(struct reader *rd, size_t k, size_t o, const size_t pr[2])
+{
+	int dir = rd->places[k].dir;
+	struct sch_at a = sch_pin_at(&rd->s->part[k], pr[0]);
+	struct sch_at b = sch_pin_at(&rd->s->part[o], pr[1]);
+
+	return b.dir % 2 != dir % 2 && a.dir == (dir + 2) % 4;
+}
+
 // Moves where part k stands on part o, op, so that its pin pr[0] lines
 // up with o's pin pr[1] across the way, and the wire between them runs
-// straight.
+// straight; or, if it turns, stands out past the end of o's pin by its
+// turn room, and the wire turns once.
 static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 		    struct of_place *op)
 {
 	struct sch_part *q = &rd->s->part[k];
 	struct sch_at a = { 0, 0, 0 };
 	struct sch_at b = { 0, 0, 0 };
+	int dir = rd->places[k].dir;
 
 	q->x = q->y = 0;
 	a = sch_pin_at(q, pr[0]);
 	b = sch_pin_at(&rd->s->part[o], pr[1]);
 	op->ox = b.x - a.x;
 	op->oy = b.y - a.y;
+	if (turns_to(rd, k, o, pr)) {
+		int t = turn_room(rd, o, pr[1], b, dir);
+
+		op->ox += t * way_dx[b.dir];
+		op->oy += t * way_dy[b.dir];
+	}
 }
 
 // Whether a part said to lie lie, placed the way dir of another, lies
@@ -4444,6 +4536,46 @@ static void block_line(struct reader *rd, size_t u, int held[2])
 	}
 }
 
+// Whether the block of unit u, placed the way dir of the pin at b of a
+// part, a wire from which turns to it, keeps out past the line of the
+// pin, a unit beyond it, where it reaches past the pin's end: off the
+// wires of the pins beside it, which run out that way.
+static int past_pin(const struct reader *rd, size_t u, struct sch_at b, int dir)
+{
+	int ax = b.dir % 2 == 0; // The pin points across x.
+	int sg = b.dir < 2 ? 1 : -1; // Its way, along its axis.
+	int dg = dir < 2 ? 1 : -1;
+	double l = ax ? b.x : b.y;
+	double m = (ax ? b.y : b.x) + dg;
+
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		const struct sch_part *q = &rd->s->part[i];
+		double c[4];
+
+		if (!in_units(rd, i) || unit_of(rd, i) != u) {
+			continue;
+		}
+		for (int pass = 0; pass < 2; pass++) {
+			double far = NAN;
+			double back = NAN;
+
+			if (pass == 0) {
+				padded_box(q,
+					   q->dev->shape->flag ? 0 : CLEAR_PAD,
+					   c);
+			} else if (!label_box(rd->s, q, c)) {
+				break;
+			}
+			far = sg > 0 ? c[ax ? 2 : 3] : c[ax ? 0 : 1];
+			back = dg > 0 ? c[ax ? 1 : 0] : c[ax ? 3 : 2];
+			if ((far - l) * sg > 0 && (back - m) * dg < 0) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -4469,6 +4601,9 @@ static void place_block(struct reader *rd, size_t k)
 	int held[2] = { 0, 0 };
 	long t = -1;
 	size_t met = 0;
+	size_t pr[2] = { 0, 0 };
+	struct sch_at b = { 0, 0, 0 };
+	int turn = 0;
 
 	at_line(rd, pl->line);
 	for (size_t i = 0; i < rd->s->npart; i++) {
@@ -4490,9 +4625,15 @@ static void place_block(struct reader *rd, size_t k)
 		}
 	}
 	met = of && !pl->group ? pl->part : 0;
+	turn = of && !pl->group && of_pins(rd, k, (long)pl->part, pr) &&
+	       turns_to(rd, k, pl->part, pr);
+	if (turn) {
+		b = sch_pin_at(&rd->s->part[pl->part], pr[1]);
+	}
 	block_line(rd, u, held);
 	while (!block_clear(rd, u, t, &met) ||
-	       (of && !pl->group && !exits_clear(rd, k, pl->part, d))) {
+	       (of && !pl->group && !exits_clear(rd, k, pl->part, d)) ||
+	       (turn && !past_pin(rd, u, b, d))) {
 		if (held[d % 2]) {
 			// Told, it moves on as if no line held it.
 			fault(rd->faults,

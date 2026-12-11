@@ -79,7 +79,7 @@
 #define PORT_TIP 1.7 // and the tip of a port before it,
 #define GLOBAL_TIP 1.2 // and of a global.
 #define NAME_GAP 1.0 // The text of a name off its wire, in points,
-#define NAME_PAD (GRID / 2) // and in from the ends of its piece, at least.
+#define NAME_PAD SCH_NAME_PAD // and in from the ends of its piece, at least.
 #define PINNUM_IN \
 	0.45 // A pin number in from the end of its pin, in grid units,
 #define PINNUM_UP 1.2 // above a pin across, in points,
