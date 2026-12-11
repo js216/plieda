@@ -7381,6 +7381,28 @@ static struct way side_best(const struct pcb *b, size_t q, int sd,
 	return best;
 }
 
+// The size and turn of the designator of part p as its ref statement
+// gives them, into at; left as they are without one.
+static void ref_stated(const struct pcb *b, const struct pcb_part *p,
+		       struct place *at)
+{
+	const struct pcb_stmt *rs = ref_of(b, p->name);
+	long r = 0;
+
+	if (!rs) {
+		return;
+	}
+	at->size = ref_size(b, rs);
+	if (rs->n > 2 && !strcmp(rs->w[2], "at")) {
+		r = rs->n > 6 && !strcmp(rs->w[5], "rot") ?
+			    strtol(rs->w[6], NULL, DECIMAL) :
+			    0;
+		at->rot = (int)(((p->rot + r) / QUARTER) % 2);
+	} else {
+		at->rot = ref_turned(rs);
+	}
+}
+
 void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
 		  char *buf, size_t len)
 {
@@ -7413,6 +7435,7 @@ void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
 			second = sd;
 		}
 	}
+	ref_stated(b, p, &pl);
 	place_dims(&pl, p->ref);
 	k = snprintf(buf, len,
 		     "; %s needs %.2f x %.2f mm; %s it is taken by %s", p->ref,

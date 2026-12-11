@@ -302,7 +302,9 @@ area SMPS_GND on top over ps.ctl.u ps.ctl.css
 .B ref
 SIDE puts a designator by that side of the courtyard, at its start,
 middle (default) or end, rot 90 reading upward, H tall (rule refsize);
-at DX DY of PART centers it at that point, exactly.
+at DX DY of PART centers it exactly at that point of PART's frame:
+from its origin, turned and mirrored with it as its pads are; rot R
+turns it R more than PART, reading left to right or upward.
 A group's ref holds for its parts without one.
 Without ref a designator takes the first clear place by its courtyard,
 sizes from refsize down to 0.5, never moving a part;
