@@ -20,6 +20,20 @@ vecps \- draw vector files as pages of PostScript
 ]
 .IR file [= r , g , b [, line ]]
 \&...
+.br
+.B vecps \-b
+[
+.B \-w
+.I x0 y0 x1 y1
+] [
+.B \-s
+.I sheet
+] [
+.B \-f
+.IR name = value
+] ...
+.IR file [= r , g , b [, line ]]
+\&...
 .SH DESCRIPTION
 .I Vecps
 draws
@@ -42,6 +56,36 @@ to the boxes of the parts named, by name, designator, group or page
 labels each part's designator and each track, pad and wire's net.
 .B \-n
 writes the first file's names in their boxes.
+.PP
+With
+.BR \-b ,
+the files are the layers of a board
+.RI ( pcbvec (1),
+in mm), each drawn on a page of its own, in the order given, but for
+the board's outline (layer Edge.Cuts), drawn on every page, and its
+holes (layer Drill), drawn on every copper page; neither has a page.
+Every page shows the same window (by default everything) at the same
+scale and place, seen from the top, nothing mirrored: the largest
+whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
+the reduction that fits, rounded up to a tenth (1:1.7).
+A layer is in KiCad's color of it, darkened to read on paper, or in the
+color given; the outline is black and the holes white.
+Atop the room stand the layer's name, the note of the view and scale,
+and a 10 mm scale bar.
+.B \-s
+draws each page on the sheet template
+.I sheet
+.RI ( schsym (5)):
+its paper and room, its lines and texts, each
+.BI $ name
+in a text the value of
+.BR \-f ,
+the last given, or nothing; $Page is the page by default and $File
+the file.
+Without it the page is letter, landscape.
+Each page is bookmarked by its layer, and a Title field is the title of
+the document.
+.PP
 The Creator of the document, and of a PDF made from it, is PliEDA vecps
 and the version,
 .BR "git describe \-\-always \-\-dirty"
@@ -56,6 +100,10 @@ vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec | ps2pdf - ch1.pdf
 vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec |
 	gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r150 \e
 	-sOutputFile=ch1.png -
+cd vec && vecps -b -s $LIB/sheets/sch_a.sheet -f Title=ch1 -f Rev=A \e
+	edge.vec drill.vec topsilk.vec toppaste.vec topmask.vec top.vec \e
+	bottom.vec bottommask.vec bottompaste.vec bottomsilk.vec |
+	ps2pdf - ch1-board.pdf
 .fi
 .SH SEE ALSO
-vec(5), gbrvec(1), ps2pdf(1)
+vec(5), schsym(5), gbrvec(1), pcbvec(1), ps2pdf(1)

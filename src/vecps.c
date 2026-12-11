@@ -4,6 +4,8 @@
 
 // Usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... [-n]
 //              FILE[=R,G,B[,line]]... > out.ps
+//        vecps -b [-w X0 Y0 X1 Y1] [-s SHEET] [-f NAME=VALUE]...
+//              FILE[=R,G,B[,line]]... > out.ps
 //
 // Draws each vec(5) file, the first underneath, in its color (each of
 // R, G, B from 0 to 1, black by default): filled, or with line, its
@@ -32,6 +34,19 @@
 // shows its designator (from its part bracket) in its box, and each
 // track and pad of a net its net's name, along the track or in the pad,
 // sized to it but readable on the page.
+//
+// A board's layers (-b) are drawn a page each, in the order given, all
+// in one window (by default all the files) at one scale: the largest
+// whole enlargement (1:1, 2:1, ...) whose window fits the room of the
+// page, else reduced to fit, the reduction rounded up to a tenth.  The page is a sheet template's (-s, as
+// schdraw reads it: its paper, room, lines and texts, each $NAME a
+// field of -f, $Page the page and $File the file by default), or a
+// letter page, landscape.  A file of layer Edge.Cuts, the outline, is
+// drawn on every page and a Drill file on every copper page, as holes;
+// neither has a page.  A layer is in its KiCad color, darkened to read
+// on paper, unless one is given; the outline is black, the holes white.  Atop the room
+// stand the layer's name, the note of the view and scale, and a scale
+// bar; each page is bookmarked by its layer.
 
 #include "stroke.h"
 #include "util.h"
@@ -68,6 +83,17 @@
 #define LETTER_H 612.0
 #define PAGE_EDGE 36.0 // and the margins of both its sides.
 #define GROW_SHARE 5.0 // The window of -p: the parts grown by a fifth.
+#define MM_PT (72.0 / 25.4) // A millimetre of a board, in points.
+#define CAPTION_H 24.0 // The band atop the room of a board's page,
+#define CAPTION_PT 9.0 // the capitals of the layer's name in it,
+#define NOTE_PT 4.536 // and of the note after it, in points.
+#define BAR_MM 10.0 // The scale bar, in mm,
+#define BAR_LW 0.5 // its width and its ticks' height, in points.
+#define TICK_PT 3.0
+#define SHEET_LW 0.5 // The lines of a sheet template, in points.
+#define PAPER_LIGHT 0.5 // The brightest color of a layer on paper.
+#define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
+#define RGB_MAX 255.0 // A component of a color, at full.
 enum {
 	DECIMAL = 10, // The base of decimal numbers.
 	LINE = 1048576, // The longest line of a file.
@@ -78,6 +104,8 @@ enum {
 	REF_LEN = 64, // a designator,
 	PARTS_LINE = 1200, // a line of a part or name record,
 	PATH_LEN = 4096, // and a path.
+	LAYER_LEN = 64, // Room for the name of a layer,
+	FIELD_LEN = 32, // and a field made.
 	NUMBERS = 4096, // The most numbers of a record named on,
 	TRACK_NUMBERS = 5, // of a track that is named,
 	PAD_NUMBERS = 6, // and of a pad of more than a disk.
@@ -836,19 +864,38 @@ static void usage(void)
 	(void)fprintf(
 		stderr,
 		"usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... "
-		"[-n] FILE[=R,G,B[,line]]... > out.ps\n");
+		"[-n] FILE[=R,G,B[,line]]... > out.ps\n"
+		"       vecps -b [-w X0 Y0 X1 Y1] [-s SHEET] [-f NAME=VALUE]... "
+		"FILE[=R,G,B[,line]]... > out.ps\n");
 	exit(2);
 }
 
 // The options: the window and whether it is given, the names of -n,
-// whether a region is rendered, the parts of -p, and the first file.
+// whether a region is rendered, the parts of -p, whether a board's
+// layers are drawn a page each, the sheet template and fields of a
+// board's pages, and the first file.
 struct opts {
 	double win[4];
-	int have, names, region;
+	int have, names, region, board;
 	char **want;
 	size_t nwant;
+	const char *sheet;
+	char **field;
+	size_t nfield;
 	int a0;
 };
+
+// Adds the argument to the list of n, for -p or -f.
+static void add_arg(char ***list, size_t *n, char *arg)
+{
+	char **more = (char **)realloc((void *)*list, (*n + 1) * sizeof **list);
+
+	if (!more) {
+		fail("vecps", "out of memory");
+	}
+	*list = more;
+	(*list)[(*n)++] = arg;
+}
 
 // Reads the options of argv.
 static void read_opts(int argc, char **argv, struct opts *o)
@@ -869,23 +916,23 @@ static void read_opts(int argc, char **argv, struct opts *o)
 			o->region = 1;
 			for (char *t = token(&rest, ","); t;
 			     t = token(&rest, ",")) {
-				char **more = (char **)realloc(
-					(void *)o->want,
-					(o->nwant + 1) * sizeof *o->want);
-
-				if (!more) {
-					fail("vecps", "out of memory");
-				}
-				o->want = more;
-				o->want[o->nwant++] = t;
+				add_arg(&o->want, &o->nwant, t);
 			}
 		} else if (!strcmp(argv[i], "-n")) {
 			o->names = 1;
+		} else if (!strcmp(argv[i], "-b")) {
+			o->board = 1;
+		} else if (!strcmp(argv[i], "-s") && i + 1 < argc) {
+			o->sheet = argv[++i];
+		} else if (!strcmp(argv[i], "-f") && i + 1 < argc &&
+			   strchr(argv[i + 1], '=')) {
+			add_arg(&o->field, &o->nfield, argv[++i]);
 		} else {
 			usage();
 		}
 	}
-	if (i == argc) {
+	if (i == argc || (o->board && (o->region || o->names)) ||
+	    (!o->board && (o->sheet || o->nfield))) {
 		usage();
 	}
 	o->a0 = i;
@@ -955,6 +1002,23 @@ static void path_of(char path[PATH_LEN], const char *arg)
 	copy_prefix(path, PATH_LEN, arg, strcspn(arg, "="));
 }
 
+// Reads an argument FILE[=R,G,B[,line]]: its path, its color into rgb
+// if it gives one, and whether it is outlined.  Returns whether it gives
+// a color.
+static int file_arg(const char *arg, char path[PATH_LEN], double rgb[3],
+		    int *outline)
+{
+	const char *eq = strchr(arg, '=');
+	const char *r = eq ? eq + 1 : NULL;
+
+	copy_prefix(path, PATH_LEN, arg, eq ? (size_t)(eq - arg) : strlen(arg));
+	if (r && scan(&r, "%lf,%lf,%lf", &rgb[0], &rgb[1], &rgb[2]) != 3) {
+		fail(arg, "FILE[=R,G,B[,line]]");
+	}
+	*outline = eq && strstr(eq, ",line") != NULL;
+	return eq != NULL;
+}
+
 // Draws the files of argv from o->a0 on, as page pg of k (0 all), at
 // the scale.
 static void draw_files(char **argv, int argc, const struct opts *o,
@@ -962,19 +1026,11 @@ static void draw_files(char **argv, int argc, const struct opts *o,
 {
 	for (int k = o->a0; k < argc; k++) {
 		char path[PATH_LEN];
-		char *eq = strchr(argv[k], '=');
 		double rgb[3] = { 0, 0, 0 };
 		struct look lk = *page;
-		const char *r = eq ? eq + 1 : NULL;
 
-		copy_prefix(path, sizeof path, argv[k],
-			    eq ? (size_t)(eq - argv[k]) : strlen(argv[k]));
-		if (r &&
-		    scan(&r, "%lf,%lf,%lf", &rgb[0], &rgb[1], &rgb[2]) != 3) {
-			fail(argv[k], "FILE[=R,G,B[,line]]");
-		}
+		(void)file_arg(argv[k], path, rgb, &lk.outline);
 		lk.rgb = rgb;
-		lk.outline = eq && strstr(eq, ",line") != NULL;
 		lk.names = k == o->a0 ? page->names : 0;
 		lk.links = k == o->a0;
 		draw(path, &lk);
@@ -1025,6 +1081,348 @@ static int whole_window(char **argv, int argc, struct opts *o, double size[2])
 	return page;
 }
 
+// KiCad's default color of a layer, by its name, into rgb, darkened to
+// read on paper: no brighter than PAPER_LIGHT, by KiCad's weights of
+// red, green and blue.  Black for a layer not known.
+static void kicad_color(const char *layer, double rgb[3])
+{
+	static const struct {
+		const char *name;
+		int r, g, b;
+	} t[] = {
+		{ "F.Courtyard", 255, 38, 226 },
+		{ "B.Courtyard", 38, 233, 255 },
+		{ "F.Silkscreen", 242, 237, 161 },
+		{ "B.Silkscreen", 232, 178, 167 },
+		{ "F.Mask", 216, 100, 255 },
+		{ "B.Mask", 2, 255, 238 },
+		{ "F.Paste", 180, 160, 154 },
+		{ "B.Paste", 0, 194, 194 },
+		{ "F.Cu", 200, 52, 52 },
+		{ "In1.Cu", 127, 200, 127 },
+		{ "In2.Cu", 206, 125, 44 },
+		{ "In3.Cu", 79, 203, 203 },
+		{ "In4.Cu", 219, 98, 139 },
+		{ "B.Cu", 77, 127, 196 },
+	};
+	double light = 0;
+
+	rgb[0] = rgb[1] = rgb[2] = 0;
+	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+		if (!strcmp(layer, t[i].name)) {
+			rgb[0] = t[i].r / RGB_MAX;
+			rgb[1] = t[i].g / RGB_MAX;
+			rgb[2] = t[i].b / RGB_MAX;
+		}
+	}
+	light = (0.299 * rgb[0]) + (0.587 * rgb[1]) + (0.114 * rgb[2]);
+	for (int c = 0; c < 3 && light > PAPER_LIGHT; c++) {
+		rgb[c] *= PAPER_LIGHT / light;
+	}
+}
+
+// The layer a file draws, by its layer record, into name; else its
+// path.
+static void layer_of(const char *path, char name[LAYER_LEN])
+{
+	FILE *f = fopen(path, "r");
+	char *buf = malloc(LINE);
+	int found = 0;
+
+	if (!f || !buf) {
+		fail(path, "cannot read");
+	}
+	while (!found && fgets(buf, LINE, f)) {
+		const char *r = buf;
+
+		found = scan(&r, "layer %63s", name) == 1;
+	}
+	if (!found) {
+		copy_prefix(name, LAYER_LEN, path, strlen(path));
+	}
+	(void)fclose(f);
+	free(buf);
+}
+
+// A file of a board's pages: its path, layer, color and whether it is
+// outlined.
+struct sheet_file {
+	char path[PATH_LEN], layer[LAYER_LEN];
+	double rgb[3];
+	int outline;
+};
+
+// A page of a board: its paper, the room of the drawing, the records of
+// its template, and the files of the outline and the holes.
+struct board_page {
+	double paper[2], room[4];
+	char **rec;
+	size_t nrec;
+	struct sheet_file *edge, *drill;
+	size_t nedge, ndrill;
+};
+
+// Reads the sheet template: its paper, room, and line and text records.
+static void read_sheet(const char *path, struct board_page *bp)
+{
+	FILE *f = fopen(path, "r");
+	char buf[PARTS_LINE];
+
+	if (!f) {
+		fail(path, "cannot read");
+	}
+	bp->paper[0] = bp->paper[1] = 0;
+	bp->room[0] = bp->room[2] = 0;
+	while (fgets(buf, sizeof buf, f)) {
+		const char *r = buf;
+
+		buf[strcspn(buf, "\n")] = 0;
+		if (scan(&r, "paper %lf %lf", &bp->paper[0], &bp->paper[1]) ==
+		    2) {
+			continue;
+		}
+		r = buf;
+		if (scan(&r, "room %lf %lf %lf %lf", &bp->room[0], &bp->room[1],
+			 &bp->room[2], &bp->room[3]) == 4) {
+			continue;
+		}
+		if (starts(buf, "line ") || starts(buf, "text ")) {
+			add_arg(&bp->rec, &bp->nrec, xstrdup(buf));
+		}
+	}
+	(void)fclose(f);
+	if (!(bp->paper[0] > 0) || !(bp->room[2] > bp->room[0])) {
+		fail(path, "no paper or room");
+	}
+}
+
+// The value of the field NAME of -f, the last given; else dflt.
+static const char *field_of(const struct opts *o, const char *name,
+			    const char *dflt)
+{
+	size_t n = strlen(name);
+
+	for (size_t i = o->nfield; i-- > 0;) {
+		if (!strncmp(o->field[i], name, n) && o->field[i][n] == '=') {
+			return o->field[i] + n + 1;
+		}
+	}
+	return dflt;
+}
+
+// Writes s as a PostScript string, its parentheses and backslashes
+// escaped.
+static void ps_string(const char *s)
+{
+	putchar('(');
+	for (; *s; s++) {
+		if (*s == '(' || *s == ')' || *s == '\\') {
+			putchar('\\');
+		}
+		putchar(*s);
+	}
+	putchar(')');
+}
+
+// Draws the template of page pg, the page of file, its fields filled.
+static void put_sheet(const struct board_page *bp, const struct opts *o, int pg,
+		      const char *file)
+{
+	char page[FIELD_LEN];
+	const char *base = strrchr(file, '/');
+
+	(void)snprintf(page, sizeof page, "%d", pg);
+	printf("0 setgray\n");
+	for (size_t i = 0; i < bp->nrec; i++) {
+		char *rec = bp->rec[i];
+		const char *r = rec;
+		double v[4];
+		int align = 0;
+		int at = 0;
+
+		if (starts(rec, "line ")) {
+			printf("%.2f setlinewidth newpath", SHEET_LW);
+			put_points(rec + strlen("line "));
+			printf(" stroke\n");
+		} else if (scan(&r, "text %lf %lf %d %lf %lf %n", &v[0], &v[1],
+				&align, &v[2], &v[3], &at) == TEXT_FIELDS &&
+			   at > 0) {
+			const char *t = rec + at;
+
+			if (!strcmp(t, "$Page")) {
+				t = field_of(o, "Page", page);
+			} else if (!strcmp(t, "$File")) {
+				t = field_of(o, "File", base ? base + 1 : file);
+			} else if (*t == '$') {
+				t = field_of(o, t + 1, "");
+			}
+			if (*t) {
+				strokes(t, v[0], v[1], align, v[2], v[3]);
+			}
+		}
+	}
+}
+
+// Writes the caption atop the room: the layer's name in its color, the
+// note of the view and scale, and a scale bar at the right.
+static void caption(const struct board_page *bp, const struct sheet_file *sf,
+		    double scale, const char *ratio)
+{
+	double x = bp->room[0];
+	double y = bp->room[3] - CAPTION_PT;
+	double bar = BAR_MM * scale;
+	char note[NAME_LEN];
+
+	(void)snprintf(note, sizeof note, "seen from the top, scale %s", ratio);
+	printf("%.3f %.3f %.3f setrgbcolor\n", sf->rgb[0], sf->rgb[1],
+	       sf->rgb[2]);
+	strokes(sf->layer, CAPTION_PT, 0, 0, x, y);
+	printf("0 setgray\n");
+	strokes(note, NOTE_PT, 0, 0,
+		x + stroke_width(sf->layer, CAPTION_PT) + CAPTION_PT, y);
+	printf("%.2f setlinewidth newpath %.3f %.3f moveto 0 %.3f rlineto "
+	       "%.3f 0 rlineto 0 %.3f rlineto stroke\n",
+	       BAR_LW, bp->room[2] - bar, y + TICK_PT, -TICK_PT, bar, TICK_PT);
+	strokes("10 mm", NOTE_PT, 0, 2, bp->room[2] - bar - NOTE_PT, y);
+}
+
+// Whether a layer is of copper.
+static int copper(const char *layer)
+{
+	size_t n = strlen(layer);
+
+	return n > 3 && !strcmp(layer + n - 3, ".Cu");
+}
+
+// Draws the files of fs, each in its color.
+static void draw_set(const struct sheet_file *fs, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		struct look lk = { fs[i].rgb, fs[i].outline, 0, 0, 0 };
+
+		draw(fs[i].path, &lk);
+	}
+}
+
+// Draws page pg of a board: the template, the caption, and in the room
+// below it the layer's file, the holes on copper and the outline.
+static void board_page(const struct board_page *bp, const struct opts *o,
+		       const struct sheet_file *sf, int pg)
+{
+	double room[4] = { bp->room[0], bp->room[1], bp->room[2],
+			   bp->room[3] - CAPTION_H };
+	double need =
+		fmax((o->win[2] - o->win[0]) * MM_PT / (room[2] - room[0]),
+		     (o->win[3] - o->win[1]) * MM_PT / (room[3] - room[1]));
+	double grow = need > 1 ? REDUCE_STEP / ceil(need * REDUCE_STEP) :
+				 floor(1 / need);
+	double scale = MM_PT * grow;
+	char ratio[FIELD_LEN];
+
+	(void)snprintf(ratio, sizeof ratio, grow < 1 ? "1:%g" : "%g:1",
+		       grow < 1 ? 1 / grow : grow);
+
+	printf("%%%%Page: %d %d\n", pg, pg);
+	printf("<< /PageSize [ %.0f %.0f ] >> setpagedevice\n", bp->paper[0],
+	       bp->paper[1]);
+	printf("1 setlinecap 1 setlinejoin\n");
+	put_sheet(bp, o, pg, sf->path);
+	caption(bp, sf, scale, ratio);
+	printf("gsave newpath %.3f %.3f %.3f %.3f rectclip\n", room[0], room[1],
+	       room[2] - room[0], room[3] - room[1]);
+	printf("%.4f %.4f translate %.6f dup scale %.4f %.4f translate\n",
+	       (room[0] + room[2]) / 2, (room[1] + room[3]) / 2, scale,
+	       -(o->win[0] + o->win[2]) / 2, -(o->win[1] + o->win[3]) / 2);
+	draw_set(sf, 1);
+	if (copper(sf->layer)) {
+		draw_set(bp->drill, bp->ndrill);
+	}
+	draw_set(bp->edge, bp->nedge);
+	printf("grestore showpage\n");
+}
+
+// Draws a board's layers a page each (-b).
+static void board_pages(int argc, char **argv, struct opts *o)
+{
+	struct board_page bp = {
+		.paper = { LETTER_W, LETTER_H },
+		.room = { PAGE_EDGE, PAGE_EDGE, LETTER_W - PAGE_EDGE,
+			  LETTER_H - PAGE_EDGE },
+	};
+	struct sheet_file *pages = calloc((size_t)argc, sizeof *pages);
+	const char *title = field_of(o, "Title", NULL);
+	size_t np = 0;
+
+	bp.edge = calloc((size_t)argc, sizeof *bp.edge);
+	bp.drill = calloc((size_t)argc, sizeof *bp.drill);
+	if (!pages || !bp.edge || !bp.drill) {
+		fail("vecps", "out of memory");
+	}
+	if (o->sheet) {
+		read_sheet(o->sheet, &bp);
+	}
+	if (!o->have) {
+		o->win[0] = o->win[1] = NONE_YET;
+		o->win[2] = o->win[3] = -NONE_YET;
+	}
+	for (int k = o->a0; k < argc; k++) {
+		struct sheet_file sf;
+		int given = 0;
+
+		memset(&sf, 0, sizeof sf);
+		given = file_arg(argv[k], sf.path, sf.rgb, &sf.outline);
+
+		layer_of(sf.path, sf.layer);
+		if (!given) {
+			kicad_color(sf.layer, sf.rgb);
+		}
+		if (!given && !strcmp(sf.layer, "Drill")) {
+			sf.rgb[0] = sf.rgb[1] = sf.rgb[2] = 1;
+		}
+		if (!o->have) {
+			extent(sf.path, o->win);
+		}
+		if (!strcmp(sf.layer, "Edge.Cuts")) {
+			bp.edge[bp.nedge++] = sf;
+		} else if (!strcmp(sf.layer, "Drill")) {
+			bp.drill[bp.ndrill++] = sf;
+		} else {
+			pages[np++] = sf;
+		}
+	}
+	if (!np) {
+		fail("vecps", "no layer to draw a page of");
+	}
+	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
+	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
+	       "%%%%EndComments\n",
+	       CREATOR, bp.paper[0], bp.paper[1], np);
+	printf("/pdfmark where { pop } { userdict /pdfmark /cleartomark load "
+	       "put } ifelse\n");
+	printf("[ /Creator (%s)", CREATOR);
+	if (title) {
+		printf(" /Title ");
+		ps_string(title);
+	}
+	printf(" /DOCINFO pdfmark\n");
+	for (size_t i = 0; i < np; i++) {
+		printf("[ /Title ");
+		ps_string(pages[i].layer);
+		printf(" /Page %zu /OUT pdfmark\n", i + 1);
+	}
+	for (size_t i = 0; i < np; i++) {
+		board_page(&bp, o, &pages[i], (int)i + 1);
+	}
+	printf("%%%%EOF\n");
+	for (size_t i = 0; i < bp.nrec; i++) {
+		free(bp.rec[i]);
+	}
+	free((void *)bp.rec);
+	free(bp.edge);
+	free(bp.drill);
+	free(pages);
+}
+
 int main(int argc, char **argv)
 {
 	struct opts o;
@@ -1035,6 +1433,11 @@ int main(int argc, char **argv)
 
 	memset(&o, 0, sizeof o);
 	read_opts(argc, argv, &o);
+	if (o.board) {
+		board_pages(argc, argv, &o);
+		free((void *)o.field);
+		return 0;
+	}
 	for (int k = o.a0; o.region && k < argc; k++) {
 		char path[PATH_LEN];
 
@@ -1105,5 +1508,6 @@ int main(int argc, char **argv)
 	printf("%%%%EOF\n");
 	free(ps.p);
 	free((void *)o.want);
+	free((void *)o.field);
 	return 0;
 }
