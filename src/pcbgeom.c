@@ -5,6 +5,7 @@
 #include "pcbgeom.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { BOX = 4, BOX_XY = 2 * BOX };
@@ -1168,7 +1169,430 @@ const struct pcb_region *pcb_track_zoned(const struct pcb *b,
 	return NULL;
 }
 
+int pcb_square_run(double dx, double dy)
+{
+	double x = fabs(dx);
+	double y = fabs(dy);
+
+	return x < PCB_SQUARE || y < PCB_SQUARE || fabs(x - y) < PCB_SQUARE;
+}
+
+int pcb_exit_axes(const struct pcb_spot *s)
+{
+	double e[2][2];
+
+	if (pcb_pad_ends(s, e) < 2) {
+		return 3;
+	}
+	return s->w > s->h ? 1 : 2;
+}
+
+double pcb_stub(const struct pcb_spot *s, const double p[2], double ux,
+		double uy, double w)
+{
+	double along = ((p[0] - s->x) * ux) + ((p[1] - s->y) * uy);
+	double half = fabs(ux) > 0 ? s->w / 2 : s->h / 2;
+
+	return fmax(half - along, 0) + w;
+}
+
+size_t pcb_neck_path(const struct pcb_spot *s, const double p[2],
+		     const double v[2], double w, double ring, int jog,
+		     double xy[8])
+{
+	double dx = v[0] - p[0];
+	double dy = v[1] - p[1];
+	int axes = pcb_exit_axes(s);
+	int first = fabs(dx) >= fabs(dy) ? 1 : 2; // The nearer axis first.
+
+	for (int k = 0; k < 2; k++) {
+		int ax = k ? 3 - first : first;
+		double ux = ax == 1 ? (dx < 0 ? -1 : 1) : 0;
+		double uy = ax == 2 ? (dy < 0 ? -1 : 1) : 0;
+		double nx = ax == 1 ? 0 : (dx < 0 ? -1 : 1);
+		double ny = ax == 2 ? 0 : (dy < 0 ? -1 : 1);
+		double a = (dx * ux) + (dy * uy);
+		double c = fabs(ax == 1 ? dy : dx);
+		double need = pcb_stub(s, p, ux, uy, w);
+		size_t n = 0;
+
+		if (!(axes & ax)) {
+			continue;
+		}
+		xy[n++] = p[0];
+		xy[n++] = p[1];
+		if (c < PCB_SQUARE) {
+			// Straight out to it.
+		} else if (a - c >= need - PCB_SQUARE && jog) {
+			xy[n++] = p[0] + ((a - c) * ux);
+			xy[n++] = p[1] + ((a - c) * uy);
+		} else if (a - c >= need - PCB_SQUARE) {
+			xy[n++] = p[0] + (need * ux);
+			xy[n++] = p[1] + (need * uy);
+			xy[n++] = p[0] + ((need + c) * ux) + (c * nx);
+			xy[n++] = p[1] + ((need + c) * uy) + (c * ny);
+		} else if (a >= need - PCB_SQUARE) {
+			xy[n++] = p[0] + (need * ux);
+			xy[n++] = p[1] + (need * uy);
+			xy[n++] = p[0] + (a * ux) + ((a - need) * nx);
+			xy[n++] = p[1] + (a * uy) + ((a - need) * ny);
+		} else if (a > PCB_SQUARE && c <= ring / 2) {
+			xy[n++] = p[0] + (a * ux);
+			xy[n++] = p[1] + (a * uy);
+		} else {
+			continue;
+		}
+		xy[n++] = v[0];
+		xy[n++] = v[1];
+		return n / 2;
+	}
+	return 0;
+}
+
+// The pad of net n on layer l that point p of a track ends at, its
+// center or of a long pad a point of the line between its ends
+// (pcb_pad_ends), as pcbcheck(1) finds it: its spot into s and its part
+// and pad into at; returns 0 if none.
+static int end_pad(const struct pcb *b, int n, int l, const double p[2],
+		   struct pcb_spot *s, struct pcb_end *at)
+{
+	const struct pcb_net *nt = &b->net[n];
+
+	for (size_t j = 0; j < nt->nend; j++) {
+		const struct pcb_part *q = &b->part[nt->end[j].part];
+		double e[2][2];
+		struct pcb_seg line;
+		int ne = 0;
+
+		if (!q->placed || !q->fp) {
+			continue;
+		}
+		pcb_spot(b, q, nt->end[j].pad, s);
+		if ((s->layer >= 0 && s->layer != l) ||
+		    fabs(p[0] - s->x) > s->w || fabs(p[1] - s->y) > s->h) {
+			continue;
+		}
+		ne = pcb_pad_ends(s, e);
+		line.a = (struct pcb_pt){ e[0][0], e[0][1] };
+		line.b = (struct pcb_pt){ e[ne - 1][0], e[ne - 1][1] };
+		if (pcb_seg_dist((struct pcb_pt){ p[0], p[1] }, line) <
+		    PCB_ON) {
+			*at = nt->end[j];
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether a via of net n stands at p.
+static int via_at(const struct pcb *b, int n, const double p[2])
+{
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (b->via[i].net == n &&
+		    hypot(b->via[i].x - p[0], b->via[i].y - p[1]) < PCB_ON) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The angle of the run (dx, dy), in degrees.
+static double degrees(double dx, double dy)
+{
+	return atan2(dy, dx) * 180 / 3.14159265358979323846;
+}
+
+// Of track t, the end e (0 its first, 1 its last): whether, at a pad,
+// it leaves the pad square (pcb_track_square); else 0, told in br.  The
+// run that crosses the pad's edge ends at point *out of the track (not
+// NULL: n for none).
+static int exit_square(const struct pcb *b, const struct pcb_track *t, size_t e,
+		       struct pcb_breach *br, size_t *cross)
+{
+	size_t n = t->n;
+	const double *far = e ? t->xy : t->xy + (2 * n) - 2;
+	const double *in = e ? t->xy + (2 * n) - 2 : t->xy;
+	const double *out = NULL;
+	struct pcb_spot s;
+	struct pcb_end at = { 0, 0 };
+	double past = 0;
+
+	if (cross) {
+		*cross = n;
+	}
+	if (!end_pad(b, t->net, t->layer, in, &s, &at)) {
+		return 1;
+	}
+	// The run that crosses the pad's edge, from in to out.
+	for (size_t k = 1; k < n && !out; k++) {
+		const double *q = t->xy + (2 * (e ? n - 1 - k : k));
+
+		past = pcb_spot_dist(&s, q[0], q[1]);
+		if (past > PCB_SQUARE) {
+			out = q;
+			if (cross) {
+				*cross = e ? n - 1 - k : k;
+			}
+		} else {
+			in = q;
+		}
+	}
+	if (!out) {
+		return 1;
+	}
+	double dx = out[0] - in[0];
+	double dy = out[1] - in[1];
+	int axes = pcb_exit_axes(&s);
+
+	if (br) {
+		const struct pcb_part *q = &b->part[at.part];
+
+		(void)snprintf(br->who, sizeof br->who, "%s (%s)", q->name,
+			       pcb_ref(q));
+		(void)snprintf(br->what, sizeof br->what, "pad %s.%s (%s)",
+			       q->name, q->fp->pad[at.pad].name, pcb_ref(q));
+		br->at[0] = in[0];
+		br->at[1] = in[1];
+	}
+	if (!((axes & 1) && fabs(dy) < PCB_SQUARE) &&
+	    !((axes & 2) && fabs(dx) < PCB_SQUARE)) {
+		if (br) {
+			br->rule = "exit";
+			br->limit = NAN;
+			br->d = degrees(dx, dy);
+		}
+		return 0;
+	}
+	if (past >= t->w - PCB_SQUARE || out == far ||
+	    (via_at(b, t->net, far) &&
+	     hypot(far[0] - out[0], far[1] - out[1]) <= b->via_dia / 2)) {
+		return 1;
+	}
+	if (br) {
+		br->rule = "stub";
+		br->limit = t->w;
+		br->d = past;
+	}
+	return 0;
+}
+
+size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
+			struct pcb_breach *br, size_t max)
+{
+	size_t nb = 0;
+	size_t cross[2] = { t->n, t->n };
+	int bad[2] = { 0, 0 };
+
+	// Its ends first: a run askew across a pad's edge is told as the
+	// way it leaves the pad, not again as askew.
+	for (size_t e = 0; e < 2 && nb < max; e++) {
+		bad[e] = !exit_square(b, t, e, br ? br + nb : NULL, &cross[e]);
+		nb += (size_t)bad[e];
+	}
+	for (size_t j = 1; j < t->n && nb < max; j++) {
+		const double *a = t->xy + (2 * j) - 2;
+		const double *c = t->xy + (2 * j);
+
+		if (pcb_square_run(c[0] - a[0], c[1] - a[1])) {
+			continue;
+		}
+		if ((bad[0] && cross[0] == j) ||
+		    (bad[1] && cross[1] + 1 == j)) {
+			continue;
+		}
+		if (br) {
+			br[nb].rule = "angle";
+			br[nb].limit = NAN;
+			br[nb].d = degrees(c[0] - a[0], c[1] - a[1]);
+			(void)snprintf(br[nb].who, sizeof br[nb].who, "%s",
+				       b->net[t->net].name);
+			(void)snprintf(br[nb].what, sizeof br[nb].what,
+				       "a track of %s", b->net[t->net].name);
+			br[nb].at[0] = a[0];
+			br[nb].at[1] = a[1];
+		}
+		nb++;
+	}
+	return nb;
+}
+
+int pcb_track_square(const struct pcb *b, const struct pcb_track *t,
+		     struct pcb_breach *br)
+{
+	return pcb_track_breaks(b, t, br, 1) == 0;
+}
+
+// Of the end e of track t (0 its first, 1 its last), in a pad of its
+// net: the pad into s and at, and the point of the track the run
+// across the pad's edge ends at into *out; returns 0 if it ends in no
+// pad or stays in it.
+static int end_cross(const struct pcb *b, const struct pcb_track *t, size_t e,
+		     struct pcb_spot *s, struct pcb_end *at, size_t *out)
+{
+	size_t n = t->n;
+
+	if (!end_pad(b, t->net, t->layer, t->xy + (e ? (2 * n) - 2 : 0), s,
+		     at)) {
+		return 0;
+	}
+	for (size_t k = 1; k < n; k++) {
+		size_t i = e ? n - 1 - k : k;
+
+		if (pcb_spot_dist(s, t->xy[2 * i], t->xy[(2 * i) + 1]) >
+		    PCB_SQUARE) {
+			*out = i;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
+		   struct pcb_end *oblique)
+{
+	struct pcb_spot s[2];
+	struct pcb_end at[2];
+	size_t out[2] = { 0, 0 };
+	int cap = -1;
+
+	if (t->n < 3 || !end_cross(b, t, 0, &s[0], &at[0], &out[0]) ||
+	    !end_cross(b, t, 1, &s[1], &at[1], &out[1]) || out[0] != out[1]) {
+		return 0;
+	}
+	for (int k = 0; k < 2; k++) {
+		struct pcb_decap dc;
+
+		if (pcb_decap_any(b, at[k].part, &dc) && dc.pad == at[k].pad &&
+		    dc.pin.part == at[1 - k].part &&
+		    dc.pin.pad == at[1 - k].pad) {
+			cap = k;
+		}
+	}
+	for (size_t j = 1; cap >= 0 && j < t->n; j++) {
+		const double *a = t->xy + (2 * j) - 2;
+
+		if (!pcb_square_run(a[2] - a[0], a[3] - a[1])) {
+			return 0;
+		}
+	}
+	// One end square (its stub), the run on from its bend at 45
+	// degrees into the other pad.
+	for (size_t e = 0; cap >= 0 && e < 2; e++) {
+		size_t o = out[0];
+		size_t in = e ? o - 1 : o + 1;
+		const double *bend = t->xy + (2 * o);
+		const double *p = t->xy + (2 * in);
+
+		if (exit_square(b, t, e, NULL, NULL) &&
+		    fabs(p[0] - bend[0]) > PCB_SQUARE &&
+		    fabs(p[1] - bend[1]) > PCB_SQUARE) {
+			if (oblique) {
+				*oblique = at[1 - e];
+			}
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether pad key k (PART.PAD) and pin p (PART.PIN) are of one part.
+static int one_part(const char *k, const char *p)
+{
+	const char *dk = strrchr(k, '.');
+	const char *dp = strrchr(p, '.');
+
+	return dk && dp && dk - k == dp - p && !strncmp(k, p, (size_t)(dk - k));
+}
+
+// Whether connection l is the neck of a pad to the via a statement
+// via PIN at DX DY of PART places, PIN its pad's.
+static int via_stated(const struct pcb *b, long l)
+{
+	const struct pcb_link *k = &b->link[l];
+	struct pcb_pt pt;
+
+	if (strcmp(k->b, "via") != 0) {
+		return 0;
+	}
+	for (size_t s = 0; s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		struct pcb_end p;
+		char *ka = NULL;
+		int same = 0;
+
+		if (!pcb_is_via(st) || !one_part(k->a, st->w[1]) ||
+		    !pcb_via_point(b, st, &pt) || !pcb_pin(b, st->w[1], &p)) {
+			continue;
+		}
+		ka = pcb_pad_key(b, p.part, p.pad);
+		// Of a pin of more pads, any of them.
+		same = !strcmp(k->a, ka) ||
+		       (!pcb_one_pad(st->w[1]) &&
+			!strncmp(k->a, ka, strcspn(ka, "/")) &&
+			(k->a[strcspn(ka, "/")] == '/' ||
+			 !k->a[strcspn(ka, "/")]));
+		free(ka);
+		if (same) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_link_stated(const struct pcb *b, long l)
+{
+	if (l >= 0 && (size_t)l < b->nlink && via_stated(b, l)) {
+		return 2;
+	}
+	for (size_t s = 0; l >= 0 && (size_t)l < b->nlink && s < b->nstmt;
+	     s++) {
+		const struct pcb_link *k = &b->link[l];
+		const struct pcb_stmt *st = &b->stmt[s];
+		struct pcb_end p[2];
+		char *ka = NULL;
+		char *kb = NULL;
+		int same = 0;
+
+		if (strcmp(st->w[0], "track") != 0 || st->n < 3 ||
+		    !((one_part(k->a, st->w[1]) && one_part(k->b, st->w[2])) ||
+		      (one_part(k->a, st->w[2]) && one_part(k->b, st->w[1]))) ||
+		    !pcb_pin(b, st->w[1], &p[0]) ||
+		    !pcb_pin(b, st->w[2], &p[1])) {
+			continue;
+		}
+		ka = pcb_pad_key(b, p[0].part, p[0].pad);
+		kb = pcb_pad_key(b, p[1].part, p[1].pad);
+		same = (!strcmp(k->a, ka) && !strcmp(k->b, kb)) ||
+		       (!strcmp(k->a, kb) && !strcmp(k->b, ka));
+		free(ka);
+		free(kb);
+		if (same) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int pcb_link_legal(const struct pcb *b, long l, int edge, struct pcb_breach *br)
+{
+	int stated = -1;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		if (t->link == l && !pcb_track_square(b, t, NULL) &&
+		    !pcb_decap_bend(b, t, NULL)) {
+			stated = stated < 0 ? pcb_link_stated(b, l) : stated;
+			if (!stated) {
+				(void)pcb_track_square(b, t, br);
+				return 0;
+			}
+		}
+	}
+	return pcb_link_fits(b, l, edge, br);
+}
+
+int pcb_link_fits(const struct pcb *b, long l, int edge, struct pcb_breach *br)
 {
 	for (size_t i = 0; i < b->ntrack; i++) {
 		const struct pcb_track *t = &b->track_[i];
@@ -1193,7 +1617,24 @@ int pcb_link_legal(const struct pcb *b, long l, int edge, struct pcb_breach *br)
 
 void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n)
 {
-	if (!strcmp(br->rule, "keepout")) {
+	if (!strcmp(br->rule, "angle")) {
+		(void)snprintf(buf, n,
+			       "runs askew, at %.1f degrees, at %.3f %.3f (a "
+			       "track runs along x or y or at 45 degrees to "
+			       "them)",
+			       br->d, br->at[0], br->at[1]);
+	} else if (!strcmp(br->rule, "exit")) {
+		(void)snprintf(buf, n,
+			       "leaves %s at %.1f degrees at %.3f %.3f, off "
+			       "its axis",
+			       br->what, br->d, br->at[0], br->at[1]);
+	} else if (!strcmp(br->rule, "stub")) {
+		(void)snprintf(buf, n,
+			       "turns %.3f mm past the edge of %s at %.3f "
+			       "%.3f, under %.3f (the track's width)",
+			       br->d, br->what, br->at[0], br->at[1],
+			       br->limit);
+	} else if (!strcmp(br->rule, "keepout")) {
 		(void)snprintf(buf, n, "is in %s at %.3f %.3f", br->what,
 			       br->at[0], br->at[1]);
 	} else if (!strcmp(br->rule, "strip")) {
@@ -1207,6 +1648,27 @@ void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n)
 			       br->d, br->what, br->at[0], br->at[1], br->rule,
 			       br->limit);
 	}
+}
+
+int pcb_doubles(const struct pcb *b, const struct pcb_track *t,
+		const struct pcb_track *u, struct pcb_seg *s)
+{
+	const struct pcb_link *x = NULL;
+	const struct pcb_link *y = NULL;
+
+	if (pcb_is_neck(b, t->link) || pcb_is_neck(b, u->link)) {
+		return 0;
+	}
+	if (t->link >= 0 && u->link >= 0 && (size_t)t->link < b->nlink &&
+	    (size_t)u->link < b->nlink) {
+		x = &b->link[t->link];
+		y = &b->link[u->link];
+		if (!strcmp(x->a, y->a) || !strcmp(x->a, y->b) ||
+		    !strcmp(x->b, y->a) || !strcmp(x->b, y->b)) {
+			return 0;
+		}
+	}
+	return pcb_side_by_side(t, u, s);
 }
 
 int pcb_is_neck(const struct pcb *b, long l)

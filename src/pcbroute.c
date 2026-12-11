@@ -45,18 +45,19 @@
 //                          the two pins joined by a track through the
 //                          points of the part's frame, laid exactly
 // A net of a plane layer gets a via by each of its pads, on a neck
-// track, the nearest place clear of all else straight out of the pad,
-// another way only if none is clear there; the via joins the pad to
-// the plane.  A pad on the top with no room for one (its capacitor
-// right at it) joins, by a track as wide as its neck, routed as any
-// connection to the copper of its net, the nearest copper of its net
-// that has a via: a pad with one, its neck, or the via; one with
-// neither room nor way is a fault naming what is in the way.  Holes join
-// every layer.  A decoupling capacitor that stands at its supply pin,
-// of a plane's net, is joined to the pin first of all, pad to pad, by
-// a track of their own as wide as its neck (decap_tracks); each has
-// its way to the plane besides.  A net with pins on parts not placed yet (unplaced
-// GROUP) waits whole: none of it is routed, and its copper leaves the
+// track square out of the pad (pcb_neck_path), the nearest place clear
+// of all else straight out of the pad or the way a via statement says;
+// with no statement and none clear there, the nearest straight along x
+// or y another way, and no other; the via joins the pad to the plane.  A pad on the top
+// with no room for one (its capacitor right at it) joins, by a track
+// as wide as its neck, routed as any connection to the copper of its
+// net, the nearest copper of its net that has a via: a pad with one,
+// its neck, or the via; one with neither room nor way is a fault naming
+// what is in the way.  Holes join every layer.  A decoupling capacitor
+// that stands at its supply pin, of a plane's net, is joined to the pin
+// first of all, pad to pad, by a track of their own as wide as its neck
+// (decap_tracks); each has its way to the plane besides.  A net with
+// pins on parts not placed yet (unplaced GROUP) waits whole: none of it is routed, and its copper leaves the
 // lock; a plane net still gets its vias.  So does a net with a pad on a
 // part with no place (no_place), a fault told once.  Every
 // other net is routed, each connection on its layer (pcb_on_layer: of
@@ -72,16 +73,19 @@
 // points of its tracks or vias makes the cheapest path (a track a cell
 // dearer than a pad); each by the cheapest path over a grid of 0.05 mm
 // in eight ways laid through the center of its first pad, by A*
-// (Dijkstra's method led by the octile distance), which leaves and
-// enters each pad any of the eight ways and turns only outside it,
-// keeping its clearance from all copper of other nets, a run between
-// two cells as well as the cells, and from the edge; a bend costs a
-// little more than its length.  So pads in line are joined by one
-// straight track through their centers.  A long pad (twice as long as
-// wide or more) is joined at any point of the line between its ends
-// (pcb_pad_ends), from its side or its ends, the shortest way: straight
-// in from its side where the other pad is beside it; never at a point
-// where the track would break the edge rule.  The search keeps to one
+// (Dijkstra's method led by the octile distance), from the narrower of
+// two pads, its grid through that pad's center, keeping its clearance
+// from all copper of other nets, a run between two cells as well as
+// the cells, and from the edge; a bend costs a little more than its
+// length.  Every run is along x or y or at 45 degrees, and the track
+// leaves and enters each pad square (pcb_track_square): across its
+// edge along its axis (of a long pad, its length), straight on for the
+// track's width past it (mark_square); inside the pad, legs along x
+// and y join the grid to the pad's point (end_legs).  So pads in line
+// are joined by one straight track.  A long pad (twice as long as wide
+// or more) is joined at any point of the line between its ends
+// (pcb_pad_ends), never at a point where the track would break the
+// edge rule.  The search keeps to one
 // fixed window of 256 by 256 cells (12.8 mm) laid about the middle of
 // what it joins; a connection whose ends do not fit is routed in
 // sections, each in the window.  Their joints are points of the way
@@ -154,7 +158,7 @@ enum {
 enum {
 	WAYS = 8, // The ways a cell is entered.
 	FORK_WORDS = 6, // The words of fork NET PIN to PIN PIN.
-	VIA_WAYS = 16, // The ways a via is looked for from its pad,
+	VIA_WAYS = 4, // The ways a via is looked for from its pad,
 	VIA_HALF = VIA_WAYS / 2, // of a half turn.
 	WHY_LEN = 1024, // Room for why a via is in a keep-out.
 	PATH_START = 16, // The first room for the corners of a section.
@@ -265,6 +269,12 @@ struct router {
 	unsigned char cross[WIN * WIN];
 	unsigned char inp[WIN * WIN]; // In the pads at the ends.
 	unsigned char inq[WIN * WIN];
+	// Of the pads at the ends, square out (pcb_track_square): of a cell
+	// in one, the ways a track may cross it by (a bit of each way, 0
+	// for any); and the cells about one, nearer than the track's width
+	// past its edge, where a track runs straight on.
+	unsigned char okway[WIN * WIN];
+	unsigned char stub[WIN * WIN];
 	// The cells a connection may leave its first end at and end at its
 	// second: a point, or along a long pad.
 	unsigned char ga[WIN * WIN];
@@ -317,9 +327,24 @@ struct router {
 	size_t naside_track;
 	struct pcb_via *aside_via;
 	size_t naside_via;
+	// Of each connection kept: 1 if its copper keeps every rule but
+	// its shape (reshape).
+	unsigned char *square;
+	// The copper of a connection being laid anew (save_old).
+	struct pcb_track *old_track;
+	size_t nold_track;
+	struct pcb_via *old_via;
+	size_t nold_via;
 	// The way the search must leave its start by, plus 1, turning no
 	// more than a quarter from it; 0 for any way.
 	int lead;
+	// Whether the vias of the plane nets go only where a statement
+	// says exactly (plane_vias).
+	int exact_only;
+	// The way a track comes into the start of a section that is not
+	// its first, plus 1 (0 none): it goes on that way at a start where
+	// it may not turn (mark_square).
+	int dir;
 	int *told; // Of each statement: its fault told already.
 	// Of each statement of tracks, the block whose round lays it
 	// (pcb_stmt_home): homed[s] 0 not told yet, 1 told, into home[s].
@@ -1069,10 +1094,22 @@ static void pad_point(const struct router *rt, const struct pcb_spot *s,
 	}
 }
 
-// Marks the cells of the window in pad s (NULL: none), besides those
-// marked.
+// Whether a track of width w runs in pad s at q, whatever is about it:
+// inside the pad by half that width, or on the row or column of cells
+// through its center, as a track leaves a pad narrower than it.
+static int in_pad(const struct router *rt, const struct pcb_spot *s,
+		  const double q[2], double w)
+{
+	return inside_spot(s, q[0], q[1], 0) &&
+	       (inside_spot(s, q[0], q[1], -w / 2) ||
+		fabs(q[0] - s->x) <= rt->cell / 2 ||
+		fabs(q[1] - s->y) <= rt->cell / 2);
+}
+
+// Marks the cells of the window in pad s (NULL: none) where a track of
+// width w runs in it (in_pad), besides those marked.
 static void mark_pad(struct router *rt, unsigned char *in,
-		     const struct pcb_spot *s)
+		     const struct pcb_spot *s, double w)
 {
 	int i0 = 0;
 	int i1 = 0;
@@ -1088,8 +1125,46 @@ static void mark_pad(struct router *rt, unsigned char *in,
 	j1 = up_int((s->y + s->h / 2 - rt->oy) / rt->cell) - rt->y0;
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
-			in[(j * WIN) + i] |= (unsigned char)inside_spot(
-				s, cx(rt, i), cy(rt, j), 0);
+			const double q[2] = { cx(rt, i), cy(rt, j) };
+
+			in[(j * WIN) + i] |= (unsigned char)in_pad(rt, s, q, w);
+		}
+	}
+}
+
+// Marks pad s (NULL: none) of an end of a track w wide for its square
+// way out (pcb_track_square): in okway the ways along its axes
+// (pcb_exit_axes) in its cells, and in stub the cells nearer than w
+// past its edge, where the track may not turn: so the run that crosses
+// its edge goes along an axis and on straight past it by w; inside the
+// pad, legs join its end to the pad's point (end_legs).
+static void mark_square(struct router *rt, const struct pcb_spot *s, double w)
+{
+	int axes = 0;
+	unsigned ways = 0;
+	double r = w - (PCB_SQUARE / 2);
+
+	if (!s) {
+		return;
+	}
+	axes = pcb_exit_axes(s);
+	ways = ((axes & 1) ? 0x11U : 0) | ((axes & 2) ? 0x44U : 0);
+	int i0 = down_int((s->x - (s->w / 2) - r - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((s->x + (s->w / 2) + r - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((s->y - (s->h / 2) - r - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((s->y + (s->h / 2) + r - rt->oy) / rt->cell) - rt->y0;
+
+	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
+		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
+			int c = (j * WIN) + i;
+			double d = pcb_spot_dist(s, cx(rt, i), cy(rt, j));
+
+			if (d <= 0) {
+				rt->okway[c] |= (unsigned char)ways;
+			}
+			if (d < r) {
+				rt->stub[c] = 1;
+			}
 		}
 	}
 }
@@ -1136,10 +1211,42 @@ static void mark_line(const struct router *rt, unsigned char *g,
 	}
 }
 
+// Marks 1 in g, with aim k in aim_of (k < 0: none), the cells not
+// marked yet where a track of width w may end in pad s (NULL: none), as
+// it runs there (in_pad): legs inside the pad join it to the pad's
+// point (end_legs).
+static void mark_inside(struct router *rt, unsigned char *g,
+			const struct pcb_spot *s, double w, int k)
+{
+	if (!s) {
+		return;
+	}
+	int i0 = down_int((s->x - (s->w / 2) - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((s->x + (s->w / 2) - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((s->y - (s->h / 2) - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((s->y + (s->h / 2) - rt->oy) / rt->cell) - rt->y0;
+
+	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
+		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
+			int c = (j * WIN) + i;
+			const double q[2] = { cx(rt, i), cy(rt, j) };
+
+			if (!g[c] && in_pad(rt, s, q, w) &&
+			    off_edge(rt, q, w)) {
+				g[c] = 1;
+				if (k >= 0) {
+					rt->aim_of[c] = k;
+				}
+			}
+		}
+	}
+}
+
 // Marks in g the cells of the window a track of width w may end at on
 // pad s (NULL: none) for point p: 2 the cells along a long pad whose
 // nearest point of the line between its ends keeps the edge rule, then
-// 1 the cell of p, if p keeps it.  The box of the cells grows box
+// 1 the cell of p, if p keeps it, and the cells inside the pad where
+// the track may end (mark_inside).  The box of the cells grows box
 // (NULL: none).  Returns the number of cells.
 static int mark_ends(struct router *rt, unsigned char *g,
 		     const struct pcb_spot *s, const double p[2], double w,
@@ -1153,6 +1260,7 @@ static int mark_ends(struct router *rt, unsigned char *g,
 	if (c >= 0 && off_edge(rt, p, w)) {
 		g[c] = 1;
 	}
+	mark_inside(rt, g, s, w, -1);
 	for (c = 0; c < WIN * WIN; c++) {
 		if (!g[c]) {
 			continue;
@@ -1248,6 +1356,7 @@ static void aim_pad(struct router *rt, int k, double w)
 		}
 	}
 	aim_point(rt, k, am->p, w);
+	mark_inside(rt, rt->gb, &am->s, w, k);
 }
 
 // Marks 3 in gb the cells on the segment of aim k, a track's, not
@@ -1333,12 +1442,14 @@ static void aim_end(const struct router *rt, int c, double q[2])
 	}
 }
 
-// Marks the cells of the pads of the aims in inq.
-static void aim_pads(struct router *rt)
+// Marks the cells of the pads of the aims in inq, and for a track w
+// wide square into them (mark_square).
+static void aim_pads(struct router *rt, double w)
 {
 	for (size_t k = 0; k < rt->aims->n; k++) {
 		if (rt->aims->a[k].kind == AIM_PAD) {
-			mark_pad(rt, rt->inq, &rt->aims->a[k].s);
+			mark_pad(rt, rt->inq, &rt->aims->a[k].s, w);
+			mark_square(rt, &rt->aims->a[k].s, w);
 		}
 	}
 }
@@ -1346,6 +1457,9 @@ static void aim_pads(struct router *rt)
 // The ends of a section: points a and b, each in its pad (sa, sb), or
 // NULL for a point between; or b on the copper of aims (NULL: none);
 // and the way it leaves a by, plus 1, or 0 for any (lead of the router).
+// Of the whole connection, its end pads (ea, eb) and the copper it may
+// end on (ends), which every section crosses square (mark_square); and
+// the way the track comes into a, plus 1, or 0 (dir of the router).
 struct sect {
 	int lead;
 	const double *a;
@@ -1353,6 +1467,10 @@ struct sect {
 	const double *b;
 	const struct pcb_spot *sb;
 	const struct aims *aims;
+	const struct pcb_spot *ea;
+	const struct pcb_spot *eb;
+	const struct aims *ends;
+	int dir;
 };
 
 // The corners of a track: n points at xy.
@@ -1368,10 +1486,13 @@ static void new_search(struct router *rt)
 	memset(rt->inq, 0, sizeof rt->inq);
 	memset(rt->ga, 0, sizeof rt->ga);
 	memset(rt->gb, 0, sizeof rt->gb);
+	memset(rt->okway, 0, sizeof rt->okway);
+	memset(rt->stub, 0, sizeof rt->stub);
 	rt->tb[0] = rt->tb[1] = WIN;
 	rt->tb[2] = rt->tb[3] = -1;
 	rt->aims = NULL;
 	rt->lead = 0;
+	rt->dir = 0;
 	if (++rt->search == 0) {
 		memset(rt->stamp, 0, sizeof rt->stamp);
 		rt->search = 1;
@@ -1401,12 +1522,40 @@ static int section_window(struct router *rt, const struct conn *cn,
 			 mark_ends(rt, rt->gb, sc->sb, b, cn->w, rt->tb))) {
 		return 0;
 	}
-	mark_pad(rt, rt->inp, sc->sa);
-	mark_pad(rt, rt->inq, sc->sb);
+	mark_pad(rt, rt->inp, sc->sa, cn->w);
+	mark_pad(rt, rt->inq, sc->sb, cn->w);
+	mark_square(rt, sc->sa, cn->w);
+	mark_square(rt, sc->sb, cn->w);
+	mark_square(rt, sc->ea, cn->w);
+	mark_square(rt, sc->eb, cn->w);
 	if (sc->aims) {
-		aim_pads(rt);
+		aim_pads(rt, cn->w);
+	}
+	for (size_t k = 0; !sc->aims && sc->ends && k < sc->ends->n; k++) {
+		if (sc->ends->a[k].kind == AIM_PAD) {
+			mark_square(rt, &sc->ends->a[k].s, cn->w);
+		}
 	}
 	return 1;
+}
+
+// Whether the search may leave its start cell c the way d: within a
+// quarter of the lead, and where a track may not turn (mark_square),
+// on the way it comes in by.
+static int start_ok(const struct router *rt, int c, int d)
+{
+	if (rt->lead && abs(d - rt->lead + 1) > 2 &&
+	    abs(d - rt->lead + 1) < WAYS - 2) {
+		return 0;
+	}
+	return !rt->dir || (!rt->stub[c] && !rt->okway[c]) || d == rt->dir - 1;
+}
+
+// Whether a track may cross cell c the way d: any way but in a pad at
+// an end, along its axes there (mark_square).
+static int way_ok(const struct router *rt, int c, int d)
+{
+	return !rt->okway[c] || ((rt->okway[c] >> d) & 1U);
 }
 
 // In line: the section sc from cell ca to cell cb as one straight track,
@@ -1437,9 +1586,8 @@ static int straight(struct router *rt, const struct sect *sc, const int ce[2],
 	while (d < WAYS && (way_di[d] != di || way_dj[d] != dj)) {
 		d++;
 	}
-	if (!clear || d == WAYS ||
-	    (rt->lead && abs(d - rt->lead + 1) > 2 &&
-	     abs(d - rt->lead + 1) < WAYS - 2)) {
+	if (!clear || d == WAYS || !way_ok(rt, ca, d) || !way_ok(rt, cb, d) ||
+	    !start_ok(rt, ca, d)) {
 		return 0;
 	}
 	out->xy = pcb_alloc(4 * sizeof *out->xy);
@@ -1477,14 +1625,17 @@ static void expand(struct router *rt, int s)
 		int turn = 0;
 		struct step to;
 
-		// Straight while in a pad.
-		if ((rt->inp[c] || rt->inq[c]) && nd != d) {
+		// Straight while in a pad, or by one at an end (mark_square).
+		if ((rt->inp[c] || rt->inq[c] || rt->stub[c]) && nd != d) {
 			continue;
 		}
 		if (ni < 0 || nj < 0 || ni >= WIN || nj >= WIN) {
 			continue;
 		}
 		nc = (nj * WIN) + ni;
+		if (!way_ok(rt, nc, nd)) {
+			continue;
+		}
 		if (!rt->gb[nc] &&
 		    ((rt->bad[nc] & 2U) ||
 		     (rt->bad[nc] && !rt->inq[nc] && !rt->inp[nc]))) {
@@ -1566,8 +1717,7 @@ static int search_to(struct router *rt, int *best)
 		for (int d = 0; rt->ga[c] && d < WAYS; d++) {
 			struct step to = { (c * WAYS) + d, 0, WAYS };
 
-			if (rt->lead && abs(d - rt->lead + 1) > 2 &&
-			    abs(d - rt->lead + 1) < WAYS - 2) {
+			if (!start_ok(rt, c, d) || !way_ok(rt, c, d)) {
 				continue;
 			}
 
@@ -1635,26 +1785,56 @@ static int trace(struct router *rt, int goal, struct path *out)
 	return start;
 }
 
-// Puts the ends of the corners of out, from b to a, where they join
-// (qb, qa), the corner before b on b's line for the way goal enters,
-// then turns them round, from a to b.
-static void exact_ends(struct path *out, int goal, const double qa[2],
-		       const double qb[2])
+// Puts the first corner of p, a point of the grid, at q, the point
+// it joins, by legs along x and y no longer than half a cell's
+// diagonal, inside the copper it joins: the run to it goes on (or back)
+// to q along its way if that is x or y, then a leg square to it; else
+// a leg along x, then one along y.  So every run stays along x or y or
+// at 45 degrees, and the run that crosses a pad's edge is the search's.
+static void end_legs(struct path *p, const double q[2])
 {
-	double *xy = out->xy;
-	size_t m = out->n;
+	double *xy = p->xy;
+	double dx = q[0] - xy[0];
+	double dy = q[1] - xy[1];
+	int run_x = p->n >= 2 && fabs(xy[1] - xy[3]) < SAME;
+	int run_y = p->n >= 2 && fabs(xy[0] - xy[2]) < SAME;
+	double corner[2][2];
+	size_t k = 0;
 
-	if (m >= 3 && goal % 2 == 0) {
-		if (goal % WAYS == 0 || goal % WAYS == 4) {
-			xy[3] = qb[1];
-		} else {
-			xy[2] = qb[0];
-		}
+	if (run_x && !run_y) {
+		xy[0] = q[0];
+	} else if (run_y && !run_x) {
+		xy[1] = q[1];
+	} else if (fabs(dx) >= SAME && fabs(dy) >= SAME) {
+		corner[k][0] = q[0];
+		corner[k++][1] = xy[1];
 	}
-	xy[0] = qb[0];
-	xy[1] = qb[1];
-	xy[(2 * m) - 2] = qa[0];
-	xy[(2 * m) - 1] = qa[1];
+	if (fabs(q[0] - xy[0]) < SAME && fabs(q[1] - xy[1]) < SAME) {
+		xy[0] = q[0];
+		xy[1] = q[1];
+		return;
+	}
+	corner[k][0] = q[0];
+	corner[k++][1] = q[1];
+	p->xy = pcb_grow(p->xy, (2 * (p->n + k)) - 1, sizeof *p->xy);
+	memmove(p->xy + (2 * k), p->xy, 2 * p->n * sizeof *p->xy);
+	for (size_t i = 0; i < k; i++) {
+		p->xy[2 * i] = corner[k - 1 - i][0];
+		p->xy[(2 * i) + 1] = corner[k - 1 - i][1];
+	}
+	p->n += k;
+}
+
+// Puts the ends of the corners of out, from b to a, where they join
+// (qb, qa) by legs (end_legs), then turns them round, from a to b.
+static void exact_ends(struct path *out, const double qa[2], const double qb[2])
+{
+	double *xy = NULL;
+	size_t m = 0;
+
+	end_legs(out, qb);
+	xy = out->xy;
+	m = out->n;
 	for (size_t i = 0; i < m / 2; i++) {
 		for (size_t k = 0; k < 2; k++) {
 			double t = xy[(2 * i) + k];
@@ -1663,6 +1843,7 @@ static void exact_ends(struct path *out, int goal, const double qa[2],
 			xy[(2 * (m - 1 - i)) + k] = t;
 		}
 	}
+	end_legs(out, qa);
 }
 
 // Routes the section sc of the connection cn, both ends in the window
@@ -1686,6 +1867,7 @@ static int section(struct router *rt, const struct conn *cn,
 		return 0;
 	}
 	rt->lead = sc->lead;
+	rt->dir = sc->dir;
 	best = ce[0];
 	// Straight to b only where b is the point of the aim marked there.
 	if ((!sc->aims || rt->aim_of[ce[1]] == (int)sc->aims->near) &&
@@ -1707,7 +1889,7 @@ static int section(struct router *rt, const struct conn *cn,
 		end_at(rt, rt->gb, sc->sb, sc->b, goal / WAYS, qb);
 	}
 	end_at(rt, rt->ga, sc->sa, sc->a, start, qa);
-	exact_ends(out, goal, qa, qb);
+	exact_ends(out, qa, qb);
 	return 1;
 }
 
@@ -1743,9 +1925,11 @@ static int midpoint(const struct router *rt, const struct conn *cn,
 // A connection being routed in sections: from pa to pb, in its pads s0
 // and s1 (NULL for a point), or pb on the copper of aims (NULL: none),
 // in k sections, their joints the points of joint; the corners so far,
-// and where it got stuck; lead, the way it leaves pa by, plus 1, or 0.
+// and where it got stuck; lead, the way it leaves pa by, plus 1, or 0;
+// dir, the way a track comes into pa, plus 1, or 0 (struct sect).
 struct sections {
 	int lead;
+	int dir;
 	double pa[2];
 	double pb[2];
 	const struct pcb_spot *s0;
@@ -1767,6 +1951,26 @@ static int straight_on(const double a[2], const double b[2], const double c[2])
 
 	return fabs((ux * vy) - (uy * vx)) < SAME * hypot(ux, uy) &&
 	       (ux * vx) + (uy * vy) > 0;
+}
+
+// The way of the eight the last run of p goes, plus 1; 0 if none.
+static int run_dir(const struct path *p)
+{
+	const double *e = p->xy + (2 * p->n) - 4;
+	int di = 0;
+	int dj = 0;
+
+	if (p->n < 2) {
+		return 0;
+	}
+	di = (e[2] - e[0] > SAME) - (e[2] - e[0] < -SAME);
+	dj = (e[3] - e[1] > SAME) - (e[3] - e[1] < -SAME);
+	for (int d = 0; d < WAYS; d++) {
+		if (way_di[d] == di && way_dj[d] == dj && (di || dj)) {
+			return d + 1;
+		}
+	}
+	return 0;
 }
 
 // Routes section i of sn of the connection cn, and adds its corners;
@@ -1793,6 +1997,10 @@ static int add_section(struct router *rt, const struct conn *cn,
 	sc.sb = i == sn->k - 1 ? sn->s1 : NULL;
 	sc.aims = i == sn->k - 1 ? sn->aims : NULL;
 	sc.lead = i ? 0 : sn->lead;
+	sc.ea = sn->s0;
+	sc.eb = sn->s1;
+	sc.ends = sn->aims;
+	sc.dir = i ? run_dir(&sn->all) : sn->dir;
 	ok = section(rt, cn, &sc, &out, sn->near);
 	// The sections end to end, each joint once, and none a corner of
 	// a track that runs straight on through it.
@@ -2220,6 +2428,55 @@ static int run_sections(struct router *rt, const struct conn *cn,
 	return 0;
 }
 
+// Turns the corners of p round.
+static void turn_round(struct path *p)
+{
+	for (size_t i = 0; i < p->n / 2; i++) {
+		for (size_t k = 0; k < 2; k++) {
+			double t = p->xy[(2 * i) + k];
+
+			p->xy[(2 * i) + k] = p->xy[(2 * (p->n - 1 - i)) + k];
+			p->xy[(2 * (p->n - 1 - i)) + k] = t;
+		}
+	}
+}
+
+// Routes sn, of the connection cn, as run_sections; of two pads (both),
+// from the narrower, so the grid is laid through the center of the pad
+// with the least room to enter square, and with no way so, from the
+// other; the corners go from pa to pb all the same.
+static int pad_sections(struct router *rt, const struct conn *cn,
+			struct sections *sn, int both)
+{
+	struct sections rv = *sn;
+	int back = both && sn->s0 && sn->s1 &&
+		   fmin(sn->s1->w, sn->s1->h) < fmin(sn->s0->w, sn->s0->h);
+
+	memcpy(rv.pa, sn->pb, sizeof rv.pa);
+	memcpy(rv.pb, sn->pa, sizeof rv.pb);
+	rv.s0 = sn->s1;
+	rv.s1 = sn->s0;
+	for (int k = 0; k < (both ? 2 : 1); k++, back = !back) {
+		struct sections *u = back ? &rv : sn;
+
+		u->all.xy = NULL;
+		u->all.n = 0;
+		if (run_sections(rt, cn, u)) {
+			if (back) {
+				turn_round(&rv.all);
+				sn->all = rv.all;
+				sn->k = rv.k;
+			}
+			return 1;
+		}
+		memcpy(sn->near, u->near, sizeof sn->near);
+		free(u->all.xy);
+		u->all.xy = NULL;
+	}
+	sn->all.xy = NULL;
+	return 0;
+}
+
 // Takes back the connections from first on, the vias that the ends of a
 // connection that found no way made: they join nothing.
 static int unmade(struct router *rt, size_t first)
@@ -2232,14 +2489,103 @@ static int unmade(struct router *rt, size_t first)
 	return 0;
 }
 
+// Of pads a and c, the one that is the pin a decoupling capacitor at
+// the other decouples (pcb_decap): 1 c, 2 a; 0 if neither.
+static int decap_pin(const struct router *rt, const struct pcb_end *a,
+		     const struct pcb_end *c)
+{
+	for (int k = 0; k < 2; k++) {
+		const struct pcb_end *p = k ? c : a;
+		const struct pcb_end *o = k ? a : c;
+		struct pcb_decap dc;
+
+		if (pcb_decap_any(&rt->b, p->part, &dc) && dc.pad == p->pad &&
+		    dc.pin.part == o->part && dc.pin.pad == o->pad) {
+			return k ? 2 : 1;
+		}
+	}
+	return 0;
+}
+
+// The join from point p of pad s to point q, w wide, square out of s
+// along its axis ax (1 x, 2 y) for its stub and on (pcb_stub), then one
+// run at 45 degrees to q, into xy; returns 0 if there is none such.
+static int bend_path(const struct pcb_spot *s, const double p[2],
+		     const double q[2], double w, int ax, double xy[6])
+{
+	double dx = q[0] - p[0];
+	double dy = q[1] - p[1];
+	double ux = ax == 1 ? (dx < 0 ? -1 : 1) : 0;
+	double uy = ax == 2 ? (dy < 0 ? -1 : 1) : 0;
+	double run = ((dx * ux) + (dy * uy)) - fabs(ax == 1 ? dy : dx);
+
+	if (fabs(ax == 1 ? dy : dx) < PCB_SQUARE ||
+	    run < pcb_stub(s, p, ux, uy, w) - PCB_SQUARE) {
+		return 0;
+	}
+	xy[0] = p[0];
+	xy[1] = p[1];
+	xy[2] = p[0] + (run * ux);
+	xy[3] = p[1] + (run * uy);
+	xy[4] = q[0];
+	xy[5] = q[1];
+	return 1;
+}
+
+// Where no square join of a decoupling capacitor to its pin fits (the
+// capacitor at a pin of a fine pitch, in front of others): the join of
+// pads a and b of cn, spots sp, at the points of sn, square out of the
+// pin, or else of the capacitor's pad, and one run at 45 degrees into
+// the other (pcb_decap_bend), as the first of those that is legal;
+// returns its connection, or -1.
+static int decap_bend(struct router *rt, const struct conn *cn,
+		      const struct pcb_end *a, const struct pcb_end *b,
+		      const struct pcb_spot sp[2], const struct sections *sn,
+		      const char *ka, const char *kb)
+{
+	int pin = decap_pin(rt, a, b);
+
+	for (int k = 0; pin && k < 2; k++) {
+		// From the pin first.
+		int from = (pin == 1) == !k ? 1 : 0;
+		const double *p = from ? sn->pb : sn->pa;
+		const double *q = from ? sn->pa : sn->pb;
+		int axes = pcb_exit_axes(&sp[from]);
+
+		for (int ax = 1; ax <= 2; ax++) {
+			double xy[6];
+			struct path all = { NULL, 3 };
+
+			if (!(axes & ax) ||
+			    !bend_path(&sp[from], p, q, cn->w, ax, xy)) {
+				continue;
+			}
+			all.xy = pcb_alloc(sizeof xy);
+			for (size_t i = 0; i < 3; i++) {
+				size_t j = from ? 2 - i : i;
+
+				all.xy[2 * i] = xy[2 * j];
+				all.xy[(2 * i) + 1] = xy[(2 * j) + 1];
+			}
+			int l = add_link_track(rt, cn, ka, kb, all);
+
+			if (l >= 0) {
+				return l;
+			}
+		}
+	}
+	return -1;
+}
+
 // Joins pad a to pad b by the connection cn, on its layer: from the
 // center of a to the center of b (of a long pad, from any point of the
 // line between its ends, the nearest the other pad first; of a pad not
 // on the layer, from its via, end_spot), in sections (run_sections),
 // each within the window; or, with at, from the point at on copper of
 // the net, left any way, to a, on a grid laid through at, the
-// connection named by a and b all the same.  Returns 0 if there is no
-// way, and stuck says where.
+// connection named by a and b all the same.  A decoupling capacitor and
+// its pin with no square way joined are joined as decap_bend says.
+// Returns 0 if there is no way, and stuck says where.
 static int connect_once(struct router *rt, const struct conn *cn,
 			const struct pcb_end *a, const struct pcb_end *b,
 			const double *at)
@@ -2263,14 +2609,34 @@ static int connect_once(struct router *rt, const struct conn *cn,
 		return unmade(rt, first);
 	}
 	connect_ends(rt, cn, sp, at, &sn);
-	if (!run_sections(rt, cn, &sn)) {
-		tell_stuck(rt, cn, a, b, "to", sn.near);
-		free(sn.all.xy);
-		return unmade(rt, first);
-	}
 	ka = pcb_pad_key(&rt->b, a->part, a->pad);
 	kb = pcb_pad_key(&rt->b, b->part, b->pad);
-	l = add_link_track(rt, cn, ka, kb, sn.all);
+	l = -1;
+	if (!pad_sections(rt, cn, &sn, !at)) {
+		tell_stuck(rt, cn, a, b, "to", sn.near);
+		free(sn.all.xy);
+	} else {
+		l = add_link_track(rt, cn, ka, kb, sn.all);
+	}
+	if (l < 0 && !at && decap_pin(rt, a, b)) {
+		char *was = pcb_alloc(sizeof rt->stuck);
+
+		memcpy(was, rt->stuck, sizeof rt->stuck);
+		l = decap_bend(rt, cn, a, b, sp, &sn, ka, kb);
+		if (l < 0) {
+			memcpy(rt->stuck, was, sizeof rt->stuck);
+		} else if (rt->all->verbose) {
+			(void)fprintf(stderr,
+				      "%s: %s to %s, %.3f wide, a stub and "
+				      "one run at 45 degrees\n",
+				      rt->b.net[cn->net].name, pad_label(rt, a),
+				      pad_label(rt, b), cn->w);
+		}
+		free(was);
+		free(ka);
+		free(kb);
+		return l < 0 ? unmade(rt, first) : 1;
+	}
 	free(ka);
 	free(kb);
 	if (l < 0) {
@@ -3532,6 +3898,7 @@ static int run_stub(struct router *rt, struct pair *pr, const struct path *q,
 		pad_point(rt, &sp, sn.pa, pr->cn.w, sn.pb);
 		sn.s1 = &sp;
 		sn.lead = run_way(q, at, back);
+		sn.dir = sn.lead;
 		if (run_sections(rt, &pr->cn, &sn)) {
 			*out = sn.all;
 			*s = at;
@@ -4655,6 +5022,24 @@ static int decap_way(const struct router *rt, int n, const char *key)
 	return 0;
 }
 
+// Whether a decoupling capacitor of a block not routed here, placed,
+// decouples pad e of net n: the round of its block joins them, and
+// the capacitor's via is the pad's way to the plane.
+static int decap_later(const struct router *rt, int n, const struct pcb_end *e)
+{
+	for (size_t q = 0; rt->scope && q < rt->b.npart; q++) {
+		struct pcb_decap dc;
+
+		if (rt->b.part[q].placed &&
+		    !of_group(rt->b.part[q].name, rt->scope) &&
+		    pcb_decap_any(&rt->b, q, &dc) && dc.net == n &&
+		    dc.pin.part == e->part && dc.pin.pad == e->pad) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // A pad of a plane net that wants a via: its end, its spot, its part,
 // the width of its neck, the way the source says (-1 for none) and the
 // distance it says (NAN for none); of via PIN at DX DY of PART, its
@@ -4823,38 +5208,104 @@ static void stmt_lines(struct router *rt)
 	decap_lines(rt);
 }
 
-static int neck_clear(const struct router *rt, const struct via_pad *vp,
-		      const double at[2], const char **who)
+// The neck of the pad of vp to a via at at, square out of the pad
+// (pcb_neck_path), its jog by the pad or else by the via, into t, its
+// corners at xy (room for 4); returns 0 if there is no such neck.
+static int neck_track(const struct router *rt, const struct via_pad *vp,
+		      const double at[2], int jog, double xy[8],
+		      struct pcb_track *t)
 {
-	static struct pcb_breach br;
-	struct pcb_seg sg = { { vp->s.x, vp->s.y }, { at[0], at[1] } };
-	struct pcb_piece p = pcb_new_piece(vp->net, vp->s.layer, sg, vp->w);
-	double xy[4] = { vp->s.x, vp->s.y, at[0], at[1] };
-	struct pcb_track t = { vp->net, vp->s.layer, -1, vp->w, xy, 2 };
+	const double p[2] = { vp->s.x, vp->s.y };
 
+	*t = (struct pcb_track){ vp->net, vp->s.layer, -1, vp->w, xy, 0 };
+	t->n = pcb_neck_path(&vp->s, p, at, vp->w, rt->b.via_dia, jog, xy);
+	return t->n > 0;
+}
+
+// Whether a neck t of the pad of vp keeps clear: each run keeps every
+// rule of copper (pcb_piece_legal, the rule broken into br), and it
+// doubles no track of its net (pcb_side_by_side: a neck along the
+// track of a capacitor to its pin, which the next run would make anew
+// as copper laid twice; the neck of another pad beside it, each square
+// out of its pad, is none), nor a statement's (along_line); else 0,
+// what is in the way into *who.
+static int neck_ok(const struct router *rt, const struct via_pad *vp,
+		   const struct pcb_track *t, const char **who,
+		   struct pcb_breach *br)
+{
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		const struct pcb_track *u = &rt->b.track_[i];
 
 		if (u->net == vp->net && u->layer == vp->s.layer &&
-		    pcb_side_by_side(&t, u, NULL)) {
+		    !pcb_is_neck(&rt->b, u->link) &&
+		    pcb_side_by_side(t, u, NULL)) {
 			*who = "a track of its own net, which it would double";
 			return 0;
 		}
 	}
-	if (along_line(rt, vp, &t)) {
+	if (along_line(rt, vp, t)) {
 		*who = "the track a statement lays to another pin, which it "
 		       "would double";
 		return 0;
 	}
-	if (pcb_piece_legal(&rt->b, &p, !alone(rt), &br)) {
-		return 1;
+	for (size_t j = 1; j < t->n; j++) {
+		struct pcb_piece p = pcb_seg_piece(&rt->b, t, j);
+
+		if (!pcb_piece_legal(&rt->b, &p, !alone(rt), br)) {
+			*who = br->who;
+			return 0;
+		}
 	}
-	*who = br.who;
+	return 1;
+}
+
+// Whether a neck of the pad of vp to a via at at keeps clear (neck_ok):
+// of the shapes of neck_track, the first that does into t over xy; else
+// 0, what is in the way of the first into *who, and br the rule it
+// breaks (its rule NULL for none).
+static int neck_shape(const struct router *rt, const struct via_pad *vp,
+		      const double at[2], double xy[8], struct pcb_track *t,
+		      const char **who, struct pcb_breach *br)
+{
+	static struct pcb_breach first;
+	const char *by = NULL;
+
+	*who = NULL;
+	br->rule = NULL;
+	for (int jog = 0; jog < 2; jog++) {
+		if (!neck_track(rt, vp, at, jog, xy, t)) {
+			continue;
+		}
+		first.rule = NULL;
+		if (neck_ok(rt, vp, t, &by, &first)) {
+			return 1;
+		}
+		if (!*who) {
+			*who = by;
+			*br = first;
+		}
+	}
+	if (!*who) {
+		*who = "the pad's edge: no neck square out of the pad reaches "
+		       "it";
+	}
 	return 0;
 }
 
-// The score of the first place clear along the way d of the 16 from the
-// pad of vp (out from the part rather than over it), its place into at;
+// Whether a neck of the pad of vp to a via at at keeps clear
+// (neck_shape); else 0, what is in the way into *who.
+static int neck_clear(const struct router *rt, const struct via_pad *vp,
+		      const double at[2], const char **who)
+{
+	static struct pcb_breach br;
+	double xy[8];
+	struct pcb_track t;
+
+	return neck_shape(rt, vp, at, xy, &t, who, &br);
+}
+
+// The score of the first place clear along the way d (0 right, 1 up, 2
+// left, 3 down) from the pad of vp (out from the part rather than over it), its place into at;
 // FAR if none is, and what is in the way at the first of them the via
 // gap off the pad, where a designer looks first, copied into who (of
 // PAD_LABEL_LEN, if not NULL: a label is a buffer the next overwrites).
@@ -4906,8 +5357,25 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 	return FAR;
 }
 
-// Whether the via at (x, y) of the pad of vp, and its neck straight
-// from the pad, keep every rule (as free_at and neck_clear hold them);
+// Whether a straight neck from the pad of vp to a via at at keeps clear
+// (neck_ok): the neck to a via a statement places where no square one
+// reaches, the source's own (pcb_link_stated).
+static int straight_neck(const struct router *rt, const struct via_pad *vp,
+			 const double at[2])
+{
+	double xy[4] = { vp->s.x, vp->s.y, at[0], at[1] };
+	struct pcb_track t = { vp->net, vp->s.layer, -1, vp->w, xy, 2 };
+	struct pcb_breach br;
+	const char *by = NULL;
+
+	br.rule = NULL;
+	return neck_ok(rt, vp, &t, &by, &br);
+}
+
+// Whether the via at (x, y) of the pad of vp, and its neck square out
+// of the pad (neck_track), or with none clear straight from it
+// (straight_neck), keep every rule (as free_at and neck_clear
+// hold them);
 // else 0, the rule broken, by how much and where into who, of
 // PAD_LABEL_LEN.
 static int via_here(const struct router *rt, const struct via_pad *vp,
@@ -4915,22 +5383,26 @@ static int via_here(const struct router *rt, const struct via_pad *vp,
 {
 	struct pcb_breach br;
 	struct pcb_seg dot = { { at[0], at[1] }, { at[0], at[1] } };
-	struct pcb_seg sg = { { vp->s.x, vp->s.y }, { at[0], at[1] } };
 	struct pcb_piece v = pcb_new_piece(vp->net, -1, dot, rt->b.via_dia);
-	struct pcb_piece p = pcb_new_piece(vp->net, vp->s.layer, sg, vp->w);
+	double xy[8];
+	struct pcb_track t;
 	const char *by = "";
+	char text[PAD_LABEL_LEN];
 
 	memset(&br, 0, sizeof br);
-	if (!pcb_piece_legal(&rt->b, &v, !alone(rt), &br) ||
-	    !pcb_piece_legal(&rt->b, &p, !alone(rt), &br)) {
-		char text[PAD_LABEL_LEN];
-
+	if (!pcb_piece_legal(&rt->b, &v, !alone(rt), &br)) {
 		pcb_breach_text(&br, text, sizeof text);
 		(void)snprintf(who, PAD_LABEL_LEN, "it %.1100s", text);
 		return 0;
 	}
-	if (!neck_clear(rt, vp, at, &by)) {
-		(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+	if (!neck_shape(rt, vp, at, xy, &t, &by, &br) &&
+	    !straight_neck(rt, vp, at)) {
+		if (br.rule) {
+			pcb_breach_text(&br, text, sizeof text);
+			(void)snprintf(who, PAD_LABEL_LEN, "it %.1100s", text);
+		} else {
+			(void)snprintf(who, PAD_LABEL_LEN, "%s", by);
+		}
 		return 0;
 	}
 	return 1;
@@ -4943,7 +5415,7 @@ static int via_here(const struct router *rt, const struct via_pad *vp,
 static int via_at(const struct router *rt, const struct via_pad *vp,
 		  double at[2], char *who)
 {
-	double a = vp->want * (VIA_WAYS / 4) * PI / VIA_HALF;
+	double a = vp->want * PI / VIA_HALF;
 	struct disk_on v = { vp->s.x + (cos(a) * vp->dist),
 			     vp->s.y + (sin(a) * vp->dist), rt->b.via_dia / 2,
 			     -1, vp->net };
@@ -5023,31 +5495,27 @@ static int pad_way(const struct via_pad *vp)
 
 // The place for the via of the pad of vp, into at: the nearest clear
 // straight out of the pad (pad_way), or the way the source says; with
-// none clear there, the best of the ways along x and y, then of all 16
-// (via_along).  Returns 0 if none is, what is in the way straight out
+// no statement and none clear there, the best of the other ways along x
+// and y (via_along), and no other.  Returns 0 if none is, what is in the way straight out
 // (or the way the source says) into who, of PAD_LABEL_LEN.
 static int via_spot(const struct router *rt, const struct via_pad *vp,
 		    double at[2], char *who)
 {
-	int quarter = VIA_WAYS / 4;
-
 	if (exact(vp)) {
 		return via_at(rt, vp, at, who);
 	}
 	int out = vp->want >= 0 ? vp->want : pad_way(vp);
-	double best = via_along(rt, vp, out * quarter, at, who);
+	double best = via_along(rt, vp, out, at, who);
 
-	for (int step = quarter; vp->want < 0 && best > NEAR_FAR && step;
-	     step /= quarter) {
-		for (int d = 0; d < VIA_WAYS; d += step) {
-			double here[2];
-			double score = via_along(rt, vp, d, here, NULL);
+	for (int d = 0; vp->want < 0 && best > NEAR_FAR && d < VIA_WAYS; d++) {
+		double here[2];
+		double score = d == out ? FAR :
+					  via_along(rt, vp, d, here, NULL);
 
-			if (score < best) {
-				best = score;
-				at[0] = here[0];
-				at[1] = here[1];
-			}
+		if (score < best) {
+			best = score;
+			at[0] = here[0];
+			at[1] = here[1];
 		}
 	}
 	return best <= NEAR_FAR;
@@ -5062,16 +5530,29 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	struct pcb_via v = {
 		n, l, at[0], at[1], rt->b.via_dia, rt->b.via_drill
 	};
-	struct pcb_track t = { 0 };
-	struct pcb_seg sg = { { vp->s.x, vp->s.y }, { at[0], at[1] } };
+	struct pcb_track t;
+	double xy[8];
 
 	rt->b.via = pcb_grow(rt->b.via, rt->b.nvia, sizeof *rt->b.via);
 	rt->b.via[rt->b.nvia++] = v;
-	t.net = n;
+	const char *by = NULL;
+	struct pcb_breach br;
+
+	if (!neck_shape(rt, vp, at, xy, &t, &by, &br)) {
+		// None square is clear (via_here holds the via a statement
+		// places): straight, the source's own (pcb_link_stated).
+		t = (struct pcb_track){ n, vp->s.layer, l, vp->w, xy, 2 };
+		xy[0] = vp->s.x;
+		xy[1] = vp->s.y;
+		xy[2] = at[0];
+		xy[3] = at[1];
+	}
 	t.link = l;
-	t.layer = vp->s.layer;
-	t.w = vp->w;
-	add_track(rt, t, sg);
+	t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+	memcpy(t.xy, xy, 2 * t.n * sizeof *t.xy);
+	rt->b.track_ =
+		pcb_grow(rt->b.track_, rt->b.ntrack, sizeof *rt->b.track_);
+	rt->b.track_[rt->b.ntrack++] = t;
 	if (rt->all->verbose) {
 		(void)fprintf(stderr, "%s: via of %s.%s (%s) at %.3f %.3f\n",
 			      rt->b.net[n].name, vp->q->name,
@@ -5350,12 +5831,18 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		}
 	} else if (!holed(&vp)) {
 		vp.want = via_way(rt, &vp);
+		if (rt->exact_only != exact(&vp)) {
+			// Its pass is the other.
+			free(key);
+			return 1;
+		}
 		if (via_spot(rt, &vp, at, who)) {
 			add_via(rt, &vp, key, at);
 		} else if (exact(&vp)) {
 			ok = 0; // The place its statement says, or none.
 		} else if (has_link(rt, n, key, 1) ||
-			   (join && decap_way(rt, n, key))) {
+			   (join &&
+			    (decap_way(rt, n, key) || decap_later(rt, n, e)))) {
 			// The track of a capacitor to its pin is the way of
 			// the one of them with no room.
 			ok = 1;
@@ -6253,7 +6740,8 @@ static int tee_beside(const struct router *rt, const struct pcb_track *t,
 // net's copper, made anew whole.  The round's track beside a block's is
 // no such copper: the block's was there first; nor are two tracks the
 // round lays from pad to pad (pad_to_pad), as it lays them again, nor
-// a tee beside the copper it ends on (tee_beside).
+// a tee beside the copper it ends on (tee_beside), nor a neck or two
+// tracks out of one pad (pcb_doubles).
 static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -6269,7 +6757,7 @@ static void doubled_nets(const struct router *rt, int *fresh, size_t ours)
 			fresh[t->net] =
 				u->net == t->net && u->layer == t->layer &&
 				u->link >= 0 && (size_t)u->link < ours &&
-				pcb_side_by_side(t, u, NULL) &&
+				pcb_doubles(&rt->b, t, u, NULL) &&
 				!block_track(rt, t) && !block_track(rt, u) &&
 				!(pad_to_pad(rt, (size_t)t->link) &&
 				  pad_to_pad(rt, (size_t)u->link)) &&
@@ -6573,14 +7061,268 @@ static void lost_faults(struct router *rt)
 	}
 }
 
+// The neck of connection l kept, its pad's to its via, whose track is
+// not square (pcb_track_square): laid anew square out of the pad to the
+// via where it stands (pcb_neck_path), if that keeps every rule, so a
+// via stays where it is while its neck changes shape.
+static void square_neck(struct router *rt, long l)
+{
+	struct pcb_track *t = NULL;
+	const struct pcb_via *v = NULL;
+	const struct pcb_net *nt = &rt->b.net[rt->b.link[l].net];
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].link == l) {
+			if (t) {
+				return;
+			}
+			t = &rt->b.track_[i];
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		v = rt->b.via[i].link == l ? &rt->b.via[i] : v;
+	}
+	if (strcmp(rt->b.link[l].b, "via") != 0 || !t || !v || t->n < 2 ||
+	    pcb_track_square(&rt->b, t, NULL)) {
+		return;
+	}
+	for (size_t j = 0; j < nt->nend; j++) {
+		const struct pcb_part *q = &rt->b.part[nt->end[j].part];
+		const double at[2] = { v->x, v->y };
+		double *was = t->xy;
+		size_t nwas = t->n;
+		struct pcb_spot sp;
+		double xy[8];
+
+		if (!q->placed || !q->fp) {
+			continue;
+		}
+		pcb_spot(&rt->b, q, nt->end[j].pad, &sp);
+		if (hypot(sp.x - t->xy[0], sp.y - t->xy[1]) > SAME ||
+		    (sp.layer >= 0 && sp.layer != t->layer)) {
+			continue;
+		}
+		for (int jog = 0; jog < 2; jog++) {
+			const double p[2] = { sp.x, sp.y };
+			size_t n = pcb_neck_path(&sp, p, at, t->w, v->dia, jog,
+						 xy);
+
+			if (!n) {
+				continue;
+			}
+			t->xy = pcb_alloc(2 * n * sizeof *t->xy);
+			memcpy(t->xy, xy, 2 * n * sizeof *t->xy);
+			t->n = n;
+			pcb_index_stale(&rt->b);
+			if (pcb_link_legal(&rt->b, l, !alone(rt), NULL)) {
+				free(was);
+				return;
+			}
+			free(t->xy);
+			t->xy = was;
+			t->n = nwas;
+			pcb_index_stale(&rt->b);
+		}
+		return;
+	}
+}
+
+// Copies the copper of connection l into the old copper of rt.
+static void save_old(struct router *rt, long l)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		struct pcb_track t = rt->b.track_[i];
+
+		if (t.link != l) {
+			continue;
+		}
+		t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+		memcpy(t.xy, rt->b.track_[i].xy, 2 * t.n * sizeof *t.xy);
+		rt->old_track = pcb_grow(rt->old_track, rt->nold_track,
+					 sizeof *rt->old_track);
+		rt->old_track[rt->nold_track++] = t;
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		if (rt->b.via[i].link == l) {
+			rt->old_via = pcb_grow(rt->old_via, rt->nold_via,
+					       sizeof *rt->old_via);
+			rt->old_via[rt->nold_via++] = rt->b.via[i];
+		}
+	}
+}
+
+// Puts the copper of connection l of net n saved (save_old) back.
+static void put_old(struct router *rt, long l, int n)
+{
+	rt->b.link[l].net = n;
+	for (size_t k = 0; k < rt->nold_track; k++) {
+		struct pcb_track t = rt->old_track[k];
+
+		if (t.link == l) {
+			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+			memcpy(t.xy, rt->old_track[k].xy,
+			       2 * t.n * sizeof *t.xy);
+			rt->b.track_ = pcb_grow(rt->b.track_, rt->b.ntrack,
+						sizeof *rt->b.track_);
+			rt->b.track_[rt->b.ntrack++] = t;
+		}
+	}
+	for (size_t k = 0; k < rt->nold_via; k++) {
+		if (rt->old_via[k].link == l) {
+			rt->b.via = pcb_grow(rt->b.via, rt->b.nvia,
+					     sizeof *rt->b.via);
+			rt->b.via[rt->b.nvia++] = rt->old_via[k];
+		}
+	}
+	pcb_index_stale(&rt->b);
+}
+
+// Forgets the copper saved (save_old).
+static void free_old(struct router *rt)
+{
+	for (size_t i = 0; i < rt->nold_track; i++) {
+		free(rt->old_track[i].xy);
+	}
+	free(rt->old_track);
+	free(rt->old_via);
+	rt->old_track = NULL;
+	rt->old_via = NULL;
+	rt->nold_track = rt->nold_via = 0;
+}
+
+// The most tees a connection laid anew keeps (reshape).
+enum { TEES = 8 };
+
+// Whether point p is on a track of net n: of connection l (and off
+// its ends, with mid), or with l < 0, of any connection but not.
+static int on_track(const struct router *rt, int n, long l, long not,
+		    struct pcb_pt p, int mid)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->net != n || (l >= 0 && t->link != l) || t->link == not) {
+			continue;
+		}
+		if (mid && (hypot(p.x - t->xy[0], p.y - t->xy[1]) < PCB_ON ||
+			    hypot(p.x - t->xy[2 * t->n - 2],
+				  p.y - t->xy[2 * t->n - 1]) < PCB_ON)) {
+			continue;
+		}
+		for (size_t k = 1; k < t->n; k++) {
+			struct pcb_seg sg = {
+				{ t->xy[2 * k - 2], t->xy[2 * k - 1] },
+				{ t->xy[2 * k], t->xy[2 * k + 1] }
+			};
+
+			if (pcb_seg_dist(p, sg) < PCB_ON) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// The ends, up to max, of tracks of other connections of net n that
+// meet the copper of connection l on its way (tees); their number.
+static size_t tee_ends(const struct router *rt, int n, long l,
+		       struct pcb_pt *at, long *by, size_t max)
+{
+	size_t m = 0;
+
+	for (size_t j = 0; j < rt->b.ntrack; j++) {
+		const struct pcb_track *u = &rt->b.track_[j];
+
+		for (int e = 0; u->net == n && u->link != l && e < 2; e++) {
+			const double *p = u->xy + (e ? 2 * u->n - 2 : 0);
+			struct pcb_pt pt = { p[0], p[1] };
+
+			if (on_track(rt, n, l, -1, pt, 1)) {
+				if (m < max) {
+					at[m] = pt;
+					by[m] = u->link;
+				}
+				m++;
+			}
+		}
+	}
+	return m;
+}
+
+// Of each connection kept whose copper keeps every rule but its shape
+// (keep_legal), once the rest is routed: from pad to pad, it is laid
+// anew, square, if the round finds a way that keeps the tees on it;
+// else, and of a neck or a tee, the copper stays, its shape a fault of pcbcheck(1), so no
+// connection is lost for its shape.
+static void reshape(struct router *rt)
+{
+	for (size_t l = 0; l < rt->nkept && !spent(rt); l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+		int n = k->net;
+		struct pcb_end e[2];
+		size_t pad[2] = { 0, 0 };
+		long q[2] = { -1, -1 };
+		struct conn cn = { n, k->w, 0 };
+
+		if (!rt->square[l] || !rt->kept[l] || n < 0 || k->tee ||
+		    !strcmp(k->b, "via") || !strcmp(k->b, "plane")) {
+			continue;
+		}
+		q[0] = part_of_key(rt, n, k->a, &pad[0]);
+		q[1] = part_of_key(rt, n, k->b, &pad[1]);
+		struct pcb_pt tee[TEES];
+		long by[TEES];
+		size_t ntee = 0;
+		size_t nlink = rt->b.nlink;
+
+		if (q[0] < 0 || q[1] < 0 ||
+		    (ntee = tee_ends(rt, n, (long)l, tee, by, TEES)) > TEES) {
+			continue;
+		}
+		e[0] = (struct pcb_end){ (size_t)q[0], pad[0] };
+		e[1] = (struct pcb_end){ (size_t)q[1], pad[1] };
+		cn.layer = pcb_on_layer(&rt->b, n, e[0], e[1]);
+		save_old(rt, (long)l);
+		rt->kept[l] = 0;
+		rip(rt, n, (long)l);
+		int ok = connect(rt, &cn, &e[0], &e[1], NULL);
+
+		// A tee on the old copper must find the new under it.
+		for (size_t j = 0; ok && j < ntee; j++) {
+			ok = on_track(rt, n, -1, by[j], tee[j], 0);
+		}
+		if (!ok) {
+			for (size_t j = nlink; j < rt->b.nlink; j++) {
+				if (rt->b.link[j].net == n) {
+					rip(rt, n, (long)j);
+				}
+			}
+			rip(rt, n, (long)l);
+			put_old(rt, (long)l, n);
+			rt->kept[l] = 1;
+		}
+		// The links grow as it connects.
+		k = &rt->b.link[l];
+		if (rt->all->verbose) {
+			(void)fprintf(stderr, "%s: %s to %s %s\n",
+				      rt->b.net[n].name, k->a, k->b,
+				      ok ? "laid anew, square" :
+					   "keeps its copper, not square: no "
+					   "square way is found");
+		}
+		free_old(rt);
+	}
+}
+
 // Drops each connection kept whose copper is not legal among the copper
 // kept (pcb_link_legal, as pcbcheck(1) holds it: a part placed since, a
 // rule changed, the copper of the board round a block), each in turn,
 // the round's own first, so of two that come too near each other the
 // later stays, and a block's over the round's own: a deeper round laid
 // it, and this round wires round the blocks.  The copper goes, and the
-// connection is made anew.  A block's that comes on another block's
-// stays, a fault (block_on_block).  Returns whether it dropped any.
+// connection is made anew; but a neck of the round's own that is not
+// square is first laid square to its via (square_neck).  A block's
+// that comes on another block's stays, a fault (block_on_block).  Returns whether it dropped any.
 static int keep_legal(struct router *rt)
 {
 	int changed = 0;
@@ -6593,6 +7335,9 @@ static int keep_legal(struct router *rt)
 		struct pcb_breach br;
 
 		memset(&br, 0, sizeof br);
+		if (rt->kept[l] && n >= 0 && l < rt->ours) {
+			square_neck(rt, (long)l);
+		}
 		// A tee of a plane's net wider than the neck of the pad whose
 		// copper it ends on, a small part's that must heat alike, goes
 		// too.
@@ -6604,6 +7349,13 @@ static int keep_legal(struct router *rt)
 		    (hot ||
 		     (!pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
 		      !(l >= rt->ours && block_on_block(rt, l, &br))))) {
+			if (!hot &&
+			    pcb_link_fits(&rt->b, (long)l, !alone(rt), NULL)) {
+				// Not square alone: it stays for now
+				// (reshape).
+				rt->square[l] = 1;
+				continue;
+			}
 			rt->kept[l] = 0;
 			drop_why(rt, l, hot ? NULL : &br);
 			rip(rt, n, (long)l);
@@ -6683,14 +7435,18 @@ static void decap_tracks(struct router *rt)
 	}
 }
 
-// The vias of the plane nets, in order; with join, each pad with no
-// room for its own joins its net's copper that has one, and a pad that
-// finds no way is a fault.
+// The vias of the plane nets, in order, those a statement places
+// exactly (exact) first, so the others keep out of their places; with
+// join, each pad with no room for its own joins its net's copper that
+// has one, and a pad that finds no way is a fault.
 static void plane_vias(struct router *rt, const int *order, int join)
 {
-	for (size_t o = 0; o < rt->b.nnet; o++) {
-		if (rt->b.net[order[o]].plane >= 0) {
-			vias(rt, order[o], join);
+	for (int pass = 1; pass >= 0; pass--) {
+		rt->exact_only = pass;
+		for (size_t o = 0; o < rt->b.nnet; o++) {
+			if (rt->b.net[order[o]].plane >= 0) {
+				vias(rt, order[o], join);
+			}
 		}
 	}
 }
@@ -7019,6 +7775,7 @@ static int pass(const struct pcb_run *r)
 	doubled_nets(rt, fresh, ours);
 	rt->nkept = rt->b.nlink;
 	rt->kept = pcb_alloc((rt->nkept + 1) * sizeof *rt->kept);
+	rt->square = pcb_alloc(rt->nkept + 1);
 	rt->was = pcb_alloc((rt->nkept + 1) * sizeof *rt->was);
 	rt->why = (char **)pcb_alloc((rt->nkept + 1) * sizeof *rt->why);
 	for (size_t l = 0; l < rt->nkept; l++) {
@@ -7048,6 +7805,7 @@ static int pass(const struct pcb_run *r)
 	rt->stage = "free connections";
 	left = route_all(rt, order);
 	plane_vias(rt, order, 1);
+	reshape(rt);
 	lost_faults(rt);
 	stage[3] = cpu();
 	if (vias_made) {
@@ -7081,6 +7839,7 @@ static int pass(const struct pcb_run *r)
 	free(order);
 	free((void *)words);
 	free(rt->kept);
+	free(rt->square);
 	for (size_t l = 0; l < rt->nkept; l++) {
 		free(rt->why[l]);
 	}

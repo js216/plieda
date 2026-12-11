@@ -14,6 +14,10 @@
 
 #define PCB_SLACK 1e-6 // What a rule lets go of rounding, in mm.
 #define PCB_TOUCH 1e-9 // Copper this near touches, in mm.
+#define PCB_ON 1e-3 // A point this near copper is on it, in mm.
+// What a run of a track may be off along x or y, or off 45 degrees to
+// them, in mm: the rounding of the lock and more.
+#define PCB_SQUARE 1e-3
 
 // A piece of copper: a segment from a to b (a point, for a round pad or
 // a via) grown by r, or with rect the box a-b; on a layer (-1 every
@@ -78,9 +82,13 @@ struct pcb_breach {
 // the unplated holes.  The first rule broken goes to br, if not NULL.
 int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 		    struct pcb_breach *br);
-// The same of all the copper of connection l.
+// The same of all the copper of connection l, and of its tracks the
+// shape (pcb_track_square, or pcb_decap_bend), unless it is a track
+// statement's.
 int pcb_link_legal(const struct pcb *b, long l, int edge,
 		   struct pcb_breach *br);
+// The same, but for the shape: every rule of copper alone.
+int pcb_link_fits(const struct pcb *b, long l, int edge, struct pcb_breach *br);
 // The words of breach br: "comes D mm from WHAT at X Y, under RULE V",
 // or of a rule of no distance what it is in, into buf of n.
 void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n);
@@ -91,11 +99,71 @@ void pcb_breach_text(const struct pcb_breach *br, char *buf, size_t n);
 // the point of p nearest it into at; returns its part plus 1, or 0.
 int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p, char *why,
 		      size_t n, double at[2]);
+// The shape of routed copper (pcb(5), Shape): each run of a track goes
+// along x or y or at 45 degrees to them (pcb_square_run, of a run dx
+// dy), and a track ending at a pad of its net (its center, or a point of
+// a long pad's line) leaves it square: the run that crosses the pad's
+// edge goes along one of its axes (pcb_exit_axes: of a long pad,
+// pcb_pad_ends, its length alone) and on straight past the edge by the
+// track's width before a bend, or straight to the track's other end,
+// or to a bend in the ring of the via it ends at; runs inside the pad
+// are the pad's copper.  Returns 0 if track t breaks this, told in br:
+// rule angle (d, the angle in degrees), exit (d, the angle out of the
+// pad) or stub (d, how far past the edge it bends, limit, its width).
+int pcb_track_square(const struct pcb *b, const struct pcb_track *t,
+		     struct pcb_breach *br);
+// Every way track t breaks the shape of pcb_track_square, up to max of
+// them into br (NULL: none told): each end that leaves its pad off the
+// axis or turns short of the stub, each run askew besides; returns
+// their number, no more than max.
+size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
+			struct pcb_breach *br, size_t max);
+// Whether track t is the join of a decoupling capacitor to its pin
+// (pcb_decap), the one end pad its capacitor's pad and the other its
+// pin, in the one shape besides the square that pcb(5) allows it: square
+// out of one of the two pads (pcb_track_square) and from the end of the
+// stub one run at 45 degrees into the other, its runs inside the pads
+// as they may be; the pad entered at 45 degrees into oblique (NULL:
+// not wanted).  pcbroute(1) lays it only where it finds no square join.
+int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
+		   struct pcb_end *oblique);
+int pcb_square_run(double dx, double dy);
+// The axes a track leaves pad s along: 1 x, 2 y, 3 either.
+int pcb_exit_axes(const struct pcb_spot *s);
+// How far a track w wide from point p of pad s runs straight the way
+// (ux, uy), of x or y, before a bend: to the pad's edge, and w on.
+double pcb_stub(const struct pcb_spot *s, const double p[2], double ux,
+		double uy, double w);
+// The neck from point p of pad s to a via at v of ring diameter ring, w
+// wide, square (pcb_track_square): straight out along the axis nearer
+// v (of those of pcb_exit_axes), and a via off the axis by a jog of 45
+// degrees, right past the stub (pcb_stub) and on along the axis to v,
+// or with jog at v; a via beside the stub, at 45 degrees past it and on
+// square to the axis; a via nearer than the stub, straight to the point
+// beside it and on square in its ring.  Its corners, x and y by turns,
+// into xy; returns their number, 2 to 4, or 0 if no such neck reaches
+// v.
+size_t pcb_neck_path(const struct pcb_spot *s, const double p[2],
+		     const double v[2], double w, double ring, int jog,
+		     double xy[8]);
+// Whether connection l joins the pins of a track statement, 1, or is
+// the neck of a pad to the via a statement via PIN at DX DY of PART
+// places, 2: its copper is the source's, laid exactly, whatever its
+// shape (of a via, the neck a straight run where no square one reaches
+// the point); else 0.
+int pcb_link_stated(const struct pcb *b, long l);
 // Whether connection l (-1 none) is a neck: the track from a pad to its
 // via (of a plane, or of a layer change) or to its plane, the one copper
 // that may be narrower than the connections of its pad, as wide as
 // pcb_neck_width says and held to that alone.
 int pcb_is_neck(const struct pcb *b, long l);
+// Whether tracks t and u of one net on one layer double each other
+// (pcb_side_by_side, the stretch into *s): copper laid twice, but for a
+// neck beside a track (each pad's own, square out of it) and two
+// connections of one pad (each leaves it square, the one beside the
+// other).
+int pcb_doubles(const struct pcb *b, const struct pcb_track *t,
+		const struct pcb_track *u, struct pcb_seg *s);
 // Whether area l of b is laid in the round read: of the board's, any;
 // of a block's, one of things all the round knows (pcb_round_knows;
 // another is the board's, where what crosses it may cut it).

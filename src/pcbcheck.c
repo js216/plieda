@@ -86,7 +86,7 @@
 
 #define TOUCH PCB_TOUCH // Copper this near touches, in mm.
 #define SLACK PCB_SLACK // What a rule lets go of rounding, in mm.
-#define ON 1e-3 // A point this near copper is on it, in mm.
+#define ON PCB_ON // A point this near copper is on it, in mm.
 #define STROKE_STEP 0.05 // The step along a stroke against an opening.
 // Inked strokes nearer than this past touching overlap, in mm: of the
 // lock's rounding and more, less than any line's width.
@@ -116,7 +116,8 @@ enum {
 	HINT_LEN = 600, // for a hint,
 	MSG_LEN = 2048, // for a message,
 	LONG_MSG_LEN = 2800, // and for one of two pads and a net.
-	WHY_LEN = 1024 // Room for why parts clash.
+	WHY_LEN = 1024, // Room for why parts clash.
+	SHAPE_BREAKS = 32 // The breaks of a track's shape told at most.
 };
 
 // The check under way: the board; its pieces of copper, their sets
@@ -1156,8 +1157,7 @@ static int on_in_area(const struct pcb *b, char *const k[2], int ly)
 			continue;
 		}
 		for (size_t t = 0; bare && t < b->ntrack; t++) {
-			bare = b->track_[t].link != (int)i ||
-			       !b->track_[t].n;
+			bare = b->track_[t].link != (int)i || !b->track_[t].n;
 		}
 		for (size_t r = 0; bare && r < b->nregion; r++) {
 			if (b->region[r].area && b->region[r].net == l->net &&
@@ -2099,6 +2099,77 @@ static void check_ends(struct check *ck)
 					       ck->b.net[t->net].name);
 				fault(ck, msg, xy[0], xy[1]);
 			}
+		}
+	}
+}
+
+// The shape of each track (pcb_track_square), each way it breaks it a
+// fault: its runs along x or y or at 45 degrees, and square out of its
+// pads; but a track statement's, the source's own copper, is as the
+// source lays it, and so is the neck to a via a statement places (a
+// note), and the join of a decoupling capacitor to its pin of
+// a stub and one run at 45 degrees (pcb_decap_bend) is a note.
+static void check_shapes(struct check *ck)
+{
+	for (size_t i = 0; i < ck->b.ntrack; i++) {
+		const struct pcb_track *t = &ck->b.track_[i];
+		const char *net = ck->b.net[t->net].name;
+		struct pcb_breach br[SHAPE_BREAKS];
+		struct pcb_end ob;
+		size_t nb = pcb_track_breaks(&ck->b, t, br, SHAPE_BREAKS);
+		char msg[MSG_LEN];
+
+		int stated = nb ? pcb_link_stated(&ck->b, t->link) : 0;
+
+		if (stated == 2) {
+			tell(ck,
+			     "%s: note: net %s: the neck to the via its "
+			     "statement places %.300s, square out of no pad "
+			     "to that point, at %.3f %.3f\n",
+			     ck->b.file, net,
+			     !strcmp(br[0].rule, "angle") ? "runs askew" :
+			     !strcmp(br[0].rule, "exit")  ? "leaves its pad "
+							    "off its axis" :
+							    "turns short of its "
+							    "stub",
+			     br[0].at[0], br[0].at[1]);
+		}
+		if (!nb || stated) {
+			continue;
+		}
+		if (pcb_decap_bend(&ck->b, t, &ob)) {
+			const struct pcb_part *q = &ck->b.part[ob.part];
+
+			tell(ck,
+			     "%s: note: net %s: the join of a decoupling "
+			     "capacitor to its pin enters pad %s.%s (%s) at "
+			     "45 degrees, at %.3f %.3f\n",
+			     ck->b.file, net, q->name, q->fp->pad[ob.pad].name,
+			     pcb_ref(q), br[0].at[0], br[0].at[1]);
+			continue;
+		}
+		for (size_t k = 0; k < nb; k++) {
+			if (!strcmp(br[k].rule, "angle")) {
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %s runs askew, at "
+					       "%.1f degrees (a track runs "
+					       "along x or y or at 45 degrees "
+					       "to them)",
+					       net, br[k].d);
+			} else if (!strcmp(br[k].rule, "exit")) {
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %s leaves %.300s at "
+					       "%.1f degrees, off its axis",
+					       net, br[k].what, br[k].d);
+			} else {
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %s turns %.3f mm "
+					       "past the edge of %.300s, under "
+					       "%.3f (the track's width)",
+					       net, br[k].d, br[k].what,
+					       br[k].limit);
+			}
+			fault(ck, msg, br[k].at[0], br[k].at[1]);
 		}
 	}
 }
@@ -3562,9 +3633,9 @@ static void notes(struct check *ck)
 }
 
 // A note for each two tracks of one net on one layer that run side by
-// side, the one doubling the other (pcb_side_by_side): copper that is
-// there twice, told from the end of the stretch of the lesser x (of x
-// alike, the lesser y) to the other.
+// side, the one doubling the other (pcb_doubles): copper that is there
+// twice, told from the end of the stretch of the lesser x (of x alike,
+// the lesser y) to the other.
 static void doubled(const struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -3578,7 +3649,7 @@ static void doubled(const struct check *ck)
 			int up = 0;
 
 			if (u->net != t->net || u->layer != t->layer ||
-			    !pcb_side_by_side(t, u, &s)) {
+			    !pcb_doubles(b, t, u, &s)) {
 				continue;
 			}
 			up = s.a.x > s.b.x + SLACK ||
@@ -4651,6 +4722,7 @@ int main(int argc, char **argv)
 	check_maskweb(&ctx);
 	check_thermal(&ctx);
 	check_ends(&ctx);
+	check_shapes(&ctx);
 	check_widths(&ctx);
 	check_closed(&ctx);
 	check_on(&ctx);
