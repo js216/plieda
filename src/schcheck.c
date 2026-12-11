@@ -20,7 +20,9 @@
 //   drives, or a power input on one no power output drives (KiCad's
 //   pin not driven and power pin not driven): a net of class power, a
 //   supply flag's, is driven as by a power output, but meets no pin;
-//   a pin typed nc on no net needs no nc of the source.
+//   a pin typed nc on no net needs no nc of the source;
+//   a part, but one marked dnp yes or bom no, without a field the
+//   require record names, or with it empty.
 // The exit status is 1 on a fault, 2 if the file cannot be read.
 
 #include "util.h"
@@ -59,9 +61,14 @@ static const unsigned char pin_map[NTYPES][NTYPES] = {
 };
 
 // A part: its designator and the value of its key types (NULL for
-// none), NUMBER:TYPE,...
+// none), NUMBER:TYPE,...; its fields not empty, NAME=VALUE as written,
+// nfields of them; and whether it is of the bill of materials (not dnp
+// yes, nor bom no).
 struct part {
 	char *ref, *types;
+	char **fields;
+	size_t nfields;
+	int listed;
 };
 
 // A pin of a part: its part's designator, its number, its net (NULL for
@@ -79,6 +86,8 @@ struct pin {
 struct check {
 	struct part *parts;
 	size_t nparts;
+	char **require;
+	size_t nrequire;
 	struct pin *pins;
 	size_t npins;
 	char **nets;
@@ -165,10 +174,44 @@ static void read_part(struct check *ck, char **w, size_t n)
 	q = &ck->parts[ck->nparts++];
 	q->ref = xstrdup(w[1]);
 	q->types = NULL;
+	q->fields = NULL;
+	q->nfields = 0;
+	q->listed = 1;
 	for (size_t i = 3; i + 1 < n; i += 2) {
-		if (!strcmp(w[i], "types")) {
-			q->types = xstrdup(w[i + 1]);
+		const char *k = w[i];
+		const char *v = w[i + 1];
+		const char *eq = strchr(v, '=');
+		char *f = NULL;
+
+		if (!strcmp(k, "types")) {
+			q->types = xstrdup(v);
+		} else if ((!strcmp(k, "dnp") && !strcmp(v, "yes")) ||
+			   (!strcmp(k, "bom") && !strcmp(v, "no"))) {
+			q->listed = 0;
+		} else if (!strcmp(k, "field") && eq && eq[1]) {
+			f = xstrdup(v);
+		} else if (!strcmp(k, "mpn") || !strcmp(k, "rating")) {
+			// Of an older netlist, a field.
+			f = xmalloc(strlen(k) + strlen(v) + 2);
+			(void)sprintf(f, "%s=%s", k, v);
 		}
+		if (f) {
+			q->fields = (char **)xrealloc(
+				(void *)q->fields,
+				(q->nfields + 1) * sizeof *q->fields);
+			q->fields[q->nfields++] = f;
+		}
+	}
+}
+
+// Takes the require record w[0] .. w[n-1]: the fields required.
+static void read_require(struct check *ck, char **w, size_t n)
+{
+	for (size_t i = 1; i < n; i++) {
+		ck->require = (char **)xrealloc((void *)ck->require,
+						(ck->nrequire + 1) *
+							sizeof *ck->require);
+		ck->require[ck->nrequire++] = xstrdup(w[i]);
 	}
 }
 
@@ -247,6 +290,8 @@ static void read_netlist(struct check *ck, FILE *in)
 		ck->line++;
 		if (n >= 3 && !strcmp(w[0], "part")) {
 			read_part(ck, w, n);
+		} else if (n >= 1 && !strcmp(w[0], "require")) {
+			read_require(ck, w, n);
 		} else if (n >= 2 && !strcmp(w[0], "net")) {
 			read_net(ck, w, n);
 		} else if (n == 3 && !strcmp(w[0], "pin")) {
@@ -302,6 +347,33 @@ static void check_parts(struct check *ck)
 		}
 	}
 	free(done);
+}
+
+// Each part of the bill of materials without a field required.
+static void check_fields(struct check *ck)
+{
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+
+		for (size_t r = 0; q->listed && r < ck->nrequire; r++) {
+			const char *name = ck->require[r];
+			size_t len = strlen(name);
+			int has = 0;
+
+			for (size_t f = 0; f < q->nfields; f++) {
+				has = has ||
+				      (!strncmp(q->fields[f], name, len) &&
+				       q->fields[f][len] == '=');
+			}
+			if (!has) {
+				char msg[MSG_LEN];
+
+				xsnprintf(msg, "%.1000s has no field %.1000s",
+					  q->ref, name);
+				fault(ck, msg);
+			}
+		}
+	}
 }
 
 // Tells the pins of two types of net t that may not meet, once a pair,
@@ -402,7 +474,7 @@ static void check_types(struct check *ck)
 
 int main(int argc, char **argv)
 {
-	struct check ck = { NULL, 0, NULL, 0, NULL, NULL, 0, "stdin", 0, 0 };
+	struct check ck = { .file = "stdin" };
 
 	if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
 		(void)fprintf(stderr, "usage: schcheck [FILE.nl]\n");
@@ -423,11 +495,20 @@ int main(int argc, char **argv)
 	}
 	check_parts(&ck);
 	check_types(&ck);
+	check_fields(&ck);
 	for (size_t i = 0; i < ck.nparts; i++) {
 		free(ck.parts[i].ref);
 		free(ck.parts[i].types);
+		for (size_t f = 0; f < ck.parts[i].nfields; f++) {
+			free(ck.parts[i].fields[f]);
+		}
+		free((void *)ck.parts[i].fields);
 	}
 	free(ck.parts);
+	for (size_t i = 0; i < ck.nrequire; i++) {
+		free(ck.require[i]);
+	}
+	free((void *)ck.require);
 	for (size_t i = 0; i < ck.npins; i++) {
 		free(ck.pins[i].ref);
 		free(ck.pins[i].num);

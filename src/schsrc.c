@@ -87,7 +87,7 @@ void sch_warn(const char *fmt, ...)
 // field (field NAME VALUE) or the name of its show or hide.
 static int quotable(char **w, int n)
 {
-	if (n >= 1 && !strcmp(w[0], "show")) {
+	if (n >= 1 && (!strcmp(w[0], "show") || !strcmp(w[0], "require"))) {
 		return 1;
 	}
 	if (n < 2 || !strcmp(w[0], "note") || !strcmp(w[0], "layout") ||
@@ -7688,6 +7688,28 @@ static void read_show(struct reader *rd, char **w, int n,
 	}
 }
 
+// The statement require NAME... before the first page: the fields every
+// part of the bill of materials must have.
+static void read_require(struct reader *rd, char **w, int n,
+			 const struct page_read *ps)
+{
+	struct sch *s = rd->s;
+
+	if (s->npages || n < 2) {
+		if (!ps->k) {
+			fault(rd->faults,
+			      "%s: require NAME... before the first page",
+			      rd->where);
+		}
+		return;
+	}
+	for (int i = 1; i < n; i++) {
+		s->require = (char **)grow((void *)s->require, s->nrequire,
+					   sizeof *s->require);
+		s->require[s->nrequire++] = sch_strdup(w[i]);
+	}
+}
+
 // Notes the revision of page pg, if w of n words is its field Rev.
 static void note_rev(struct reader *rd, struct sch_page *pg, char **w, int n)
 {
@@ -7723,6 +7745,10 @@ static void page_record(struct reader *rd, char **w, int n,
 	}
 	if (!strcmp(w[0], "show")) {
 		read_show(rd, w, n, ps);
+		return;
+	}
+	if (!strcmp(w[0], "require")) {
+		read_require(rd, w, n, ps);
 		return;
 	}
 	if (!s->npages) {

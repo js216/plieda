@@ -29,6 +29,7 @@ layout TEXT
 about PART...
 badge SIDE [of PART...]
 show NAME...
+require NAME...
 KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [hide NAME]... [dnp] [bom no] [side WAY]
                         [flip]
@@ -71,7 +72,9 @@ or
 .SS Pages
 .B page
 opens a page, up to the next; a statement before the first, but
-.BR show ,
+.B show
+or
+.BR require ,
 is a fault.
 Pages are numbered in file order (99 at most), and designators are the
 page number and two digits (R401, R402, ... in source order), three if
@@ -143,6 +146,14 @@ marks a part not fitted: it stays on the board but is not assembled,
 its body is drawn crossed out, and DNP is drawn after its value.
 .B bom no
 leaves a part off the bill of materials, and nothing else.
+.B require
+before the first page names fields every part not
+.B dnp
+nor
+.B bom no
+must have, not empty; it is carried into the netlist, and
+.IR schcheck (1)
+tells a part without one.
 .B side
 the side of its text (a warning if there is no room for it there),
 .B flip
@@ -304,4 +315,4 @@ port IN load.1
 ground at load.2
 .fi
 .SH SEE ALSO
-schdraw(1), schnet(1), schsym(5), netlist(5)
+schdraw(1), schnet(1), schcheck(1), schsym(5), netlist(5)

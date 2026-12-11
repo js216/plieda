@@ -18,7 +18,8 @@
 // of its own, after the nets, nc if the source leaves it unconnected on
 // purpose, - if not, and each number a pin table has nc, nc; last, each
 // layout note is a layout record, by its group's full path (- outside
-// any), in the order of the pages and the source.
+// any), in the order of the pages and the source; and a require record
+// of the fields the source requires, if it does.
 // The parts and the pins of a net are sorted by designator and
 // pin, the nets by name, so the output of a source is always the same.
 
@@ -390,6 +391,21 @@ static void write_layout(const struct sch *page, size_t npage)
 	}
 }
 
+// Writes the require record of the fields every part must have, each
+// escaped, if the source has a require statement.
+static void write_require(const struct sch *s)
+{
+	if (!s->nrequire) {
+		return;
+	}
+	printf("require");
+	for (size_t i = 0; i < s->nrequire; i++) {
+		printf(" ");
+		field_put(stdout, s->require[i]);
+	}
+	printf("\n");
+}
+
 static void free_lib(struct sch_lib *sl)
 {
 	for (size_t k = 0; k < sl->ndir; k++) {
@@ -454,6 +470,7 @@ int main(int argc, char **argv)
 	}
 	write_lone_pins(part, npart);
 	write_layout(page, npage);
+	write_require(&page[0]);
 	free(part);
 	free(net);
 	free_lib(&sl);

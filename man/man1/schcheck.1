@@ -15,7 +15,8 @@ reads a netlist,
 .IR netlist (5),
 from the file or stdin, and tells on a line each pin on no net not
 marked nc or typed nc, each net of one pin, each part with all pins on
-one net, and each net of two classes.
+one net, each net of two classes, and each part, but one dnp yes or
+bom no, without a field its require record names, or with it empty.
 .PP
 By the electrical types of the pins
 .RB ( types ,
@@ -52,6 +53,7 @@ sheet.nl: R101.2 is on no net, and not marked nc
 sheet.nl: net N has one pin alone, R101.1
 sheet.nl: C102 has all its pins on net GND
 sheet.nl:12: net N is of class power and of class signal
+sheet.nl: R101 has no field mpn
 sheet.nl: net N joins out U401.6 and out U402.6
 sheet.nl: warning: net N joins tri U401.6 and out U402.6
 sheet.nl: net N: input U401.3, and no driver

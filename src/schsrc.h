@@ -239,6 +239,8 @@ struct sch {
 	size_t nbadge;
 	char **lib;
 	size_t nlib;
+	char **require; // The fields every part must have (require NAME...).
+	size_t nrequire;
 	// The room the drawing keeps, in points at scale 1, from the clear
 	// records of the sheet template: between a wire and a body of
 	// another net, or a body and a body (body); between text and
