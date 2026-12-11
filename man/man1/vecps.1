@@ -17,6 +17,9 @@ vecps \- draw vector files as pages of PostScript
 .IR name [, name ...]
 ] ... [
 .B \-n
+] [
+.B \-f
+.BR Title = \fIvalue\fP
 ]
 .IR file [= r , g , b [, line ]]
 \&...
@@ -60,6 +63,10 @@ to the boxes of the parts named, by name, designator, group or page
 labels each part's designator and each track, pad and wire's net.
 .B \-n
 writes the first file's names in their boxes.
+Each page of a sheet is bookmarked by its number and title, and
+.B \-f
+.BR Title = \fIvalue\fP
+is the title of the document.
 .PP
 Text is drawn in the stroke font of
 .IR vec (5),

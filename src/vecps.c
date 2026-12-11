@@ -251,6 +251,37 @@ static int page_of(const char *path, int k, double size[2])
 	return n;
 }
 
+// Writes the bookmark of page k (from 1) of the file: its number and
+// the title its page record gives.
+static void page_mark(const char *path, int k)
+{
+	FILE *f = fopen(path, "r");
+	char *buf = NULL;
+	size_t cap = 0;
+	int n = 0;
+
+	while (f && get_line(&buf, &cap, f) > 0) {
+		const char *r = buf;
+		double v[3];
+
+		if (scan(&r, "page %lf %lf %lf", &v[0], &v[1], &v[2]) == 3 &&
+		    ++n == k) {
+			char t[LINE];
+
+			r += strspn(r, " ");
+			(void)snprintf(t, sizeof t, "%d%s%.*s", k,
+				       *r ? " " : "", (int)strcspn(r, "\n"), r);
+			printf("[ /Title ");
+			ps_string(t, 0);
+			printf(" /Page %d /OUT pdfmark\n", k);
+		}
+	}
+	if (f) {
+		(void)fclose(f);
+	}
+	free(buf);
+}
+
 // Grows e by the extent of a file: of its drawing records alone, each
 // line by its half width and each disk by its radius.
 static void extent(const char *path, double e[4])
@@ -1004,7 +1035,7 @@ static void read_opts(int argc, char **argv, struct opts *o)
 		}
 	}
 	if (i == argc || (o->board && (o->region || o->names)) ||
-	    (!o->board && (o->sheet || o->nfield || o->turn))) {
+	    (!o->board && (o->sheet || o->turn))) {
 		usage();
 	}
 	o->a0 = i;
@@ -1661,7 +1692,18 @@ int main(int argc, char **argv)
 	       "%%%%EndComments\n",
 	       CREATOR, size[0], size[1], page ? page : 1);
 	prolog();
-	printf("[ /Creator (%s) /DOCINFO pdfmark\n", CREATOR);
+	printf("[ /Creator (%s)", CREATOR);
+	if (field_of(&o, "Title", NULL)) {
+		printf(" /Title ");
+		ps_string(field_of(&o, "Title", NULL), 0);
+	}
+	printf(" /DOCINFO pdfmark\n");
+	for (int pg = 1; pg <= page; pg++) {
+		char path[PATH_LEN];
+
+		path_of(path, argv[o.a0]);
+		page_mark(path, pg);
+	}
 	// A sheet is drawn page by page, each at its size and scale 1.
 	for (int pg = 1; pg <= (page ? page : 1); pg++) {
 		double pw = NAN;

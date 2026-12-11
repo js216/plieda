@@ -2867,8 +2867,9 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 		if (!strncmp(buf, "paper", strlen("paper")) &&
 		    read_numbers(buf + strlen("paper"), paper, 2, &end) == 2) {
 			if (print) {
-				printf("page %.0f %.0f %d\n", paper[0],
-				       paper[1], dr->sch.page);
+				printf("page %.0f %.0f %d %s\n", paper[0],
+				       paper[1], dr->sch.page,
+				       field(dr, "Title"));
 			}
 		} else if ((!strncmp(buf, "room", strlen("room")) &&
 			    read_numbers(buf + strlen("room"), room, 4, &end) ==
