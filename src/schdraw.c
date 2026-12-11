@@ -41,7 +41,11 @@
 // routed, each is ripped up and routed again among the others, and its
 // new path kept if it costs no more; then each two whose wires cross
 // are ripped up together and routed again, each first in turn, and the
-// cheapest of the three kept.
+// cheapest of the three kept.  Last, each piece of wire that bends
+// between two pins or junctions is laid straight from one of them where
+// a straight wire, no longer, would join the tree beyond the bend clear
+// (straighten): the test of the warning of a needless bend (look_bends)
+// on the grid.
 //
 // Blocks that nothing joins, side by side across the sheet or one over
 // another, are spread so the margins and the gaps between them come
@@ -1796,9 +1800,233 @@ static void reroute_crossings(struct draw *dr)
 	free(tried);
 }
 
+// The way from point a of the grid to the point b next to it.
+static int way_to(const struct draw *dr, int a, int b)
+{
+	int d = 0;
+
+	while (d < 3 && a + way_dx[d] + (way_dy[d] * dr->w) != b) {
+		d++;
+	}
+	return d;
+}
+
+// Whether point a is a node of the wires of group gr: a pin, an end or
+// a junction.
+static int is_node(const struct draw *dr, int a, const struct group *gr)
+{
+	return bits(ways(dr, a, gr)) != 2 || dr->pinnet[a] != -1;
+}
+
+// Whether point a is a pin or a junction of the wires of group gr.
+static int pin_or_junction(const struct draw *dr, int a, const struct group *gr)
+{
+	return dr->pinnet[a] != -1 || bits(ways(dr, a, gr)) > 2;
+}
+
+// Room for straightening a group: the points of a piece of its wire
+// (pt), and the points of its tree joined to the far end of the piece
+// (side), with a stack to find them.
+struct straight {
+	int *pt;
+	int *stack;
+	unsigned char *side;
+};
+
+// Marks in st->side the points joined to point f by wires of group gr;
+// returns their number, the points left in st->stack.
+static int straight_side(const struct draw *dr, const struct group *gr, int f,
+			 struct straight *st)
+{
+	int n = 1;
+
+	st->stack[0] = f;
+	st->side[f] = 1;
+	for (int i = 0; i < n; i++) {
+		int a = st->stack[i];
+		unsigned m = ways(dr, a, gr);
+
+		for (int d = 0; d < 4; d++) {
+			int b = a + way_dx[d] + (way_dy[d] * dr->w);
+
+			if ((m & way_bit(d)) && !st->side[b]) {
+				st->side[b] = 1;
+				st->stack[n++] = b;
+			}
+		}
+	}
+	return n;
+}
+
+// The steps of a straight wire of group gr from point a the way d, at
+// most len, to where it joins the tree on the far side (st->side) of
+// the piece taken off, as a T with no junction next to it, or to that
+// piece's far end f, coming in the way the piece came in (last); 0 if
+// it meets anything else first, or runs through a body, a pin or the
+// room of a text.
+static int straight_run(const struct draw *dr, const struct group *gr, int a,
+			int d, int len, int f, int last,
+			const struct straight *st)
+{
+	int p = a;
+
+	for (int k = 1; k <= len; k++) {
+		int x = (p % dr->w) + dr->x0 + way_dx[d];
+		int y = (p / dr->w) + dr->y0 + way_dy[d];
+		int e = edge(dr, (struct gstep){ p, d });
+		unsigned mine = 0;
+
+		if (!inside(dr, x, y) || e < 0 || dr->eown[e] >= 0 ||
+		    dr->etext[e]) {
+			return 0;
+		}
+		p = idx(dr, x, y);
+		if (p == f) {
+			return last == d ? k : 0;
+		}
+		mine = ways(dr, p, gr);
+		if (dr->blocked[p] || dr->pinnet[p] != -1 ||
+		    (ways(dr, p, NULL) & ~mine)) {
+			return 0;
+		}
+		if (mine) {
+			int t = st->side[p] && bits(mine) <= 2 &&
+				!next_to_dot(dr, (struct gpt){ x, y });
+
+			return t ? k : 0;
+		}
+	}
+	return 0;
+}
+
+// Sets the edges of the piece of wire st->pt of n points to the owner o.
+static void own_piece(struct draw *dr, const struct straight *st, int n, int o)
+{
+	for (int i = 1; i < n; i++) {
+		int w = way_to(dr, st->pt[i - 1], st->pt[i]);
+
+		dr->eown[edge(dr, (struct gstep){ st->pt[i - 1], w })] = o;
+	}
+}
+
+// Lays the piece of the wire of group g from the node a the way d0 to
+// the next node straight, if it bends between two pins or junctions
+// and a straight wire from a, no longer, would join the tree where the
+// piece does or beyond it (straight_run): from a pin the way the piece
+// leaves it, from a junction any way no other of its wires takes.
+// Returns whether it did.
+static int straighten_at(struct draw *dr, size_t g, int a, int d0,
+			 struct straight *st)
+{
+	struct group *gr = &dr->groups[g];
+	int n = 1;
+	int bend = 0;
+	int k = 0;
+	int d = 0;
+	int ns = 0;
+
+	st->pt[0] = a;
+	for (int b = a, dd = d0;;) {
+		unsigned bm = 0;
+		int nd = 0;
+
+		b += way_dx[dd] + (way_dy[dd] * dr->w);
+		st->pt[n++] = b;
+		if (b == a) {
+			return 0;
+		}
+		if (is_node(dr, b, gr)) {
+			break;
+		}
+		bm = ways(dr, b, gr);
+		while (!(bm & way_bit(nd)) || nd == (dd + 2) % 4) {
+			nd++;
+		}
+		bend = bend || nd != dd;
+		dd = nd;
+	}
+	if (!bend || !pin_or_junction(dr, a, gr) ||
+	    !pin_or_junction(dr, st->pt[n - 1], gr)) {
+		return 0;
+	}
+	own_piece(dr, st, n, -1);
+	ns = straight_side(dr, gr, st->pt[n - 1], st);
+	for (; d < 4 && !k; d++) {
+		if (dr->pinnet[a] != -1 ? d == d0 :
+					  !(ways(dr, a, gr) & way_bit(d))) {
+			k = straight_run(
+				dr, gr, a, d, n - 1, st->pt[n - 1],
+				way_to(dr, st->pt[n - 2], st->pt[n - 1]), st);
+		}
+	}
+	for (int i = 0; i < ns; i++) {
+		st->side[st->stack[i]] = 0;
+	}
+	if (!k) {
+		own_piece(dr, st, n, (int)g);
+		return 0;
+	}
+	d--;
+	for (int i = 0; i < k; i++) {
+		dr->eown[edge(dr, (struct gstep){ a, d })] = (int)g;
+		a += way_dx[d] + (way_dy[d] * dr->w);
+	}
+	ns = 0;
+	for (size_t i = 0; i < gr->nedge; i++) {
+		ns += dr->eown[gr->edge[i]] == (int)g;
+	}
+	gr->edge =
+		xrealloc(gr->edge, ((size_t)ns + (size_t)k) * sizeof *gr->edge);
+	gr->nedge = 0;
+	for (int e = 0; e < 2 * dr->w * dr->h; e++) {
+		if (dr->eown[e] == (int)g) {
+			gr->edge[gr->nedge++] = e;
+		}
+	}
+	gr->cost += STEP * (k - (n - 1));
+	return 1;
+}
+
+// Straightens the wires of each group: each piece from a pin or a
+// junction to the next that bends, where a straight wire from one of
+// its ends would join the tree in its place (straighten_at), until
+// none is left.
+static void straighten(struct draw *dr)
+{
+	size_t n = (size_t)dr->w * (size_t)dr->h;
+	struct straight st = { NULL, NULL, NULL };
+
+	st.pt = sch_alloc((n + 1) * sizeof *st.pt);
+	st.stack = sch_alloc((n + 1) * sizeof *st.stack);
+	st.side = sch_alloc(n);
+	for (size_t g = 0; g < dr->ngroups; g++) {
+		const struct group *gr = &dr->groups[g];
+		size_t most = gr->nedge;
+		int more = 1;
+
+		for (size_t t = 0; more && t < most; t++) {
+			more = 0;
+			for (size_t i = 0; !more && i < 2 * gr->nedge; i++) {
+				int e = gr->edge[i / 2];
+				int a = (e / 2) +
+					(i % 2 ? (e % 2 ? dr->w : 1) : 0);
+
+				for (int d = 0; !more && d < 4; d++) {
+					more = is_node(dr, a, gr) &&
+					       (ways(dr, a, gr) & way_bit(d)) &&
+					       straighten_at(dr, g, a, d, &st);
+				}
+			}
+		}
+	}
+	free(st.pt);
+	free(st.stack);
+	free(st.side);
+}
+
 // Routes all groups: in order, the one that fails put first and all
 // again; then each ripped up and routed again among the rest, and each
-// two that cross routed again together.
+// two that cross routed again together; then their bends straightened.
 static void route_all(struct draw *dr)
 {
 	size_t *order = sch_alloc((dr->ngroups + 1) * sizeof *order);
@@ -1818,6 +2046,7 @@ static void route_all(struct draw *dr)
 		}
 	}
 	reroute_crossings(dr);
+	straighten(dr);
 	free(order);
 }
 
