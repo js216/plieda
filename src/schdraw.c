@@ -195,12 +195,13 @@ struct draw {
 	size_t npolys;
 	struct label *labels; // One for each part, if it has one.
 	struct name_text *names; // One for each name statement.
-	// Of each part, a flag that underlines its name: the units its text
-	// stands back toward the pin it hangs from, to start where a name
-	// would (back), and the part of that pin (hang, -1 none); of each
-	// part, the descent of the names and such flags on its pins, which
-	// all keep, on one baseline over their wires (descent).
-	int *back;
+	// Of each part, a flag that underlines its name: the points its
+	// text stands back toward the pin it hangs from, to start where the
+	// names of that pin's column do, if it has any (back), and the part
+	// of that pin (hang, -1 none); of each part, the descent of the
+	// names and such flags on its pins, which all keep, on one baseline
+	// over their wires (descent).
+	double *back;
 	long *hang;
 	double *descent;
 	int failed;
@@ -1947,8 +1948,8 @@ static int flag_box(const struct draw *dr, const struct sch_part *q,
 	w = sch_text_width(q->text, FLAG_TEXT);
 	if (underlines(q, b)) {
 		ta->align = out == SCH_L ? 2 : 0;
-		ta->x = b[0] + (way_dx[out] *
-				(NAME_PAD - (h < 0 ? 0 : dr->back[i] * GRID)));
+		ta->x = b[0] +
+			(way_dx[out] * (NAME_PAD - (h < 0 ? 0 : dr->back[i])));
 		ta->y = b[1] + NAME_GAP +
 			(h < 0 ? name_descent(q->text) : dr->descent[h]);
 		b[0] = out == SCH_L ? ta->x - w : ta->x;
@@ -2641,10 +2642,51 @@ static long pin_part(const struct draw *dr, int net, struct gpt a, int d)
 	return -1;
 }
 
+// How far out from the end of pin p of part h (points) the names on
+// the column of its pins that p stands in start: NAME_PAD, and past
+// each pin number of the column by the room of text.  Sets *named if
+// a name statement is on a pin of the column.
+static double column_start(const struct draw *dr, size_t h, struct sch_at p,
+			   int *named)
+{
+	const struct sch_part *q = &dr->sch.part[h];
+	int across = p.dir % 2 == 0;
+	double start = NAME_PAD;
+
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		const struct sch_netname *nn = &dr->sch.netname[n];
+		struct sch_at a = { 0, 0, 0 };
+
+		if (nn->part == h) {
+			a = sch_pin_at(q, nn->pin);
+			*named = *named || (a.dir == p.dir &&
+					    (across ? a.x == p.x : a.y == p.y));
+		}
+	}
+	for (size_t k = 0; k < q->dev->shape->npin; k++) {
+		struct sch_at a = sch_pin_at(q, k);
+		double b[4];
+		double reach = 0;
+
+		if (a.dir != p.dir || (across ? a.x != p.x : a.y != p.y) ||
+		    !pin_number_box(q, k, b)) {
+			continue;
+		}
+		reach = across ? (way_dx[p.dir] > 0 ? b[2] - (p.x * GRID) :
+						      (p.x * GRID) - b[0]) :
+				 (way_dy[p.dir] > 0 ? b[3] - (p.y * GRID) :
+						      (p.y * GRID) - b[1]);
+		start = fmax(start, reach + dr->sch.clear_text);
+	}
+	return start;
+}
+
 // Hangs the text of each flag q that underlines its name from the pin
-// it stands out from in line, to start as a name on that pin's wire
-// would, where its own wire runs straight from the pin to it and on
-// under the text with nothing joining or crossing it.  Then gives each
+// it stands out from in line, where its own wire runs straight from
+// the pin to it and on under the text with nothing joining or crossing
+// it: to start where the names of the pin's column do, if it has any,
+// else to end short of its line by the pad of a name, but past the pin
+// numbers of the column by the room of text.  Then gives each
 // part the deepest descent of the names and such flags on its pins.
 static void hang_flags(struct draw *dr)
 {
@@ -2707,7 +2749,18 @@ static void hang_flags(struct draw *dr)
 				dr->hang[i] = -1;
 			}
 		}
-		dr->back[i] = k;
+		if (dr->hang[i] >= 0) {
+			struct sch_at p = { f.x + (way_dx[f.dir] * k),
+					    f.y + (way_dy[f.dir] * k),
+					    (f.dir + 2) % 4 };
+			int named = 0;
+			double st = column_start(dr, (size_t)dr->hang[i], p,
+						 &named);
+
+			dr->back[i] = (k * GRID) + NAME_PAD - st;
+			dr->back[i] = named ? dr->back[i] :
+					      fmin(0, dr->back[i]);
+		}
 	}
 	for (size_t i = 0; i < dr->sch.nnetname; i++) {
 		size_t k = dr->sch.netname[i].part;
