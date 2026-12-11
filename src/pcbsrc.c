@@ -4782,6 +4782,30 @@ static int via_to_turn(const struct pcb *b, struct pcb_end p, int n)
 	return n < 0 || b->net[n].plane >= 0;
 }
 
+// Faults a via statement of a pin an earlier one names too: the last
+// would hold, the earlier said for nothing.
+static void via_twice(struct pcb *b, size_t i)
+{
+	const struct pcb_stmt *st = &b->stmt[i];
+	struct pcb_end p = { 0, 0 };
+
+	if (!pcb_pin(b, st->w[1], &p)) {
+		return;
+	}
+	for (size_t j = 0; j < i; j++) {
+		const struct pcb_stmt *o = &b->stmt[j];
+		struct pcb_end e = { 0, 0 };
+
+		if (o->n > 1 && !strcmp(o->w[0], "via") &&
+		    pcb_pin(b, o->w[1], &e) && same_pin(b, e, p)) {
+			pcb_error(b, st->line,
+				  "via %s: its via is said by line %d too",
+				  st->w[1], o->line);
+			return;
+		}
+	}
+}
+
 static void read_vias(struct pcb *b)
 {
 	for (size_t i = 0; i < b->nown; i++) {
@@ -4791,6 +4815,9 @@ static void read_vias(struct pcb *b)
 
 		if (strcmp(st->w[0], "via") != 0) {
 			continue;
+		}
+		if (st->n > 1) {
+			via_twice(b, i);
 		}
 		if (pcb_is_via_by(st)) {
 			read_via_by(b, st);
