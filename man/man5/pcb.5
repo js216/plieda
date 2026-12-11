@@ -239,7 +239,7 @@ box itself stays open, and statements add up.
 In a block's round it holds only where the round knows THING.
 .TP
 .B via
-WAY: nearest clear place out that way only; WAY DIST: exactly DIST
+WAY: nearest clear place straight out that way only; WAY DIST: exactly DIST
 (0 to 10) from the pad's center; at DX DY of PART: exactly there.
 An exact place not clear is the fault no room for the via.
 by PIN2: no via, joining the plane through PIN2's via by copper a
@@ -298,6 +298,31 @@ on bottom ps.pos.c1.2 ps.fan.j.2
 hop dsp.board.sw3.sc.A8 under dsp.board.sw1.sa.A5
 area SMPS_GND on top over ps.ctl.u ps.ctl.css
 .fi
+.SS Shape
+Each run of routed copper goes along x or y or at 45 degrees to them.
+A track leaves and enters a pad along the pad's axis (of a long pad,
+twice as long as wide or more, its length; of any other, x or y),
+straight past the edge by the track's width before it bends; inside the
+pad, legs along x and y reach its center.
+A neck is such a stub and, to a via off the axis, a jog of 45 degrees.
+A via stands straight out of its pad, or the way its statement says;
+with no statement and no clear place out, at the nearest straight along
+x or y another way, and nowhere else.
+.PP
+Three shapes are allowed, as notes, not faults: the copper of a
+.B track
+statement; a neck to the place a
+.B via
+.I PIN
+.B at
+statement says that no square neck reaches, laid straight; and the
+join of a decoupling capacitor (as under Widths, or a capacitor whose
+reference is C and a number) to the pin it decouples, where no square
+track is found: a straight stub out of one pad along its axis, past
+the edge by the track's width, and one run at 45 degrees into the
+other.
+Kept copper that breaks the shape and cannot be laid anew square
+stays, a fault.
 .SS Text
 .B ref
 SIDE puts a designator by that side of the courtyard, at its start,

@@ -31,7 +31,10 @@ Statements naming nothing known or malformed; a plane via in no region;
 zones nearer than rule zonegap; a net in pieces, or a piece of two
 nets; copper nearer than clearance or the edge rule, or a hole's wall
 than holegap; a track not ending
-on a pad, via, plane, fork or tee; copper narrower than its width; a
+on a pad, via, plane, fork or tee; a track not square
+.RI ( pcb (5),
+Shape): a run askew (at A degrees), leaving a pad off its axis, or
+turning nearer the pad's edge than its width; copper narrower than its width; a
 track off the layer an on statement says, or a track statement not
 laid as written; a track in a pass strip or clear courtyard; a via
 within viagap, drills within drillgap, mask webs under maskweb; a small
@@ -57,7 +60,11 @@ ref statement that would fit.
 Notes are not faults: a dropped area piece; unplaced groups and their
 nets; doubled tracks; a pair running apart; a loose group of three
 parts or more in a block; a decoupling capacitor far from its pin, past
-a series part, or with a series part on its ground pad; and always how
+a series part, or with a series part on its ground pad; its join to its
+pin entering a pad at 45 degrees, and a neck to a via at an exact place
+not square
+.RI ( pcb (5),
+Shape); and always how
 full the board is and its largest empty rectangle.
 .SS Output
 Each line names first what it is about (net, part, group), so grep
