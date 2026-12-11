@@ -4299,8 +4299,30 @@ static void label_lines(struct draw *dr, const struct label *b)
 	}
 }
 
+// Writes the field records of part q: what it is, for the viewer.
+static void part_fields(const struct draw *dr, const struct sch_part *q)
+{
+	if (q->value && *q->value) {
+		printf("field %s value %s\n", q->name, q->value);
+	}
+	printf("field %s symbol %s\nfield %s page %d\n", q->name, q->dev->name,
+	       q->name, dr->sch.page);
+	for (size_t i = 0; i < q->nfield; i++) {
+		if (*q->field[(2 * i) + 1]) {
+			printf("field %s %s %s\n", q->name, q->field[2 * i],
+			       q->field[(2 * i) + 1]);
+		}
+	}
+	if (q->dnp) {
+		printf("field %s dnp yes\n", q->name);
+	}
+	if (q->nobom) {
+		printf("field %s bom no\n", q->name);
+	}
+}
+
 // Writes part q: a flag, of its net, drawn lit with it; else its name,
-// symbol, pins and label b.
+// fields, symbol, pins and label b.
 static void write_part(struct draw *dr, const struct sch_part *q,
 		       const struct label *b)
 {
@@ -4321,6 +4343,7 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 	       dr->oy + ((bx[1] * GRID - 2) * dr->sc),
 	       dr->ox + ((bx[2] * GRID + 2) * dr->sc),
 	       dr->oy + ((bx[3] * GRID + 2) * dr->sc));
+	part_fields(dr, q);
 	symbol(dr, q);
 	pin_numbers(dr, q);
 	pin_names(dr, q);

@@ -11,7 +11,9 @@
 // says first what it is, by KiCad's name of the layer (layer F.Cu); a
 // part's records are bracketed by part, a net's by net (with its class,
 // if the netlist gives it one), and a plane is a zone of its net; each
-// part's box is given by name, so pcbview names and selects them.  A
+// part's box is given by name, so pcbview names and selects them, and
+// what it is by field records (its value, symbol, footprint, place and
+// the netlist's fields), so pcbview shows it selected.  A
 // designator is a text record of its part (mirrored on the bottom), the
 // Gerber's strokes of it, so a viewer knows it for the part's label.
 // A part with no place (not placed, and no unplaced statement leaves it
@@ -131,6 +133,41 @@ static int by_name(const void *lhs, const void *rhs)
 	return (x->q > y->q) - (x->q < y->q);
 }
 
+// Writes the field records of part q: what it is, for the viewer.
+static void fields(FILE *out, const struct pcb_part *q)
+{
+	const char *n = q->name;
+
+	if (q->value && *q->value) {
+		(void)fprintf(out, "field %s value %s\n", n, q->value);
+	}
+	if (q->type && *q->type) {
+		(void)fprintf(out, "field %s symbol %s\n", n, q->type);
+	}
+	if (q->fp && q->fp->name) {
+		(void)fprintf(out, "field %s footprint %s\n", n, q->fp->name);
+	}
+	(void)fprintf(out, "field %s side %s\n", n,
+		      q->bottom ? "bottom" : "top");
+	if (q->placed) {
+		(void)fprintf(out, "field %s rot %d\nfield %s at %.4f %.4f\n",
+			      n, q->rot, n, q->x, q->y);
+	}
+	for (size_t i = 0; i < q->nfield; i++) {
+		if (!*q->field[(2 * i) + 1]) {
+			continue;
+		}
+		(void)fprintf(out, "field %s %s %s\n", n, q->field[2 * i],
+			      q->field[(2 * i) + 1]);
+	}
+	if (q->dnp) {
+		(void)fprintf(out, "field %s dnp yes\n", n);
+	}
+	if (q->nobom) {
+		(void)fprintf(out, "field %s bom no\n", n);
+	}
+}
+
 static void v_end(void *ctx)
 {
 	struct vec_out *v = ctx;
@@ -150,6 +187,7 @@ static void v_end(void *ctx)
 			(void)fprintf(v->out, "name %s %.4f %.4f %.4f %.4f\n",
 				      order[i].name, bx[0], bx[1], bx[2],
 				      bx[3]);
+			fields(v->out, &b->part[order[i].q]);
 		}
 	}
 	free(order);

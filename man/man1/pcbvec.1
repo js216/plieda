@@ -25,7 +25,9 @@ file for each layer
 writes, of the same name (top.vec, in1.vec, ..., topsilk.vec), and
 drill.vec, from the same description, each copper layer even if empty.
 Each begins with its KiCad layer record; parts, nets and zones are
-bracketed, part boxes named, designators text records of their part.
+bracketed, part boxes named, designators text records of their part,
+and each part's value, symbol, footprint, side, rot, place (at, in mm)
+and netlist fields (mpn, ...), and dnp and bom if set, field records.
 It draws the board's section of the layout.
 A part with no place is not drawn, is named on stderr, and the exit
 status is 1.
