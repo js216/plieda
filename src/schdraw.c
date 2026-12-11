@@ -3207,29 +3207,34 @@ static void about_records(const struct draw *dr)
 }
 
 // Writes the note records of the notes of group g from note i on, at
-// the boxes from first on, and marks them done.
+// the boxes from first on, the notes for the reader first and then the
+// layout notes (layout records), and marks them done.
 static void put_notes(struct draw *dr, size_t i, size_t first, char *done)
 {
 	const char *g = dr->sch.note[i].group;
+	size_t m = first;
 
-	for (size_t j = i, m = first; j < dr->sch.nnote; j++) {
-		const double *nb = NULL;
+	for (int lay = 0; lay < 2; lay++) {
+		for (size_t j = i; j < dr->sch.nnote; j++) {
+			const double *nb = NULL;
 
-		if (done[j] || !same_group(g, dr->sch.note[j].group)) {
-			continue;
+			if (done[j] || !same_group(g, dr->sch.note[j].group) ||
+			    dr->sch.note[j].layout != lay) {
+				continue;
+			}
+			done[j] = 1;
+			dr->note_of[m] = j;
+			nb = dr->note_box[m++];
+			printf("%s %.3f %.3f %s %s\n", lay ? "layout" : "note",
+			       dr->ox + ((nb[0] + nb[2]) / 2 * dr->sc),
+			       dr->oy + ((nb[1] + nb[3]) / 2 * dr->sc),
+			       g ? g : "-", dr->sch.note[j].text);
 		}
-		done[j] = 1;
-		dr->note_of[m] = j;
-		nb = dr->note_box[m++];
-		printf("note %.3f %.3f %s %s\n",
-		       dr->ox + ((nb[0] + nb[2]) / 2 * dr->sc),
-		       dr->oy + ((nb[1] + nb[3]) / 2 * dr->sc), g ? g : "-",
-		       dr->sch.note[j].text);
 	}
 }
 
-// Writes a note record for each note of the page, its box placed by its
-// group: at a corner of the box of the bodies of the group's parts (of
+// Writes a note record for each note of the page (a layout record for
+// a layout note), its box placed by its group: at a corner of the box of the bodies of the group's parts (of
 // all parts, for a note outside any group), stepped out along the
 // diagonal until it is clear of all the drawing, the frame and the
 // title block (the room, in points of the page); the notes of one group
@@ -4140,7 +4145,8 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 		break;
 	default:
 		g = dr->sch.note[m->i].group;
-		(void)snprintf(s, n, "the badge of a note of %s",
+		(void)snprintf(s, n, "the badge of a %snote of %s",
+			       dr->sch.note[m->i].layout ? "layout " : "",
 			       g ? g : "the page");
 		break;
 	}

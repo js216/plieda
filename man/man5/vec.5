@@ -41,6 +41,7 @@ pin REF.PIN X Y         a pin of a part: its end, or its pad's center
 flag NET X Y port|global|label
                         the end of the pin of a flag of a net
 note X Y GROUP TEXT     a note of a sheet, for the viewers
+layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
 # TEXT                  a comment
 .fi
@@ -69,6 +70,7 @@ Pin and flag records draw nothing but say what the drawing joins: a pin
 by designator and number (R401.2), a flag by net, port or global; the
 text records just before a flag are its text, one per span.
 A note gives the middle of its 10-unit box, its group path (- for
-none) and text; about names the parts its group's notes speak of.
+none) and text, and a layout note alike; about names the parts its
+group's notes speak of.
 .SH SEE ALSO
 gbrvec(1), vecps(1), pcbview(1), schview(1)
