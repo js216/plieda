@@ -17,14 +17,16 @@
 // the next (those before the first are of the first), on page k of the
 // PostScript.  Clear polarity erases what its file drew before and
 // nothing of the other files (vec(5)).  Text, and every name it writes,
-// is drawn stroke by stroke in the stroke font (stroke.h).  With -n the
-// names of the boxes of the first file are written in them.  The
-// window by default holds all the files, their lines' widths and
-// disks' radii counted.  Each port of the sheet of the first file links
-// to pages as schview(1) follows its clicks: its circle and name to the
-// first page it lists other than its own, each number of its list but
-// its own to that page (pdfmark /Link, /Fit, no border); a global links
-// nowhere.  Note records are for the viewers: none is printed.
+// is drawn stroke by stroke in the stroke font (stroke.h), and written
+// over its strokes invisibly in Helvetica, for a PDF's reader to find
+// and copy.  With -n the names of the boxes of the first file are
+// written in them.  The window by default holds all the files, their
+// lines' widths and disks' radii counted.  Each port of the sheet of the
+// first file links to pages as schview(1) follows its clicks: its circle
+// and name to the first page it lists other than its own, each number
+// of its list but its own to that page (pdfmark /Link, /Fit, no
+// border); a global links nowhere.  Note records are for the viewers:
+// none is printed.
 //
 // A region render (-r, or -p) crops to a window and names what is in it:
 // -r X0 Y0 X1 Y1 is the window; -p PART (by its name or designator,
@@ -97,6 +99,7 @@
 #define PAPER_LIGHT 0.5 // The brightest color of a layer on paper.
 #define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
 #define RGB_MAX 255.0 // A component of a color, at full.
+#define HELV_CAP 0.718 // The capital height of Helvetica, by its size.
 enum {
 	DECIMAL = 10, // The base of decimal numbers.
 	LINE = 1048576, // The longest line of a file.
@@ -139,10 +142,57 @@ struct pt {
 	double x, y;
 };
 
+// Writes s as a PostScript string, its parentheses and backslashes
+// escaped; with ascii, each byte out of printable ASCII as ?, as the
+// stroke font draws it.
+static void ps_string(const char *s, int ascii)
+{
+	putchar('(');
+	for (; *s; s++) {
+		char c = ascii && (*s < ' ' || *s > '~') ? '?' : *s;
+
+		if (c == '(' || c == ')' || c == '\\') {
+			putchar('\\');
+		}
+		putchar(c);
+	}
+	putchar(')');
+}
+
+// Writes the prolog: pdfmark for interpreters without it, no turning of
+// a page by the run of its text (a distiller's AutoRotatePages), and
+// the invisible text of a page.  Itext keeps a string, how much
+// Helvetica is stretched for it to be as wide as given (measured now:
+// measured in mode 3, a PDF would keep the text measured too), its
+// size for capitals as high as given, and where it is written from
+// (the current matrix).  Iflush writes all kept at the end of the page,
+// outside every clip, which a PDF would repeat for each text inside
+// one: invisibly (text rendering mode 3, where the interpreter has it,
+// as Ghostscript does; else nothing), for a reader to find and copy
+// over the strokes.
+static void prolog(void)
+{
+	printf("/pdfmark where { pop } { userdict /pdfmark /cleartomark load "
+	       "put } ifelse\n"
+	       "/setdistillerparams where { pop << /AutoRotatePages /None >> "
+	       "setdistillerparams } if\n"
+	       "/Ibuf 64 dict def\n"
+	       "/Itext { %g div exch 2 index /Helvetica findfont setfont "
+	       "stringwidth pop div exch 3 array astore matrix currentmatrix "
+	       "2 array astore Ibuf dup length 3 -1 roll put } bind def\n"
+	       "/Iflush { /.settextrenderingmode where { pop gsave initclip "
+	       "3 .settextrenderingmode 0 1 Ibuf length 1 sub { Ibuf exch get "
+	       "aload pop setmatrix aload pop /Helvetica findfont "
+	       "[ 4 -1 roll 0 0 6 -1 roll 0 0 ] makefont setfont 0 0 moveto "
+	       "show } for grestore } if /Ibuf 64 dict def } bind def\n",
+	       HELV_CAP);
+}
+
 // Writes text in the stroke font, its capitals size high, turned a
 // degrees counterclockwise about (x, y), from which it runs flush left
 // (align 0), centered (1) or flush right (2); of a negative size,
-// mirrored left for right about (x, y) before it turns.
+// mirrored left for right about (x, y) before it turns; and kept to be
+// written over it invisibly, for a reader to find (Itext).
 static void strokes(const char *t, double size, double a, int align, double x,
 		    double y)
 {
@@ -160,7 +210,18 @@ static void strokes(const char *t, double size, double a, int align, double x,
 		printf(" %.4f %.4f moveto %.4f %.4f lineto", sg[4 * j],
 		       sg[(4 * j) + 1], sg[(4 * j) + 2], sg[(4 * j) + 3]);
 	}
-	printf(" stroke grestore\n");
+	printf(" stroke");
+	if (*t) {
+		// Mirrored, the text kept runs unmirrored over the same box.
+		if (*mirror) {
+			printf(" -1 1 scale %.4f 0 translate",
+			       -stroke_width(t, size));
+		}
+		putchar(' ');
+		ps_string(t, 1);
+		printf(" %.4f %.4f Itext", stroke_width(t, size), size);
+	}
+	printf(" grestore\n");
 	free(sg);
 }
 
@@ -1264,20 +1325,6 @@ static const char *page_field(const char *fields, const struct opts *o,
 	return v;
 }
 
-// Writes s as a PostScript string, its parentheses and backslashes
-// escaped.
-static void ps_string(const char *s)
-{
-	putchar('(');
-	for (; *s; s++) {
-		if (*s == '(' || *s == ')' || *s == '\\') {
-			putchar('\\');
-		}
-		putchar(*s);
-	}
-	putchar(')');
-}
-
 // Draws a poly record of a sheet from s, after its word: its first ring
 // filled, each ring after a hole painted white, the paper showing
 // through.
@@ -1462,7 +1509,7 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 		draw_set(bp->drill, bp->ndrill, 0);
 	}
 	draw_set(bp->edge, bp->nedge, 0);
-	printf("grestore showpage\n");
+	printf("grestore Iflush showpage\n");
 }
 
 // Draws a board's layers a page each (-b).
@@ -1523,17 +1570,16 @@ static void board_pages(int argc, char **argv, struct opts *o)
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
 	       "%%%%EndComments\n",
 	       CREATOR, bp.paper[0], bp.paper[1], np);
-	printf("/pdfmark where { pop } { userdict /pdfmark /cleartomark load "
-	       "put } ifelse\n");
+	prolog();
 	printf("[ /Creator (%s)", CREATOR);
 	if (title) {
 		printf(" /Title ");
-		ps_string(title);
+		ps_string(title, 0);
 	}
 	printf(" /DOCINFO pdfmark\n");
 	for (size_t i = 0; i < np; i++) {
 		printf("[ /Title ");
-		ps_string(pages[i].layer);
+		ps_string(pages[i].layer, 0);
 		printf(" /Page %zu /OUT pdfmark\n", i + 1);
 	}
 	for (size_t i = 0; i < np; i++) {
@@ -1580,8 +1626,7 @@ int main(int argc, char **argv)
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %d\n"
 	       "%%%%EndComments\n",
 	       CREATOR, size[0], size[1], page ? page : 1);
-	printf("/pdfmark where { pop } { userdict /pdfmark /cleartomark load "
-	       "put } ifelse\n");
+	prolog();
 	printf("[ /Creator (%s) /DOCINFO pdfmark\n", CREATOR);
 	// A sheet is drawn page by page, each at its size and scale 1.
 	for (int pg = 1; pg <= (page ? page : 1); pg++) {
@@ -1629,7 +1674,7 @@ int main(int argc, char **argv)
 		if (o.region) {
 			name_parts(&ps, &rg);
 		}
-		printf("showpage\n");
+		printf("Iflush showpage\n");
 	}
 	printf("%%%%EOF\n");
 	free(ps.p);

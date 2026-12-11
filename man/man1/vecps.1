@@ -57,6 +57,17 @@ labels each part's designator and each track, pad and wire's net.
 .B \-n
 writes the first file's names in their boxes.
 .PP
+Text is drawn in the stroke font of
+.IR vec (5),
+and written over its strokes again, invisibly (Helvetica, text
+rendering mode 3, where the interpreter has it, as Ghostscript does),
+stretched to the width of the strokes, turned with them and unmirrored:
+a PDF made by
+.IR ps2pdf (1)
+finds, selects and copies each text where it is drawn, a character out
+of printable ASCII as ?.
+The look of the page is that of the strokes alone.
+.PP
 With
 .BR \-b ,
 the files are the layers of a board
