@@ -207,19 +207,29 @@ void vg_color(struct vg *vg, const double c[3], double a)
 		  vg->srgb ? linear(c[2]) : c[2], a);
 }
 
+void vg_box_ground(const struct vg *vg, double a)
+{
+	glColor4d(vg->light, vg->light, vg->light, a);
+}
+
+void vg_box_text(const struct vg *vg)
+{
+	glColor3d(!vg->light, !vg->light, !vg->light);
+}
+
 void vg_corner(struct vg *vg, const char *s)
 {
 	// Room for the descenders, a third of the capitals, and a margin.
 	double w = stroke_width(s, VG_CAP) + (2 * PAD_X);
 	double h = (VG_CAP * 4 / 3) + (2 * PAD_Y);
 
-	glColor3d(0, 0, 0);
+	vg_box_ground(vg, 1);
 	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
-	glColor3d(1, 1, 1);
+	vg_box_text(vg);
 	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
-// The part selected alone, as its files say (vg_about), in a black box
+// The part selected alone, as its files say (vg_about), in a box
 // in the upper right corner, lines as the help's apart: its designator
 // and value, its name, then its other fields, "KEY TEXT" each.
 static void part_info(struct vg *vg)
@@ -274,9 +284,9 @@ static void part_info(struct vg *vg)
 		w = fmax(w, stroke_width(e, VG_CAP) + (2 * PAD_X));
 	}
 	h = ((double)n * HELP_LEAD) + (2 * PAD_Y);
-	glColor3d(0, 0, 0);
+	vg_box_ground(vg, 1);
 	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
-	glColor3d(1, 1, 1);
+	vg_box_text(vg);
 	e = t;
 	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
 		vg_stroke(vg, vg->w - w + PAD_X,
@@ -285,16 +295,16 @@ static void part_info(struct vg *vg)
 	free(t);
 }
 
-// Draws text in the stroke font in a black box in the lower right
+// Draws text in the stroke font in a box in the lower right
 // corner of the window (a search).
 static void lower_corner(struct vg *vg, const char *s)
 {
 	double w = stroke_width(s, VG_CAP) + (2 * PAD_X);
 	double h = (VG_CAP * 4 / 3) + (2 * PAD_Y);
 
-	glColor3d(0, 0, 0);
+	vg_box_ground(vg, 1);
 	glRectd(vg->w - w, 0, vg->w, h);
-	glColor3d(1, 1, 1);
+	vg_box_text(vg);
 	vg_stroke(vg, vg->w - w + PAD_X, h - PAD_Y - VG_CAP, s);
 }
 
@@ -379,7 +389,7 @@ static void band(struct vg *vg)
 	}
 	glColor4f(0, cross ? 1 : 0, cross ? 0 : 1, BAND_SHADE);
 	glRectd(x0, y0, x1, y1);
-	glColor3f(1, 1, 1);
+	vg_box_text(vg);
 	if (cross) {
 		glEnable(GL_LINE_STIPPLE);
 		glLineStipple(BAND_DASH, BAND_PATTERN);
@@ -505,13 +515,14 @@ static int dark_run(struct vg *vg, const struct vg_run *r)
 }
 
 // The color of the text found, lime (#80FF00), apart from the colors
-// of the selection.
+// of the selection; in a light view green (#00A000).
 static void find_ink(struct vg *vg, const struct vg_run *r)
 {
 	static const double lime[3] = { 0.5, 1, 0 };
+	static const double green[3] = { 0, 0xa0 / 255.0, 0 };
 
 	(void)r;
-	vg_color(vg, lime, 1);
+	vg_color(vg, vg->light ? green : lime, 1);
 }
 
 // The way of the drawing's x along the window's: -1 seen from behind.
@@ -692,18 +703,16 @@ static void frame(struct vg *vg)
 	double lh = HELP_LEAD;
 	double top = 0;
 	size_t n = 0;
+	static const double white[3] = { 1, 1, 1 };
+	const double *bg = vg->light ? white : vg->viewer->bg;
 
 	if (vg->srgb) {
 		glEnable(GL_FRAMEBUFFER_SRGB);
 	}
 	glViewport(0, 0, vg->w, vg->h);
-	glClearColor((float)(vg->srgb ? linear(vg->viewer->bg[0]) :
-					vg->viewer->bg[0]),
-		     (float)(vg->srgb ? linear(vg->viewer->bg[1]) :
-					vg->viewer->bg[1]),
-		     (float)(vg->srgb ? linear(vg->viewer->bg[2]) :
-					vg->viewer->bg[2]),
-		     1);
+	glClearColor((float)(vg->srgb ? linear(bg[0]) : bg[0]),
+		     (float)(vg->srgb ? linear(bg[1]) : bg[1]),
+		     (float)(vg->srgb ? linear(bg[2]) : bg[2]), 1);
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
 		GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
@@ -752,12 +761,12 @@ static void frame(struct vg *vg)
 		w = fmax(w, stroke_width(vg->viewer->help[n], VG_CAP));
 	}
 	top = fmin(((double)n * lh) + (2 * PAD_Y), vg->h - vg->top);
-	glColor4f(0, 0, 0, HELP_SHADE);
+	vg_box_ground(vg, HELP_SHADE);
 	if (vg->help) {
 		glRectd(0, top, w + (2 * PAD_X),
 			top - ((double)n * lh) - (2 * PAD_Y));
 	}
-	glColor3f(1, 1, 1);
+	vg_box_text(vg);
 	for (size_t k = 0; k < n; k++) {
 		vg_stroke(vg, PAD_X, top - PAD_Y - VG_CAP - ((double)k * lh),
 			  vg->viewer->help[k]);

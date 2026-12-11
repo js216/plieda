@@ -36,7 +36,8 @@ then
 .IR PIN ...
 (the pins its wires join on every page, as REF.PIN, in order).
 A click on a wire, a dot, a pin's end or a net's name selects the wire
-too, the nearest (of two, the shorter), yellow over its net's cyan, and
+too, the nearest (of two, the shorter), yellow over its net's cyan (red
+over blue in the light view), and
 a click on a global's or a label's flag the wire to its flag; three
 more lines
 follow, of the wire's
@@ -66,8 +67,10 @@ selection, / find a part by designator or name, each key selecting the
 best match (Enter keeps
 it, Esc goes back), n and N the next and previous match, Space fit, F5
 reload, Alt+BackSpace back to the page and view before the last jump
-(a port, a search kept, page or net from stdin), Esc deselect, ? help,
+(a port, a search kept, page or net from stdin), Esc deselect, i the
+light view (the drawing black on white, as printed) on and off, ? help,
 q quit.
+The view starts dark.
 The search finds nets too, by name or by the text of a flag or label.
 Commands on stdin:
 .B select

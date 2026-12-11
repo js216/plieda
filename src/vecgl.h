@@ -151,6 +151,9 @@ struct vg {
 	// light lines on a dark ground shows no seam (a sheet), rather than
 	// one laid over the other.
 	int brighter;
+	// A light view (a sheet's i): white ground, and the boxes and texts
+	// over the drawing white and black; the viewer inks the drawing.
+	int light;
 	// A line of width 0, or every line of a file read while hair is
 	// set, is a hairline: 1.5 pixels at every zoom (an outline, not a
 	// thing).
@@ -332,6 +335,10 @@ void vg_report_part(struct vg *vg);
 const char *vg_net_class(struct vg *vg, int i);
 // Sets the color, in sRGB and opacity; the frame blends in linear light.
 void vg_color(struct vg *vg, const double c[3], double a);
+// The color of the ground of a box over the drawing, of opacity a, and
+// of its text: black and white, or in a light view white and black.
+void vg_box_ground(const struct vg *vg, double a);
+void vg_box_text(const struct vg *vg);
 // The text the viewers write over the drawing, in pixels: in the stroke
 // font (stroke.h), fitted to the pixels as a sheet's text, whatever the
 // zoom: its capitals VG_CAP high (14 pixels, fitted; its characters
@@ -342,8 +349,8 @@ void vg_color(struct vg *vg, const double c[3], double a);
 // Draws text in the stroke font from pixel (x, y) of the window, the
 // left end of its baseline, in the color of glColor.
 void vg_stroke(struct vg *vg, double x, double y, const char *s);
-// Draws text in the stroke font in a black box in the upper right
-// corner of the window.
+// Draws text in the stroke font in a box (vg_box_ground) in the upper
+// right corner of the window.
 void vg_corner(struct vg *vg, const char *s);
 // Titles window w by path as given (WM_NAME and _NET_WM_NAME), or with
 // dir by its directory, a slash at the end (./ for none).

@@ -32,7 +32,8 @@
 // shows when it is newly selected; c turns to its page and centers it
 // (centered, or none selected: zooms in two times), C as c but zooms
 // out, F5 reads the file again (Loading... in the upper right
-// meanwhile), ? shows or hides a help of the keys, and q quits.  The
+// meanwhile), i turns a light view on and off (dark on white, as on
+// paper: color), ? shows or hides a help of the keys, and q quits.  The
 // window's title is the path of the file as given.  Commands come on stdin, one a line:
 // "select NAME", "select", "net NAME" (the net selected, on the page
 // shown if it has it, else on the first that has it), "center" (c),
@@ -92,6 +93,16 @@ static const double magenta[3] = { 1, 0x80 / 255.0, 1 };
 static const double orange[3] = { 1, 0xb0 / 255.0, 0x60 / 255.0 };
 // Yellow (#FFE040) for the wire clicked, over its net's light cyan.
 static const double yellow[3] = { 1, 0xe0 / 255.0, 0x40 / 255.0 };
+// In a light view: the text and the frame black as the rest, the notes
+// a dark khaki (#77775A), the note open purple (#B000B0), the parts it
+// speaks of dark orange (#D06000), the wire clicked red (#E00000) over
+// its net's blue (#0050E0).
+static const double dark_khaki[3] = { 0x77 / 255.0, 0x77 / 255.0,
+				      0x5a / 255.0 };
+static const double purple[3] = { 0xb0 / 255.0, 0, 0xb0 / 255.0 };
+static const double dark_orange[3] = { 0xd0 / 255.0, 0x60 / 255.0, 0 };
+static const double red[3] = { 0xe0 / 255.0, 0, 0 };
+static const double blue[3] = { 0, 0x50 / 255.0, 0xe0 / 255.0 };
 
 static const char *const help[] = {
 	"right drag      move (or middle drag)",
@@ -108,6 +119,7 @@ static const char *const help[] = {
 	"click a port    its next page; a number of its list, that page",
 	"click N or L    select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
+	"i               light view (dark on white), on and off",
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
@@ -264,11 +276,12 @@ static int about_hover(struct schv *sv, int k)
 
 // The parts of the group of the note under the pointer magenta
 // (#FF80FF), those it speaks of outside it orange (#FFB060); else the
-// text
-// rest of the drawing a whiter gray (#D4D4D0), light cyan (#A0FFFF) for
-// the part or the net selected (its wires, dots and flags), a mark over
-// the drawing (gray, vec(5)) mid-gray (#808080), or black for what
-// clears.
+// text and the frame khaki, the rest of the drawing a whiter gray
+// (#D4D4D0), light cyan (#A0FFFF) for the part or the net selected (its
+// wires, dots and flags), a mark over the drawing (gray, vec(5))
+// mid-gray (#808080), or black for what clears.  In a light view, as on
+// paper (vecps(1)): the drawing, its text and frame black, what clears
+// white, and purple, dark orange and blue for magenta, orange and cyan.
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct schv *sv = vg->user;
@@ -277,21 +290,23 @@ static void color(struct vg *vg, const struct vg_run *r)
 					0xd0 / 255.0 };
 	static const double cyan[3] = { 0xa0 / 255.0, 1, 1 };
 	static const double black[3] = { 0, 0, 0 };
+	static const double white[3] = { 1, 1, 1 };
 	static const double mid_gray[3] = { MARK_GRAY, MARK_GRAY, MARK_GRAY };
-	const double *c = gray;
+	int lt = sv->vg.light;
+	const double *c = lt ? black : gray;
 
 	if (!r->dark) {
-		c = black;
+		c = lt ? white : black;
 	} else if (in_hover_group(sv, r->part)) {
-		c = magenta;
+		c = lt ? purple : magenta;
 	} else if (about_hover(sv, r->part)) {
-		c = orange;
+		c = lt ? dark_orange : orange;
 	} else if (vg_selected(&sv->vg, r->part) ||
 		   (r->net >= 0 && r->net == sv->sel_net)) {
-		c = cyan;
+		c = lt ? blue : cyan;
 	} else if (r->gray) {
 		c = mid_gray;
-	} else if (r->text || r->frame) {
+	} else if ((r->text || r->frame) && !lt) {
 		c = khaki;
 	}
 	vg_color(&sv->vg, c, 1);
@@ -364,7 +379,7 @@ static void note_color(struct vg *vg, const struct vg_run *r)
 	struct schv *sv = vg->user;
 
 	(void)r;
-	vg_color(&sv->vg, khaki, 1);
+	vg_color(&sv->vg, sv->vg.light ? dark_khaki : khaki, 1);
 }
 
 // The badge of the note open, magenta as the parts it lights.
@@ -373,7 +388,7 @@ static void open_color(struct vg *vg, const struct vg_run *r)
 	struct schv *sv = vg->user;
 
 	(void)r;
-	vg_color(&sv->vg, magenta, 1);
+	vg_color(&sv->vg, sv->vg.light ? purple : magenta, 1);
 }
 
 static void badge(FILE *out, const struct note *nt);
@@ -437,7 +452,7 @@ static void wire_color(struct vg *vg, const struct vg_run *r)
 	struct schv *sv = vg->user;
 
 	(void)r;
-	vg_color(&sv->vg, yellow, 1);
+	vg_color(&sv->vg, sv->vg.light ? red : yellow, 1);
 }
 
 // The wire selected, yellow over its net, on its page; made anew when
@@ -502,7 +517,7 @@ static void draw(struct vg *vg)
 	open_badge(sv);
 }
 
-// The text of the note open, in the stroke font in a black box at the
+// The text of the note open, in the stroke font in a box at the
 // upper left of the window, under the bar, wrapped at about 60
 // characters and inside the window.
 static void note_text(struct schv *sv, const char *t)
@@ -542,9 +557,9 @@ static void note_text(struct schv *sv, const char *t)
 		t += strspn(t, " ");
 	}
 	y = sv->vg.h - sv->vg.top;
-	glColor3d(0, 0, 0);
+	vg_box_ground(&sv->vg, 1);
 	glRectd(0, y, w + (2 * PAD_X), y - (n * lh) - (2 * PAD_Y));
-	glColor3d(1, 1, 1);
+	vg_box_text(&sv->vg);
 	for (int k = 0; k < n; k++) {
 		vg_stroke(&sv->vg, PAD_X, y - PAD_Y - VG_CAP - (k * lh),
 			  line[k]);
@@ -559,6 +574,8 @@ static void overlay(struct vg *vg)
 
 	static const double typing_gray[3] = { TYPING_GRAY, TYPING_GRAY,
 					       TYPING_GRAY };
+	static const double typing_dark[3] = { 1 - TYPING_GRAY, 1 - TYPING_GRAY,
+					       1 - TYPING_GRAY };
 	char t[GO_LEN];
 
 	if (sv->typing >= 0) {
@@ -568,7 +585,7 @@ static void overlay(struct vg *vg)
 			(void)snprintf(t + strlen(t), sizeof t - strlen(t),
 				       " %d", sv->typing);
 		}
-		vg_color(&sv->vg, typing_gray, 1);
+		vg_color(&sv->vg, sv->vg.light ? typing_dark : typing_gray, 1);
 		vg_stroke(&sv->vg, PAD_X, sv->vg.h - PAD_Y - VG_CAP, t);
 	}
 	if (sv->sel_net >= 0) {
@@ -1002,6 +1019,8 @@ static int key(struct vg *vg, KeySym k)
 	}
 	if (k == XK_Next || k == XK_Prior) {
 		turn(sv, next_page(sv, k == XK_Next));
+	} else if (k == XK_i) {
+		sv->vg.light = !sv->vg.light;
 	} else if (k == XK_g) {
 		sv->typing = 0;
 	} else if (sv->typing >= 0 && k >= XK_0 && k <= XK_9) {
