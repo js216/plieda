@@ -4236,18 +4236,31 @@ static void tie_flag_parts(struct reader *rd)
 	}
 }
 
+// Numbers unit each part placed since was, and marks it placed in was.
+static void number_row(struct reader *rd, int *was, int unit)
+{
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (rd->placed[i] && !was[i]) {
+			rd->s->part[i].bottom = unit;
+			was[i] = 1;
+		}
+	}
+}
+
 // Places the parts said to be at the bottom in one row, in the order of
 // the source, from the left of all there is and BOTTOM_GAP under it; the
 // drawer moves the row to the foot of the sheet.  The parts placed from,
 // beside or between the pins of one are placed right after it, as they
 // are in a block, and are of the row with their flags: the next part of
 // the row keeps clear of them.  The row is joined to the drawing by its
-// flags alone.
+// flags alone.  Each part of the row is numbered by the part placed
+// bottom it came with, from 1.
 static void place_bottom(struct reader *rd)
 {
 	size_t n = rd->s->npart;
 	int *was = sch_alloc((n + 1) * sizeof *was);
 	double c[2];
+	int unit = 0;
 
 	memcpy(was, rd->placed, n * sizeof *was);
 	lower_left(rd, c);
@@ -4279,11 +4292,10 @@ static void place_bottom(struct reader *rd)
 		place_ready(rd, 0);
 		place_flags(rd);
 		place_ready(rd, 1);
+		number_row(rd, was, ++unit);
 	}
 	place_flags(rd);
-	for (size_t i = 0; i < n; i++) {
-		rd->s->part[i].bottom = rd->placed[i] && !was[i];
-	}
+	number_row(rd, was, unit ? unit : 1);
 	free(was);
 }
 

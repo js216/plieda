@@ -41,8 +41,8 @@ dots at junctions, no four-way junctions, in the stroke font (4.5 points
 to a capital at scale 1, 4 for flags).
 Each set of joined pins is wired to its own flag, on a 0.1 in grid, at
 right angles, round text.
-Blocks are spread over the sheet's room, off the title block; the bottom
-row goes to the foot.
+Blocks are spread over the sheet's room, off the title block and the
+foot; the bottom row goes to the foot, wrapped to its width.
 It keeps the room the template's clear records give (sch_a: 3.6 points
 body, 1.5 text, 2.5 label).
 For print, use
@@ -63,7 +63,8 @@ status 1 on any.
 A fault leaves out what it touches.
 Faults: statements that cannot be followed, nets that cannot be routed,
 things nearer than their room, anything out of the frame or over the
-title block, a bottom row too tall, and any difference between what the
+title block, anything but the bottom row over the foot, a bottom row
+too tall or too wide, and any difference between what the
 drawn wires join and the nets.
 A warning (FILE: warning:) is no fault, as when the drawing overfills
 the sheet, or a part's block outline (its largest straight-sided

@@ -104,6 +104,8 @@
 #define ROOM_SLACK 0.01 // What the room the drawing keeps lets go, in points.
 #define NO_ROW (-1e9) // The top of the row at the bottom when there is none,
 #define ROW_FLOOR (-1e8) // and over any top it has.
+#define ROW_GAP \
+	1 // Between the rows the row at the bottom wraps into, in units.
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 enum {
 	MARGIN = 8, // Grid units round everything, for the router.
@@ -156,11 +158,13 @@ struct label {
 	double x, y; // The lower left corner of the box.
 };
 
-// The polylines of the drawing, in grid units, with their nets.
+// The polylines of the drawing, in grid units, with their nets, and
+// whether each is of the row at the bottom.
 struct poly {
 	int *xy;
 	size_t n;
 	size_t net;
+	int row;
 };
 
 // A group of pins of a net that are wired together, with the edges of
@@ -1569,7 +1573,7 @@ static void trace_group(struct draw *dr, struct tracer *tr)
 			}
 			for (int d = 0; d < 4; d++) {
 				struct gstep st = { a, d };
-				struct poly p = { tr->xy, 0, gr->net };
+				struct poly p = { tr->xy, 0, gr->net, 0 };
 
 				if (!(m & way_bit(d)) ||
 				    tr->seen[edge(dr, st)]) {
@@ -2753,18 +2757,13 @@ static const char *field(struct draw *dr, const char *name)
 }
 
 // Whether part i, or wire i, is of the row at the bottom: a part placed
-// there or its flag, or a wire wholly under the top of the row.
+// there or its flag, or a wire wholly under the top of the row when it
+// was found.
 static int in_row(const struct draw *dr, int wire, size_t i)
 {
 	int in = dr->row_top > ROW_FLOOR;
 
-	if (!wire) {
-		return in && dr->sch.part[i].bottom;
-	}
-	for (size_t j = 0; in && j < dr->polys[i].n; j++) {
-		in = dr->polys[i].xy[(2 * j) + 1] <= dr->row_top;
-	}
-	return in;
+	return in && (wire ? dr->polys[i].row : dr->sch.part[i].bottom);
 }
 
 // The extent of the drawing in grid units, the row at the bottom left
@@ -3005,7 +3004,8 @@ struct note_row {
 // Whether a note's box of the row nr, in points of the drawing, is
 // clear of all that is drawn, room apart, and inside the room of the
 // row (in points of the drawing), or the foot of the sheet if its
-// group stands there, and off the title block: the wires and dots, the bodies of the parts and
+// group stands there, and off the title block (and off the foot if its
+// group does not stand there): the wires and dots, the bodies of the parts and
 // the flags, all their text, and the other notes' boxes; the boxes of
 // its own row, which stand side by side, a point apart whatever the
 // room.
@@ -3028,7 +3028,8 @@ static int note_clear(struct draw *dr, const double nb[4],
 			      (dr->title[2] - dr->ox) / dr->sc,
 			      (dr->title[3] - dr->oy) / dr->sc };
 
-	if (boxes_meet(nb, t)) {
+	if (boxes_meet(nb, t) ||
+	    (!foot && dr->foot[2] > dr->foot[0] && boxes_meet(nb, f))) {
 		return 0;
 	}
 	if ((nb[0] < r[0] || nb[1] < r[1] || nb[2] > r[2] || nb[3] > r[3]) &&
@@ -4099,12 +4100,35 @@ static void seg_box(const struct poly *p, size_t j, double w[4])
 	w[3] = fmax(a[1], b[1]) * GRID;
 }
 
+// Whether the mark m is of the row at the bottom: of a part or a name
+// of a part there, or the badge of a note of a group all there.
+static int mark_in_row(const struct draw *dr, const struct mark *m)
+{
+	if (m->kind == MARK_NOTE) {
+		return all_in_row(dr, dr->sch.note[m->i].group);
+	}
+	return in_row(dr, 0,
+		      m->kind == MARK_NAME ? dr->sch.netname[m->i].part : m->i);
+}
+
+// Whether the sheet has a foot, and a title block.
+static int has_foot(const struct draw *dr)
+{
+	return dr->foot[2] > dr->foot[0];
+}
+
+static int has_title(const struct draw *dr)
+{
+	return dr->title[2] > dr->title[0];
+}
+
 // Grows need, the shifts left, down, right and up that take the box b
 // of the drawing (in its points), with the margin of extent, out of the
-// title block; returns whether b needs one.
-static int title_need(const struct draw *dr, const double b[4], double need[4])
+// box t of the sheet (the title block or the foot), in points; returns
+// whether b needs one.
+static int box_need(const struct draw *dr, const double t[4], const double b[4],
+		    double need[4])
 {
-	const double *t = dr->title;
 	double mx = 3 * GRID * dr->sc;
 	double my = 2 * GRID * dr->sc;
 	double g[4] = { dr->ox + (b[0] * dr->sc) - mx,
@@ -4125,10 +4149,21 @@ static int title_need(const struct draw *dr, const double b[4], double need[4])
 	return across && up;
 }
 
+// Grows need by the shifts that take the box b of the drawing out of
+// the title block and the foot of the sheet; returns whether b needs
+// one.
+static int title_need(const struct draw *dr, const double b[4], double need[4])
+{
+	int in = has_title(dr) && box_need(dr, dr->title, b, need);
+
+	return (has_foot(dr) && box_need(dr, dr->foot, b, need)) || in;
+}
+
 // Moves the drawing, of extent e in grid units, the least way left,
 // down, right or up that takes all of it but the row at the bottom,
-// with its margin, out of the title block and keeps it in the room; if
-// no way does, it stays, and the check tells what crosses the block.
+// with its margin, out of the title block and the foot and keeps it in
+// the room; if no way does, it stays, and the check tells what crosses
+// them.
 static void clear_title(struct draw *dr, const double room[4],
 			const double e[4])
 {
@@ -4142,12 +4177,12 @@ static void clear_title(struct draw *dr, const double room[4],
 	int in = 0;
 	int best = -1;
 
-	if (!(dr->title[2] > dr->title[0])) {
+	if (!has_title(dr) && !has_foot(dr)) {
 		return;
 	}
 	page_marks(dr, &ms);
 	for (size_t k = 0; k < ms.n; k++) {
-		if (!in_row(dr, 0, ms.m[k].i)) {
+		if (!mark_in_row(dr, &ms.m[k])) {
 			in |= title_need(dr, ms.m[k].b, need);
 		}
 	}
@@ -4538,11 +4573,11 @@ static int out_of_frame(const struct draw *dr, const double b[4], double xy[2])
 		p[2] > f[2] + ROOM_SLACK || p[3] > f[3] + ROOM_SLACK);
 }
 
-// Whether the box b of the drawing, in its points, crosses the title
-// block of the sheet, on the page; where, into xy.
-static int on_title(const struct draw *dr, const double b[4], double xy[2])
+// Whether the box b of the drawing, in its points, crosses the box t of
+// the sheet (the title block or the foot), on the page; where, into xy.
+static int on_box(const struct draw *dr, const double t[4], const double b[4],
+		  double xy[2])
 {
-	const double *t = dr->title;
 	double p[4] = { fmax(t[0] + ROOM_SLACK, dr->ox + (b[0] * dr->sc)),
 			fmax(t[1] + ROOM_SLACK, dr->oy + (b[1] * dr->sc)),
 			fmin(t[2] - ROOM_SLACK, dr->ox + (b[2] * dr->sc)),
@@ -4553,25 +4588,45 @@ static int on_title(const struct draw *dr, const double b[4], double xy[2])
 	return p[2] >= p[0] && p[3] >= p[1];
 }
 
+// What a mark or a wire does wrong: stands out of the frame, crosses
+// the title block, or, not of the row at the bottom, crosses the foot.
+static const char *const frame_fault[] = { NULL, "stands out of the frame",
+					   "crosses the title block",
+					   "crosses the foot of the sheet" };
+
+// The fault of the box b of the drawing (frame_fault), of the row at
+// the bottom if row is set; where, into xy.
+static int frame_box(const struct draw *dr, const double b[4], int row,
+		     double xy[2])
+{
+	if (out_of_frame(dr, b, xy)) {
+		return 1;
+	}
+	if (on_box(dr, dr->title, b, xy)) {
+		return 2;
+	}
+	return !row && has_foot(dr) && on_box(dr, dr->foot, b, xy) ? 3 : 0;
+}
+
 // Tells each mark, and each wire, that stands out of the frame of the
-// sheet or crosses its title block: a fault.
+// sheet, crosses its title block or, not of the row at the bottom, its
+// foot: a fault.
 static void check_frame(struct draw *dr, const struct marks *ms)
 {
 	char name[NAME_LEN];
 	double xy[2] = { 0, 0 };
 
 	for (size_t k = 0; k < ms->n; k++) {
-		int out = out_of_frame(dr, ms->m[k].b, xy);
+		int f = frame_box(dr, ms->m[k].b, mark_in_row(dr, &ms->m[k]),
+				  xy);
 
-		if (!out && !on_title(dr, ms->m[k].b, xy)) {
+		if (!f) {
 			continue;
 		}
 		mark_name(dr, &ms->m[k], name, sizeof name);
 		(void)fprintf(stderr, "%s:%d: %s %s, at %.0f %.0f of page %d\n",
 			      dr->sch.file, mark_line(dr, &ms->m[k]), name,
-			      out ? "stands out of the frame" :
-				    "crosses the title block",
-			      xy[0], xy[1], dr->sch.page);
+			      frame_fault[f], xy[0], xy[1], dr->sch.page);
 		dr->failed = 1;
 	}
 	for (size_t i = 0; i < dr->npolys; i++) {
@@ -4588,16 +4643,15 @@ static void check_frame(struct draw *dr, const struct marks *ms)
 
 		for (size_t j = 1; !out && j < p->n; j++) {
 			seg_box(p, j, b);
-			out = 2 * on_title(dr, b, xy);
+			out = frame_box(dr, b, in_row(dr, 1, i), xy);
 		}
 		if (out) {
 			(void)fprintf(stderr,
 				      "%s: a wire of %s %s, at %.0f %.0f of "
 				      "page %d\n",
 				      dr->sch.file, dr->sch.net[p->net].name,
-				      out == 1 ? "stands out of the frame" :
-						 "crosses the title block",
-				      xy[0], xy[1], dr->sch.page);
+				      frame_fault[out], xy[0], xy[1],
+				      dr->sch.page);
 			dr->failed = 1;
 		}
 	}
@@ -5331,6 +5385,14 @@ static void find_row(struct draw *dr)
 			dr->row_top = fmax(dr->row_top, sp[k].hi);
 		}
 	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		dr->polys[i].row = dr->row_top > ROW_FLOOR;
+		for (size_t j = 0; dr->polys[i].row && j < dr->polys[i].n;
+		     j++) {
+			dr->polys[i].row = dr->polys[i].xy[(2 * j) + 1] <=
+					   dr->row_top;
+		}
+	}
 	free(sp);
 }
 
@@ -5359,14 +5421,167 @@ static int foot_shift(const struct draw *dr, size_t a, double first,
 	return hi(((dr->foot[0] - dr->ox) / unit) - first);
 }
 
-// Tells it, a fault, if the row at the bottom, from first to last up
-// the sheet in grid units, is taller than the foot of the sheet: at the
-// line of its first part, of n spans sp.
-static void row_fits(struct draw *dr, const struct span *sp, size_t n,
+// The room for the row at the bottom across the foot of the sheet, in
+// grid units: its width, less that of the badge foot_shift leaves.
+static double foot_width(const struct draw *dr)
+{
+	double unit = GRID * dr->sc;
+	double w = (dr->foot[2] - dr->foot[0]) / unit;
+
+	for (size_t i = 0; i < dr->sch.nnote; i++) {
+		if (all_in_row(dr, dr->sch.note[i].group)) {
+			return w - ((NOTE_BOX / unit) + 1);
+		}
+	}
+	return w;
+}
+
+// The number of the part placed bottom that wire i of the row at the
+// bottom came with: that of a part of the row with a pin on it, else 1.
+static int wire_unit(const struct draw *dr, size_t i)
+{
+	const struct poly *p = &dr->polys[i];
+
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		const struct sch_part *q = &dr->sch.part[k];
+
+		for (size_t n = 0; q->bottom && n < q->dev->shape->npin; n++) {
+			struct sch_at at = sch_pin_at(q, n);
+
+			for (size_t j = 0; j < p->n; j++) {
+				if (p->xy[2 * j] == at.x &&
+				    p->xy[(2 * j) + 1] == at.y) {
+					return q->bottom;
+				}
+			}
+		}
+	}
+	return 1;
+}
+
+// Where across the sheet the first part (not a flag) numbered u of the
+// row at the bottom stands, so the rows the row wraps into line up.
+static int unit_x(const struct draw *dr, int u)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		if (dr->sch.part[i].bottom == u &&
+		    !dr->sch.part[i].dev->shape->flag) {
+			return dr->sch.part[i].x;
+		}
+	}
+	return 0;
+}
+
+// Sets lo[0] and end[0] to the ends across the sheet of the units c to
+// c + k - 1 of the row at the bottom, of lo[u] and end[u] each.
+static void row_ends(double *lo, double *end, size_t c, size_t k, size_t units)
+{
+	lo[0] = FAR_GRID;
+	end[0] = -FAR_GRID;
+	for (size_t u = c; u < c + k && u <= units; u++) {
+		lo[0] = fmin(lo[0], lo[u]);
+		end[0] = fmax(end[0], end[u]);
+	}
+}
+
+// Wraps the row at the bottom, if it is wider than the foot of the
+// sheet, into as few rows as fit it: its parts placed bottom, each with
+// what came with it, in source order, the same number in each row but
+// the last, which may have fewer, each row under the one before, its
+// first part under the first of the row.
+static void wrap_row(struct draw *dr)
+{
+	struct span *sp =
+		sch_alloc((dr->sch.npart + dr->npolys + 1) * sizeof *sp);
+	size_t n = spans(dr, 1, sp);
+	size_t m = 0;
+	size_t units = 0;
+	double first = FAR_GRID;
+	double last = -FAR_GRID;
+	double w = foot_width(dr);
+	double *lo = NULL;
+	double *end = NULL;
+	size_t r = 1;
+	size_t k = 0;
+	int pitch = 0;
+
+	for (size_t j = 0; j < n; j++) {
+		if (in_row(dr, sp[j].wire, sp[j].i)) {
+			first = fmin(first, sp[j].lo);
+			last = fmax(last, sp[j].hi);
+		}
+	}
+	pitch = hi(last - first) + ROW_GAP;
+	n = spans(dr, 0, sp);
+	for (size_t j = 0; j < n; j++) {
+		if (in_row(dr, sp[j].wire, sp[j].i)) {
+			sp[m] = sp[j];
+			sp[m].block = sp[j].wire ? wire_unit(dr, sp[j].i) :
+						   dr->sch.part[sp[j].i].bottom;
+			if ((size_t)sp[m].block > units) {
+				units = (size_t)sp[m].block;
+			}
+			m++;
+		}
+	}
+	lo = sch_alloc((units + 1) * sizeof *lo);
+	end = sch_alloc((units + 1) * sizeof *end);
+	for (size_t u = 0; u <= units; u++) {
+		lo[u] = FAR_GRID;
+		end[u] = -FAR_GRID;
+	}
+	for (size_t j = 0; j < m; j++) {
+		lo[sp[j].block] = fmin(lo[sp[j].block], sp[j].lo);
+		end[sp[j].block] = fmax(end[sp[j].block], sp[j].hi);
+	}
+	// The fewest rows, of k units each, in which every row fits.
+	for (r = 1; r <= units; r++) {
+		int fits = 1;
+
+		k = (units + r - 1) / r;
+		for (size_t c = 1; fits && c <= units; c += k) {
+			row_ends(lo, end, c, k, units);
+			fits = end[0] - lo[0] <= w + (ROOM_SLACK / GRID);
+		}
+		if (fits) {
+			break;
+		}
+	}
+	if (r > units) {
+		k = 1;
+	}
+	for (size_t u = 1; k && k < units && u <= units; u++) {
+		// Each unit's shift across, before any moves: in lo.
+		lo[u] = unit_x(dr, 1) -
+			unit_x(dr, (int)(((u - 1) / k * k) + 1));
+	}
+	for (size_t j = 0; k && k < units && j < m; j++) {
+		size_t row = (size_t)(sp[j].block - 1) / k;
+
+		move_span(dr, 0, &sp[j], (int)lo[sp[j].block]);
+		move_span(dr, 1, &sp[j], -(int)row * pitch);
+	}
+	if (dr->verbose && k && k < units) {
+		(void)fprintf(stderr,
+			      "%s: the row at the bottom wraps into %zu rows "
+			      "of %zu, page %d\n",
+			      dr->sch.file, (units + k - 1) / k, k,
+			      dr->sch.page);
+	}
+	free(sp);
+	free(lo);
+	free(end);
+}
+
+// Tells it, a fault, if the row at the bottom, from first to last on
+// axis a in grid units, is taller (or wider) than the foot of the
+// sheet: at the line of its first part, of n spans sp.
+static void row_fits(struct draw *dr, size_t a, const struct span *sp, size_t n,
 		     double first, double last)
 {
 	double tall = (last - first) * GRID * dr->sc;
-	double room = dr->foot[3] - dr->foot[1];
+	double room = a ? dr->foot[3] - dr->foot[1] :
+			  foot_width(dr) * GRID * dr->sc;
 	int line = 0;
 
 	if (tall <= room + ROOM_SLACK) {
@@ -5379,19 +5594,24 @@ static void row_fits(struct draw *dr, const struct span *sp, size_t n,
 		}
 	}
 	(void)fprintf(stderr,
-		      "%s:%d: the row at the bottom stands %.0f pt tall, "
+		      "%s:%d: the row at the bottom stands %.0f pt %s, "
 		      "over the %.0f pt of the foot of the sheet, page %d\n",
-		      dr->sch.file, line, tall, room, dr->sch.page);
+		      dr->sch.file, line, tall, a ? "tall" : "wide", room,
+		      dr->sch.page);
 	dr->failed = 1;
 }
 
-// Moves the row at the bottom, its wires with it, to the left end of the
-// foot of the sheet, in the middle of its height.
+// Moves the row at the bottom, wrapped to the width of the foot of the
+// sheet, its wires with it, to the left end of the foot, in the middle
+// of its height.
 static void to_foot(struct draw *dr)
 {
 	struct span *sp =
 		sch_alloc((dr->sch.npart + dr->npolys + 1) * sizeof *sp);
 
+	if (dr->row_top > ROW_FLOOR) {
+		wrap_row(dr);
+	}
 	for (size_t a = 0; dr->row_top > ROW_FLOOR && a < 2; a++) {
 		size_t n = spans(dr, a, sp);
 		double first = FAR_GRID;
@@ -5404,9 +5624,7 @@ static void to_foot(struct draw *dr)
 				last = fmax(last, sp[k].hi);
 			}
 		}
-		if (a) {
-			row_fits(dr, sp, n, first, last);
-		}
+		row_fits(dr, a, sp, n, first, last);
 		d = foot_shift(dr, a, first, last);
 		for (size_t k = 0; k < n; k++) {
 			if (in_row(dr, sp[k].wire, sp[k].i)) {

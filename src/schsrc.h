@@ -94,7 +94,9 @@ struct sch_part {
 	int x, y, rot, mirror, flip, side, line, novalue, placed;
 	int dnp; // Not to be fitted (dnp): DNP drawn after its value.
 	int nobom; // Left off the bill of materials (bom no).
-	int bottom; // Whether it stands in the row at the bottom of the sheet.
+	// Whether it stands in the row at the bottom of the sheet: 0, or
+	// the number from 1 of the part placed bottom it came with there.
+	int bottom;
 	// Whether the source says the side of its text, and whether the
 	// part was slid along its lead so that its text fits on that side,
 	// where the wires then keep off it.
