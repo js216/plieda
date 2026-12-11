@@ -20,7 +20,7 @@
 // wire, a dot or a pin's end out of any part, or on a global's mark or
 // name, selects the net, drawn light cyan with its flags, its name in
 // the upper right corner, after its class and a colon if it has one
-// (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout.  A note is a khaki box with an N; the pointer
+// (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout.  A note is a khaki box with an N, a layout note one with an L; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
 // badge and its group's parts are lit magenta, the parts outside it its
 // notes speak of (about) orange.  The texts over the
@@ -101,7 +101,7 @@ static const char *const help[] = {
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
 	"click a port    its next page; a number of its list, that page",
-	"click a note N  select its parts and those it speaks of; Shift adds",
+	"click N or L    select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
@@ -141,13 +141,15 @@ struct hit {
 	size_t page;
 };
 
-// The notes (vec(5) note X Y GROUP TEXT): the middle of the box, its
-// group (- outside any), its text and page.
+// The notes (vec(5) note X Y GROUP TEXT, and layout X Y GROUP TEXT of
+// a layout note): the middle of the box, its group (- outside any), its
+// text and page, and whether it is a layout note.
 #define NOTE_BOX 10.0
 struct note {
 	double x, y;
 	char group[GROUP_LEN], *text;
 	size_t page;
+	int layout;
 };
 
 // A part outside a group that the group's notes speak of (vec(5) about
@@ -835,7 +837,7 @@ static int span_record(struct page_reader *pr, const char *line)
 	return 1;
 }
 
-// A note record: note X Y GROUP TEXT.
+// A note record: note X Y GROUP TEXT, or layout X Y GROUP TEXT.
 static void note_record(struct schv *sv, const char *line, size_t pg)
 {
 	const char *r = line;
@@ -843,8 +845,8 @@ static void note_record(struct schv *sv, const char *line, size_t pg)
 	int o = 0;
 
 	memset(&nt, 0, sizeof nt);
-	if (scan(&r, "note %lf %lf %511s %n", &nt.x, &nt.y, nt.group, &o) ==
-		    3 &&
+	nt.layout = starts(line, "layout ");
+	if (scan(&r, "%*s %lf %lf %511s %n", &nt.x, &nt.y, nt.group, &o) == 3 &&
 	    o) {
 		nt.text = xstrdup(line + o);
 		nt.page = pg;
@@ -973,7 +975,7 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 	double x = NAN;
 	double y = NAN;
 
-	if (starts(line, "note ")) {
+	if (starts(line, "note ") || starts(line, "layout ")) {
 		note_record(sv, line, pr->pg);
 	}
 	if (starts(line, "about ")) {
@@ -1034,7 +1036,7 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 	}
 }
 
-// The badge of a note: its box with an N in it.
+// The badge of a note: its box with an N in it, an L of a layout note.
 static void badge(FILE *out, const struct note *nt)
 {
 	double h = NOTE_BOX / 2;
@@ -1045,12 +1047,12 @@ static void badge(FILE *out, const struct note *nt)
 		      "%.3f %.3f\n",
 		      nt->x - h, nt->y - h, nt->x + h, nt->y - h, nt->x + h,
 		      nt->y + h, nt->x - h, nt->y + h, nt->x - h, nt->y - h);
-	(void)fprintf(out, "text %.3f 0 1 %.3f %.3f N\n", NOTE_BOX / 2, nt->x,
-		      nt->y - (NOTE_BOX / 4));
+	(void)fprintf(out, "text %.3f 0 1 %.3f %.3f %c\n", NOTE_BOX / 2, nt->x,
+		      nt->y - (NOTE_BOX / 4), nt->layout ? 'L' : 'N');
 }
 
-// The boxes of the notes of page pg, each with an N in it, into a file of
-// their own.
+// The boxes of the notes of page pg, each with an N or an L in it, into
+// a file of their own.
 static void note_boxes(struct schv *sv, size_t pg)
 {
 	FILE *out = tmpfile();
