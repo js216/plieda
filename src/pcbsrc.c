@@ -1904,7 +1904,19 @@ static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 	return found;
 }
 
-int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)
+// Whether part q is a capacitor: its symbol capacitor, or with any, its
+// reference C and a number.
+static int is_capacitor(const struct pcb_part *q, int any)
+{
+	const char *r = q->ref;
+
+	return !strcmp(q->type, CAPACITOR) ||
+	       (any && r && r[0] == 'C' && isdigit((unsigned char)r[1]));
+}
+
+// pcb_decap, of any capacitor (is_capacitor).
+static int decap_of(const struct pcb *b, size_t q, struct pcb_decap *dc,
+		    int any)
 {
 	const struct pcb_part *p = &b->part[q];
 	int n0 = 0;
@@ -1912,8 +1924,7 @@ int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)
 	struct pcb_spot s0;
 	struct pcb_spot s1;
 
-	if (!p->placed || !p->fp || p->fp->npad != 2 ||
-	    strcmp(p->type, CAPACITOR) != 0) {
+	if (!p->placed || !p->fp || p->fp->npad != 2 || !is_capacitor(p, any)) {
 		return 0;
 	}
 	n0 = pcb_net_of(b, q, 0);
@@ -1932,6 +1943,16 @@ int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)
 	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
 		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
 	return supply_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
+}
+
+int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)
+{
+	return decap_of(b, q, dc, 0);
+}
+
+int pcb_decap_any(const struct pcb *b, size_t q, struct pcb_decap *dc)
+{
+	return decap_of(b, q, dc, 1);
 }
 
 double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s)

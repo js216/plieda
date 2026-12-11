@@ -844,6 +844,9 @@ struct pcb_decap {
 // supply (a net of class power, no ground) that reaches a supply pin (a
 // pad of a placed part of three pads or more), into dc.
 int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc);
+// The same of a capacitor by its reference too: C and a number, as of a
+// symbol of the board's own for its rows of decoupling capacitors.
+int pcb_decap_any(const struct pcb *b, size_t q, struct pcb_decap *dc);
 // The distance from p to the segment s.
 double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s);
 // Whether tracks t and u (of one net, on one layer) run side by side,
