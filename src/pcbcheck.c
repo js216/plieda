@@ -87,6 +87,7 @@
 #define TOUCH PCB_TOUCH // Copper this near touches, in mm.
 #define SLACK PCB_SLACK // What a rule lets go of rounding, in mm.
 #define ON PCB_ON // A point this near copper is on it, in mm.
+#define MEET 1e-9 // Courtyards that overlap by less do not, as pcb_clash's.
 #define STROKE_STEP 0.05 // The step along a stroke against an opening.
 // Inked strokes nearer than this past touching overlap, in mm: of the
 // layout's rounding and more, less than any line's width.
@@ -285,19 +286,33 @@ static int stroke_in(const struct pcb_stroke *s, const double o[4])
 	return 0;
 }
 
-// The parts against each other: no two courtyards on one side overlap,
-// and no courtyard on either side, nor any via, comes into the keep-out
-// of a hole a screw goes through, whatever the nets.
+// The parts against each other: no two courtyards on one side overlap
+// (of a pair an overlap statement names, a note), and no courtyard on
+// either side, nor any via, comes into the keep-out of a hole a screw
+// goes through, whatever the nets.
 static void check_parts(struct check *ck)
 {
 	char why[WHY_LEN];
 
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		for (size_t o = q + 1; o < ck->b.npart; o++) {
-			if (pcb_clash(&ck->b, &ck->b.part[q], &ck->b.part[o],
-				      why, sizeof why)) {
-				fault(ck, why, ck->b.part[q].x,
-				      ck->b.part[q].y);
+			const struct pcb_part *p = &ck->b.part[q];
+			const struct pcb_part *r = &ck->b.part[o];
+			const struct pcb_overlap *v =
+				pcb_overlap_of(&ck->b, p, r);
+
+			if (pcb_clash(&ck->b, p, r, why, sizeof why)) {
+				fault(ck, why, p->x, p->y);
+			}
+			if (v && p->placed && r->placed && p->fp && r->fp &&
+			    p->bottom == r->bottom &&
+			    pcb_courts_meet(p, r, MEET)) {
+				tell(ck,
+				     "%s:%d: note: the courtyards of %s (%s) "
+				     "and %s (%s) overlap, as stated, at "
+				     "%.3f %.3f\n",
+				     ck->b.file, v->line, p->name, pcb_ref(p),
+				     r->name, pcb_ref(r), p->x, p->y);
 			}
 		}
 	}

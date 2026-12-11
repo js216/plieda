@@ -1063,13 +1063,31 @@ int pcb_clash(const struct pcb *b, const struct pcb_part *q,
 	if (!q->placed || !o->placed || !q->fp || !o->fp || q == o) {
 		return 0;
 	}
-	if (q->bottom == o->bottom && pcb_courts_meet(q, o, EPS)) {
+	if (q->bottom == o->bottom && !pcb_overlap_of(b, q, o) &&
+	    pcb_courts_meet(q, o, EPS)) {
 		(void)snprintf(why, n,
 			       "the courtyards of %s (%s) and %s (%s) overlap",
 			       q->name, pcb_ref(q), o->name, pcb_ref(o));
 		return 1;
 	}
 	return keep_in(b, o, q, why, n) || keep_in(b, q, o, why, n);
+}
+
+const struct pcb_overlap *pcb_overlap_of(const struct pcb *b,
+					 const struct pcb_part *q,
+					 const struct pcb_part *o)
+{
+	size_t a = (size_t)(q - b->part);
+	size_t c = (size_t)(o - b->part);
+
+	for (size_t i = 0; i < b->noverlap; i++) {
+		const struct pcb_overlap *v = &b->overlap[i];
+
+		if ((v->a == a && v->o == c) || (v->a == c && v->o == a)) {
+			return v;
+		}
+	}
+	return NULL;
 }
 
 int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
@@ -3049,7 +3067,7 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork, pair, pass, clear, via, on, area, hop or track statement
+// fork, pair, pass, clear, via, on, area, hop, track or overlap statement
 // naming a part, pin or net of the source (a net the copy has another
 // of) and no part or pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
@@ -3079,7 +3097,8 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	    strcmp(k, "pair") != 0 && strcmp(k, "pass") != 0 &&
 	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
 	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0 &&
-	    strcmp(k, "hop") != 0 && strcmp(k, "track") != 0) {
+	    strcmp(k, "hop") != 0 && strcmp(k, "track") != 0 &&
+	    strcmp(k, "overlap") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -6215,6 +6234,63 @@ static void known_blocks(struct pcb *b, const double own[2])
 	}
 }
 
+// Reads the overlap statements, the source's own told their faults: a
+// part not of the board, a part named twice, a pair stated twice.
+static void read_overlaps(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int tell = i < b->nown;
+		struct pcb_overlap v = { 0, 0, st->line };
+		long a = -1;
+		long o = -1;
+		const struct pcb_overlap *was = NULL;
+
+		if (strcmp(st->w[0], "overlap") != 0) {
+			continue;
+		}
+		if (st->n != 3) {
+			if (tell) {
+				pcb_error(b, st->line, "overlap PART PART");
+			}
+			continue;
+		}
+		a = part_named(b, st->w[1]);
+		o = part_named(b, st->w[2]);
+		if (a < 0 || o < 0) {
+			if (tell) {
+				pcb_error(b, st->line,
+					  "overlap %s %s: no part %s", st->w[1],
+					  st->w[2], st->w[a < 0 ? 1 : 2]);
+			}
+			continue;
+		}
+		if (a == o) {
+			if (tell) {
+				pcb_error(b, st->line,
+					  "overlap %s %s: one part twice",
+					  st->w[1], st->w[2]);
+			}
+			continue;
+		}
+		was = pcb_overlap_of(b, &b->part[a], &b->part[o]);
+		if (was) {
+			if (tell) {
+				pcb_error(b, st->line,
+					  "overlap %s %s: the pair twice (line "
+					  "%d)",
+					  st->w[1], st->w[2], was->line);
+			}
+			continue;
+		}
+		v.a = (size_t)a;
+		v.o = (size_t)o;
+		b->overlap =
+			pcb_grow(b->overlap, b->noverlap, sizeof *b->overlap);
+		b->overlap[b->noverlap++] = v;
+	}
+}
+
 void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	      FILE *layout, const char *group)
 {
@@ -6294,6 +6370,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	}
 	give_pads(b, &pd);
 	read_copies(b);
+	read_overlaps(b);
 	read_rooted(b);
 	net_widths(b);
 	read_widths(b);
@@ -6411,6 +6488,7 @@ void pcb_free(struct pcb *b)
 		free(b->closed[i].by);
 	}
 	free(b->closed);
+	free(b->overlap);
 	for (size_t i = 0; i < b->nsec; i++) {
 		free(b->sec_name[i]);
 		free(b->sec_text[i]);

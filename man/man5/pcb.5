@@ -47,6 +47,7 @@ place PART WAY from PIN [rot R]
 place GROUP WAY from PIN
 place PART|GROUP near THING [WAY] [GAP] [rot R]
 place PART at DX DY [rot R] of PART
+overlap PART PART                    courtyards that may overlap
 width NET W
 width PIN PIN W
 class CLASS width W
@@ -91,6 +92,11 @@ a footprint on B.Cu.
 The schematic's placement words say nothing of the board.
 Parts are kept apart by their courtyards' shapes; near, ref, clear,
 pass, over and group boxes use the courtyard's box.
+The two parts of an overlap statement may overlap courtyards on one
+side where a fix, an exact place or the layout puts them, never where a
+part is pushed or sought; their keep-outs, holes and copper are kept
+as any part's.
+An overlap naming one part twice, or a pair stated before, is a fault.
 .SS Rules
 Defaults in mm.
 .B clearance

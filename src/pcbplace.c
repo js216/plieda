@@ -305,7 +305,8 @@ static int on_foreign(const struct placer *pl, size_t k, char *why, size_t n)
 }
 
 // Whether part k stands clear of the other parts: its courtyard off
-// every other placed part's on its side, off the keep-out of every hole
+// every other placed part's on its side (but one an overlap statement
+// pairs it with), off the keep-out of every hole
 // and off every plated and unplated hole; the fault, if not, goes to
 // why.
 static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
@@ -336,12 +337,37 @@ static int clear_on(const struct placer *pl, size_t k, char *why, size_t n)
 	return 1;
 }
 
+// Whether part k's courtyard overlaps, on its side, that of a part
+// placed (not of its block) an overlap statement pairs it with: room a
+// search finds never relies on the statement.
+static int stated_meet(const struct placer *pl, size_t k)
+{
+	const struct pcb_part *q = &pl->b.part[k];
+
+	for (size_t i = 0; i < pl->b.noverlap; i++) {
+		const struct pcb_overlap *v = &pl->b.overlap[i];
+		size_t j = v->a == k ? v->o : v->a;
+		const struct pcb_part *o = &pl->b.part[j];
+
+		if ((v->a == k || v->o == k) && q->placed && o->placed &&
+		    o->fp &&
+		    (pl->block_of[k] < 0 ||
+		     pl->block_of[j] != pl->block_of[k]) &&
+		    q->bottom == o->bottom && pcb_courts_meet(q, o, TOUCH)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part k stands where a search may put it: clear, and clear of
+// the parts an overlap statement pairs it with too.
 static int clear(struct placer *pl, size_t k)
 {
 	char why[WHY_LEN];
 
 	return !off_board(pl, k, why, sizeof why) &&
-	       clear_on(pl, k, why, sizeof why);
+	       clear_on(pl, k, why, sizeof why) && !stated_meet(pl, k);
 }
 
 // Whether part k, which is not moved, comes on no other part or
@@ -691,10 +717,16 @@ static int block_clear_on(const struct placer *pl, size_t b, int board,
 	return 1;
 }
 
+// Whether block b stands where a search may put it, as clear's.
 static int block_clear(struct placer *pl, size_t b)
 {
 	char why[NAME_LEN];
 
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if (pl->block_of[i] == (long)b && stated_meet(pl, i)) {
+			return 0;
+		}
+	}
 	return block_clear_on(pl, b, 1, why, sizeof why);
 }
 

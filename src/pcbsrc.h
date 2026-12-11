@@ -250,6 +250,12 @@ struct pcb_closed {
 	int layer;
 };
 
+// A statement overlap A B: parts a and o, by index, and its line.
+struct pcb_overlap {
+	size_t a, o;
+	int line;
+};
+
 struct pcb {
 	const char *file;
 	double board[4]; // The outline, a rectangle.
@@ -325,6 +331,9 @@ struct pcb {
 	// The boxes closed to tracks, once pcb_closed has made them.
 	struct pcb_closed *closed;
 	size_t nclosed;
+	// The pairs of parts whose courtyards may overlap (overlap A B).
+	struct pcb_overlap *overlap;
+	size_t noverlap;
 	// The copper by place, while a program keeps one (pcbgeom.h), or
 	// NULL.
 	struct pcb_index *index;
@@ -662,11 +671,16 @@ int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 // hole of PART (REF)", into buf of room n.
 void pcb_npth_name(const struct pcb_part *q, char *buf, size_t n);
 // Whether placed parts q and o clash: their courtyards overlap on one
-// side, or a keep-out of either overlaps the courtyard of the other
-// (a keep-out is on both sides), whatever their nets.  The fault, in
-// words that name both, goes to why, of room n.
+// side, but for a pair an overlap statement names, or a keep-out of
+// either overlaps the courtyard of the other (a keep-out is on both
+// sides), whatever their nets.  The fault, in words that name both,
+// goes to why, of room n.
 int pcb_clash(const struct pcb *b, const struct pcb_part *q,
 	      const struct pcb_part *o, char *why, size_t n);
+// The overlap statement of parts q and o, either way, or NULL.
+const struct pcb_overlap *pcb_overlap_of(const struct pcb *b,
+					 const struct pcb_part *q,
+					 const struct pcb_part *o);
 // Whether a circle at (x, y) of radius rad (a via) overlaps the keep-out
 // of a hole of placed part o; which goes to why, of room n.
 int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
