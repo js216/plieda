@@ -2536,30 +2536,57 @@ static void st_rule(struct pcb *b, const struct pcb_stmt *st)
 	}
 }
 
-// The statement class CLASS width W: the width of the tracks of the
-// nets of a class.
-static void st_class(struct pcb *b, const struct pcb_stmt *st)
+// The class of the name, made if new, by index.
+static size_t class_of(struct pcb *b, const char *name)
 {
-	char **w = st->w;
 	size_t k = b->nclass;
-	double v = NAN;
 
-	if (st->n != 4 || strcmp(w[2], "width") != 0 || !number(w[3], &v) ||
-	    v <= 0) {
-		pcb_error(b, st->line, "class CLASS width W");
-		return;
-	}
 	for (size_t i = 0; i < k; i++) {
-		if (!strcmp(b->klass[i], w[1])) {
-			pcb_error(b, st->line, "class %s again", w[1]);
-			return;
+		if (!strcmp(b->klass[i], name)) {
+			return i;
 		}
 	}
 	b->klass = (char **)pcb_grow((void *)b->klass, k, sizeof *b->klass);
 	b->class_width = pcb_grow(b->class_width, k, sizeof *b->class_width);
-	b->klass[k] = pcb_strdup(w[1]);
-	b->class_width[k] = v;
+	b->class_clear = pcb_grow(b->class_clear, k, sizeof *b->class_clear);
+	b->class_line = pcb_grow(b->class_line, k, sizeof *b->class_line);
+	b->klass[k] = pcb_strdup(name);
+	b->class_width[k] = 0;
+	b->class_clear[k] = 0;
+	b->class_line[k] = 0;
 	b->nclass++;
+	return k;
+}
+
+// The statement class CLASS width W or class CLASS clearance D: the
+// width of the tracks of the nets of a class, or the least gap from
+// their copper to copper of other nets; each said once of a class.
+static void st_class(struct pcb *b, const struct pcb_stmt *st)
+{
+	char **w = st->w;
+	double v = NAN;
+	size_t k = 0;
+	int width = 0;
+
+	if (st->n != 4 ||
+	    (!(width = !strcmp(w[2], "width")) &&
+	     strcmp(w[2], "clearance") != 0) ||
+	    !number(w[3], &v) || v <= 0) {
+		pcb_error(b, st->line,
+			  "class CLASS width W, or class CLASS clearance D");
+		return;
+	}
+	k = class_of(b, w[1]);
+	if ((width ? b->class_width : b->class_clear)[k] > 0) {
+		pcb_error(b, st->line, "class %s %s again", w[1], w[2]);
+		return;
+	}
+	if (width) {
+		b->class_width[k] = v;
+	} else {
+		b->class_clear[k] = v;
+		b->class_line[k] = st->line;
+	}
 }
 
 // The statement netlist FILE, the file next to the source unless it is
@@ -3915,14 +3942,33 @@ static void read_source(struct pcb *b, FILE *f, const struct fp_search *fs,
 	free((void *)w);
 }
 
-// Gives each net its width, its class's or rule track, and its plane.
+// Gives each net its width, its class's or rule track, its clearance,
+// its class's or rule clearance, and its plane.  A class's clearance
+// under rule clearance is a fault.
 static void net_widths(struct pcb *b)
 {
+	for (size_t i = 0; i < b->nclass; i++) {
+		if (b->class_clear[i] > 0 &&
+		    b->class_clear[i] < b->clearance - EPS) {
+			pcb_error(b, b->class_line[i],
+				  "class %s clearance %.3f: less than rule "
+				  "clearance %.3f",
+				  b->klass[i], b->class_clear[i], b->clearance);
+			b->class_clear[i] = 0;
+		}
+	}
 	for (size_t k = 0; k < b->nnet; k++) {
 		b->net[k].width = b->track;
+		b->net[k].clearance = b->clearance;
 		for (size_t i = 0; b->net[k].klass && i < b->nclass; i++) {
-			if (!strcmp(b->klass[i], b->net[k].klass)) {
+			if (strcmp(b->klass[i], b->net[k].klass) != 0) {
+				continue;
+			}
+			if (b->class_width[i] > 0) {
 				b->net[k].width = b->class_width[i];
+			}
+			if (b->class_clear[i] > 0) {
+				b->net[k].clearance = b->class_clear[i];
 			}
 		}
 	}
@@ -6510,6 +6556,8 @@ void pcb_free(struct pcb *b)
 	}
 	free((void *)b->klass);
 	free(b->class_width);
+	free(b->class_clear);
+	free(b->class_line);
 	for (size_t i = 0; i < b->nlayer; i++) {
 		free(b->layer[i].name);
 	}

@@ -53,6 +53,7 @@ overlap PART PART                    courtyards that may overlap
 width NET W
 width PIN PIN W
 class CLASS width W
+class CLASS clearance D
 path NET PIN PIN...
 fork NET PIN to PIN PIN
 pair NET NET [GAP]
@@ -159,6 +160,17 @@ the lowest designator or text (1.0);
 silkscreen ink to a mask opening or an unplated hole (0.15).
 Silkscreen past these three is a fault, from a footprint, a designator
 or a text alike; the defaults are JLCPCB's least.
+.PP
+class CLASS clearance D keeps the pads, tracks and vias of the nets of
+the class (from the netlist) D from copper of other nets, on a layer
+they share, as rule clearance does; between two classes the larger
+holds.
+D under rule clearance, or a width or clearance said twice of a class,
+is a fault.
+.IR pcbroute (1),
+the planes, the regions and the areas keep rule clearance alone;
+.IR pcbcheck (1)
+faults what is nearer than a class's clearance.
 .PP
 decap CAP.PIN PIN L allows L for that one join where no place is
 nearer:

@@ -14,7 +14,8 @@
 //   where its footprint's joined record says so, else by copper;
 //   the zones of two nets on one layer, the regions of planes and the
 //   areas as drawn, keep rule zonegap apart;
-//   copper of two nets keeps the clearance apart, and the edge rule from
+//   copper of two nets keeps the clearance apart (the larger of their
+//   classes' clearances, where one is past it), and the edge rule from
 //   the outline and the cutouts, measured from the copper itself to the
 //   round corners (but for the parts it excepts); copper of any net, on
 //   any layer, keeps rule holegap from the wall of an unplated hole, and
@@ -1163,9 +1164,50 @@ static void check_unjoined(struct check *ck)
 	}
 }
 
+// The class clearance pieces a and c, of two nets, keep: the larger of
+// their nets' (pcb_net), past rule clearance; 0 for none.
+static double class_gap(const struct check *ck, const struct pcb_piece *a,
+			const struct pcb_piece *c, const char **klass)
+{
+	double d = 0;
+
+	for (int i = 0; i < 2; i++) {
+		int n = (i ? c : a)->net;
+
+		if (n >= 0 && ck->b.net[n].clearance > ck->b.clearance &&
+		    ck->b.net[n].clearance > d) {
+			d = ck->b.net[n].clearance;
+			*klass = ck->b.net[n].klass;
+		}
+	}
+	return d;
+}
+
+// Tells pieces a and c of copper, of two nets on one layer, gap g apart,
+// if nearer than the clearance of the class of either net; returns
+// whether it told them.
+static int class_clear(struct check *ck, const struct pcb_piece *a,
+		       const struct pcb_piece *c, double g)
+{
+	const char *klass = NULL;
+	double d = class_gap(ck, a, c, &klass);
+	char msg[MSG_LEN];
+
+	if (!(g < d - SLACK)) {
+		return 0;
+	}
+	(void)snprintf(msg, sizeof msg,
+		       "%s and %s are %.3f mm apart, under class %s "
+		       "clearance %.3f",
+		       a->what, c->what, g, klass, d);
+	fault(ck, msg, (a->ax + c->ax) / 2, (a->ay + c->ay) / 2);
+	return 1;
+}
+
 // Joins pieces i and j of copper that touch; tells them if they are of
-// two nets and nearer than the clearance, or the plated hole of either
-// nearer the copper of the other than rule holegap.
+// two nets and nearer than the clearance (of a class, class_clear), or
+// the plated hole of either nearer the copper of the other than rule
+// holegap.
 static void pair_gap(struct check *ck, size_t i, size_t j)
 {
 	const struct pcb_piece *a = &ck->items[i];
@@ -1184,6 +1226,8 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 		(void)snprintf(msg, sizeof msg, "%s and %s are %.3f mm apart",
 			       a->what, b->what, g);
 		fault(ck, msg, (a->ax + b->ax) / 2, (a->ay + b->ay) / 2);
+	} else if (a->net != b->net && class_clear(ck, a, b, g)) {
+		return;
 	} else if (a->net != b->net && g < ck->b.holegap - SLACK &&
 		   pcb_hole_gap(&ck->b, a, b) < ck->b.holegap - SLACK) {
 		char msg[MSG_LEN];

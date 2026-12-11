@@ -128,6 +128,9 @@ struct pcb_net {
 	int global, plane;
 	int waits; // It has pins on parts unplaced, and so is not whole.
 	double width;
+	// Its copper's least gap to copper of other nets: its class's
+	// clearance, else rule clearance.
+	double clearance;
 	struct pcb_end *end;
 	size_t nend;
 };
@@ -265,9 +268,12 @@ struct pcb {
 	double cut[PCB_CUTS][4], cutr[PCB_CUTS];
 	size_t ncut;
 	double clearance, track, via_dia, via_drill, edge;
-	// The classes of class CLASS width W: their names and widths.
+	// The classes of class CLASS width W and class CLASS clearance D:
+	// their names, widths and clearances (0 for none said), and the
+	// lines of their clearances.
 	char **klass;
-	double *class_width;
+	double *class_width, *class_clear;
+	int *class_line;
 	size_t nclass;
 	// From a pad's edge to the ring of a via of its net (the via joined
 	// to it by a neck track), and the least web of solder mask between
