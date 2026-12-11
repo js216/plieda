@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// pcbsrc.c -- Read a board source, its netlist, footprints and lock
+// pcbsrc.c -- Read a board source, its netlist, footprints and layout
 // Copyright (c) 2026 Jakob Kastelic
 
-// See pcb(5) for the source and the lock, pcbfp(5) for the footprints
+// See pcb(5) for the source and the layout, pcbfp(5) for the footprints
 // and netlist(5) for the netlist.  Each fault names its file and line
 // and the reading goes on, so one run lists them all.
 
@@ -26,7 +26,7 @@ enum {
 	KEY_SPARE = 32, // Room in a key beyond its names.
 	RECT_WORDS = 6, // The words of board rect and cutout rect,
 	ROUND_WORDS = 8, // and of cutout rect with round R.
-	PART_WORDS = 7, // The words of a part record of the lock, past them
+	PART_WORDS = 7, // The words of a part record of the layout, past them
 	// the words of what placed it;
 	PAD_WORDS = 6, // of a pad record kept, of the REF left out;
 	LINK_WORDS = 5, // of a link record, and of a tee's (at X Y more);
@@ -53,10 +53,10 @@ enum {
 	ASM_ROT = 4, // its word rot.
 	BY_SPARE = 16, // Room in the words of what placed a part beyond them.
 	BOX_PTS = 4, // The corners of a box.
-	// The word of a part record of the lock where its place starts
+	// The word of a part record of the layout where its place starts
 	// (X Y ROT), and its side.
-	LOCK_X = 3,
-	LOCK_SIDE = 6,
+	LAYOUT_X = 3,
+	LAYOUT_SIDE = 6,
 	VIA_X = 2 // The word of a via record where its center starts.
 };
 #define EPS 1e-9 // Lengths closer than this are one, in mm.
@@ -2600,9 +2600,9 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 	}
 }
 
-// The record part NAME REF X Y ROT SIDE [BY...] of the lock: where the
+// The record part NAME REF X Y ROT SIDE [BY...] of the layout: where the
 // part was placed.
-static void lock_part(struct pcb *b, const struct pcb_stmt *r)
+static void layout_part(struct pcb *b, const struct pcb_stmt *r)
 {
 	char **w = r->w;
 	int n = r->n;
@@ -2610,7 +2610,7 @@ static void lock_part(struct pcb *b, const struct pcb_stmt *r)
 	long q = 0;
 
 	// The designator (w[2]) is for the reader; the name keys.
-	if (!numbers(w + LOCK_X, 3, v)) {
+	if (!numbers(w + LAYOUT_X, 3, v)) {
 		return;
 	}
 	q = part_named(b, w[1]);
@@ -2620,16 +2620,16 @@ static void lock_part(struct pcb *b, const struct pcb_stmt *r)
 	b->part[q].x = v[0];
 	b->part[q].y = v[1];
 	b->part[q].rot = (int)v[2];
-	b->part[q].bottom = !strcmp(w[LOCK_SIDE], "bottom");
+	b->part[q].bottom = !strcmp(w[LAYOUT_SIDE], "bottom");
 	b->part[q].placed = 1;
 	b->part[q].by = n > PART_WORDS ?
 				pcb_words(w + PART_WORDS, n - PART_WORDS) :
 				pcb_strdup("");
 }
 
-// The record pad NET PART.PIN REF X Y W H LAYER of the lock, the REF
+// The record pad NET PART.PIN REF X Y W H LAYER of the layout, the REF
 // left out.
-static void lock_pad(struct pcb *b, const struct pcb_stmt *r)
+static void layout_pad(struct pcb *b, const struct pcb_stmt *r)
 {
 	char **w = r->w;
 	long k = net_named(b, w[1]);
@@ -2650,9 +2650,9 @@ static void lock_pad(struct pcb *b, const struct pcb_stmt *r)
 	}
 }
 
-// The record track NET LAYER W X Y X Y... of the lock, of the connection
+// The record track NET LAYER W X Y X Y... of the layout, of the connection
 // link (or -1).
-static void lock_track(struct pcb *b, const struct pcb_stmt *r, int link)
+static void layout_track(struct pcb *b, const struct pcb_stmt *r, int link)
 {
 	char **w = r->w;
 	struct pcb_track t;
@@ -2675,9 +2675,9 @@ static void lock_track(struct pcb *b, const struct pcb_stmt *r, int link)
 	b->track_[b->ntrack++] = t;
 }
 
-// The record via NET X Y DIA DRILL of the lock, of the connection link
+// The record via NET X Y DIA DRILL of the layout, of the connection link
 // (or -1).
-static void lock_via(struct pcb *b, const struct pcb_stmt *r, int link)
+static void layout_via(struct pcb *b, const struct pcb_stmt *r, int link)
 {
 	char **w = r->w;
 	struct pcb_via vi;
@@ -2696,9 +2696,9 @@ static void lock_via(struct pcb *b, const struct pcb_stmt *r, int link)
 	b->via[b->nvia++] = vi;
 }
 
-// The record link NET PAD PAD|via|plane W [at X Y] of the lock, W read
+// The record link NET PAD PAD|via|plane W [at X Y] of the layout, W read
 // as width; returns the connection, or -1.
-static int lock_link(struct pcb *b, const struct pcb_stmt *r, double width)
+static int layout_link(struct pcb *b, const struct pcb_stmt *r, double width)
 {
 	char **w = r->w;
 	long k = net_named(b, w[1]);
@@ -2722,16 +2722,16 @@ static int lock_link(struct pcb *b, const struct pcb_stmt *r, double width)
 	return l;
 }
 
-// Reads the record r of the lock; returns the connection the copper
+// Reads the record r of the layout; returns the connection the copper
 // that follows is of, link before it.
-static int lock_record(struct pcb *b, const struct pcb_stmt *r, int link)
+static int layout_record(struct pcb *b, const struct pcb_stmt *r, int link)
 {
 	char **w = r->w;
 	int n = r->n;
 	double v = NAN;
 
 	if (!strcmp(w[0], "part") && n >= PART_WORDS) {
-		lock_part(b, r);
+		layout_part(b, r);
 	} else if (!strcmp(w[0], "net") && n >= 3 && !strcmp(w[2], "by")) {
 		long k = net_named(b, w[1]);
 
@@ -2741,19 +2741,19 @@ static int lock_record(struct pcb *b, const struct pcb_stmt *r, int link)
 		return -1;
 	} else if (!strcmp(w[0], "link") &&
 		   (n == LINK_WORDS || n == TEE_WORDS) && number(w[4], &v)) {
-		return lock_link(b, r, v);
+		return layout_link(b, r, v);
 	} else if (!strcmp(w[0], "pad") && n == PAD_WORDS + 3) {
-		lock_pad(b, r);
+		layout_pad(b, r);
 	} else if (!strcmp(w[0], "track") && n >= TRACK_WORDS &&
 		   (n - 4) % 2 == 0) {
-		lock_track(b, r, link);
+		layout_track(b, r, link);
 	} else if (!strcmp(w[0], "via") && n == VIA_WORDS) {
-		lock_via(b, r, link);
+		layout_via(b, r, link);
 	}
 	return link;
 }
 
-// Reads the lock: parts where they were placed, and copper.
+// Reads the layout: parts where they were placed, and copper.
 static void read_lock(struct pcb *b, FILE *f)
 {
 	char *buf = pcb_alloc(LINE);
@@ -2767,7 +2767,7 @@ static void read_lock(struct pcb *b, FILE *f)
 		ln++;
 		r.line = ln;
 		if (r.n) {
-			link = lock_record(b, &r, link);
+			link = layout_record(b, &r, link);
 		}
 	}
 	free(buf);
@@ -2791,11 +2791,12 @@ static size_t store_of(struct pcb *b, const char *name)
 	return b->nsec++;
 }
 
-// Splits the lock into its sections: the group's (the board's, "",
+// Splits the layout into its sections: the group's (the board's, "",
 // for none) goes to the stream returned, the rest to the stores.
-static FILE *sections(struct pcb *b, FILE *lock, const char *group)
+static FILE *sections(struct pcb *b, FILE *layout, const char *group)
 {
-	static const char head[] = "# lock of ";
+	static const char head[] = "# layout of ";
+	static const char old[] = "# lock of "; // As it was named before.
 	char *line = pcb_alloc(LINE);
 	char name[NAME_LEN] = "";
 	FILE *mine = tmpfile();
@@ -2803,13 +2804,14 @@ static FILE *sections(struct pcb *b, FILE *lock, const char *group)
 	if (!mine) {
 		pcb_die("cannot write a temporary file");
 	}
-	while (fgets(line, LINE, lock)) {
+	while (fgets(line, LINE, layout)) {
 		size_t k = 0;
 		size_t room = 0;
 		char *t = NULL;
 
 		if (sscanf(line, "group %1023s", name) == 1 ||
-		    !strncmp(line, head, sizeof(head) - 1)) {
+		    !strncmp(line, head, sizeof(head) - 1) ||
+		    !strncmp(line, old, sizeof(old) - 1)) {
 			continue; // A section begins; the header is written anew.
 		}
 		if (!strcmp(name, group ? group : "")) {
@@ -3187,7 +3189,7 @@ void pcb_strip(double box[4], int way)
 
 static int thing_box(const struct pcb *b, const char *thing, double box[4]);
 
-// Whether thing is a pin of a part the lock does not place yet.
+// Whether thing is a pin of a part the layout does not place yet.
 static int pin_unplaced(const struct pcb *b, const char *thing)
 {
 	struct pcb_end at = { 0, 0 };
@@ -3440,7 +3442,7 @@ const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k)
 	return by;
 }
 
-// A part record of a section of the source's lock, in the copy, to f:
+// A part record of a section of the source's layout, in the copy, to f:
 // the part renamed, by its statement now.
 static void copy_part(const struct pcb *b, const struct pcb_copy *cp, char **w,
 		      FILE *f)
@@ -3453,14 +3455,15 @@ static void copy_part(const struct pcb *b, const struct pcb_copy *cp, char **w,
 		char *by = pcb_by(b, (size_t)k, st);
 
 		(void)fprintf(f, "part %s %s %s %s %s %s %s\n", name,
-			      pcb_ref(&b->part[k]), w[LOCK_X], w[LOCK_X + 1],
-			      w[LOCK_X + 2], w[LOCK_SIDE], by);
+			      pcb_ref(&b->part[k]), w[LAYOUT_X],
+			      w[LAYOUT_X + 1], w[LAYOUT_X + 2], w[LAYOUT_SIDE],
+			      by);
 		free(by);
 	}
 	free(name);
 }
 
-// A net record of a section of the source's lock, in the copy, to f: the
+// A net record of a section of the source's layout, in the copy, to f: the
 // net renamed, by its words now.
 static void copy_net(const struct pcb *b, const struct pcb_copy *cp, char **w,
 		     FILE *f)
@@ -3526,7 +3529,7 @@ static long twin_net(const struct pcb *b, struct pcb_copy *cp, const char *kind,
 	return n;
 }
 
-// A line of a section of the source's lock, in the copy: its parts and
+// A line of a section of the source's layout, in the copy: its parts and
 // nets renamed; a part by its statement now and a net by its words now.
 static void copy_line(const struct pcb *b, struct pcb_copy *cp,
 		      const struct pcb_stmt *r, FILE *f)
@@ -3569,7 +3572,7 @@ static void copy_line(const struct pcb *b, struct pcb_copy *cp,
 	(void)fputc('\n', f);
 }
 
-// The text of a section of the source's lock, in the copy.
+// The text of a section of the source's layout, in the copy.
 static char *copy_text(const struct pcb *b, struct pcb_copy *cp,
 		       const char *text)
 {
@@ -3586,7 +3589,8 @@ static char *copy_text(const struct pcb *b, struct pcb_copy *cp,
 		struct pcb_stmt r = { w, 0, 0 };
 
 		if (l >= LINE) {
-			pcb_die("%s: a line of the lock is too long", b->file);
+			pcb_die("%s: a line of the layout is too long",
+				b->file);
 		}
 		memcpy(line, text, l);
 		line[l] = 0;
@@ -3616,7 +3620,7 @@ static const struct pcb_copy *copy_of(const struct pcb *b, const char *group)
 	return NULL;
 }
 
-// The pass of a copy: the lock with the copy's sections (its group's and
+// The pass of a copy: the layout with the copy's sections (its group's and
 // those of groups in it) the source's, in the copy, in place of what
 // they were; nothing is placed or routed.
 static int copy_lock(const struct pcb_run *r)
@@ -3694,16 +3698,16 @@ static int names_part(const struct pcb *b, const char *group)
 	return 0;
 }
 
-// Copies the lock from in to out as it is (nothing locked yet if in is
+// Copies the layout from in to out as it is (nothing laid out yet if in is
 // NULL).
-static void lock_through(FILE *in, FILE *out)
+static void layout_through(FILE *in, FILE *out)
 {
 	char buf[BUFSIZ];
 	size_t n = 0;
 
 	while (in && (n = fread(buf, 1, sizeof buf, in)) > 0) {
 		if (fwrite(buf, 1, n, out) != n) {
-			pcb_die("cannot write the lock");
+			pcb_die("cannot write the layout");
 		}
 	}
 }
@@ -3730,10 +3734,10 @@ int pcb_round(const struct pcb_run *r, pcb_pass *pass)
 		(void)fprintf(stderr,
 			      "%s: note: %s is no block laid out alone: "
 			      "its parts are laid out in the round of the "
-			      "block round it, or of the board; the lock "
+			      "block round it, or of the board; the layout "
 			      "is as it was\n",
 			      r->file, r->group);
-		lock_through(r->in, r->out);
+		layout_through(r->in, r->out);
 	} else {
 		failed = pass(r);
 	}
@@ -5205,10 +5209,10 @@ void pcb_free_areas(const struct pcb *b, struct pcb_area *a)
 	free(a);
 }
 
-// Reads the section of the group of the lock into b.
-static void read_section(struct pcb *b, FILE *lock, const char *group)
+// Reads the section of the group of the layout into b.
+static void read_section(struct pcb *b, FILE *layout, const char *group)
 {
-	FILE *mine = sections(b, lock, group);
+	FILE *mine = sections(b, layout, group);
 
 	read_lock(b, mine);
 	(void)fclose(mine);
@@ -5451,7 +5455,7 @@ static void fix_outside(struct pcb *b)
 	}
 }
 
-// The record of a part in a section of the lock: where it stands, its
+// The record of a part in a section of the layout: where it stands, its
 // turn, and the words of what placed it (nets ... by STATEMENT).
 struct sec_rec {
 	double x, y;
@@ -5498,9 +5502,9 @@ static int sec_rec(const struct pcb *b, const char *g, const char *name,
 			n = split(buf, w);
 			ok = n >= PART_WORDS;
 			if (ok) {
-				r->x = strtod(w[LOCK_X], NULL);
-				r->y = strtod(w[LOCK_X + 1], NULL);
-				r->rot = (int)strtol(w[LOCK_X + 2], NULL,
+				r->x = strtod(w[LAYOUT_X], NULL);
+				r->y = strtod(w[LAYOUT_X + 1], NULL);
+				r->rot = (int)strtol(w[LAYOUT_X + 2], NULL,
 						     DECIMAL);
 				r->by = n > PART_WORDS ?
 						pcb_words(w + PART_WORDS,
@@ -5670,7 +5674,7 @@ static struct sec_part *sec_parts(const char *t, size_t *n)
 	return p;
 }
 
-// How near two places of the lock are one, in mm: the lock writes
+// How near two places of the layout are one, in mm: the layout writes
 // 0.1 um, and a block moved whole adds the rounding of its offset.
 #define SEC_SAME 2e-4
 
@@ -5959,7 +5963,7 @@ static void anchor_unknown(struct pcb *b, const char *g)
 
 		pcb_error(b, st->line,
 			  "%s (%s) stands at an offset of %s (%s), whose block "
-			  "%s has no current section in the lock: lay out %s "
+			  "%s has no current section in the layout: lay out %s "
 			  "first, %s",
 			  b->part[k].name, pcb_ref(&b->part[k]),
 			  b->part[a].name, pcb_ref(&b->part[a]), h, h,
@@ -5980,7 +5984,7 @@ int pcb_sees(const struct pcb *b, const char *g, const char *o)
 		return 0;
 	}
 	// Placing the parts of g anew, its round knows no place that leans
-	// on them: the lock has it from their places before.
+	// on them: the layout has it from their places before.
 	if (b->placing && block_leans(b, o, g, 0)) {
 		return 0;
 	}
@@ -5998,7 +6002,7 @@ int pcb_sees(const struct pcb *b, const char *g, const char *o)
 }
 
 // Whether the pad of key (PART.PAD) of a part placed stands elsewhere
-// than at x y, its center by the lock's record of the pad, the part
+// than at x y, its center by the layout's record of the pad, the part
 // moved by d since; 0 if no part placed has the pad.
 static int pad_moved(const struct pcb *b, const char *key, double x, double y,
 		     const double d[2])
@@ -6120,7 +6124,7 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 		q = r.n >= 2 ? part_named(b, w[1]) : -1;
 		if (r.n >= PART_WORDS && !strcmp(w[0], "part") && q >= 0 &&
 		    !b->part[q].placed) {
-			lock_part(b, &r);
+			layout_part(b, &r);
 			b->part[q].outside = PCB_FOREIGN_PART;
 			b->part[q].x += d[0];
 			b->part[q].y += d[1];
@@ -6150,9 +6154,9 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 			continue;
 		} else if (r.n >= TRACK_WORDS && !strcmp(w[0], "track") &&
 			   (r.n - 4) % 2 == 0) {
-			lock_track(b, &r, -1);
+			layout_track(b, &r, -1);
 		} else if (r.n == VIA_WORDS && !strcmp(w[0], "via")) {
-			lock_via(b, &r, -1);
+			layout_via(b, &r, -1);
 		}
 		for (; nt < b->ntrack; nt++) {
 			b->track_[nt].link = PCB_FOREIGN;
@@ -6211,8 +6215,8 @@ static void known_blocks(struct pcb *b, const double own[2])
 	}
 }
 
-void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
-	      const char *group)
+void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
+	      FILE *layout, const char *group)
 {
 	static const char own[] = "/footprints";
 	struct fp_search fs = { NULL, lib->ndir + 1, lib };
@@ -6298,8 +6302,8 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
 	read_vias(b);
 	loose_parts(b);
 	b->mute = 0;
-	if (lock) {
-		read_section(b, lock, group);
+	if (layout) {
+		read_section(b, layout, group);
 	}
 	b->nsec_now = b->nsec;
 	b->sec_now = pcb_alloc((b->nsec + 1) * sizeof *b->sec_now);
@@ -6434,7 +6438,7 @@ static int by_name(const void *lhs, const void *rhs)
 	return (x->i > y->i) - (x->i < y->i);
 }
 
-// The parts or the nets in the order of their names, so a lock lists
+// The parts or the nets in the order of their names, so a layout lists
 // them the same way whatever the netlist's order.
 static size_t *sorted(const struct pcb *b, int parts)
 {
@@ -6498,7 +6502,7 @@ void pcb_write_lock(const struct pcb *b, FILE *f)
 	int mine_done = 0;
 
 	(void)fprintf(
-		f, "# lock of %s: made by the programs; edit the source\n",
+		f, "# layout of %s: made by the programs; edit the source\n",
 		strrchr(b->file, '/') ? strrchr(b->file, '/') + 1 : b->file);
 	for (size_t i = 0; i < b->nsec; i++) {
 		names[n++] = b->sec_name[i];

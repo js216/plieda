@@ -15,10 +15,10 @@ pcbcheck \- check a board against its netlist and rules
 .I lib
 ] ...
 .I board.pcb
-.RI < board.lock
+.RI < board.layout
 .SH DESCRIPTION
 .I Pcbcheck
-checks the whole board, as the board's section of the lock has it,
+checks the whole board, as the board's section of the layout has it,
 against its source
 .RI ( pcb (5))
 and netlist, from the copper alone: copper joins where it touches, vias
@@ -87,8 +87,8 @@ room PART REF above MM below MM left MM right MM
 .RE
 .SH EXAMPLES
 .nf
-pcbcheck -l outputs.pcb < outputs.lock | sort -k3 -n
-pcbcheck ps.pcb < ps.lock | grep ps.mount
+pcbcheck -l outputs.pcb < outputs.layout | sort -k3 -n
+pcbcheck ps.pcb < ps.layout | grep ps.mount
 .fi
 .SH SEE ALSO
 pcb(5), pcbroute(1), pcb-howto(7)

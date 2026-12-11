@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// pcbsrc.h -- The board source, its netlist, footprints and lock
+// pcbsrc.h -- The board source, its netlist, footprints and layout
 // Copyright (c) 2026 Jakob Kastelic
 
 // The reader of pcbplace, pcbroute, pcbcheck and pcbgerber: see pcb(5)
@@ -192,7 +192,7 @@ struct pcb_area {
 // A connection of a net: the copper from one pad to another (a and b,
 // each PART.PAD), or from a pad to its via (b "via"), of width w; or,
 // a tee, from pad a to the point at on the copper of the connection
-// whose first pad is b.  The lock keeps the copper by connection, so an
+// whose first pad is b.  The layout keeps the copper by connection, so an
 // edit makes anew only the connections it touches.
 struct pcb_link {
 	int net;
@@ -340,7 +340,7 @@ struct pcb {
 	// stands, on the board, among the parts fixed outside it.
 	int onboard;
 	int mute; // A read after the first: pcb_error prints nothing.
-	// The section of the lock read and written (a group laid out alone,
+	// The section of the layout read and written (a group laid out alone,
 	// or NULL for the board), and the other sections as they were read,
 	// by name ("" the board's), passed on unchanged.
 	const char *group;
@@ -401,22 +401,22 @@ size_t pcb_names(const struct pcb *b, const char *w, size_t n);
 int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w);
 
 // Reads the source, its netlist and footprints (from the directory
-// footprints next to the source, then those of lib), and the lock from
+// footprints next to the source, then those of lib), and the layout from
 // f (which may be NULL): its section of the group (group GROUP up to the
 // next), or for a NULL group the board's (before any group line); the
 // other sections are kept as they are.
-void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib, FILE *lock,
-	      const char *group);
+void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
+	      FILE *layout, const char *group);
 // Frees what pcb_read and the programs made of the board, but the
 // footprints, which every board read shares.
 void pcb_free(struct pcb *b);
-// Writes the lock: the section read made anew (the parts placed and the
+// Writes the layout: the section read made anew (the parts placed and the
 // copper), the others as they were, the board's first and the groups'
 // in the order of their names.
 void pcb_write_lock(const struct pcb *b, FILE *f);
-// A run of a program over the lock of the source file, its footprints
+// A run of a program over the layout of the source file, its footprints
 // from lib: over one section, the group's (NULL, the board's), read from
-// in (which may be NULL: nothing locked yet), the whole lock written to
+// in (which may be NULL: nothing laid out yet), the whole layout written to
 // out; and the program's own, ctx, the same for every pass.
 struct pcb_run {
 	const char *file;
@@ -432,8 +432,8 @@ typedef int pcb_pass(const struct pcb_run *r);
 // Runs pass over the one round of r: the group's (a group of a block
 // statement), or the board's (group NULL).  A copy is no pass: its
 // sections become its source's, renamed part for part and net for net.
-// Of a group of no block statement, or of one in a copy, the lock is
-// written as it was read, with a note.  The lock is read from the in of
+// Of a group of no block statement, or of one in a copy, the layout is
+// written as it was read, with a note.  The layout is read from the in of
 // r and written to its out.  Returns non-zero if the pass failed.
 int pcb_round(const struct pcb_run *r, pcb_pass *pass);
 // Tells the faults of the copies (block GROUP as GROUP): a source that
@@ -473,15 +473,15 @@ const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st);
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
 // Reads the words w of the command line from w[i] on (n in all):
-// GROUP, the source and the lock (the file, stdin for none, NULL for a
-// file that is not there: nothing locked yet) into r; dies with usage
+// GROUP, the source and the layout (the file, stdin for none, NULL for a
+// file that is not there: nothing laid out yet) into r; dies with usage
 // on any other, and on a GROUP that is a file, the group left out.
 void pcb_round_args(struct pcb_run *r, int n, char **w, int i, const char *u);
 // Whether connection l (or -1) has a pad that stands elsewhere than
 // when its copper was made, by its net's record of its pads: the router
 // makes it anew, so its copper is no obstacle to placing.
 int pcb_link_anew(const struct pcb *b, int l);
-// The text of a section of the lock as read, or NULL.
+// The text of a section of the layout as read, or NULL.
 char *pcb_section(const struct pcb *b, const char *group);
 // Where pad k of part q stands: its footprint turned by the part's rot,
 // on the bottom mirrored about its x axis first (pcb(5)).
@@ -595,7 +595,7 @@ int pcb_is_via(const struct pcb_stmt *st);
 // its plane through PIN2's (pcb_on_table marks it).
 int pcb_is_via_by(const struct pcb_stmt *st);
 // Whether pin word s names one pad of its pin, PART.PIN/N (pcb_pin: the
-// N-th pad of the pin, as the lock names it), not all of them.
+// N-th pad of the pin, as the layout names it), not all of them.
 int pcb_one_pad(const char *s);
 // The place on the board of the via of via PIN at DX DY of PART: the
 // point DX DY of PART's frame (pcb_part_pt), into *p; returns 0 if st
@@ -682,7 +682,7 @@ int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at);
 int pcb_net_of(const struct pcb *b, size_t q, size_t k);
 // The words of a statement, joined.
 char *pcb_words(char **w, int n);
-// What part k is placed by, as the lock keeps it: the nets of its pads,
+// What part k is placed by, as the layout keeps it: the nets of its pads,
 // pad by pad, and the statement's words ("nets 1 GND 2 OUT by place
 // ..."), so the part is placed again when either changes (its turn
 // depends on its nets).
@@ -696,7 +696,7 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n);
 // The statements about net k as a whole (path, fork, via, on), joined by " ; ":
 // what its copper is made from.  The widths are each connection's.
 char *pcb_net_words(const struct pcb *b, size_t k);
-// The name of pad k of part q as the lock and the links name it:
+// The name of pad k of part q as the layout and the links name it:
 // PART.PAD.
 char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);
 // The width of the copper between pads a and b of net n (PART.PAD; b
@@ -725,7 +725,7 @@ double pcb_pads_width(const struct pcb *b, int n, struct pcb_end e,
 		      const char *a, const char *bb);
 // Adds a connection; returns its index.
 int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w);
-// The designator of a part, or its name if it has none: for the lock,
+// The designator of a part, or its name if it has none: for the layout,
 // the messages and the traces, which name a part by both.
 const char *pcb_ref(const struct pcb_part *q);
 // The layer of a name, or -1.

@@ -1,9 +1,9 @@
 .\" SPDX-License-Identifier: GPL-3.0-only
-.\" pcb.5 -- Manual page of the board source and its lock
+.\" pcb.5 -- Manual page of the board source and its layout
 .\" Copyright (c) 2026 Jakob Kastelic
 .TH PCB 5
 .SH NAME
-pcb \- board source and lock
+pcb \- board source and layout
 .SH DESCRIPTION
 The board source says in words where the parts go and how their copper
 runs; it is the only file anyone edits.
@@ -391,9 +391,10 @@ blocks match pad for pad, so a pad may be on another net.
 A statement of the copy placing what SOURCE places, a SOURCE that is no
 block or holds a copy, one group holding the other, or SOURCE shallower
 than COPY is a fault.
-.SS Lock
-The lock is generated, never edited, but kept: its diff reviews an
+.SS Layout
+The layout is generated, never edited, but kept: its diff reviews an
 edit.
+It is named after the source: board.layout for board.pcb.
 The board's section comes first, then one per block from
 .B group
 .IR GROUP .
@@ -416,7 +417,7 @@ Parts and nets are in name order.
 What still matches is kept; the rest is made anew, and
 .IR pcbcheck (1)
 tells what is stale and why.
-Deleting a line, or the lock, resolves that anew.
+Deleting a line, or the layout, resolves that anew.
 Designators are for the reader.
 Placement and routing are best effort, but lay nothing
 .IR pcbcheck (1)

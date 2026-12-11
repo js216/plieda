@@ -17,7 +17,7 @@ pcbgerber \- write the Gerber and drill files of a board
 .B \-o
 .I dir
 .I board.pcb
-.RI < board.lock
+.RI < board.layout
 .SH DESCRIPTION
 .I Pcbgerber
 writes into
@@ -47,8 +47,8 @@ Planes reach 0.3 mm in from the outline; regions and areas are drawn as
 cuts them, as G36 regions with clear holes.
 Pads carry TO.C, objects TO.N.
 .SH EXAMPLES
-pcbgerber -o gerber ch1.pcb < ch1.lock
+pcbgerber -o gerber ch1.pcb < ch1.layout
 .br
-pcbgerber \-n ch1 \-o fab ch1.pcb < ch1.lock
+pcbgerber \-n ch1 \-o fab ch1.pcb < ch1.layout
 .SH SEE ALSO
 pcb(5), gbrvec(1)

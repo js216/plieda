@@ -15,9 +15,9 @@ pcbroute \- route the copper of a board
 .I group
 .I board.pcb
 [
-.I lock
+.I layout
 ]
-.RI > new.lock
+.RI > new.layout
 .SH DESCRIPTION
 .I Pcbroute
 routes one round,
@@ -26,8 +26,8 @@ routes one round,
 .BR board ,
 of the board source
 .IR pcb (5),
-reading the placed lock from
-.I lock
+reading the placed layout from
+.I layout
 or stdin (a missing file is empty) and writing it with the copper.
 An unknown group is a fault; a group with no round is written back
 unchanged, with a note.
@@ -70,7 +70,7 @@ to spare than a cell (the fault tells it) may be missed.
 The router never chooses a layer or hops by itself.
 .PP
 A fault stops nothing: what finds no way is left out, retried once,
-then told; the lock written holds all copper made, and the exit status
+then told; the layout written holds all copper made, and the exit status
 is 1.
 A net with a pin on a part with no place waits unrouted.
 A round may take 2 s of CPU time, a limit nothing raises; past it the

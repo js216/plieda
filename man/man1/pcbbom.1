@@ -11,7 +11,7 @@ pcbbom \- write the bill of materials of a board
 .I lib
 ] ...
 .I board.pcb
-.RI < board.lock
+.RI < board.layout
 .RI > bom.csv
 .SH DESCRIPTION
 .I Pcbbom
@@ -29,7 +29,7 @@ with Quantity DNP.
 No field is interpreted.
 .SH EXAMPLES
 .nf
-pcbbom ps.pcb < ps.lock > bom.csv
+pcbbom ps.pcb < ps.layout > bom.csv
 .fi
 .PP
 .nf

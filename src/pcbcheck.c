@@ -2,9 +2,9 @@
 // pcbcheck.c -- Check a board: its copper against its netlist and rules
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcheck [-l] [-r] [-L LIB]... board.pcb < board.lock
+// Usage: pcbcheck [-l] [-r] [-L LIB]... board.pcb < board.layout
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
 // and checks the whole board from its copper alone.  Pads, tracks and
 // vias join where they touch on a layer (a via and a hole on every
 // layer), and a via or hole, or a pad on a plane layer, of the plane's
@@ -53,7 +53,7 @@
 //   place;
 //   every part is placed by a current statement, with the nets of its
 //   pads as they are, and each net's copper was made by its current
-//   statements for its pads where they stand; the lock tells these in
+//   statements for its pads where they stand; the layout tells these in
 //   plain words, so the fault says what changed.
 // A note, not a fault, tells two tracks of one net that run side by
 // side, parallel and closer than a track's width apart along a stretch:
@@ -72,7 +72,7 @@
 // With -l each net's track length and vias are printed too, one net a
 // line.
 // Each fault and note begins with the name it is about (tell), so a
-// grep of a group's name picks its lines; a part the lock does not
+// grep of a group's name picks its lines; a part the layout does not
 // place yet has no place, told under its own name.
 
 #include "pcbgeom.h"
@@ -89,7 +89,7 @@
 #define ON PCB_ON // A point this near copper is on it, in mm.
 #define STROKE_STEP 0.05 // The step along a stroke against an opening.
 // Inked strokes nearer than this past touching overlap, in mm: of the
-// lock's rounding and more, less than any line's width.
+// layout's rounding and more, less than any line's width.
 #define INK_TOUCH 0.005
 #define FAR 1e300 // Beyond any length.
 #define NEAR_FAR 1e299 // A length below this is reached.
@@ -1143,7 +1143,7 @@ static void lost_vias(struct check *ck, size_t base)
 }
 
 // Whether the connection between the pads of keys k, either way round,
-// lies whole on an area of its net on layer ly: it is in the lock, has
+// lies whole on an area of its net on layer ly: it is in the layout, has
 // no track left, and its net has an area there, which took its track
 // off.
 static int on_in_area(const struct pcb *b, char *const k[2], int ly)
@@ -1239,7 +1239,7 @@ static void check_on(struct check *ck)
 	}
 }
 
-// Whether track u of the lock is run r, layer and points, within ON.
+// Whether track u of the layout is run r, layer and points, within ON.
 static int run_is(const struct pcb_track *u, const struct pcb_trackrun *r,
 		  double at[2])
 {
@@ -1303,7 +1303,7 @@ static int link_is(const struct pcb *b, long l, const struct pcb_trackrun *run,
 	return r == nrun && v + 1 == nrun;
 }
 
-// The track statements (pcb(5)): each a connection of the lock between
+// The track statements (pcb(5)): each a connection of the layout between
 // its two pins whose copper is exactly what it says, else a fault: none
 // joins them, or it is changed.  One whose parts have no place is told
 // by them.
@@ -1545,7 +1545,7 @@ static void check_copper(struct check *ck)
 	check_shorts(ck);
 }
 
-// Why a part's lock is stale, from its words now (by) and the lock's
+// Why a part's layout is stale, from its words now (by) and the layout's
 // (was): "nets PAD NET ... by STATEMENT".
 static void stale_part(struct check *ck, const struct pcb_part *p,
 		       const char *by, const char *was)
@@ -2211,7 +2211,7 @@ static int of_pin(const struct pcb *b, struct pcb_end e, struct pcb_end p)
 					   b->part[p.part].fp->pad[p.pad].name);
 }
 
-// Whether a connection of net n in the lock joins pins a and c.
+// Whether a connection of net n in the layout joins pins a and c.
 static int pins_linked(const struct check *ck, int n, struct pcb_end a,
 		       struct pcb_end c)
 {
@@ -2387,7 +2387,7 @@ static void width_stmt(struct check *ck, const struct pcb_stmt *st,
 	}
 }
 
-// Track t of a connection of the lock against its width now: one fault
+// Track t of a connection of the layout against its width now: one fault
 // a connection, done.
 static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 {
@@ -2479,7 +2479,7 @@ static void check_closed(struct check *ck)
 
 // The width of each connection as stated: between the two pins of each
 // width PIN PIN W, the copper from one to the other (the fewest pieces
-// that join them) no narrower than W; and each connection of the lock,
+// that join them) no narrower than W; and each connection of the layout,
 // of every net, no narrower than its width now (pcb_link_width), a neck
 // to a via or a plane no narrower than pcb_neck_width.  One fault a
 // connection: one of a width PIN PIN W is told by the first.
@@ -4761,7 +4761,7 @@ static void free_check(struct check *ck)
 int main(int argc, char **argv)
 {
 	static const char usage[] = "usage: pcbcheck [-l] [-r] [-L LIB]... "
-				    "board.pcb < board.lock";
+				    "board.pcb < board.layout";
 	struct check ctx;
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;

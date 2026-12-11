@@ -11,7 +11,7 @@ pcbcpl \- write the placement list of a board for assembly
 .I lib
 ] ...
 .I board.pcb
-.RI < board.lock
+.RI < board.layout
 .RI > cpl.csv
 .SH DESCRIPTION
 .I Pcbcpl
@@ -29,7 +29,7 @@ place, is a fault: it is named on stderr, nothing is written, and the
 exit status is 1.
 .SH EXAMPLES
 .nf
-pcbcpl ps.pcb < ps.lock > cpl.csv
+pcbcpl ps.pcb < ps.layout > cpl.csv
 .fi
 .PP
 .nf

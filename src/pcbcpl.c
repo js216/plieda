@@ -2,9 +2,9 @@
 // pcbcpl.c -- Write the placement list of a board for assembly
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcpl [-L LIB]... board.pcb < board.lock > cpl.csv
+// Usage: pcbcpl [-L LIB]... board.pcb < board.layout > cpl.csv
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
 // and writes the component placement list as CSV (RFC 4180), a row for
 // each part on the board but those not fitted (dnp) or of a footprint
 // of cpl no, in the order of the
@@ -102,7 +102,7 @@ static void write_row(const struct pcb_part *q)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbcpl [-L LIB]... board.pcb < board.lock > cpl.csv";
+		"usage: pcbcpl [-L LIB]... board.pcb < board.layout > cpl.csv";
 	struct pcb b;
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	const struct pcb_part **part = NULL;

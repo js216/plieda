@@ -16,7 +16,7 @@
 #define PCB_TOUCH 1e-9 // Copper this near touches, in mm.
 #define PCB_ON 1e-3 // A point this near copper is on it, in mm.
 // What a run of a track may be off along x or y, or off 45 degrees to
-// them, in mm: the rounding of the lock and more.
+// them, in mm: the rounding of the layout and more.
 #define PCB_SQUARE 1e-3
 
 // A piece of copper: a segment from a to b (a point, for a round pad or

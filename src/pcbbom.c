@@ -2,9 +2,9 @@
 // pcbbom.c -- Write the bill of materials of a board
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbbom [-L LIB]... board.pcb < board.lock > bom.csv
+// Usage: pcbbom [-L LIB]... board.pcb < board.layout > bom.csv
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
 // and writes the bill of materials as CSV (RFC 4180): a row for each
 // set of parts of one value, footprint and fields, the parts of the
 // bill of materials alone (board no) and of unplaced groups among them,
@@ -198,7 +198,7 @@ static void write_bom(const struct bom *m)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbbom [-L LIB]... board.pcb < board.lock > bom.csv";
+		"usage: pcbbom [-L LIB]... board.pcb < board.layout > bom.csv";
 	struct pcb b;
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	struct bom m = { NULL, 0, NULL, 0, NULL };

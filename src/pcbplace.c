@@ -2,16 +2,16 @@
 // pcbplace.c -- Place the parts of a board as its source says
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbplace [-v] [-L LIB]... GROUP board.pcb [LOCK] > new.lock
+// Usage: pcbplace [-v] [-L LIB]... GROUP board.pcb [LAYOUT] > new.layout
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
-// and writes the lock with every part placed.  A part keeps its place
-// in the lock if the statement that placed it is unchanged and the
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
+// and writes the layout with every part placed.  A part keeps its place
+// in the layout if the statement that placed it is unchanged and the
 // parts it is placed against kept theirs; any other part is placed
 // anew, among the others as they stand, which nothing moves.  So an
 // edit of one statement moves that part and those placed against it,
 // and nothing else.  Placement is best effort: the same source and
-// lock need not give the same places.  The copper of the lock is
+// layout need not give the same places.  The copper of the layout is
 // passed on as it is; pcbroute tells what has gone stale.
 //
 // The statements, in mm and degrees:
@@ -47,7 +47,7 @@
 // of the holes (pcbfp(5)) and inside the board; a push stops when it
 // goes past the outline on its side (with no outline, a group laid out
 // alone, 200 mm out), and what found no room has no place: it is not
-// placed, never written off the board, and a fault.  A part the lock
+// placed, never written off the board, and a fault.  A part the layout
 // has off the board is placed anew.  What is not moved, a
 // part fixed or kept, or a block fixed by its root, and comes on
 // another part or a keep-out is a fault.  A part or block pushed past
@@ -60,18 +60,18 @@
 // A layout is made by groups (blocks), one round a run: GROUP names the
 // group of a block statement laid out, or board the board's round, in
 // the order the caller runs them (schgroups); the run reads and writes
-// that section of the lock (the lock from LOCK, or stdin; a file not
-// there is nothing locked yet).  The board's round is not laid out
+// that section of the layout (the layout from LAYOUT, or stdin; a file not
+// there is nothing laid out yet).  The board's round is not laid out
 // while a part of a group is placed in it, in no block (pcbsrc tells
 // it).  Of a group, the parts of the group alone are placed: of a
 // group with a fixed part, where they stand on the board, among the
 // parts fixed outside it, against which they may be placed too; of any
 // other, its root (its one part placed by no part of the group, but
-// against a part outside it) at the origin, so the lock is the
+// against a part outside it) at the origin, so the layout is the
 // group's, relative to its origin; the root placed from a pin outside
 // lies with its pad of the pin's net toward it, the way back, so the
 // port faces its neighbor.  A statement
-//   block GROUP        the group is laid out alone, its section in the lock
+//   block GROUP        the group is laid out alone, its section in the layout
 //   block GROUP as SRC a copy of block SRC: its sections are SRC's,
 //                      renamed, and the statements of SRC's parts hold
 // makes the group one rigid body in any layout round it: its parts stand
@@ -115,7 +115,7 @@ enum {
 	LINE_LEN = 1100, // Room for a fault of a statement's form.
 	ROOTED = 2 // A block laid where it stands by its roots alone.
 };
-#define LOCK_UNITS 1e4 // The steps of the lock in a mm: 0.1 um.
+#define LAYOUT_UNITS 1e4 // The steps of the layout in a mm: 0.1 um.
 #define HALF_UNIT 0.6e-4 // Places closer than this are one, in mm.
 
 // What lasts over all passes: whether to tell what is done, and the
@@ -126,13 +126,13 @@ struct across {
 	size_t ntold;
 };
 
-// A block composed here: its group, its lock (laid out alone), its root.
+// A block composed here: its group, its layout (laid out alone), its root.
 struct block {
 	char *group;
-	struct pcb lock;
+	struct pcb layout;
 	long root;
 	int whole; // Placed whole by place GROUP WAY from PIN.
-	// Of each via of its lock, whether the router makes its copper anew
+	// Of each via of its layout, whether the router makes its copper anew
 	// (pcb_link_anew).
 	int *anew;
 	// It holds a part fixed: laid out where it stands, its root its
@@ -576,7 +576,7 @@ static int push(struct placer *pl, size_t k, const struct dir *d)
 }
 
 // Whether a pad of block b comes within the clearance of a via of
-// another block placed, as that block's lock has the via, moved with it,
+// another block placed, as that block's layout has the via, moved with it,
 // but of copper the router makes anew (pcb_link_anew): that block, -1
 // for none; the fault, if so, goes to why.  The pads of b are taken
 // once, with the box round them that a via must reach to touch one.
@@ -617,13 +617,13 @@ static long on_via(const struct placer *pl, size_t b, char *why, size_t n)
 		double dy = NAN;
 
 		if (o == b || r < 0 || !pl->b.part[r].placed ||
-		    !ob->lock.part[r].placed) {
+		    !ob->layout.part[r].placed) {
 			continue;
 		}
-		dx = pl->b.part[r].x - ob->lock.part[r].x;
-		dy = pl->b.part[r].y - ob->lock.part[r].y;
-		for (size_t v = 0; hit < 0 && v < ob->lock.nvia; v++) {
-			const struct pcb_via *w = &ob->lock.via[v];
+		dx = pl->b.part[r].x - ob->layout.part[r].x;
+		dy = pl->b.part[r].y - ob->layout.part[r].y;
+		for (size_t v = 0; hit < 0 && v < ob->layout.nvia; v++) {
+			const struct pcb_via *w = &ob->layout.via[v];
 			double x = w->x + dx;
 			double y = w->y + dy;
 			double reach = (w->dia / 2) + pl->b.clearance;
@@ -1997,7 +1997,7 @@ static int place_offset(struct placer *pl, struct placing *pg)
 	q->bottom = a->bottom;
 	pg->how = "at its offset";
 	q->placed = 1;
-	// A block's root: the block stands unturned, its root as its lock
+	// A block's root: the block stands unturned, its root as its layout
 	// has it, which must be R from the anchor; the block is tested
 	// whole (place_block).
 	if (pl->block_of[pg->k] >= 0 &&
@@ -2006,7 +2006,7 @@ static int place_offset(struct placer *pl, struct placing *pg)
 		int r = placing_of(pl, pg->k).rot;
 		int want = (a->rot + (r < 0 ? 0 : r)) % TURN;
 
-		q->rot = bl->lock.part[pg->k].rot;
+		q->rot = bl->layout.part[pg->k].rot;
 		if (q->rot != want) {
 			q->placed = 0;
 			pcb_error(
@@ -2098,7 +2098,7 @@ static int push_told(struct placer *pl, size_t k, const struct placing *pg)
 }
 
 // Carries out the statement of part k, turned as *block_rot says if it
-// is given (the root of a block, whose turn its lock has); a block's
+// is given (the root of a block, whose turn its layout has); a block's
 // root is not pushed here (the block is, whole), and its way goes to
 // *way_out.  Returns 0 if it cannot be.
 static int place(struct placer *pl, size_t k, const int *block_rot,
@@ -2179,9 +2179,9 @@ static void center_block(struct placer *pl, size_t b, const struct pcb_stmt *st,
 		dy = pin.y - (c[1] + c[3]) / 2;
 		dx = way == 0 ? d[2] + GAP - c[0] : d[0] - GAP - c[2];
 	}
-	// By whole steps of the lock's 0.1 um, as the block moves.
-	dx = round(dx * LOCK_UNITS) / LOCK_UNITS;
-	dy = round(dy * LOCK_UNITS) / LOCK_UNITS;
+	// By whole steps of the layout's 0.1 um, as the block moves.
+	dx = round(dx * LAYOUT_UNITS) / LAYOUT_UNITS;
+	dy = round(dy * LAYOUT_UNITS) / LAYOUT_UNITS;
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		if (pl->block_of[i] == (long)b) {
 			pl->b.part[i].x += dx;
@@ -2226,9 +2226,9 @@ static void gap_block(struct placer *pl, size_t b, size_t r, int way)
 	} else {
 		dy = d[1] - gap - c[3];
 	}
-	// By whole steps of the lock's 0.1 um, as the block moves.
-	dx = round(dx * LOCK_UNITS) / LOCK_UNITS;
-	dy = round(dy * LOCK_UNITS) / LOCK_UNITS;
+	// By whole steps of the layout's 0.1 um, as the block moves.
+	dx = round(dx * LAYOUT_UNITS) / LAYOUT_UNITS;
+	dy = round(dy * LAYOUT_UNITS) / LAYOUT_UNITS;
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		if (pl->block_of[i] == (long)b) {
 			pl->b.part[i].x += dx;
@@ -2299,7 +2299,7 @@ static void fixed_where(struct placer *pl, size_t b)
 				  "block %s: %s (%s) is fixed at %.4f %.4f, "
 				  "but the block, fixed by %s (%s), puts it at "
 				  "%.4f %.4f: a block's fixed parts stand "
-				  "relative to each other as its lock (of a "
+				  "relative to each other as its layout (of a "
 				  "copy, its source's) has them; fix them so, "
 				  "or lay the block out again",
 				  bl->group, q->name, pcb_ref(q), x, y, r->name,
@@ -2320,22 +2320,22 @@ static int unplace_block(struct placer *pl, size_t b)
 	return 0;
 }
 
-// Places block b: its root by its statement, turned as its lock has it;
-// its parts as its lock has them, moved with the root, unturned; then
+// Places block b: its root by its statement, turned as its layout has it;
+// its parts as its layout has them, moved with the root, unturned; then
 // pushed out the root's way until it stands clear.  With no room it is
 // not placed.
 static int place_block(struct placer *pl, size_t b)
 {
 	const struct block *bl = &pl->blocks[b];
 	size_t r = (size_t)bl->root;
-	const struct pcb_part *lr = &bl->lock.part[r];
+	const struct pcb_part *lr = &bl->layout.part[r];
 	double tx = NAN;
 	double ty = NAN;
 	int way = -1;
 
 	if (!lr->placed) {
 		pcb_error(&pl->b, pl->b.stmt[pl->stmt_of[r]].line,
-			  "block %s: its lock does not place %s (%s)",
+			  "block %s: its layout does not place %s (%s)",
 			  bl->group, pl->b.part[r].name,
 			  pcb_ref(&pl->b.part[r]));
 		return 0;
@@ -2347,19 +2347,19 @@ static int place_block(struct placer *pl, size_t b)
 	} else if (!place(pl, r, &lr->rot, &way)) {
 		return 0;
 	}
-	// A move by whole steps of the lock's 0.1 um, so the parts stand
-	// to the digit as the block's lock has them, relative to each other.
-	tx = round((pl->b.part[r].x - lr->x) * LOCK_UNITS) / LOCK_UNITS;
-	ty = round((pl->b.part[r].y - lr->y) * LOCK_UNITS) / LOCK_UNITS;
+	// A move by whole steps of the layout's 0.1 um, so the parts stand
+	// to the digit as the block's layout has them, relative to each other.
+	tx = round((pl->b.part[r].x - lr->x) * LAYOUT_UNITS) / LAYOUT_UNITS;
+	ty = round((pl->b.part[r].y - lr->y) * LAYOUT_UNITS) / LAYOUT_UNITS;
 	for (size_t i = 0; i < pl->b.npart; i++) {
-		const struct pcb_part *l = &bl->lock.part[i];
+		const struct pcb_part *l = &bl->layout.part[i];
 
 		if (pl->block_of[i] != (long)b) {
 			continue;
 		}
 		if (!l->placed) {
 			pcb_error(&pl->b, 0,
-				  "block %s: its lock does not place %s",
+				  "block %s: its layout does not place %s",
 				  bl->group, pl->b.part[i].name);
 			continue;
 		}
@@ -2435,7 +2435,7 @@ static int place_block(struct placer *pl, size_t b)
 
 // Reads the blocks the layout is composed of: each group of a block
 // statement within the scope that no other such group holds, and its
-// lock; and its root.
+// layout; and its root.
 // Whether block statement s is held by no larger block (of the group
 // laid out, if any).
 static int top_block(const struct placer *pl, size_t s)
@@ -2454,7 +2454,7 @@ static int top_block(const struct placer *pl, size_t s)
 	return 1;
 }
 
-// Reads the block of statement st from its section of the lock, laid
+// Reads the block of statement st from its section of the layout, laid
 // out alone.
 static void read_block(struct placer *pl, const struct pcb_stmt *st)
 {
@@ -2464,7 +2464,7 @@ static void read_block(struct placer *pl, const struct pcb_stmt *st)
 
 	if (!f) {
 		pcb_error(&pl->b, st->line,
-			  "block %s: no section of it in the lock; lay it "
+			  "block %s: no section of it in the layout; lay it "
 			  "out first",
 			  st->w[1]);
 		return;
@@ -2472,11 +2472,11 @@ static void read_block(struct placer *pl, const struct pcb_stmt *st)
 	memset(&bl, 0, sizeof bl);
 	bl.group = pcb_strdup(st->w[1]);
 	bl.root = -1;
-	pcb_read(&bl.lock, pl->b.file, pl->lib, f, NULL);
+	pcb_read(&bl.layout, pl->b.file, pl->lib, f, NULL);
 	(void)fclose(f);
-	bl.anew = pcb_alloc((bl.lock.nvia + 1) * sizeof *bl.anew);
-	for (size_t v = 0; v < bl.lock.nvia; v++) {
-		bl.anew[v] = pcb_link_anew(&bl.lock, bl.lock.via[v].link);
+	bl.anew = pcb_alloc((bl.layout.nvia + 1) * sizeof *bl.anew);
+	for (size_t v = 0; v < bl.layout.nvia; v++) {
+		bl.anew[v] = pcb_link_anew(&bl.layout, bl.layout.via[v].link);
 	}
 	pl->blocks = pcb_grow(pl->blocks, pl->nblocks, sizeof *pl->blocks);
 	pl->blocks[pl->nblocks++] = bl;
@@ -2578,7 +2578,7 @@ static size_t difficulty(struct placer *pl)
 }
 
 // One pass: the parts of the group (the board, for NULL) placed, from
-// its section of the lock read from in; the whole lock written to out.
+// its section of the layout read from in; the whole layout written to out.
 // Whether a block statement names the group.
 static int is_block(struct placer *pl, const char *group)
 {
@@ -2606,7 +2606,7 @@ static long part_or_group(struct placer *pl, const char *th)
 }
 
 // The part a near statement is placed against, for the order and the
-// lock: the part, the pin's part, the first part of the group; or -1
+// layout: the part, the pin's part, the first part of the group; or -1
 // (a cutout, the edge).
 static long near_anchor(struct placer *pl, const struct pcb_stmt *st)
 {
@@ -2896,7 +2896,7 @@ static void block_roots(struct placer *pl)
 	scope_root(pl);
 }
 
-// Whether fixed part k stands where its statement fixes it (a lock of
+// Whether fixed part k stands where its statement fixes it (a layout of
 // a block laid out before it had fixed parts has it at its origin).
 static int at_fix(const struct placer *pl, size_t k)
 {
@@ -2907,9 +2907,9 @@ static int at_fix(const struct placer *pl, size_t k)
 	       fabs(pl->b.part[k].y - strtod(st->w[4], NULL)) < HALF_UNIT;
 }
 
-// Which parts keep their place, into kept: the lock's, by the same
+// Which parts keep their place, into kept: the layout's, by the same
 // statement and the same nets on its pads, against parts that kept
-// theirs.  A block is placed anew each time, from its own lock; the rest
+// theirs.  A block is placed anew each time, from its own layout; the rest
 // are placed anew.  Returns how many.
 static size_t keep_parts(struct placer *pl, int *kept, int *done)
 {
@@ -2923,7 +2923,7 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 
 		char why[WHY_LEN];
 
-		// A part the lock has past the outline or in a cutout is
+		// A part the layout has past the outline or in a cutout is
 		// placed anew: no place off the board is written.
 		kept[k] = pl->b.part[k].placed && by && pl->b.part[k].by &&
 			  !strcmp(by, pl->b.part[k].by) &&
@@ -2954,9 +2954,9 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 				pl->b.part[k].placed = 0;
 			}
 		}
-		// A part the lock has where it is not clear now, of a part
+		// A part the layout has where it is not clear now, of a part
 		// placed since or of a block seen anew, is placed anew: the
-		// lock never keeps a place that faults.
+		// layout never keeps a place that faults.
 		for (size_t k = 0; !changed && k < pl->b.npart; k++) {
 			char why[WHY_LEN];
 
@@ -3063,7 +3063,7 @@ static void free_pass(struct placer *pl)
 	for (size_t b = 0; b < pl->nblocks; b++) {
 		free(pl->blocks[b].group);
 		free(pl->blocks[b].anew);
-		pcb_free(&pl->blocks[b].lock);
+		pcb_free(&pl->blocks[b].layout);
 	}
 	free(pl->blocks);
 	free(pl->stmt_of);
@@ -3110,7 +3110,7 @@ static int pass(const struct pcb_run *r)
 	if (pl->all->verbose) {
 		(void)fprintf(
 			stderr,
-			"%s: %zu parts kept from the lock; %s: difficulty %zu\n",
+			"%s: %zu parts kept from the layout; %s: difficulty %zu\n",
 			pl->b.file, nfixed, pl->scope ? pl->scope : "the board",
 			difficulty(pl));
 	}
@@ -3129,7 +3129,7 @@ int main(int argc, char **argv)
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;
 	const char *usage = "usage: pcbplace [-v] [-L LIB]... GROUP "
-			    "board.pcb [LOCK] > new.lock";
+			    "board.pcb [LAYOUT] > new.layout";
 	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {

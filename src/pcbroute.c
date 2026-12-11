@@ -2,20 +2,20 @@
 // pcbroute.c -- Route the copper of a board as its source says
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbroute [-v] [-L LIB]... GROUP board.pcb [LOCK] > new.lock
+// Usage: pcbroute [-v] [-L LIB]... GROUP board.pcb [LAYOUT] > new.layout
 //
-// Reads the source (pcb(5)), its netlist and footprints, and a lock with
-// the parts placed (from pcbplace), and writes the lock with the copper.
+// Reads the source (pcb(5)), its netlist and footprints, and a layout with
+// the parts placed (from pcbplace), and writes the layout with the copper.
 // The copper is kept by connection, from a pad to a pad, to its via, or
 // to the copper of its net (a tee): a connection keeps its copper if the
-// statements about its net, its pads and its width are as the lock says
+// statements about its net, its pads and its width are as the layout says
 // they were made from, and its copper is clear of the pads as they now
 // stand and keeps the edge rule, its via the via gap from the pads of
 // its net and the mask web, a tee only with the copper it ends on;
 // any other is made anew, among the copper kept, which nothing moves.  A
-// net whose tracks in the lock run side by side, doubled, is made anew.
+// net whose tracks in the layout run side by side, doubled, is made anew.
 // So an edit makes anew only the connections it touches.  Routing is
-// best effort: the same source and lock need not give the same copper.
+// best effort: the same source and layout need not give the same copper.
 // When a net finds no way, its pads and where it got stuck are named.
 //
 // The statements:
@@ -58,7 +58,7 @@
 // first of all, pad to pad, by a track of their own as wide as its neck
 // (decap_tracks); each has its way to the plane besides.  A net with
 // pins on parts not placed yet (unplaced GROUP) waits whole: none of it is routed, and its copper leaves the
-// lock; a plane net still gets its vias.  So does a net with a pad on a
+// layout; a plane net still gets its vias.  So does a net with a pad on a
 // part with no place (no_place), a fault told once.  Every
 // other net is routed, each connection on its layer (pcb_on_layer: of
 // an on statement, else of its pads; a pad not on it by a via,
@@ -108,8 +108,8 @@
 // the CPU time of each stage.
 //
 // A run routes one round: GROUP names the group of a block statement,
-// or board the board's round, in its section of the lock (the lock from
-// LOCK, or stdin; a file not there is nothing locked yet).  A group is
+// or board the board's round, in its section of the layout (the layout from
+// LAYOUT, or stdin; a file not there is nothing laid out yet).  A group is
 // routed alone, as pcbplace laid it out:
 // its nets whose pads are all of it (a net to a port waits for the
 // layout round it), and the vias of its pads, with no outline; of a
@@ -174,7 +174,7 @@ enum {
 #define FAR 1e300 // Beyond any length.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define BIG 1e9 // Beyond the board, in mm.
-#define LOCK_UNITS 1e4 // The steps of the lock in a mm: 0.1 um.
+#define LAYOUT_UNITS 1e4 // The steps of the layout in a mm: 0.1 um.
 #define NEAR_FAR 1e299 // A score below this is of a place found.
 #define VIA_FROM 0.3 // How far from its pad a via is looked for first,
 #define VIA_TO 3.0 // and last, in mm (of a large pad, VIA_TO - VIA_FROM on).
@@ -182,7 +182,7 @@ enum {
 #define OUT_SHARE 0.3 // What going out from the part weighs, in mm.
 // What a cell keeps from copper beyond the clearance: a run between two
 // cells passes a corner nearer than either by up to half a diagonal
-// step, and the lock rounds each point to 0.1 um.
+// step, and the layout rounds each point to 0.1 um.
 #define SNAP 2e-4
 #define NEAR_SQ 1e-9 // Squares this near, relatively, may differ by hypot.
 #define PI 3.14159265358979323846
@@ -305,7 +305,7 @@ struct router {
 	char stuck[STUCK_LEN]; // Where the last connection found no way,
 	double stuck_cell; // and the cells its way round was looked for
 	// in, in mm (0: it fit one window).
-	int *kept; // Of each connection: read from the lock and kept.
+	int *kept; // Of each connection: read from the layout and kept.
 	size_t nkept;
 	// Of each connection read: its net, as read; and, its copper
 	// dropped for a rule it breaks (keep_legal), the words of what it
@@ -316,7 +316,7 @@ struct router {
 	// statement.
 	long *owner;
 	size_t ours; // The first connection of the blocks'.
-	// Of each connection the lock had of a block, the block's own
+	// Of each connection the layout had of a block, the block's own
 	// (twin, -1 none); and whether it would be kept on its own, as it
 	// is while its twin is not (revived, 2 once it is).
 	long *twin;
@@ -4058,7 +4058,7 @@ static int pair_way(const struct router *rt, const struct net_ends *ne,
 static int route_net(struct router *rt, int n, int stmts);
 static void rip(struct router *rt, int n, long l);
 
-// Whether connection l is of the lock, and kept.
+// Whether connection l is of the layout, and kept.
 static int was_kept(const struct router *rt, size_t l)
 {
 	return l < rt->nkept && rt->kept[l];
@@ -4069,8 +4069,8 @@ static int was_kept(const struct router *rt, size_t l)
 // it for the rest of the pass: the place its run found no room, grown
 // by the pair's offset; else, of the pad its piece found no way to, the
 // strip from the pad out on the side the first net passes it, so that
-// it passes on the other.  Its connections the lock keeps stay.
-// Returns 0 if a keeps its copper: there is no such place, the lock
+// it passes on the other.  Its connections the layout keeps stay.
+// Returns 0 if a keeps its copper: there is no such place, the layout
 // keeps all of it, or it finds no way clear of the place.
 static int pair_room(struct router *rt, int a, const struct pair *one)
 {
@@ -5982,7 +5982,7 @@ static void rip(struct router *rt, int n, long l)
 	}
 }
 
-// The line of a pad by its key among lines (the lock's, or the pads'
+// The line of a pad by its key among lines (the layout's, or the pads'
 // as they stand), or NULL.
 static const char *pad_line(char **lines, size_t n, const char *key)
 {
@@ -6020,7 +6020,7 @@ static int link_in_region(const struct router *rt, long l)
 }
 
 // Whether connection l of net n may be kept: its pads where they stood
-// (now, as the lock tells them) and its width what the statements give
+// (now, as the layout tells them) and its width what the statements give
 // now.
 static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 {
@@ -6132,7 +6132,7 @@ static int net_within(const struct router *rt, int n, const char *group)
 	return 1;
 }
 
-// Whether connection l has a twin in the block's lock lk: of its net,
+// Whether connection l has a twin in the block's layout lk: of its net,
 // from and to the same pads.
 static int in_block_lock(const struct router *rt, const struct pcb *lk,
 			 size_t l)
@@ -6150,10 +6150,10 @@ static int in_block_lock(const struct router *rt, const struct pcb *lk,
 	return 0;
 }
 
-// Takes the connections before first that the lock had of the block of
-// the group, lk its own lock, off the board: of a net it routes, whole
-// on it or routed on the board, that its lock has no twin of.  One its
-// lock has too (the via of a pad, a connection the round made in place
+// Takes the connections before first that the layout had of the block of
+// the group, lk its own layout, off the board: of a net it routes, whole
+// on it or routed on the board, that its layout has no twin of.  One its
+// layout has too (the via of a pad, a connection the round made in place
 // of the block's) is its twin (twins), and goes only if the block's is
 // kept.  A connection of a net to a port, between two of its pads, is
 // routed in the round of the group round the block, and stays.
@@ -6172,7 +6172,7 @@ static void rip_block(struct router *rt, const struct pcb *lk,
 	}
 }
 
-// Takes in the copper of connection l of the block's lock lk, as
+// Takes in the copper of connection l of the block's layout lk, as
 // connection nl, moved by mv.
 static void copy_link(struct router *rt, const struct pcb *lk, size_t l,
 		      struct pcb_pt mv)
@@ -6216,7 +6216,7 @@ static void copy_link(struct router *rt, const struct pcb *lk, size_t l,
 }
 
 // Takes in the copper of the block of statement st, before first in
-// the lock; its own lock read from its section.
+// the layout; its own layout read from its section.
 static void take_block(struct router *rt, const struct pcb_stmt *st,
 		       size_t first)
 {
@@ -6228,7 +6228,7 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 
 	if (!f) {
 		pcb_error(&rt->b, st->line,
-			  "block %s: no section of it in the lock; lay it "
+			  "block %s: no section of it in the layout; lay it "
 			  "out first",
 			  st->w[1]);
 		return;
@@ -6245,11 +6245,11 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 		pcb_free(&lk);
 		return;
 	}
-	mv.x = round((rt->b.part[r].x - lk.part[r].x) * LOCK_UNITS) /
-	       LOCK_UNITS;
-	mv.y = round((rt->b.part[r].y - lk.part[r].y) * LOCK_UNITS) /
-	       LOCK_UNITS;
-	// What the lock had of the block's copper goes.
+	mv.x = round((rt->b.part[r].x - lk.part[r].x) * LAYOUT_UNITS) /
+	       LAYOUT_UNITS;
+	mv.y = round((rt->b.part[r].y - lk.part[r].y) * LAYOUT_UNITS) /
+	       LAYOUT_UNITS;
+	// What the layout had of the block's copper goes.
 	rip_block(rt, &lk, st->w[1], first);
 	for (size_t l = 0; l < lk.nlink; l++) {
 		if (lk.link[l].net >= 0) {
@@ -6265,9 +6265,9 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 }
 
 // Takes in the copper of each block the layout is made of (the groups
-// of block statements in scope that no other holds): its lock's, moved
+// of block statements in scope that no other holds): its layout's, moved
 // as pcbplace moved its parts (by its first part placed), in place of
-// what the lock had of it; kept as it is.  Returns the first connection
+// what the layout had of it; kept as it is.  Returns the first connection
 // of the blocks': they are all those from it on.
 static size_t block_copper(struct router *rt)
 {
@@ -6290,9 +6290,9 @@ static size_t block_copper(struct router *rt)
 	return first;
 }
 
-// Finds the twin of each connection before ours, the lock's: the
+// Finds the twin of each connection before ours, the layout's: the
 // connection of a block from ours on of its net, from and to the same
-// pads (the via of a pad of the block, which the lock had either from
+// pads (the via of a pad of the block, which the layout had either from
 // the block or made in this round where the block's could not stay).
 static void twins(struct router *rt, size_t ours)
 {
@@ -6395,11 +6395,11 @@ static void twin_way(struct router *rt)
 }
 
 // One pass: the copper of the group (the board, for NULL), from its
-// section of the lock read from in; the whole lock written to out.
+// section of the layout read from in; the whole layout written to out.
 // Which connections keep their copper, into kept: of a net made by the
 // same statements (not fresh), their pads where they were, their widths
 // as they were and their copper clear of the pads; the connections from
-// ours on, a block's, kept as its lock has them; none with a via that
+// ours on, a block's, kept as its layout has them; none with a via that
 // has lost its room.
 static int stmt_net(const struct router *rt, const struct pcb_stmt *st);
 static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n);
@@ -6467,12 +6467,12 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 			continue;
 		}
 		if (spent(rt)) {
-			// Past the budget: kept as the lock has it.
+			// Past the budget: kept as the layout has it.
 			rt->kept[l] = rt->own[l] = 1;
 			continue;
 		}
 		now = pcb_net_pads(&rt->b, (size_t)k, &np);
-		// A block's copper is kept as its lock has it, but for a via
+		// A block's copper is kept as its layout has it, but for a via
 		// in no region of its plane, and copper not legal in this
 		// round (keep_legal); a net that waits keeps none.  The
 		// round's own via in no region, laid so by this round, is
@@ -6619,7 +6619,7 @@ static int kept_via_at(const struct router *rt, int n, long l, const double *p)
 // Drops each connection kept with a track that ends at a via of another
 // connection of its net that is not kept: the via of a pad not on the
 // track's layer.  A via kept stands there too, the twin of the one not
-// kept (the lock's copy of a block's), and the track stays.  Returns
+// kept (the layout's copy of a block's), and the track stays.  Returns
 // whether it dropped any.
 static int via_lost(struct router *rt)
 {
@@ -6668,7 +6668,7 @@ static void keep_tees(struct router *rt)
 	}
 }
 
-// Whether track t, of a connection before ours, is the lock's copy of
+// Whether track t, of a connection before ours, is the layout's copy of
 // a track of its twin, a block's: the same layer, width and points.
 static int block_track(const struct router *rt, const struct pcb_track *t)
 {
@@ -6733,8 +6733,8 @@ static int tee_beside(const struct router *rt, const struct pcb_track *t,
 	return a->tee && !strcmp(a->b, b->a);
 }
 
-// Marks fresh each net two of whose tracks the lock made (of its
-// connections before ours, not a block's, nor the lock's copy of a
+// Marks fresh each net two of whose tracks the layout made (of its
+// connections before ours, not a block's, nor the layout's copy of a
 // block's) run side by side, the one doubling the other
 // (pcb_side_by_side): copper made before a connection could end on its
 // net's copper, made anew whole.  The round's track beside a block's is
@@ -6776,7 +6776,7 @@ static void rip_fresh(struct router *rt)
 			rip(rt, rt->b.link[l].net, (long)l);
 		}
 	}
-	// Copper of no connection in the section (of a lock not made here,
+	// Copper of no connection in the section (of a layout not made here,
 	// or by hand) is made anew, by connection: of every net, a plane's
 	// too, whose vias the round makes for its pads, so none stays in
 	// the way of the via of its own pad.
@@ -6829,10 +6829,10 @@ static void block_seen(const struct router *rt, const char *g, const char *o,
 	if (a && c) {
 		(void)snprintf(s, n,
 			       "the rounds of both see each other, as the "
-			       "lock had them before (pcb(5), Blocks)");
+			       "layout had them before (pcb(5), Blocks)");
 	} else if (a || c) {
 		(void)snprintf(s, n,
-			       "the round of %s sees %s, as the lock had it "
+			       "the round of %s sees %s, as the layout had it "
 			       "before, and that of %s does not see %s "
 			       "(pcb(5), Blocks)",
 			       a ? g : o, a ? o : g, a ? o : g, a ? g : o);
@@ -6879,7 +6879,7 @@ static int block_on_block(struct router *rt, size_t l,
 		pcb_error(&rt->b, st->line,
 			  "block %s stands too near block %s: its copper of "
 			  "net %s, %s to %s, %s; a block's copper is kept as "
-			  "its lock has it: move the block; %s",
+			  "its layout has it: move the block; %s",
 			  st->w[1], o, rt->b.net[rt->b.link[l].net].name,
 			  rt->b.link[l].a, rt->b.link[l].b, words, seen);
 	}
@@ -7009,7 +7009,7 @@ static int made_again(struct router *rt, size_t l, int n)
 	return joined;
 }
 
-// Tells each connection the lock had, of a block or the round's own,
+// Tells each connection the layout had, of a block or the round's own,
 // whose copper went in the keep stage and that the round did not make
 // again: dropped for a rule it breaks (keep_legal), or a block's that
 // went with copper so dropped (a tee's, a fork's, a pair's, one ending
@@ -7578,11 +7578,11 @@ static void stmt_tracks(struct router *rt)
 	}
 }
 
-// Tells in the lock what the copper of each net is made from now, words,
+// Tells in the layout what the copper of each net is made from now, words,
 // for the nets with a pad here.
 static void tell_lock(struct router *rt, char **words)
 {
-	// The lock tells what the copper is made from now, for the nets
+	// The layout tells what the copper is made from now, for the nets
 	// with a pad here.
 	for (size_t k = 0; k < rt->b.nnet; k++) {
 		for (size_t j = 0; j < rt->b.nnetpad[k]; j++) {
@@ -7669,7 +7669,7 @@ static void over_budget(struct router *rt, size_t left)
 
 // Makes each net with a pad on a part of the round that has no place
 // (pcbplace found it no room, or nothing placed it) wait, as for a part
-// not placed yet: none of it is routed, and its copper leaves the lock.
+// not placed yet: none of it is routed, and its copper leaves the layout.
 // Each such part is a fault, told once over the rounds.
 static void no_place(struct router *rt)
 {
@@ -7869,7 +7869,7 @@ int main(int argc, char **argv)
 	struct pcb_run r = { NULL, &lib, NULL, NULL, stdout, &all };
 	int i = 1;
 	const char *usage = "usage: pcbroute [-v] [-L LIB]... GROUP "
-			    "board.pcb [LOCK] > new.lock";
+			    "board.pcb [LAYOUT] > new.layout";
 	int failed = 0;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {

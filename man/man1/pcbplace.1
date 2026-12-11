@@ -15,9 +15,9 @@ pcbplace \- place the parts of a board
 .I group
 .I board.pcb
 [
-.I lock
+.I layout
 ]
-.RI > new.lock
+.RI > new.layout
 .SH DESCRIPTION
 .I Pcbplace
 places one round,
@@ -26,8 +26,8 @@ places one round,
 .BR board ,
 of the board source
 .IR pcb (5),
-reading the lock from
-.I lock
+reading the layout from
+.I layout
 or stdin (a missing file is empty) and writing it with every part
 placed.
 An unknown group is a fault; a group with no round is written back
@@ -48,9 +48,9 @@ statement forms and rots.
 A copy is not placed but copied from its source.
 .SH EXAMPLES
 .nf
-pcbplace ref10m.fctl outputs.pcb outputs.lock |
-  pcbroute ref10m.fctl outputs.pcb > new.lock
-pcbplace board outputs.pcb outputs.lock | pcbroute board outputs.pcb
+pcbplace ref10m.fctl outputs.pcb outputs.layout |
+  pcbroute ref10m.fctl outputs.pcb > new.layout
+pcbplace board outputs.pcb outputs.layout | pcbroute board outputs.pcb
 .fi
 .SH SEE ALSO
 pcb(5), pcbroute(1), pcbcheck(1), pcb-howto(7)

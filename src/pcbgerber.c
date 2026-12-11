@@ -2,9 +2,9 @@
 // pcbgerber.c -- Write the Gerber and drill files of a board
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.lock
+// Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.layout
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
 // and writes into DIR one RS-274X file for each copper layer, named
 // after the layer (top.gbr, in1.gbr, ..., bottom.gbr), the outline
 // (edge.gbr), the solder mask and paste of each side (topmask.gbr,
@@ -387,7 +387,7 @@ static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.lock";
+		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.layout";
 	struct pcb b;
 	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0 };
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };

@@ -31,23 +31,23 @@ block main.ch2 as main.ch1
 Write the deepest block's statements and lay it out, in order of
 schgroups board.sch:
 .nf
-pcbplace GROUP board.pcb board.lock > placed.lock &&
-{ pcbroute GROUP board.pcb placed.lock > new.lock;
-  [ $? -lt 128 ] && mv new.lock board.lock; }
+pcbplace GROUP board.pcb board.layout > placed.layout &&
+{ pcbroute GROUP board.pcb placed.layout > new.layout;
+  [ $? -lt 128 ] && mv new.layout board.layout; }
 .fi
-The test keeps board.lock if the router crashes.
-On a placer fault, keep the old lock and fix it first.
+The test keeps board.layout if the router crashes.
+On a placer fault, keep the old layout and fix it first.
 Fix every net a router fault names in one go, by the source.
 .IP 4. 3
 Give each block a group ref (ref main.filt below); fix shrunk
 designators by their hints, never by a smaller size.
 .IP 5. 3
 Last the board's round: pcbplace board, pcbroute board, then
-pcbcheck board.pcb < board.lock.
+pcbcheck board.pcb < board.layout.
 Draw the outline round the placed blocks, render and look at each
 block:
 .nf
-mkdir -p vec && pcbvec -o vec board.pcb < board.lock
+mkdir -p vec && pcbvec -o vec board.pcb < board.layout
 cd vec && vecps -p GROUP edge.vec=.5,.5,.5,line \e
   top.vec=.8,.2,.2 topsilk.vec drill.vec=.2,.2,.2 |
   ps2pdf - ../GROUP.pdf
@@ -89,7 +89,7 @@ on LAYER PIN PIN for a short connection.
 Order statement lines to give a pin its way.
 A slow round: split the block, or give the way by path, pass or on.
 .PP
-Keep the lock; never delete it to start again.
+Keep the layout; never delete it to start again.
 Judge by the check and by looking, not by a count of faults: chain in
 signal order, short connections, vias straight out of their pads,
 designators readable.

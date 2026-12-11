@@ -2,9 +2,9 @@
 // pcbvec.c -- Write the layers of a board as plain vectors for a viewer
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbvec [-L LIB]... -o DIR board.pcb < board.lock
+// Usage: pcbvec [-L LIB]... -o DIR board.pcb < board.layout
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the lock,
+// Reads the source (pcb(5)), its netlist and footprints, and the layout,
 // and writes into DIR a vec(5) file for each layer that pcbgerber writes
 // a Gerber for, named alike (top.vec, ..., topsilk.vec), and drill.vec,
 // the holes as disks; what each layer draws is pcbplot's.  Each file
@@ -404,7 +404,7 @@ static int no_place(const struct pcb *b)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.lock";
+		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.layout";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };

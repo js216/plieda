@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Jakob Kastelic
 
 // A set of polygons of the plane, with holes, in whole units of 0.1 um
-// (PG_UNIT mm), as the lock rounds its numbers.  A point is inside a set
+// (PG_UNIT mm), as the layout rounds its numbers.  A point is inside a set
 // where its rings wind round it other than zero times: a ring counted
 // once counterclockwise, once less clockwise, so rings may overlap.  The
 // sets pg_op makes are clean: their rings meet nowhere but at corners,
