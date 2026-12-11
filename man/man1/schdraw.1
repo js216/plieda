@@ -72,3 +72,17 @@ drawn wires join and the nets.
 A warning (FILE: warning:) is no fault, as when the drawing overfills
 the sheet, or a part's block outline (its largest straight-sided
 outline, not filled) is not 0.75 pt.
+.PP
+Warnings of how a page reads (FILE: warning: page N:), each naming
+both things in words:
+two texts of different parts or names (designators, values, pin
+numbers and names, the text of flags and name statements) side by
+side on one line less than a space apart, or else nearer than the text
+room, measured from their strokes;
+a wire that bends where a straight wire from its pin or junction,
+no longer and clear of bodies, pins, text and other nets, would join
+its net;
+a group standing between two parts it is wired to, at least 2 units
+from each, one gap 3 times the other and 4 units more;
+a part pressed against another's text, or at the body room from
+another body, with 2 units or more free on its other side.

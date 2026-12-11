@@ -7084,6 +7084,1132 @@ static void check_bodies(struct bodies *b, const char *file)
 	free(b->w);
 }
 
+// The look of the drawing (look_over): what a reader would stop at,
+// though the room of the template is kept, told as warnings, with no
+// fault: two texts of different things crowding each other, a wire
+// that bends where a straight one would run clear, a group of parts
+// far off the middle of the free room it stands in, and a part pressed
+// against a neighbour with room free on its other side.
+
+// How near a body to the room of bodies from another is pressed
+// against it, in points; the room, in grid units, free on the other
+// side of a part pressed that tells it; and round a group off the
+// middle of its room, at least LOOK_ROOM on each side, the more
+// LOOK_ODD times the less and LOOK_ODD_UNITS more.
+#define LOOK_SNUG 0.5
+#define LOOK_FREE 2.0
+#define LOOK_ROOM 2.0
+#define LOOK_ODD 3.0
+#define LOOK_ODD_UNITS 4.0
+
+// A text as drawn: the box of its strokes, the width of the pen
+// included, in points of the drawing; its size; what it is (LOOK_REF
+// a designator, LOOK_VALUE a value line, then a pin number, a pin
+// name, the text of a flag and the text of a name statement); the
+// part, or the name statement, and the pin; whether it reads upward.
+enum { LOOK_REF, LOOK_VALUE, LOOK_PINNUM, LOOK_PINNAME, LOOK_FLAG, LOOK_NAME };
+struct look_text {
+	double b[4], size;
+	int kind, up;
+	size_t i, pin;
+};
+
+// The texts of a page.
+struct look_texts {
+	struct look_text *t;
+	size_t n;
+};
+
+// Widens the box b to the strokes of the text s of size h, from the
+// left end of its baseline at (x, y), turned to read upward if up.
+static void ink_add(double b[4], const char *s, double h, double x, double y,
+		    int up)
+{
+	double *seg = NULL;
+	size_t n = stroke_text(s, h, &seg);
+	double pen = STROKE_PEN * h / 2;
+
+	for (size_t j = 0; j < 2 * n; j++) {
+		double sx = seg[2 * j];
+		double sy = seg[(2 * j) + 1];
+		double px = up ? x - sy : x + sx;
+		double py = up ? y + sx : y + sy;
+
+		b[0] = fmin(b[0], px - pen);
+		b[1] = fmin(b[1], py - pen);
+		b[2] = fmax(b[2], px + pen);
+		b[3] = fmax(b[3], py + pen);
+	}
+	free(seg);
+}
+
+// Adds the text t with the box of its strokes, if it has any.
+static void look_add(struct look_texts *ts, struct look_text t)
+{
+	if (t.b[2] < t.b[0]) {
+		return;
+	}
+	ts->t = xrealloc(ts->t, (ts->n + 1) * sizeof *ts->t);
+	ts->t[ts->n++] = t;
+}
+
+// A text not yet drawn: its box empty.
+static struct look_text look_blank(int kind, size_t i, size_t pin, double size)
+{
+	struct look_text t = {
+		{ FAR_PT, FAR_PT, -FAR_PT, -FAR_PT }, size, kind, 0, i, pin
+	};
+
+	return t;
+}
+
+// The length of the piece of the text of a flag at t that is drawn as
+// one run, as flag_text cuts it: a number whole, else one character.
+static size_t look_piece(const char *t)
+{
+	size_t k = isdigit((unsigned char)*t) ? strspn(t, "0123456789") : 1;
+
+	return k < PIECE_LEN ? k : PIECE_LEN - 1;
+}
+
+// Adds the text of the flag i as flag_text draws it: its name, then
+// each piece of the rest (a list of pages) as a run of its own.
+static void look_flag(const struct draw *dr, size_t i, struct look_texts *ts)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+	struct look_text t = look_blank(LOOK_FLAG, i, 0, FLAG_TEXT);
+	struct text_at ta = { NAN, NAN, 0 };
+	size_t len = strlen(q->name);
+	const char *rest = q->text + (strncmp(q->text, q->name, len) ? 0 : len);
+	const char *first = rest == q->text ? q->text : q->name;
+	char piece[PIECE_LEN];
+	double w = sch_text_width(first, FLAG_TEXT);
+	double x = NAN;
+	int n = 1;
+
+	if (rest == q->text) {
+		rest = "";
+	}
+	if (!flag_box(dr, q, t.b, &ta)) {
+		return;
+	}
+	t.b[0] = t.b[1] = FAR_PT;
+	t.b[2] = t.b[3] = -FAR_PT;
+	for (const char *s = rest; *s && n < RUNS_MOST; n++) {
+		size_t k = look_piece(s);
+
+		memcpy(piece, s, k);
+		piece[k] = 0;
+		w += sch_text_width(piece, FLAG_TEXT);
+		s += k;
+	}
+	x = ta.x - (w * ta.align / 2);
+	ink_add(t.b, first, FLAG_TEXT, x, ta.y, 0);
+	x += sch_text_width(first, FLAG_TEXT);
+	n = 1;
+	for (const char *s = rest; *s && n < RUNS_MOST; n++) {
+		size_t k = look_piece(s);
+
+		memcpy(piece, s, k);
+		piece[k] = 0;
+		ink_add(t.b, piece, FLAG_TEXT, x, ta.y, 0);
+		x += sch_text_width(piece, FLAG_TEXT);
+		s += k;
+	}
+	look_add(ts, t);
+}
+
+// Adds the texts of part i: each line of its label, its pin numbers and
+// its pin names, or the text of its flag.
+static void look_part(const struct draw *dr, size_t i, struct look_texts *ts)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+	const struct label *l = &dr->labels[i];
+
+	if (q->dev->shape->flag) {
+		look_flag(dr, i, ts);
+		return;
+	}
+	for (int k = 0; l->side >= 0 && k < l->nline; k++) {
+		struct look_text t = look_blank(k ? LOOK_VALUE : LOOK_REF, i,
+						(size_t)k, TEXT);
+		double y = l->y + l->h - TEXT - (k * LEAD);
+		double x = l->x;
+		double w = 0;
+
+		for (int r = 0; r < l->nrun[k]; r++) {
+			w += sch_text_width(l->run[k][r].s, l->run[k][r].size);
+		}
+		if (l->side == SCH_U || l->side == SCH_D) {
+			x = l->x + ((l->w - w) / 2);
+		} else if (l->side == SCH_L) {
+			x = l->x + l->w - w;
+		}
+		for (int r = 0; r < l->nrun[k]; r++) {
+			ink_add(t.b, l->run[k][r].s, l->run[k][r].size, x, y,
+				0);
+			x += sch_text_width(l->run[k][r].s, l->run[k][r].size);
+		}
+		look_add(ts, t);
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct look_text t = look_blank(LOOK_PINNUM, i, p, PINNUM);
+		struct text_at ta = { NAN, NAN, 0 };
+		const char *s = sch_pnum(q->dev, p);
+		double b[4];
+
+		if (pin_number_at(q, p, &ta)) {
+			ink_add(t.b, s, PINNUM,
+				ta.x - (sch_text_width(s, PINNUM) * ta.align /
+					2),
+				ta.y, 0);
+			look_add(ts, t);
+		}
+		t = look_blank(LOOK_PINNAME, i, p, PINNUM);
+		if (pin_name_box(q, p, b)) {
+			int d = sch_pin_at(q, p).dir;
+			int up = d == SCH_U || d == SCH_D;
+
+			t.up = up;
+			ink_add(t.b, q->dev->shape->pin[p].name, PINNUM,
+				b[up ? 2 : 0], b[1], up);
+			look_add(ts, t);
+		}
+	}
+}
+
+// The texts of the page, as drawn.
+static void look_texts(const struct draw *dr, struct look_texts *ts)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		look_part(dr, i, ts);
+	}
+	for (size_t n = 0; n < dr->sch.nnetname; n++) {
+		struct look_text t = look_blank(LOOK_NAME, n, 0, FLAG_TEXT);
+		double b[4];
+		int up = dr->names[n].up;
+
+		if (!name_box(dr, n, b)) {
+			continue;
+		}
+		t.up = up;
+		ink_add(t.b, dr->sch.netname[n].text, FLAG_TEXT,
+			up ? b[0] + FLAG_TEXT : b[0],
+			up ? b[1] : b[1] + dr->descent[dr->sch.netname[n].part],
+			up);
+		look_add(ts, t);
+	}
+}
+
+// The owner of the text t: its part, or past the parts its name
+// statement.
+static size_t look_owner(const struct draw *dr, const struct look_text *t)
+{
+	return t->kind == LOOK_NAME ? dr->sch.npart + t->i : t->i;
+}
+
+// The pin of a part (not a flag) on net nearest the point (x, y) of
+// the grid, other than one at it: its part into *on, its pin into *pin;
+// 0 if none.
+static int look_near_pin(const struct draw *dr, int net, int x, int y,
+			 size_t *on, size_t *pin)
+{
+	double best = BEST_NONE;
+
+	for (size_t j = 0; net >= 0 && j < dr->sch.net[net].nend; j++) {
+		const struct sch_end *en = &dr->sch.net[net].end[j];
+		const struct sch_part *q = &dr->sch.part[en->part];
+		struct sch_at at = sch_pin_at(q, en->pin);
+		double d = hypot(at.x - x, at.y - y);
+
+		if (!q->dev->shape->flag && d < best) {
+			best = d;
+			*on = en->part;
+			*pin = en->pin;
+		}
+	}
+	return best < BEST_NONE;
+}
+
+// The pin of a part on the net of the flag i nearest it, its part into
+// *on and the pin into *pin; 0 if none.
+static int flag_by(struct draw *dr, size_t i, size_t *on, size_t *pin)
+{
+	struct sch_at fa = sch_pin_at(&dr->sch.part[i], 0);
+
+	return look_near_pin(dr, net_of(dr, i, 0), fa.x, fa.y, on, pin);
+}
+
+// Names the text t for a warning, into s of size n: the designator of
+// R401, the value of R401 (10K), the number of pin U401.6, the name of
+// pin U401.6 (OUT), the name of the supply -12V by U401.4 (the pin of
+// its net nearest it), the name statement OUT.
+static void look_name(struct draw *dr, const struct look_text *t, char *s,
+		      size_t n)
+{
+	const struct sch_part *q =
+		&dr->sch.part[t->kind == LOOK_NAME ? 0 : t->i];
+	size_t on = 0;
+	size_t pin = 0;
+	char *v = NULL;
+
+	switch (t->kind) {
+	case LOOK_REF:
+		(void)snprintf(s, n, "the designator of %s", ref_of(dr, t->i));
+		break;
+	case LOOK_VALUE:
+		v = sch_value_line(q);
+		(void)snprintf(s, n, "the value of %s (%s)", ref_of(dr, t->i),
+			       v ? v : "");
+		free(v);
+		break;
+	case LOOK_PINNUM:
+	case LOOK_PINNAME:
+		(void)snprintf(s, n, "the %s of pin %s.%s",
+			       t->kind == LOOK_PINNUM ? "number" : "name",
+			       ref_of(dr, t->i), sch_pnum(q->dev, t->pin));
+		if (t->kind == LOOK_PINNAME) {
+			size_t m = strlen(s);
+
+			(void)snprintf(s + m, n - m, " (%s)",
+				       q->dev->shape->pin[t->pin].name);
+		}
+		break;
+	case LOOK_FLAG:
+		if (flag_by(dr, t->i, &on, &pin)) {
+			(void)snprintf(s, n, "the name of the %s %s by %s.%s",
+				       q->dev->shape->flag, q->text,
+				       ref_of(dr, on),
+				       sch_pnum(dr->sch.part[on].dev, pin));
+		} else {
+			(void)snprintf(s, n, "the name of the %s %s",
+				       q->dev->shape->flag, q->text);
+		}
+		break;
+	default:
+		(void)snprintf(s, n, "the name statement %s",
+			       dr->sch.netname[t->i].text);
+		break;
+	}
+}
+
+// How far apart the boxes a and b are along x and y, into dx and dy: 0
+// along an axis they overlap on.
+static void look_gaps(const double *a, const double *b, double *dx, double *dy)
+{
+	*dx = fmax(0, fmax(b[0] - a[2], a[0] - b[2]));
+	*dy = fmax(0, fmax(b[1] - a[3], a[1] - b[3]));
+}
+
+// Whether the texts a and b of different owners crowd each other,
+// how near into *d: side by side on one line, nearer than a space (the
+// advance of a character of the larger), so they read as one; else
+// nearer than the room of text, the strokes not the boxes measured.  An
+// overlap is left to the check.
+static int look_crowds(const struct draw *dr, const struct look_text *a,
+		       const struct look_text *b, double *d)
+{
+	int r = a->up && b->up;
+	double g[2];
+
+	look_gaps(a->b, b->b, &g[0], &g[1]);
+	*d = hypot(g[0], g[1]);
+	if (*d <= 0) {
+		return 0;
+	}
+	if (g[!r] <= 0) {
+		return g[r] <
+		       fmax(a->size, b->size) * STROKE_ADVANCE / STROKE_HEIGHT;
+	}
+	return *d < dr->sch.clear_text - ROOM_SLACK;
+}
+
+// Warns of each two texts of different owners that crowd each other.
+static void look_crowd(struct draw *dr, const struct look_texts *ts)
+{
+	char na[NAME_LEN];
+	char nb[NAME_LEN];
+	double d = 0;
+
+	for (size_t j = 0; j < ts->n; j++) {
+		for (size_t k = j + 1; k < ts->n; k++) {
+			const struct look_text *a = &ts->t[j];
+			const struct look_text *b = &ts->t[k];
+
+			if (look_owner(dr, a) == look_owner(dr, b) ||
+			    !look_crowds(dr, a, b, &d)) {
+				continue;
+			}
+			look_name(dr, a, na, sizeof na);
+			look_name(dr, b, nb, sizeof nb);
+			sch_warn("%s: warning: page %d: %s is %.1f pt from %s",
+				 dr->sch.file, dr->sch.page, na, d * dr->sc,
+				 nb);
+		}
+	}
+}
+
+// The points of the wires and the pins of a page, on the grid, for the
+// look of its wires: at each point a wire runs through or ends at, the
+// polyline (-2 for wires of two nets, -1 none); at each pin's end, 1.
+struct look_grid {
+	int x0, y0, w, h;
+	long *poly;
+	unsigned char *pin;
+};
+
+// The index of the point (x, y) in g, or -1 off it.
+static long look_at(const struct look_grid *g, int x, int y)
+{
+	if (x < g->x0 || y < g->y0 || x >= g->x0 + g->w || y >= g->y0 + g->h) {
+		return -1;
+	}
+	return ((long)(y - g->y0) * g->w) + (x - g->x0);
+}
+
+// Widens the range lo .. hi of a grid to the point (x, y).
+static void look_span(int r[4], int x, int y)
+{
+	r[0] = x < r[0] ? x : r[0];
+	r[1] = y < r[1] ? y : r[1];
+	r[2] = x > r[2] ? x : r[2];
+	r[3] = y > r[3] ? y : r[3];
+}
+
+static void look_grid(const struct draw *dr, struct look_grid *g)
+{
+	int r[4] = { INT_MAX, INT_MAX, INT_MIN, INT_MIN };
+
+	for (size_t i = 0; i < dr->npolys; i++) {
+		for (size_t j = 0; j < dr->polys[i].n; j++) {
+			look_span(r, dr->polys[i].xy[2 * j],
+				  dr->polys[i].xy[(2 * j) + 1]);
+		}
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		for (size_t p = 0; p < dr->sch.part[i].dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(&dr->sch.part[i], p);
+
+			look_span(r, at.x, at.y);
+		}
+	}
+	if (r[2] < r[0]) {
+		r[0] = r[1] = r[2] = r[3] = 0;
+	}
+	g->x0 = r[0] - 1;
+	g->y0 = r[1] - 1;
+	g->w = r[2] - r[0] + 3;
+	g->h = r[3] - r[1] + 3;
+	g->poly = sch_alloc((size_t)g->w * (size_t)g->h * sizeof *g->poly);
+	g->pin = sch_alloc((size_t)g->w * (size_t)g->h);
+	for (long k = 0; k < (long)g->w * g->h; k++) {
+		g->poly[k] = -1;
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		for (size_t j = 1; j < p->n; j++) {
+			const int *a = &p->xy[(2 * j) - 2];
+			const int *b = &p->xy[2 * j];
+			int dx = (b[0] > a[0]) - (b[0] < a[0]);
+			int dy = (b[1] > a[1]) - (b[1] < a[1]);
+
+			for (int x = a[0], y = a[1];; x += dx, y += dy) {
+				long k = look_at(g, x, y);
+				long o = g->poly[k];
+
+				if (o == -1 ||
+				    (o >= 0 && dr->polys[o].net == p->net)) {
+					g->poly[k] = (long)i;
+				} else {
+					g->poly[k] = -2;
+				}
+				if (x == b[0] && y == b[1]) {
+					break;
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		for (size_t p = 0; p < dr->sch.part[i].dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(&dr->sch.part[i], p);
+
+			g->pin[look_at(g, at.x, at.y)] = 1;
+		}
+	}
+}
+
+// The way (SCH_R ... SCH_D) from the point a to the point b on one line
+// with it.
+static int look_way(const int *a, const int *b)
+{
+	if (b[1] == a[1]) {
+		return b[0] > a[0] ? SCH_R : SCH_L;
+	}
+	return b[1] > a[1] ? SCH_U : SCH_D;
+}
+
+// The length of the polyline p, in grid units.
+static int look_len(const struct poly *p)
+{
+	int n = 0;
+
+	for (size_t j = 1; j < p->n; j++) {
+		n += abs(p->xy[2 * j] - p->xy[(2 * j) - 2]) +
+		     abs(p->xy[(2 * j) + 1] - p->xy[(2 * j) - 1]);
+	}
+	return n;
+}
+
+// Whether the polyline o is joined to the point e through polylines of
+// the net of polyline i, but i: so to that end of i, if e is one.
+static int look_reach(const struct draw *dr, size_t i, size_t o, const int *e)
+{
+	size_t *stack = sch_alloc((dr->npolys + 1) * sizeof *stack);
+	unsigned char *seen = sch_alloc(dr->npolys + 1);
+	size_t net = dr->polys[i].net;
+	size_t n = 0;
+	int got = 0;
+
+	for (size_t k = 0; k < dr->npolys; k++) {
+		const struct poly *p = &dr->polys[k];
+
+		if (k != i && p->net == net && on_poly(p, e[0], e[1])) {
+			seen[k] = 1;
+			stack[n++] = k;
+		}
+	}
+	while (n && !got) {
+		const struct poly *p = &dr->polys[stack[--n]];
+
+		got = stack[n] == o;
+		for (size_t k = 0; k < dr->npolys; k++) {
+			const struct poly *q = &dr->polys[k];
+
+			if (seen[k] || k == i || q->net != net) {
+				continue;
+			}
+			if (on_poly(p, q->xy[0], q->xy[1]) ||
+			    on_poly(p, q->xy[(2 * q->n) - 2],
+				    q->xy[(2 * q->n) - 1])) {
+				seen[k] = 1;
+				stack[n++] = k;
+			}
+		}
+	}
+	free(stack);
+	free(seen);
+	return got;
+}
+
+// Whether a straight wire of the net of polyline i from the point a to
+// the point s runs clear: through no body, as far from the bodies of
+// other nets as their room, and as far from every text as its room.
+static int look_clear(struct draw *dr, size_t i, const int *a, const int *s,
+		      const struct marks *ms)
+{
+	int xy[4] = { a[0], a[1], s[0], s[1] };
+	struct poly p = { xy, 2, dr->polys[i].net, 0 };
+	double w[4];
+	double d = 0;
+	double at[2];
+
+	seg_box(&p, 1, w);
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		double b[4];
+		int own = part_on_net(dr, k, p.net);
+
+		body(dr, k, b);
+		if (own || dr->sch.part[k].dev->shape->flag) {
+			grow(b, -ROOM_SLACK);
+			if (apart(w, b) <= 0) {
+				return 0;
+			}
+		} else if (apart(w, b) < dr->sch.clear_body - ROOM_SLACK) {
+			return 0;
+		}
+	}
+	for (size_t k = 0; k < ms->n; k++) {
+		int kind = ms->m[k].kind;
+
+		if ((kind == MARK_LABEL || kind == MARK_FLAG ||
+		     kind == MARK_PINNUM || kind == MARK_PINNAME ||
+		     kind == MARK_NAME) &&
+		    poly_text_near(dr, &p, &ms->m[k], &d, at)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether a straight wire from the end e of polyline i, the way d, would
+// join its net in place of i: it meets no pin and no wire of another
+// net on its way; the first wire of its net it meets is on the side of
+// the other end of i, not of this one, with room for a junction (or is
+// that end itself, met along the way its wire leaves it); it is no
+// longer than i; and it runs clear (look_clear).
+static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
+			 int e, int d, const struct marks *ms)
+{
+	const struct poly *p = &dr->polys[i];
+	const int *a = &p->xy[e ? (2 * p->n) - 2 : 0];
+	const int *f = &p->xy[e ? 0 : (2 * p->n) - 2];
+	const int *fn = &p->xy[e ? 2 : (2 * p->n) - 4];
+	int len = look_len(p);
+	int s[2] = { a[0], a[1] };
+
+	for (int n = 1; n <= len; n++) {
+		long k = 0;
+		long o = 0;
+
+		s[0] += way_dx[d];
+		s[1] += way_dy[d];
+		k = look_at(g, s[0], s[1]);
+		o = k < 0 ? -1 : g->poly[k];
+		if (s[0] == f[0] && s[1] == f[1]) {
+			return look_way(f, fn) == (d + 2) % 4 &&
+			       look_clear(dr, i, a, s, ms);
+		}
+		if (k < 0 || g->pin[k] || o == -2) {
+			return 0;
+		}
+		if (o < 0 || (size_t)o == i) {
+			continue;
+		}
+		return dr->polys[o].net == p->net &&
+		       arms(dr, s[0], s[1]) <= 2 &&
+		       look_reach(dr, i, (size_t)o, f) &&
+		       !look_reach(dr, i, (size_t)o, a) &&
+		       look_clear(dr, i, a, s, ms);
+	}
+	return 0;
+}
+
+// Whether a wire of the net of polyline i, but i, leaves the point a the
+// way d.
+static int look_taken(const struct draw *dr, size_t i, const int *a, int d)
+{
+	for (size_t k = 0; k < dr->npolys; k++) {
+		const struct poly *q = &dr->polys[k];
+
+		if (k != i && q->net == dr->polys[i].net &&
+		    on_poly(q, a[0], a[1]) &&
+		    on_poly(q, a[0] + way_dx[d], a[1] + way_dy[d])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Names the point a of a wire of net for a warning, into s of size n:
+// pin U401.6, the supply -12V, the junction by U401.6 (the pin of the
+// net nearest it).
+static void look_point(struct draw *dr, size_t net, const int *a, char *s,
+		       size_t n)
+{
+	size_t on = 0;
+	size_t pin = 0;
+
+	for (size_t j = 0; j < dr->sch.net[net].nend; j++) {
+		const struct sch_end *en = &dr->sch.net[net].end[j];
+		const struct sch_part *q = &dr->sch.part[en->part];
+		struct sch_at at = sch_pin_at(q, en->pin);
+
+		if (at.x != a[0] || at.y != a[1]) {
+			continue;
+		}
+		if (q->dev->shape->flag) {
+			(void)snprintf(s, n, "the %s %s", q->dev->shape->flag,
+				       q->text);
+		} else {
+			(void)snprintf(s, n, "pin %s.%s", ref_of(dr, en->part),
+				       sch_pnum(q->dev, en->pin));
+		}
+		return;
+	}
+	if (look_near_pin(dr, (int)net, a[0], a[1], &on, &pin)) {
+		(void)snprintf(s, n, "the junction by %s.%s", ref_of(dr, on),
+			       sch_pnum(dr->sch.part[on].dev, pin));
+	} else {
+		(void)snprintf(s, n, "a junction");
+	}
+}
+
+// Warns of each wire that bends where a straight one from one of its
+// ends would join its net clear: from a pin, along the way its wire
+// leaves it; from a junction, any way no other wire takes.
+static void look_bends(struct draw *dr, const struct marks *ms)
+{
+	static const char *const way[4] = { "right", "up", "left", "down" };
+	struct look_grid g = { 0, 0, 0, 0, NULL, NULL };
+	char name[NAME_LEN];
+
+	look_grid(dr, &g);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+		int told = 0;
+
+		for (int e = 0; p->n > 2 && e < 2 && !told; e++) {
+			const int *a = &p->xy[e ? (2 * p->n) - 2 : 0];
+			const int *an = &p->xy[e ? (2 * p->n) - 4 : 2];
+			int pin = g.pin[look_at(&g, a[0], a[1])];
+
+			for (int d = 0; d < 4 && !told; d++) {
+				if ((pin && d != look_way(a, an)) ||
+				    (!pin && look_taken(dr, i, a, d)) ||
+				    !look_straight(dr, &g, i, e, d, ms)) {
+					continue;
+				}
+				look_point(dr, p->net, a, name, sizeof name);
+				sch_warn("%s: warning: page %d: a wire of %s "
+					 "from %s bends, where one straight %s "
+					 "from there would join it clear",
+					 dr->sch.file, dr->sch.page,
+					 dr->sch.net[p->net].name, name,
+					 way[d]);
+				told = 1;
+			}
+		}
+	}
+	free(g.poly);
+	free(g.pin);
+}
+
+// What a thing of the drawing is to a group or a part whose room is
+// measured: of it (LOOK_IN), so its box widens theirs; joined to it
+// and so no matter (LOOK_OFF), as a wire of one of its nets or a flag
+// of one standing elsewhere; or a thing in the way (LOOK_WAY).
+enum { LOOK_IN, LOOK_OFF, LOOK_WAY };
+
+// A thing that takes room, for the room round a group or a part: its
+// box in points; a mark of the page (its index into the marks, mark),
+// a piece of a wire (of polyline poly, net), or an edge of the frame,
+// the title block or the foot (edge 0 to 6: the frame's left, bottom,
+// right and top, the title block and the foot); whose it is, the part
+// (of a flag the part of the pin of its net nearest it, of a name
+// statement its part), -1 none; and the net of a flag, -1 none.
+struct look_ob {
+	double b[4];
+	long mark, poly, edge, part, net, flagnet;
+};
+
+// The things of the page that take room.
+struct look_obs {
+	struct look_ob *o;
+	size_t n;
+};
+
+static void look_ob_add(struct look_obs *os, struct look_ob o)
+{
+	os->o = xrealloc(os->o, (os->n + 1) * sizeof *os->o);
+	os->o[os->n++] = o;
+}
+
+// Adds the box b of the sheet, in points of the page, as an edge.
+static void look_edge(const struct draw *dr, struct look_obs *os, long edge,
+		      const double b[4])
+{
+	struct look_ob o = { { 0, 0, 0, 0 }, -1, -1, edge, -1, -1, -1 };
+
+	for (int k = 0; k < 4; k++) {
+		o.b[k] = (b[k] - (k % 2 ? dr->oy : dr->ox)) / dr->sc;
+	}
+	look_ob_add(os, o);
+}
+
+// The things of the page that take room: its marks, the pieces of its
+// wires, and the frame, the title block and the foot.
+static void look_obs(struct draw *dr, const struct marks *ms,
+		     struct look_obs *os)
+{
+	const double *f = dr->frame;
+
+	for (size_t k = 0; k < ms->n; k++) {
+		const struct mark *m = &ms->m[k];
+		struct look_ob o = { { m->b[0], m->b[1], m->b[2], m->b[3] },
+				     (long)k,
+				     -1,
+				     -1,
+				     -1,
+				     -1,
+				     -1 };
+		size_t on = 0;
+		size_t pin = 0;
+
+		if (m->kind == MARK_NAME) {
+			o.part = (long)dr->sch.netname[m->i].part;
+		} else if (m->kind != MARK_NOTE && is_flag(dr, m)) {
+			o.flagnet = net_of(dr, m->i, 0);
+			if (flag_by(dr, m->i, &on, &pin)) {
+				o.part = (long)on;
+			}
+		} else if (m->kind != MARK_NOTE) {
+			o.part = (long)m->i;
+		}
+		look_ob_add(os, o);
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		for (size_t j = 1; j < dr->polys[i].n; j++) {
+			struct look_ob o = {
+				{ 0, 0, 0, 0 },		-1, (long)i, -1, -1,
+				(long)dr->polys[i].net, -1
+			};
+
+			seg_box(&dr->polys[i], j, o.b);
+			look_ob_add(os, o);
+		}
+	}
+	if (f[2] > f[0]) {
+		const double e[4][4] = { { -FAR_PT, -FAR_PT, f[0], FAR_PT },
+					 { -FAR_PT, -FAR_PT, FAR_PT, f[1] },
+					 { f[2], -FAR_PT, FAR_PT, FAR_PT },
+					 { -FAR_PT, f[3], FAR_PT, FAR_PT } };
+
+		for (long k = 0; k < 4; k++) {
+			look_edge(dr, os, k, e[k]);
+		}
+	}
+	if (has_title(dr)) {
+		look_edge(dr, os, 4, dr->title);
+	}
+	if (has_foot(dr)) {
+		look_edge(dr, os, 5, dr->foot);
+	}
+}
+
+// Whose the things of the page are, for the room of a group (g, a path
+// of the source, of length gl) or of a part (g NULL, the part gl): of
+// each net, whether a part of it has a pin on it (mine).
+struct look_who {
+	const char *g;
+	size_t gl;
+	unsigned char *mine;
+};
+
+// Whether part i is of the group or the part.
+static int look_of(const struct draw *dr, const struct look_who *w, long i)
+{
+	const char *name = NULL;
+
+	if (i < 0) {
+		return 0;
+	}
+	if (!w->g) {
+		return (size_t)i == w->gl;
+	}
+	name = dr->sch.part[i].name;
+	return !dr->sch.part[i].dev->shape->flag &&
+	       !strncmp(name, w->g, w->gl) && name[w->gl] == '.';
+}
+
+// What the thing o is to the group or the part (LOOK_IN ... LOOK_WAY).
+static int look_whose(const struct draw *dr, const struct look_who *w,
+		      const struct marks *ms, const struct look_ob *o)
+{
+	if (o->mark >= 0 && ms->m[o->mark].kind == MARK_NOTE) {
+		const char *g = dr->sch.note[ms->m[o->mark].i].group;
+
+		return w->g && g && !strncmp(g, w->g, w->gl) &&
+				       (g[w->gl] == '.' || !g[w->gl]) ?
+			       LOOK_OFF :
+			       LOOK_WAY;
+	}
+	if (look_of(dr, w, o->part)) {
+		return LOOK_IN;
+	}
+	if ((o->net >= 0 && w->mine[o->net]) ||
+	    (o->flagnet >= 0 && w->mine[o->flagnet])) {
+		return LOOK_OFF;
+	}
+	return LOOK_WAY;
+}
+
+// Sets up w for the group g of length gl (or the part gl, g NULL): the
+// nets its parts are on.
+static void look_who(const struct draw *dr, struct look_who *w, const char *g,
+		     size_t gl)
+{
+	w->g = g;
+	w->gl = gl;
+	memset(w->mine, 0, dr->sch.nnet + 1);
+	for (size_t k = 0; k < dr->sch.nnet; k++) {
+		for (size_t j = 0; j < dr->sch.net[k].nend; j++) {
+			if (look_of(dr, w, (long)dr->sch.net[k].end[j].part)) {
+				w->mine[k] = 1;
+			}
+		}
+	}
+}
+
+// The box of the group or the part, its things all, into e; 0 if none.
+static int look_box(const struct draw *dr, const struct look_who *w,
+		    const struct marks *ms, const struct look_obs *os,
+		    double e[4])
+{
+	e[0] = e[1] = FAR_PT;
+	e[2] = e[3] = -FAR_PT;
+	for (size_t k = 0; k < os->n; k++) {
+		const double *b = os->o[k].b;
+
+		if (look_whose(dr, w, ms, &os->o[k]) == LOOK_IN) {
+			e[0] = fmin(e[0], b[0]);
+			e[1] = fmin(e[1], b[1]);
+			e[2] = fmax(e[2], b[2]);
+			e[3] = fmax(e[3], b[3]);
+		}
+	}
+	return e[2] >= e[0];
+}
+
+// The free room on axis a from the box e of the group or the part, to
+// its low side (s 0) or its high side (s 1): how far the nearest thing
+// in the way stands, which into *who; -1 if a thing in the way reaches
+// into e.
+static double look_free(const struct draw *dr, const struct look_who *w,
+			const struct marks *ms, const struct look_obs *os,
+			const double e[4], int a, int s, long *who)
+{
+	double best = FAR_PT;
+	int c = !a;
+
+	*who = -1;
+	for (size_t k = 0; k < os->n; k++) {
+		const double *b = os->o[k].b;
+		double d = NAN;
+
+		if (b[c] >= e[c + 2] - ROOM_SLACK ||
+		    b[c + 2] <= e[c] + ROOM_SLACK ||
+		    look_whose(dr, w, ms, &os->o[k]) != LOOK_WAY) {
+			continue;
+		}
+		d = s ? b[a] - e[a + 2] : e[a] - b[a + 2];
+		if (d < 0 && (s ? b[a + 2] > e[a] : b[a] < e[a + 2])) {
+			return -1;
+		}
+		if (d >= 0 && d < best) {
+			best = d;
+			*who = (long)k;
+		}
+	}
+	return best;
+}
+
+// Names the thing o for a warning, into s of size n.
+static void look_ob_name(struct draw *dr, const struct marks *ms,
+			 const struct look_ob *o, char *s, size_t n)
+{
+	static const char *const edge[] = { "the frame",       "the frame",
+					    "the frame",       "the frame",
+					    "the title block", "the foot" };
+
+	if (o->mark >= 0) {
+		mark_name(dr, &ms->m[o->mark], s, n);
+	} else if (o->poly >= 0) {
+		(void)snprintf(s, n, "a wire of %s", dr->sch.net[o->net].name);
+	} else {
+		(void)snprintf(s, n, "%s", edge[o->edge]);
+	}
+}
+
+// Whether part i, not of the group or the part, has a pin on one of
+// its nets.
+static int look_joined(struct draw *dr, const struct look_who *w, long i)
+{
+	for (size_t p = 0; i >= 0 && p < dr->sch.part[i].dev->shape->npin;
+	     p++) {
+		int net = net_of(dr, (size_t)i, p);
+
+		if (net >= 0 && w->mine[net]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Warns of each group of parts (those of one path of the source, its
+// subgroups too) that stands, on an axis, between two parts it is wired
+// to, the nearest things on either side, far off the middle of the
+// free room between them: LOOK_ROOM free on each side, one side
+// LOOK_ODD times the other and LOOK_ODD_UNITS more.
+static void look_groups(struct draw *dr, const struct marks *ms,
+			const struct look_obs *os)
+{
+	static const char *const side[2][2] = { { "left", "right" },
+						{ "below", "above" } };
+	struct look_who w = { NULL, 0, sch_alloc(dr->sch.nnet + 1) };
+	char lo[NAME_LEN];
+	char hi[NAME_LEN];
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const char *name = dr->sch.part[i].name;
+		const char *dot = strrchr(name, '.');
+		size_t gl = dot ? (size_t)(dot - name) : 0;
+		int seen = 0;
+		double e[4];
+
+		for (size_t k = 0; gl && k < i && !seen; k++) {
+			const char *other = dr->sch.part[k].name;
+
+			seen = !dr->sch.part[k].dev->shape->flag &&
+			       strrchr(other, '.') == other + gl &&
+			       !strncmp(other, name, gl);
+		}
+		if (!gl || seen || dr->sch.part[i].dev->shape->flag ||
+		    in_row(dr, 0, i)) {
+			continue;
+		}
+		look_who(dr, &w, name, gl);
+		if (!look_box(dr, &w, ms, os, e)) {
+			continue;
+		}
+		for (int a = 0; a < 2; a++) {
+			long wl = -1;
+			long wh = -1;
+			double fl = look_free(dr, &w, ms, os, e, a, 0, &wl);
+			double fh = look_free(dr, &w, ms, os, e, a, 1, &wh);
+
+			if (fl < 0 || fh < 0 || wl < 0 || wh < 0 ||
+			    !look_joined(dr, &w, os->o[wl].part) ||
+			    !look_joined(dr, &w, os->o[wh].part)) {
+				continue;
+			}
+			fl /= GRID;
+			fh /= GRID;
+			if (fmin(fl, fh) < LOOK_ROOM ||
+			    fmax(fl, fh) < LOOK_ODD * fmin(fl, fh) ||
+			    fabs(fh - fl) < LOOK_ODD_UNITS) {
+				continue;
+			}
+			look_ob_name(dr, ms, &os->o[wl], lo, sizeof lo);
+			look_ob_name(dr, ms, &os->o[wh], hi, sizeof hi);
+			sch_warn(
+				"%s: warning: page %d: the group %.*s stands "
+				"%.0f units from %s on its %s and %.0f from %s "
+				"on its %s",
+				dr->sch.file, dr->sch.page, (int)gl, name,
+				floor(fl), lo, side[a][0], floor(fh), hi,
+				side[a][1]);
+		}
+	}
+	free(w.mine);
+}
+
+// The side of the box a the box b stands on, clear of it: its axis into
+// *a and the side (0 low, 1 high) into *s.
+static void look_side(const double *ba, const double *bb, int *a, int *s)
+{
+	double g[2];
+
+	look_gaps(ba, bb, &g[0], &g[1]);
+	*a = g[1] > g[0];
+	*s = bb[*a] >= ba[*a + 2];
+}
+
+// Whether part i is pressed against something: a text of it crowds
+// another's (look_crowds), but the text of a flag of one of its nets
+// (mine), or its body stands at the room of bodies from another's,
+// within LOOK_SNUG; the side into *a and *s, what it is pressed against
+// into by, of size n, and how near into *d.
+static int look_press(struct draw *dr, size_t i, const unsigned char *mine,
+		      const struct marks *ms, const struct look_texts *ts,
+		      int *a, int *s, char *by, size_t n, double *d)
+{
+	for (size_t j = 0; j < ts->n; j++) {
+		const struct look_text *t = &ts->t[j];
+
+		for (size_t k = 0;
+		     t->kind != LOOK_NAME && t->i == i && k < ts->n; k++) {
+			const struct look_text *u = &ts->t[k];
+			int net = u->kind == LOOK_FLAG ? net_of(dr, u->i, 0) :
+							 -1;
+
+			if (look_owner(dr, u) != i && (net < 0 || !mine[net]) &&
+			    look_crowds(dr, t, u, d)) {
+				look_side(t->b, u->b, a, s);
+				look_name(dr, u, by, n);
+				return 1;
+			}
+		}
+	}
+	for (size_t j = 0; j < ms->n; j++) {
+		const struct mark *m = &ms->m[j];
+
+		for (size_t k = 0;
+		     m->kind == MARK_BODY && m->i == i && k < ms->n; k++) {
+			const struct mark *o = &ms->m[k];
+
+			*d = apart(m->b, o->b);
+			if (o->kind == MARK_BODY && o->i != i &&
+			    !is_flag(dr, o) && *d > 0 &&
+			    *d < dr->sch.clear_body + LOOK_SNUG) {
+				look_side(m->b, o->b, a, s);
+				mark_name(dr, o, by, n);
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Warns of each part pressed against something on one side (look_press)
+// with LOOK_FREE free on the other.
+static void look_pressed(struct draw *dr, const struct marks *ms,
+			 const struct look_obs *os, const struct look_texts *ts)
+{
+	static const char *const side[2][2] = { { "left", "right" },
+						{ "below", "above" } };
+	struct look_who w = { NULL, 0, sch_alloc(dr->sch.nnet + 1) };
+	char by[NAME_LEN];
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		double e[4];
+		double d = 0;
+		double f = 0;
+		long wf = -1;
+		int a = 0;
+		int s = 0;
+
+		if (dr->sch.part[i].dev->shape->flag ||
+		    dr->sch.part[i].dev->shape->drawing || in_row(dr, 0, i)) {
+			continue;
+		}
+		look_who(dr, &w, NULL, i);
+		if (!look_press(dr, i, w.mine, ms, ts, &a, &s, by, sizeof by,
+				&d) ||
+		    !look_box(dr, &w, ms, os, e)) {
+			continue;
+		}
+		f = look_free(dr, &w, ms, os, e, a, !s, &wf);
+		if (f < LOOK_FREE * GRID) {
+			continue;
+		}
+		sch_warn("%s: warning: page %d: %s is pressed %.1f pt from %s "
+			 "on its %s, with %.0f units free on its %s",
+			 dr->sch.file, dr->sch.page, ref_of(dr, i), d * dr->sc,
+			 by, side[a][s], floor(f / GRID), side[a][!s]);
+	}
+	free(w.mine);
+}
+
+// Tells what of the drawing of the page reads badly (see above).
+static void look_over(struct draw *dr)
+{
+	struct look_texts ts = { NULL, 0 };
+	struct marks ms = { NULL, 0, 0 };
+	struct look_obs os = { NULL, 0 };
+
+	page_marks(dr, &ms);
+	look_texts(dr, &ts);
+	look_crowd(dr, &ts);
+	look_bends(dr, &ms);
+	look_obs(dr, &ms, &os);
+	look_groups(dr, &ms, &os);
+	look_pressed(dr, &ms, &os, &ts);
+	free(os.o);
+	free(ts.t);
+	free(ms.m);
+}
+
 int main(int argc, char **argv)
 {
 	struct bodies bodies = { NULL, NULL, 0 };
@@ -7148,6 +8274,7 @@ int main(int argc, char **argv)
 		write_vec(&ctx);
 		check_joins(&ctx);
 		check_room(&ctx);
+		look_over(&ctx);
 		note_bodies(&bodies, &ctx.sch);
 		clear_page(&ctx);
 	}
