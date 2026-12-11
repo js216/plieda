@@ -1374,7 +1374,8 @@ static void aim_pad(struct router *rt, int k, double w)
 
 // Marks 3 in gb the cells on the segment of aim k, a track's, not
 // marked yet nor bad nor in a pad of the aims, whose nearest point of it
-// keeps the edge rule for a track of width w.
+// keeps the edge rule for a track of width w and lies square of the
+// cell (a run along x or y or at 45 degrees to it).
 static void aim_seg(struct router *rt, int k, double w)
 {
 	struct pcb_seg g = rt->aims->a[k].g;
@@ -1398,7 +1399,10 @@ static void aim_seg(struct router *rt, int k, double w)
 				continue;
 			}
 			seg_point(g, cp, q);
-			if (off_edge(rt, q, w) && !in_aim_pad(rt, c)) {
+			// The run from the cell to the point is square: past
+			// an end of the segment it may not be.
+			if (off_edge(rt, q, w) && !in_aim_pad(rt, c) &&
+			    pcb_square_run(q[0] - cp[0], q[1] - cp[1])) {
 				rt->gb[c] = 3;
 				rt->aim_of[c] = k;
 			}
@@ -8178,10 +8182,12 @@ static int keep_legal(struct router *rt)
 		    (hot ||
 		     (!pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
 		      !(l >= rt->ours && block_on_block(rt, l, &br))))) {
-			if (!hot &&
+			if (!hot && !(rt->b.link[l].tee && l < rt->ours) &&
 			    pcb_link_fits(&rt->b, (long)l, !alone(rt), NULL)) {
 				// Not square alone: it stays for now
-				// (reshape).
+				// (reshape; a tee of the round's own,
+				// which reshape does not lay, is made
+				// anew).
 				rt->square[l] = 1;
 				continue;
 			}
