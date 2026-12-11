@@ -597,14 +597,38 @@ static int next_to_dot(const struct draw *dr, struct gpt p)
 }
 
 // Whether a pin stands next to p: a junction there would sit on its
-// lead, as if the branch came from the pin.
-static int next_to_pin(const struct draw *dr, struct gpt p)
+// lead, as if the branch came from the pin.  But for a pin of group g
+// that faces as the pin s does, p on the line across through the point
+// out from s: a junction on the wire down a column of pins of a net,
+// unless a pin of the group faces p down that line.
+static int next_to_pin(const struct draw *dr, int g, struct sch_at s,
+		       struct gpt p)
 {
+	const struct group *gr = &dr->groups[g];
+	const struct sch_net *t = &dr->sch.net[gr->net];
+	int back = (s.dir + 2) % 4;
+	int col = s.dir % 2 ? p.y == s.y + way_dy[s.dir] :
+			      p.x == s.x + way_dx[s.dir];
+	int own = 0;
+	int aimed = 0;
+
+	for (size_t j = 0; col && j < gr->nend; j++) {
+		const struct sch_end *e = &t->end[gr->end[j]];
+		struct sch_at a = sch_pin_at(&dr->sch.part[e->part], e->pin);
+		int k = abs(p.x - a.x) + abs(p.y - a.y);
+
+		own = own || (a.x == p.x + way_dx[back] &&
+			      a.y == p.y + way_dy[back] && a.dir == s.dir);
+		aimed = aimed || (a.dir % 2 != s.dir % 2 && k > 0 &&
+				  a.x + (way_dx[a.dir] * k) == p.x &&
+				  a.y + (way_dy[a.dir] * k) == p.y);
+	}
 	for (int d = 0; d < 4; d++) {
 		int nx = p.x + way_dx[d];
 		int ny = p.y + way_dy[d];
 
-		if (inside(dr, nx, ny) && dr->pinnet[idx(dr, nx, ny)] != -1) {
+		if (inside(dr, nx, ny) && dr->pinnet[idx(dr, nx, ny)] != -1 &&
+		    !(d == back && own && !aimed)) {
 			return 1;
 		}
 	}
@@ -720,7 +744,7 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	    (nd != d ? BEND + (dr->namerun[s / 4] ? NAME_BEND : 0) : 0) +
 	    (crossing && !lg->free && !dr->lead[b] ? CROSS : 0) +
 	    near_cost(dr, p, gr) + stray(lg->k, p);
-	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, p))) {
+	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, lg->g, lg->s, p))) {
 		c += CROWD;
 	}
 	return c;
@@ -838,7 +862,10 @@ static int ell_step(const struct draw *dr, const struct leg *lg, struct gpt p,
 	if (mine) {
 		*end = lg->t.x == INT_MIN && bits(mine) <= 2 &&
 		       !(mine & way_bit((d + 2) % 4));
-		ec->pen += next_to_dot(dr, p) || next_to_pin(dr, p) ? CROWD : 0;
+		ec->pen += next_to_dot(dr, p) ||
+					   next_to_pin(dr, lg->g, lg->s, p) ?
+				   CROWD :
+				   0;
 		return *end ? 0 : -1;
 	}
 	ec->run += near_cost(dr, p, gr);
