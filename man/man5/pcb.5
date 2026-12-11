@@ -266,8 +266,10 @@ with no room, is a fault.
 .TP
 .B track
 lays two pins of a non-plane net exactly, pad center through the
-points of PART's frame (via X Y: a via to the other layer), on LAYER
-or the first pad's, W or the pins' width.
+points, one or more (via X Y: a via to the other layer), on LAYER or
+the first pad's, W or the pins' width.
+The points are in PART's frame: from its origin, turned and mirrored
+with it as its pads are.
 One that breaks a rule, has no PART place, or runs out of time is not
 laid, a fault, and nothing else joins the two.
 .TP
