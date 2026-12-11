@@ -286,6 +286,7 @@ struct align_st {
 	long *pin; // and of a name that is a pin, the pin, else -1.
 	int n, how, line;
 	char *scope;
+	int way; // With WAY of PART, the way (the part named last), or -1.
 };
 
 // A page being read: the library; the page; its pins and the first
@@ -2474,7 +2475,7 @@ static int rel_line(const struct reader *rd, size_t k, const struct align_st *a,
 			long k0 = b->part[x / b->n];
 			long r0 = b->part[x % b->n];
 
-			if (k0 < 0 || r0 < 0 || k0 == (long)k ||
+			if (b->way >= 0 || k0 < 0 || r0 < 0 || k0 == (long)k ||
 			    !rd->placed[k0] ||
 			    unit_of(rd, (size_t)k0) != unit_of(rd, k) ||
 			    unit_of(rd, (size_t)r0) != unit_of(rd, r) ||
@@ -2514,7 +2515,7 @@ static int lay_line(const struct reader *rd, size_t k, int *how, double *t,
 	for (size_t i = 0; rd->in_align[k] && i < rd->naligns; i++) {
 		const struct align_st *a = &rd->aligns[i];
 
-		for (int j = 0; names(a, k) && j < a->n; j++) {
+		for (int j = 0; a->way < 0 && names(a, k) && j < a->n; j++) {
 			long r = a->part[j];
 			int same = r >= 0 && rd->placed[r] &&
 				   unit_of(rd, (size_t)r) == unit_of(rd, k);
@@ -4882,7 +4883,7 @@ static void block_line(struct reader *rd, size_t u, int held[2])
 	for (size_t i = 0; i < rd->naligns; i++) {
 		const struct align_st *a = &rd->aligns[i];
 
-		for (int x = 0; x < a->n * a->n; x++) {
+		for (int x = 0; a->way < 0 && x < a->n * a->n; x++) {
 			long m = a->part[x / a->n];
 			long r = a->part[x % a->n];
 			long p = a->pin[x % a->n];
@@ -5635,12 +5636,79 @@ static void pin_lines(struct reader *rd)
 	for (size_t i = 0; i < rd->naligns; i++) {
 		const struct align_st *a = &rd->aligns[i];
 
-		for (int j = 0; j < a->n; j++) {
+		for (int j = 0; a->way < 0 && j < a->n; j++) {
 			for (int m = 0; a->pin[j] >= 0 && m < a->n; m++) {
 				if (a->part[m] >= 0) {
 					pin_line(rd, a, (size_t)a->pin[j],
 						 (size_t)a->part[m]);
 				}
+			}
+		}
+	}
+}
+
+// Slides part k along the lead it hangs from, as align statement a,
+// WAY of PART, says, until its body stands that way of PART's, OF_GAP
+// apart.  What cannot be done is a fault.
+static void edge_line(struct reader *rd, const struct align_st *a, size_t k)
+{
+	static const int far[4] = { ALIGN_RIGHT, ALIGN_TOP, ALIGN_LEFT,
+				    ALIGN_BOTTOM };
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	const struct sch_part *o = &rd->s->part[a->part[a->n - 1]];
+	int ax = align_axis(a->how);
+	int sg = a->way < 2 ? 1 : -1;
+	struct sch_at at = { 0, 0, 0 };
+	size_t e = 0;
+	int d = 0;
+
+	at_line(rd, a->line);
+	if (pl->kind == FROM) {
+		at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				rd->pins[pl->pid[0]].pin);
+	}
+	if (pl->kind != FROM || at.dir % 2 != a->way % 2) {
+		fault(rd->faults,
+		      "%s: %s does not hang from a lead that runs %s or "
+		      "back, so it cannot slide along it",
+		      rd->where, q->name, way_name[a->way]);
+		return;
+	}
+	e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	d = (int)lround(align_at(o, far[a->way]) + (sg * OF_GAP) -
+			align_at(q, a->how));
+	move_unit(rd, k, ax ? 0 : d, ax ? d : 0);
+	if (d && !hang_clear(rd, k, at, e)) {
+		long w = in_way(rd, q, (long)k);
+
+		move_unit(rd, k, ax ? 0 : -d, ax ? -d : 0);
+		fault(rd->faults, "%s: %s cannot stand %s of %s%s%s", rd->where,
+		      q->name, way_name[a->way], o->name,
+		      w >= 0 ? ": in the way, " : "",
+		      w >= 0 ? rd->s->part[w].name : "");
+	}
+}
+
+// Carries out the align statements WAY of PART, once all stand: each
+// part named before of slides onto its line (edge_line).
+static void edge_lines(struct reader *rd)
+{
+	for (size_t i = 0; i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int j = 0; a->way >= 0 && j < a->n; j++) {
+			if (a->pin[j] >= 0) {
+				at_line(rd, a->line);
+				fault(rd->faults,
+				      "%s: align WAY of PART names parts, not "
+				      "%s",
+				      rd->where, a->name[j]);
+			}
+		}
+		for (int j = 0; a->way >= 0 && j < a->n - 1; j++) {
+			if (a->part[j] >= 0 && a->part[a->n - 1] >= 0) {
+				edge_line(rd, a, (size_t)a->part[j]);
 			}
 		}
 	}
@@ -5669,6 +5737,7 @@ static void place_all(struct reader *rd)
 	place_bottom(rd);
 	centre_branches(rd);
 	pin_lines(rd);
+	edge_lines(rd);
 	near_leads(rd);
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		if (!rd->placed[k] && !rd->dead[k] &&
@@ -6363,26 +6432,41 @@ static void read_about(struct reader *rd, char **w, int n)
 	}
 }
 
-// align PART PART... horizontal|vertical|top|bottom|left|right.
+// align PART PART... horizontal|vertical|top|bottom|left|right, or
+// align PART... WAY of PART: the edge the parts before of keep, the
+// one facing PART.
 static void read_align(struct reader *rd, char **w, int n)
 {
 	static const char *const how[] = { "horizontal", "vertical", "top",
 					   "bottom",	 "left",     "right" };
-	struct align_st a = { NULL, NULL, NULL, n - 2, -1, rd->line_no, NULL };
+	static const int near[4] = { ALIGN_LEFT, ALIGN_BOTTOM, ALIGN_RIGHT,
+				     ALIGN_TOP };
+	struct align_st a = {
+		NULL, NULL, NULL, n - 2, -1, rd->line_no, NULL, -1
+	};
+	int of = n >= 5 && !strcmp(w[n - 2], "of");
 
-	for (int i = 0; n >= 4 && i < ALIGN_RIGHT + 1; i++) {
+	for (int i = 0; of && i < 4; i++) {
+		a.way = strcmp(w[n - 3], way_name[i]) == 0 ? i : a.way;
+	}
+	if (a.way >= 0) {
+		a.n = n - 3;
+		a.how = near[a.way];
+	}
+	for (int i = 0; a.way < 0 && n >= 4 && i < ALIGN_RIGHT + 1; i++) {
 		a.how = strcmp(w[n - 1], how[i]) == 0 ? i : a.how;
 	}
 	if (a.how < 0) {
 		fault(rd->faults,
 		      "%s: align PART PART... horizontal, vertical, top, "
-		      "bottom, left or right",
+		      "bottom, left or right, or align PART... WAY of PART",
 		      rd->where);
 		return;
 	}
 	a.name = (char **)sch_alloc((size_t)a.n * sizeof *a.name);
 	for (int i = 0; i < a.n; i++) {
-		a.name[i] = sch_strdup(w[i + 1]);
+		a.name[i] = sch_strdup(
+			w[a.way >= 0 && i == a.n - 1 ? n - 1 : i + 1]);
 	}
 	a.scope = sch_strdup(rd->group_path);
 	rd->aligns = grow(rd->aligns, rd->naligns, sizeof *rd->aligns);

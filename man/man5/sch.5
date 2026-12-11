@@ -34,6 +34,7 @@ KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [flip]
                         [flat | upright] [PLACE]
 align PART|PIN PART... horizontal|vertical|top|bottom|left|right
+align PART... WAY of PART
 wire PIN to PIN [WAY] [straight]
 ground at PIN
 chassis at PIN
@@ -216,6 +217,13 @@ A PIN pointing along the line has it run through the pin: each part's
 first pin on the pin's net stands on it, the part's block moved only
 across it, and the wire between them is straight.
 A part on no net of a PIN is a fault.
+With
+.B of
+the parts named before it, each hung from a pin whose lead runs WAY
+or back, slide along their leads, once all stand, until their bodies
+stand WAY of PART's as far apart as of puts them; PART stays.
+A part that does not hang so, or cannot stand there clear, is a fault
+and stays.
 Symbols may have no pins, be of the bill of materials alone, or be
 drawings with no designator: the grounds earth, frame and common,
 placed down from their pin, naming no net.
