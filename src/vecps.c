@@ -566,6 +566,9 @@ static void draw(const char *path, const struct look *lk)
 
 	printf("%.3f %.3f %.3f setrgbcolor\n", lk->rgb[0], lk->rgb[1],
 	       lk->rgb[2]);
+	if (lk->outline) {
+		printf("%.4f setlinewidth\n", OUTLINE_W);
+	}
 	if (!ls.nclear || lk->outline) {
 		for (size_t i = 0; i < ls.n; i++) {
 			record(ls.line[i], lk, &pn);
