@@ -4088,34 +4088,41 @@ static void stand_aside(struct reader *rd, size_t i)
 	}
 }
 
-// Places the supplies and the ports of the sheet, past the branches of
-// their pins, on the parts placed so far; aside, of a pin whose way out
-// is taken.
+// Places the flag of pin i past the branches of its pin; aside, if its
+// way out is taken.
+static void place_flag(struct reader *rd, size_t i)
+{
+	const struct pinrec *r = &rd->pins[i];
+	struct sch_part *f = &rd->s->part[r->flagpart];
+	int d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
+
+	if (taken(rd, i)) {
+		stand_aside(rd, i);
+	}
+	for (int off = column(rd, r->part, d); !taken(rd, i); off++) {
+		put_flag(rd, i, off);
+		if (clear(rd, f, (long)r->part) || off > r->reach + FAR) {
+			break;
+		}
+	}
+	rd->placed[r->flagpart] = 1;
+	f->placed = 1;
+}
+
+// Places the supplies and the ports of the sheet on the parts placed so
+// far: those aside once those in line stand, so they keep off their
+// text.
 static void place_flags(struct reader *rd)
 {
-	for (size_t i = 0; i < rd->npins; i++) {
-		const struct pinrec *r = &rd->pins[i];
-		struct sch_part *f = NULL;
-		int d = 0;
+	for (int aside = 0; aside < 2; aside++) {
+		for (size_t i = 0; i < rd->npins; i++) {
+			const struct pinrec *r = &rd->pins[i];
 
-		if (r->flagpart < 0 || rd->placed[r->flagpart] ||
-		    !rd->placed[r->part]) {
-			continue;
-		}
-		f = &rd->s->part[r->flagpart];
-		d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
-		if (taken(rd, i)) {
-			stand_aside(rd, i);
-		}
-		for (int off = column(rd, r->part, d); !taken(rd, i); off++) {
-			put_flag(rd, i, off);
-			if (clear(rd, f, (long)r->part) ||
-			    off > r->reach + FAR) {
-				break;
+			if (r->flagpart >= 0 && !rd->placed[r->flagpart] &&
+			    rd->placed[r->part] && taken(rd, i) == aside) {
+				place_flag(rd, i);
 			}
 		}
-		rd->placed[r->flagpart] = 1;
-		f->placed = 1;
 	}
 }
 
