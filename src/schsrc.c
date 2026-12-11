@@ -3145,7 +3145,9 @@ static int of_pins(struct reader *rd, size_t k, long o, size_t pr[2])
 // along the way has a pin face back at o: the pin said with by PIN,
 // else its first on a net of o, and that pin is the one lined up; with
 // neither, and across the way, it is laid with its first pin to the
-// left or on top, and lined up as a part that says no word.
+// left or on top, and lined up as a part that says no word.  A pin
+// said with by PIN of a part that does not lie along the way points
+// up, the part placed left or right, or left, placed up or down.
 static int turn_of(struct reader *rd, size_t k, long o, size_t pr[2])
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -3159,6 +3161,8 @@ static int turn_of(struct reader *rd, size_t k, long o, size_t pr[2])
 	}
 	if (along && e != (size_t)-1) {
 		turn_pin(q, e, (pl->dir + 2) % 4);
+	} else if (e != (size_t)-1) {
+		turn_pin(q, e, pl->dir % 2 ? SCH_L : SCH_U);
 	} else {
 		lay(rd, k);
 	}
@@ -3667,19 +3671,37 @@ static int join_signals(struct reader *rd)
 	return any;
 }
 
-// Sorts the parts into units: the parts of one group, those placed
-// against one another and the flags of their pins are one unit.
-static void units(struct reader *rd)
+// The part that part k hangs from: at the end of its places from a
+// pin, beside a part or between pins (from the first), the first part
+// placed otherwise; k itself if it is.
+static size_t hung_from(const struct reader *rd, size_t k)
+{
+	for (size_t n = 0; n < rd->s->npart && !rd->dead[k]; n++) {
+		const struct place *pl = &rd->places[k];
+
+		if (pl->kind == FROM || pl->kind == BETWEEN) {
+			k = rd->pins[pl->pid[0]].part;
+		} else if (pl->kind == BESIDE) {
+			k = pl->part;
+		} else {
+			break;
+		}
+	}
+	return k;
+}
+
+// Sorts the parts into units as units says, the parts that hang from a
+// part apart set out of the unit of their group.
+static void sort_units(struct reader *rd, const unsigned char *apart)
 {
 	size_t n = rd->s->npart;
 
-	rd->unit = sch_alloc((n + 1) * sizeof *rd->unit);
 	for (size_t i = 0; i < n; i++) {
 		rd->unit[i] = i;
 	}
 	for (size_t k = 0; k < n; k++) {
 		const char *name = rd->s->part[k].name;
-		size_t len = group_len(name);
+		size_t len = apart[hung_from(rd, k)] ? 0 : group_len(name);
 
 		if (rd->dead[k] || rd->s->part[k].dev->shape->flag) {
 			continue;
@@ -3696,6 +3718,7 @@ static void units(struct reader *rd)
 			const char *other = rd->s->part[m].name;
 
 			if (!rd->s->part[m].dev->shape->flag &&
+			    !apart[hung_from(rd, m)] &&
 			    group_len(other) == len &&
 			    !strncmp(name, other, len)) {
 				join_units(rd, k, m);
@@ -3706,6 +3729,42 @@ static void units(struct reader *rd)
 	while (join_signals(rd)) {
 		// Each join may bring the signals for another.
 	}
+}
+
+static int placed_out(const struct reader *rd, size_t k);
+
+// Sorts the parts into units: the parts of one group, those placed
+// against one another and the flags of their pins are one unit.  Of the
+// parts of a unit placed of a part or a group of another, each after
+// the first in the source is set apart: it and what hangs from it are
+// a unit of their own.
+static void units(struct reader *rd)
+{
+	size_t n = rd->s->npart;
+	unsigned char *apart = sch_alloc(n + 1);
+	unsigned char *out = sch_alloc(n + 1);
+
+	rd->unit = sch_alloc((n + 1) * sizeof *rd->unit);
+	for (int more = 1; more;) {
+		more = 0;
+		sort_units(rd, apart);
+		memset(out, 0, n + 1);
+		for (size_t k = 0; k < n; k++) {
+			size_t u = unit_of(rd, k);
+
+			if (rd->dead[k] || rd->s->part[k].dev->shape->flag ||
+			    !placed_out(rd, k)) {
+				continue;
+			}
+			if (out[u] && !apart[k]) {
+				apart[k] = 1;
+				more = 1;
+			}
+			out[u] = 1;
+		}
+	}
+	free(apart);
+	free(out);
 }
 
 // Whether part i stands in a unit of the drawing: placed, and not in
@@ -5675,13 +5734,6 @@ static int by_pin(struct reader *rd, const struct sch_part *q, struct place *pl)
 {
 	const struct sch_shape *sh = q->dev->shape;
 
-	if (pl->kind == OF && !lies_along(pl->lie, pl->dir)) {
-		fault(rd->faults,
-		      "%s: by PIN with of goes with flat left or right, "
-		      "upright up or down",
-		      rd->where);
-		return 0;
-	}
 	if (pl->kind != FROM && pl->kind != BETWEEN && pl->kind != OF) {
 		fault(rd->faults, "%s: by PIN goes with from, between or of",
 		      rd->where);

@@ -170,6 +170,9 @@ pin's line, and the wire turns once.
 Where the part's pin has a name and points across the way, the other
 stands out so whichever way its own pin faces, and the wire runs out
 straight under the name before it turns.
+By PIN, a part said flat left or right, or upright up or down, has PIN
+face back at the part; any other has PIN point up, placed left or
+right, or left, placed up or down.
 .TP
 .B beside
 in parallel with a part of the same shape, the row joined by bars.
@@ -211,6 +214,10 @@ placed down from their pin, naming no net.
 .SS Blocks
 A block is a group's parts with what hangs from their pins; groups
 holding no part of their own are passed over.
+Of a block's parts placed of a part or a group of another block, the
+first in the source places the block; each after it leaves the block,
+and with what hangs from it is a block of its own, placed as it
+says.
 Each block is laid out alone, then placed whole against earlier blocks
 and moved its way until clear (within 80 units); an edit moves only its
 own block and those after it.
