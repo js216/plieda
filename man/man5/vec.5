@@ -40,6 +40,9 @@ net                     and end
 pin REF.PIN X Y         a pin of a part: its end, or its pad's center
 flag NET X Y port|global|label
                         the end of the pin of a flag of a net
+wire FILE:LINE END END TEXT
+                        a wire of a net: the statement joining its ends
+path X Y X Y ...        the points of the wire before it
 note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
@@ -69,6 +72,17 @@ On copper, a dark disk of a net outside parts and zones is a via.
 Pin and flag records draw nothing but say what the drawing joins: a pin
 by designator and number (R401.2), a flag by net, port or global; the
 text records just before a flag are its text, one per span.
+A wire record, in the bracket of its net, is a join of two pins of the
+net: the statement of the source that makes it (a wire, a flag, a part
+placed from, beside or between pins), by its file and line and its
+text to the end of the line, and its two ends, a pin by designator and
+number, a flag by its kind and net (global:GND, port:IN, label:CLK),
+after the pin it is on; a pin of a drawing is -.
+The path record after it gives the way along the net's wires from the
+first end to the second, through its corners, one point if the ends
+meet.
+Neither draws anything; a reader passes over the records it does not
+know.
 A note gives the middle of its 10-unit box, its group path (- for
 none) and text, and a layout note alike; about names the parts its
 group's notes speak of.

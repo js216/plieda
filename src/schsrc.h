@@ -155,6 +155,13 @@ struct sch_hint {
 	int straight; // Said straight: one turn at the most.
 };
 
+// Two pins a statement joins (a wire, a flag, a part placed from,
+// beside or between pins), by part and pin, and its line.
+struct sch_join {
+	size_t part[2], pin[2];
+	int line;
+};
+
 // A page of the file: its number (its place in the file) and name, the line of its page
 // statement, and its sheet ports (the ports outside any group) by name,
 // each with the line it is first said on; the names its name statements
@@ -218,6 +225,8 @@ struct sch {
 	size_t nnet;
 	struct sch_hint *hint;
 	size_t nhint;
+	struct sch_join *join;
+	size_t njoin;
 	struct sch_netname *netname;
 	size_t nnetname;
 	struct sch_note *note;

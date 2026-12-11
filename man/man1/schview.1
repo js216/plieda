@@ -28,7 +28,29 @@ and
 .I NAME
 lines on stdout, a net selected
 .B net
-.IR NAME .
+.IR NAME ,
+then
+.B pins
+.IR PIN ...
+(the pins its wires join on every page, as REF.PIN, in order).
+A click on a wire, a dot or a pin's end selects the wire too, the
+nearest (of two, the shorter), yellow over its net's cyan, and a click
+on a global's mark or name the wire to its flag; three more lines
+follow, of the wire's
+.IR vec (5)
+records:
+.B wire
+.I FILE:LINE TEXT
+(the statement that makes it: a wire, a flag, a part placed against
+a pin),
+.B ends
+.I END END
+(the pins it joins, a flag as
+.IR KIND : NET ,
+after its pin), and
+.B path
+.I "X Y X Y ..."
+(its points along the drawing, in points).
 The pointer over a note's N box, or a layout note's L box, shows its
 text and lights its group's parts and those its about statement names;
 a click on the box selects them (Shift adds).

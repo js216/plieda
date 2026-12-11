@@ -12,7 +12,8 @@
 // each net's wires, dots and names, and each part's symbol and text,
 // the parts and nets named, the text as text, and where each pin and
 // flag meets its wire, so a test (schconn) can tell from the drawing
-// alone that it joins what the netlist joins.  Each port of the sheet
+// alone that it joins what the netlist joins, and the wire of each
+// statement that joins two pins, by its line, for the viewer.  Each port of the sheet
 // names the other pages it is on, as BUF(2,5).  vecps prints it.
 //
 // The wires run on the grid of the source, 0.1 in at scale 1.  The pins
@@ -3765,6 +3766,265 @@ static void net_dots(struct draw *dr, size_t k)
 	}
 }
 
+// The lines of the source, each without the blanks round it: line n is
+// text[n - 1].
+struct source {
+	char **text;
+	size_t n;
+};
+
+static void read_source(const char *path, struct source *src)
+{
+	FILE *f = fopen(path, "r");
+	char *buf = NULL;
+	size_t cap = 0;
+
+	src->text = NULL;
+	src->n = 0;
+	while (f && get_line(&buf, &cap, f) > 0) {
+		char *s = buf + strspn(buf, " \t");
+		size_t n = strlen(s);
+
+		while (n && isspace((unsigned char)s[n - 1])) {
+			s[--n] = 0;
+		}
+		src->text = xrealloc((void *)src->text,
+				     (src->n + 1) * sizeof *src->text);
+		src->text[src->n++] = xstrdup(s);
+	}
+	free(buf);
+	if (f) {
+		(void)fclose(f);
+	}
+}
+
+static void free_source(struct source *src)
+{
+	for (size_t i = 0; i < src->n; i++) {
+		free(src->text[i]);
+	}
+	free((void *)src->text);
+}
+
+// The wires of a net as the points of the grid they pass, in order,
+// each joined to its neighbours along them: those of point i are
+// adj[first[i]] to adj[first[i + 1]].
+struct wire_graph {
+	struct gpt *pt;
+	size_t npt, *first, *adj;
+};
+
+static int gpt_cmp(const void *a, const void *b)
+{
+	const struct gpt *p = a;
+	const struct gpt *q = b;
+
+	return p->x != q->x ? (p->x > q->x) - (p->x < q->x) :
+			      (p->y > q->y) - (p->y < q->y);
+}
+
+// The index of point (x, y) in g, or npt if no wire passes it.
+static size_t gpt_find(const struct wire_graph *g, int x, int y)
+{
+	struct gpt k = { x, y };
+	const struct gpt *at =
+		g->npt ? bsearch(&k, g->pt, g->npt, sizeof k, gpt_cmp) : NULL;
+
+	return at ? (size_t)(at - g->pt) : g->npt;
+}
+
+// The graph of the wires of net k: a straight piece of wire a step of
+// the grid at a time, a slanted one whole.
+static void wire_graph(const struct draw *dr, size_t k, struct wire_graph *g)
+{
+	struct gpt *e = NULL;
+	size_t ne = 0;
+	size_t *deg = NULL;
+
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		for (size_t j = 0; p->net == k && j + 1 < p->n; j++) {
+			struct gpt a = { p->xy[2 * j], p->xy[(2 * j) + 1] };
+			struct gpt b = { p->xy[(2 * j) + 2],
+					 p->xy[(2 * j) + 3] };
+			int dx = (b.x > a.x) - (b.x < a.x);
+			int dy = (b.y > a.y) - (b.y < a.y);
+			int straight = !dx || !dy;
+
+			while (a.x != b.x || a.y != b.y) {
+				struct gpt c =
+					straight ? (struct gpt){ a.x + dx,
+								 a.y + dy } :
+						   b;
+
+				e = xrealloc(e, (ne + 2) * sizeof *e);
+				e[ne++] = a;
+				e[ne++] = c;
+				a = c;
+			}
+		}
+	}
+	g->pt = xmalloc((ne + 1) * sizeof *g->pt);
+	if (ne) {
+		memcpy(g->pt, e, ne * sizeof *e);
+		qsort(g->pt, ne, sizeof *g->pt, gpt_cmp);
+	}
+	g->npt = 0;
+	for (size_t i = 0; i < ne; i++) {
+		if (!g->npt || gpt_cmp(&g->pt[g->npt - 1], &g->pt[i])) {
+			g->pt[g->npt++] = g->pt[i];
+		}
+	}
+	deg = xcalloc(g->npt + 1, sizeof *deg);
+	g->first = xcalloc(g->npt + 1, sizeof *g->first);
+	g->adj = xmalloc((ne + 1) * sizeof *g->adj);
+	for (size_t i = 0; i < ne; i++) {
+		deg[gpt_find(g, e[i].x, e[i].y)]++;
+	}
+	for (size_t i = 0; i < g->npt; i++) {
+		g->first[i + 1] = g->first[i] + deg[i];
+		deg[i] = g->first[i];
+	}
+	for (size_t i = 0; i < ne; i += 2) {
+		size_t a = gpt_find(g, e[i].x, e[i].y);
+		size_t b = gpt_find(g, e[i + 1].x, e[i + 1].y);
+
+		g->adj[deg[a]++] = b;
+		g->adj[deg[b]++] = a;
+	}
+	free(deg);
+	free(e);
+}
+
+static void free_wire_graph(struct wire_graph *g)
+{
+	free(g->pt);
+	free(g->first);
+	free(g->adj);
+}
+
+// Writes the points of the way along the wires of g from (ax, ay) to
+// (bx, by), the fewest steps, its corners alone; the first point alone
+// if no way joins them.
+static void wire_way(const struct draw *dr, const struct wire_graph *g,
+		     struct gpt from, struct gpt to)
+{
+	size_t a = gpt_find(g, from.x, from.y);
+	size_t b = gpt_find(g, to.x, to.y);
+	size_t *prev = xmalloc((g->npt + 1) * sizeof *prev);
+	size_t *queue = xmalloc((g->npt + 1) * sizeof *queue);
+	size_t head = 0;
+	size_t tail = 0;
+	struct gpt last = from;
+
+	for (size_t i = 0; i <= g->npt; i++) {
+		prev[i] = g->npt;
+	}
+	if (a < g->npt && b < g->npt) {
+		prev[b] = b;
+		queue[tail++] = b;
+	}
+	// From b, so the way back from a runs a to b.
+	while (head < tail && prev[a] == g->npt) {
+		size_t i = queue[head++];
+
+		for (size_t m = g->first[i]; m < g->first[i + 1]; m++) {
+			if (prev[g->adj[m]] == g->npt) {
+				prev[g->adj[m]] = i;
+				queue[tail++] = g->adj[m];
+			}
+		}
+	}
+	printf("path %.3f %.3f", dr->ox + (from.x * GRID * dr->sc),
+	       dr->oy + (from.y * GRID * dr->sc));
+	for (size_t i = a; a < g->npt && prev[a] != g->npt && i != b;) {
+		size_t n = prev[i];
+		struct gpt p = g->pt[n];
+		struct gpt q = n == b ? p : g->pt[prev[n]];
+		long turn = ((long)(p.x - last.x) * (q.y - p.y)) -
+			    ((long)(p.y - last.y) * (q.x - p.x));
+
+		if (n == b || turn) {
+			printf(" %.3f %.3f", dr->ox + (p.x * GRID * dr->sc),
+			       dr->oy + (p.y * GRID * dr->sc));
+			last = p;
+		}
+		i = n;
+	}
+	printf("\n");
+	free(prev);
+	free(queue);
+}
+
+// The name of pin p of part q as a wire's end: REF.PIN, a flag as its
+// kind and net (global:GND, port:IN, label:CLK), a drawing -.
+static void end_name(const struct sch_part *q, size_t p, char *s, size_t n)
+{
+	const char *fl = q->dev->shape->flag;
+
+	if (fl) {
+		(void)snprintf(s, n, "%s:%s",
+			       !strcmp(fl, "port") || !strcmp(fl, "label") ?
+				       fl :
+				       "global",
+			       q->name);
+	} else if (q->dev->shape->drawing || !q->ref) {
+		(void)snprintf(s, n, "-");
+	} else {
+		(void)snprintf(s, n, "%s.%s", q->ref, sch_pnum(q->dev, p));
+	}
+}
+
+// Writes the wire of each join of net k: wire FILE:LINE END END TEXT,
+// a flag's end second, then path X Y ... along the wires from the first
+// end to the second; opens the net's records first if open is 0.
+// Returns whether they are open.
+static int net_joins(struct draw *dr, size_t k, const struct source *src,
+		     int open)
+{
+	struct wire_graph g = { NULL, 0, NULL, NULL };
+	int made = 0;
+
+	for (size_t j = 0; j < dr->sch.njoin; j++) {
+		const struct sch_join *jn = &dr->sch.join[j];
+		int s = dr->sch.part[jn->part[0]].dev->shape->flag != NULL;
+		const struct sch_part *q[2] = { &dr->sch.part[jn->part[s]],
+						&dr->sch.part[jn->part[1 - s]] };
+		size_t pin[2] = { jn->pin[s], jn->pin[1 - s] };
+		int n = net_of(dr, jn->part[0], jn->pin[0]);
+		struct sch_at at[2] = { sch_pin_at(q[0], pin[0]),
+					sch_pin_at(q[1], pin[1]) };
+		char end[2][NAME_LEN];
+
+		n = n < 0 ? net_of(dr, jn->part[1], jn->pin[1]) : n;
+		if (n < 0 || (size_t)n != k) {
+			continue;
+		}
+		if (!open) {
+			net_record(dr, dr->sch.net[k].name);
+			open = 1;
+		}
+		if (!made) {
+			wire_graph(dr, k, &g);
+			made = 1;
+		}
+		end_name(q[0], pin[0], end[0], sizeof end[0]);
+		end_name(q[1], pin[1], end[1], sizeof end[1]);
+		printf("wire %s:%d %s %s %s\n", dr->sch.file, jn->line, end[0],
+		       end[1],
+		       jn->line > 0 && (size_t)jn->line <= src->n ?
+			       src->text[jn->line - 1] :
+			       "");
+		wire_way(dr, &g, (struct gpt){ at[0].x, at[0].y },
+			 (struct gpt){ at[1].x, at[1].y });
+	}
+	if (made) {
+		free_wire_graph(&g);
+	}
+	return open;
+}
+
 static double body_weight(const struct sch_shape *s);
 #define DNP_WEIGHT 0.75 // The weight of a cross of no body's, in points.
 #define BODY_EPS 1e-6 // Points closer than this to a box are in it.
@@ -3951,12 +4211,14 @@ static void over_room(const struct draw *dr, size_t a, double len, double room)
 }
 
 // Writes the sheet as vec(5): the template, then each net's wires and
-// dots, then each part, its symbol and its text, and the flags.
+// dots and the wires of the joins of its pins, then each part, its
+// symbol and its text, and the flags.
 static void write_vec(struct draw *dr)
 {
 	double room[4];
 	double paper[2];
 	double e[4];
+	struct source src;
 
 	sheet(dr, room, paper, 1);
 	extent(dr, e);
@@ -3969,15 +4231,19 @@ static void write_vec(struct draw *dr)
 	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
 	clear_title(dr, room, e);
 	to_foot(dr);
+	read_source(dr->sch.file, &src);
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
 		int any = net_wires(dr, k);
 
 		net_dots(dr, k);
 		if (any) {
 			net_names(dr, k);
+		}
+		if (net_joins(dr, k, &src, any)) {
 			printf("net\n");
 		}
 	}
+	free_source(&src);
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		write_part(dr, &dr->sch.part[i], &dr->labels[i]);
 	}
@@ -5966,6 +6232,18 @@ static void drop_unplaced(struct draw *dr)
 		}
 	}
 	dr->sch.nhint = m;
+	m = 0;
+	for (size_t j = 0; j < dr->sch.njoin; j++) {
+		struct sch_join jn = dr->sch.join[j];
+
+		if (to[jn.part[0]] != (size_t)-1 &&
+		    to[jn.part[1]] != (size_t)-1) {
+			jn.part[0] = to[jn.part[0]];
+			jn.part[1] = to[jn.part[1]];
+			dr->sch.join[m++] = jn;
+		}
+	}
+	dr->sch.njoin = m;
 	m = 0;
 	for (size_t k = 0; k < dr->sch.nnetname; k++) {
 		struct sch_netname nn = dr->sch.netname[k];

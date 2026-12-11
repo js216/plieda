@@ -1120,11 +1120,18 @@ static void join_nets(struct reader *rd, size_t a, size_t b)
 	rd->pins[root(rd, a)].up = root(rd, b);
 }
 
-// Joins the pins a and b, as a statement does: one net and one set.
-static void join_pins(struct reader *rd, size_t a, size_t b)
+// Joins the pins a and b, as the statement of the line does: one net
+// and one set.
+static void join_pins(struct reader *rd, size_t a, size_t b, int line)
 {
+	struct sch_join j = { { rd->pins[a].part, rd->pins[b].part },
+			      { rd->pins[a].pin, rd->pins[b].pin },
+			      line };
+
 	join_nets(rd, a, b);
 	rd->pins[set_of(rd, a)].set = set_of(rd, b);
+	rd->s->join = grow(rd->s->join, rd->s->njoin, sizeof *rd->s->join);
+	rd->s->join[rd->s->njoin++] = j;
 }
 
 // The full name of name in the group open now.
@@ -6607,7 +6614,7 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	r->global = label ? NULL : f.name;
 	r->used = 1;
 	rd->pins[rd->base[k]].used = 1;
-	join_pins(rd, rd->base[k], pid);
+	join_pins(rd, rd->base[k], pid, rd->line_no);
 	for (size_t i = 0; i < rd->npins; i++) {
 		if (i != pid && joins_by_name(rd, i, name, label)) {
 			join_nets(rd, pid, i);
@@ -6763,7 +6770,7 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			rd->dead[k] = 1;
 			return;
 		}
-		join_pins(rd, rd->base[k] + e, pl->pid[0]);
+		join_pins(rd, rd->base[k] + e, pl->pid[0], pl->line);
 		rd->pins[rd->base[k] + e].led = 1;
 	} else if (pl->kind == BESIDE || pl->kind == OF) {
 		pl->part = (size_t)a;
@@ -6779,7 +6786,8 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			return;
 		}
 		for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
-			join_pins(rd, rd->base[k] + p, rd->base[pl->part] + p);
+			join_pins(rd, rd->base[k] + p, rd->base[pl->part] + p,
+				  pl->line);
 			rd->pins[rd->base[k] + p].led = 1;
 		}
 	} else if (pl->kind == BETWEEN) {
@@ -6794,8 +6802,8 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		}
 		// Its joining pin joins the first, its other the second.
 		e = joining_pin(&rd->s->part[k], pl, -1);
-		join_pins(rd, rd->base[k] + e, pl->pid[0]);
-		join_pins(rd, rd->base[k] + 1 - e, pl->pid[1]);
+		join_pins(rd, rd->base[k] + e, pl->pid[0], pl->line);
+		join_pins(rd, rd->base[k] + 1 - e, pl->pid[1], pl->line);
 		rd->pins[rd->base[k]].led = rd->pins[rd->base[k] + 1].led = 1;
 	}
 }
@@ -6902,7 +6910,7 @@ static void resolve_later(struct reader *rd, size_t i)
 	if (l->kind == WIRE) {
 		struct sch_hint h;
 
-		join_pins(rd, (size_t)a, (size_t)b);
+		join_pins(rd, (size_t)a, (size_t)b, l->line);
 		h.part[0] = rd->pins[a].part;
 		h.pin[0] = rd->pins[a].pin;
 		h.part[1] = rd->pins[b].part;

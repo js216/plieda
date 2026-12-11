@@ -20,7 +20,10 @@
 // wire, a dot or a pin's end out of any part, or on a global's mark or
 // name, selects the net, drawn light cyan with its flags, its name in
 // the upper right corner, after its class and a colon if it has one
-// (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout.  A note is a khaki box with an N, a layout note one with an L; the pointer
+// (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout, then
+// "pins PIN..." of its wires (vec(5) wire records), and the nearest
+// wire of the net, yellow, by its statement, ends and path: "wire
+// FILE:LINE TEXT", "ends END END" and "path X Y ...".  A note is a khaki box with an N, a layout note one with an L; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
 // badge and its group's parts are lit magenta, the parts outside it its
 // notes speak of (about) orange.  The texts over the
@@ -87,6 +90,8 @@ enum {
 static const double khaki[3] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0 };
 static const double magenta[3] = { 1, 0x80 / 255.0, 1 };
 static const double orange[3] = { 1, 0xb0 / 255.0, 0x60 / 255.0 };
+// Yellow (#FFE040) for the wire clicked, over its net's light cyan.
+static const double yellow[3] = { 1, 0xe0 / 255.0, 0x40 / 255.0 };
 
 static const char *const help[] = {
 	"right drag      move (or middle drag)",
@@ -96,7 +101,7 @@ static const char *const help[] = {
 	"left drag left  select the parts it touches (labels aside)",
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
-	"click a wire    select its net, print it (a dot, a pin's end too)",
+	"click a wire    select it and its net, print them (a dot, a pin too)",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
@@ -141,6 +146,18 @@ struct hit {
 	size_t page;
 };
 
+// The wires of the joins of the nets (vec(5) wire FILE:LINE END END
+// TEXT, then path X Y ...), by page: the net, where the statement is
+// and its text, the two ends, the points of the path (n of them) and
+// the width of the net's lines.
+struct wire {
+	size_t page;
+	int net;
+	char *where, *text, *end[2];
+	double *xy, w;
+	size_t n;
+};
+
 // The notes (vec(5) note X Y GROUP TEXT, and layout X Y GROUP TEXT of
 // a layout note): the middle of the box, its group (- outside any), its
 // text and page, and whether it is a layout note.
@@ -162,7 +179,8 @@ struct about {
 // page record to the next, the one shown, its number (that of its page
 // record, or else its place), and a page number being typed after g;
 // the flags; what a click selects a net by, and the net selected (-1
-// none); the notes, the boxes of each page drawn as a file of their
+// none); the wires, the one selected (-1 none), and the drawing of it
+// (of wire wire_of); the notes, the boxes of each page drawn as a file of their
 // own, the note under the pointer (-1 none), the pixel of the pointer
 // last moved to (-1 -1 none), and the badge of the note under the
 // pointer (of note badge_of), made anew when it changes; the part
@@ -179,6 +197,10 @@ struct schv {
 	struct hit *hits;
 	size_t nhits;
 	int sel_net;
+	struct wire *wires;
+	size_t nwires;
+	long sel_wire, wire_of;
+	struct vg_file *wire_file;
 	struct note *notes;
 	size_t nnotes;
 	struct about *abouts;
@@ -409,6 +431,58 @@ static void open_badge(struct schv *sv)
 	}
 }
 
+static void wire_color(struct vg *vg, const struct vg_run *r)
+{
+	struct schv *sv = vg->user;
+
+	(void)r;
+	vg_color(&sv->vg, yellow, 1);
+}
+
+// The wire selected, yellow over its net, on its page; made anew when
+// it changes.
+static void open_wire(struct schv *sv)
+{
+	struct vg_file *f = sv->wire_file;
+	const struct wire *wr = NULL;
+	FILE *out = NULL;
+
+	if (sv->sel_wire != sv->wire_of || !f) {
+		if (f) {
+			vg_free(&sv->vg, f);
+			free(f);
+			f = sv->wire_file = NULL;
+		}
+		sv->wire_of = sv->sel_wire;
+		if (sv->sel_wire < 0) {
+			return;
+		}
+		wr = &sv->wires[sv->sel_wire];
+		out = tmpfile();
+		if (!out) {
+			exit(2);
+		}
+		// An error of a write shows as the file is read back.
+		(void)fprintf(out, "line %.3f", wr->w);
+		for (size_t k = 0; k < wr->n; k++) {
+			(void)fprintf(out, " %.3f %.3f", wr->xy[2 * k],
+				      wr->xy[(2 * k) + 1]);
+		}
+		(void)fprintf(out, "\n");
+		rewind_text(out);
+		f = calloc(1, sizeof *f);
+		if (!f) {
+			exit(2);
+		}
+		vg_load_stream(&sv->vg, f, out, 0);
+		(void)fclose(out);
+		sv->wire_file = f;
+	}
+	if (sv->sel_wire >= 0 && sv->wires[sv->sel_wire].page == sv->now) {
+		vg_draw(&sv->vg, f, all, wire_color);
+	}
+}
+
 static void draw(struct vg *vg)
 {
 	struct schv *sv = vg->user;
@@ -423,6 +497,7 @@ static void draw(struct vg *vg)
 	if (sv->note_files[sv->now]) {
 		vg_draw(&sv->vg, sv->note_files[sv->now], all, note_color);
 	}
+	open_wire(sv);
 	open_badge(sv);
 }
 
@@ -625,6 +700,149 @@ static long flag_at(struct schv *sv, struct vg_point p, double tol, int *at)
 	return hit;
 }
 
+// The distance of (x, y) from wire wr.
+static double wire_dist(const struct wire *wr, double x, double y)
+{
+	double best = FAR;
+
+	for (size_t k = 0; k < wr->n; k++) {
+		const double *a = &wr->xy[2 * k];
+		const double *b = k + 1 < wr->n ? &wr->xy[(2 * k) + 2] : a;
+		double dx = b[0] - a[0];
+		double dy = b[1] - a[1];
+		double l = (dx * dx) + (dy * dy);
+		double u = l > 0 ? ((x - a[0]) * dx + (y - a[1]) * dy) / l : 0;
+
+		u = fmin(fmax(u, 0), 1);
+		best = fmin(best,
+			    hypot(x - a[0] - (u * dx), y - a[1] - (u * dy)));
+	}
+	return best;
+}
+
+// The length of wire wr.
+static double wire_len(const struct wire *wr)
+{
+	double l = 0;
+
+	for (size_t k = 0; k + 1 < wr->n; k++) {
+		l += hypot(wr->xy[(2 * k) + 2] - wr->xy[2 * k],
+			   wr->xy[(2 * k) + 3] - wr->xy[(2 * k) + 1]);
+	}
+	return l;
+}
+
+// The wire of net n on the page shown nearest (x, y), of two as near
+// the shorter (the one of the pin, not of the tree it joins); -1 for
+// none.
+static long wire_at(const struct schv *sv, int n, double x, double y)
+{
+	long best = -1;
+	double bd = FAR;
+	double bl = FAR;
+
+	for (size_t i = 0; i < sv->nwires; i++) {
+		const struct wire *wr = &sv->wires[i];
+		double d = NAN;
+		double l = NAN;
+
+		if (wr->page != sv->now || wr->net != n || !wr->n) {
+			continue;
+		}
+		d = wire_dist(wr, x, y);
+		l = wire_len(wr);
+		if (d < bd - PIN_TOL || (d < bd + PIN_TOL && l < bl)) {
+			best = (long)i;
+			bd = d;
+			bl = l;
+		}
+	}
+	return best;
+}
+
+// Compares two pins, a run of digits by its number (U1.9 before
+// U1.10).
+static int pin_cmp(const void *pa, const void *pb)
+{
+	const char *a = *(const char *const *)pa;
+	const char *b = *(const char *const *)pb;
+
+	while (*a && *b) {
+		if (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+			size_t na = strspn(a, "0123456789");
+			size_t nb = strspn(b, "0123456789");
+			int c = 0;
+
+			while (na > 1 && *a == '0') {
+				a++;
+				na--;
+			}
+			while (nb > 1 && *b == '0') {
+				b++;
+				nb--;
+			}
+			c = na != nb ? (na > nb) - (na < nb) :
+				       strncmp(a, b, na);
+			if (c) {
+				return c;
+			}
+			a += na;
+			b += nb;
+		} else if (*a != *b) {
+			return (unsigned char)*a - (unsigned char)*b;
+		} else {
+			a++;
+			b++;
+		}
+	}
+	return (unsigned char)*a - (unsigned char)*b;
+}
+
+// Prints net n selected, net NAME, then pins and the pins of its wires
+// on every page (REF.PIN, a flag's aside), in order; and of the wire
+// selected, if any: wire FILE:LINE TEXT, ends END END and path X Y ....
+static void report_net(struct schv *sv, int n)
+{
+	const char **pin = NULL;
+	size_t np = 0;
+
+	vg_report_net(vg_net_name(&sv->vg, n));
+	for (size_t i = 0; i < sv->nwires; i++) {
+		for (int e = 0; sv->wires[i].net == n && e < 2; e++) {
+			const char *p = sv->wires[i].end[e];
+
+			if (strchr(p, ':') || !strcmp(p, "-")) {
+				continue;
+			}
+			pin = (const char **)grow((void *)pin,
+						  (np + 1) * sizeof *pin);
+			pin[np++] = p;
+		}
+	}
+	if (np) {
+		qsort((void *)pin, np, sizeof *pin, pin_cmp);
+	}
+	printf("pins");
+	for (size_t i = 0; i < np; i++) {
+		if (!i || strcmp(pin[i], pin[i - 1]) != 0) {
+			printf(" %s", pin[i]);
+		}
+	}
+	printf("\n");
+	free((void *)pin);
+	if (sv->sel_wire >= 0) {
+		const struct wire *wr = &sv->wires[sv->sel_wire];
+
+		printf("wire %s %s\nends %s %s\npath", wr->where, wr->text,
+		       wr->end[0], wr->end[1]);
+		for (size_t k = 0; k < wr->n; k++) {
+			printf(" %.3f %.3f", wr->xy[2 * k],
+			       wr->xy[(2 * k) + 1]);
+		}
+		printf("\n");
+	}
+}
+
 // A click on a flag: on a port's circle or name, the first other page
 // it lists, centered on its port there at the zoom as it was; on a
 // number of its list, that page (its own, or a bracket or a comma,
@@ -640,8 +858,9 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 
 		if (!f->port) {
 			sv->sel_net = vg_net(&sv->vg, f->net);
+			sv->sel_wire = wire_at(sv, sv->sel_net, f->x, f->y);
 			vg_select(&sv->vg, -1);
-			vg_report_net(f->net);
+			report_net(sv, sv->sel_net);
 		} else if (at == 0) {
 			size_t p = first_other(sv, f);
 
@@ -724,6 +943,7 @@ static int click(struct vg *vg, int px, int py)
 		return 1;
 	}
 	sv->sel_net = -1;
+	sv->sel_wire = -1;
 	if (pick(&sv->vg, x, y, tol) >= 0) {
 		return 0;
 	}
@@ -746,8 +966,9 @@ static int click(struct vg *vg, int px, int py)
 		if (hypot(x - h->a[0] - (u * dx), y - h->a[1] - (u * dy)) <=
 		    h->r + tol) {
 			sv->sel_net = h->net;
+			sv->sel_wire = wire_at(sv, h->net, x, y);
 			vg_select(&sv->vg, -1);
-			vg_report_net(vg_net_name(&sv->vg, h->net));
+			report_net(sv, h->net);
 			return 1;
 		}
 	}
@@ -760,6 +981,7 @@ static int key(struct vg *vg, KeySym k)
 
 	if (k == XK_Escape) {
 		sv->sel_net = -1;
+		sv->sel_wire = -1;
 		sv->typing = -1;
 		return 1;
 	}
@@ -802,14 +1024,15 @@ static int starts(const char *s, const char *pre)
 
 // What read_page keeps from line to line: the page, the spans of the
 // text records just before (and the size of the last), the net of the
-// records, and the first hit of the page.
+// records and the width of its last line, and the first hit and the
+// first wire of the page.
 struct page_reader {
 	size_t pg;
 	struct span sp[SPANS];
-	double size;
+	double size, w;
 	int nsp;
 	int net;
-	size_t first;
+	size_t first, first_wire;
 };
 
 // A text record, a span of the flag that may follow; whether it is one.
@@ -956,6 +1179,53 @@ static void wire_record(struct schv *sv, const struct page_reader *pr, int wire,
 	} while (wire);
 }
 
+// A wire record of a net: wire FILE:LINE END END TEXT.
+static void join_record(struct schv *sv, const struct page_reader *pr,
+			const char *line)
+{
+	char *s = xstrdup(line + strlen("wire "));
+	char *save = s;
+	struct wire wr;
+
+	memset(&wr, 0, sizeof wr);
+	wr.where = token(&save, " ");
+	wr.end[0] = token(&save, " ");
+	wr.end[1] = token(&save, " ");
+	if (!wr.end[1]) {
+		free(s);
+		return;
+	}
+	wr.text = save;
+	wr.page = pr->pg;
+	wr.net = pr->net;
+	wr.w = pr->w;
+	sv->wires = grow(sv->wires, (sv->nwires + 1) * sizeof *sv->wires);
+	sv->wires[sv->nwires++] = wr;
+}
+
+// A path record: the points of the wire just before, of this page.
+static void path_record(struct schv *sv, const struct page_reader *pr,
+			const char *line)
+{
+	struct wire *wr =
+		sv->nwires > pr->first_wire ? &sv->wires[sv->nwires - 1] : NULL;
+	const char *p = line + strlen("path ");
+	char *end = NULL;
+	double v = NAN;
+
+	if (!wr || wr->n) {
+		return;
+	}
+	for (size_t k = 0; (v = strtod(p, &end)), end != p; k++) {
+		if (k % 2 == 0) {
+			wr->xy = grow(wr->xy, (k + 2) * sizeof *wr->xy);
+		}
+		wr->xy[k] = v;
+		wr->n = (k + 1) / 2; // Whole points alone.
+		p = end;
+	}
+}
+
 // A pin's end at (x, y), of the net of the wire of the page that ends
 // there.
 static void pin_end(struct schv *sv, const struct page_reader *pr, double x,
@@ -999,11 +1269,20 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 		pr->net = line[3] ? vg_net_record(&sv->vg, line + 4) : -1;
 		return;
 	}
+	if (pr->net >= 0 && starts(line, "wire ")) {
+		join_record(sv, pr, line);
+		return;
+	}
+	if (starts(line, "path ")) {
+		path_record(sv, pr, line);
+		return;
+	}
 	if (pr->net >= 0 && scan(&r, "line %lf %lf %lf %lf %lf", &v[0], &v[1],
 				 &v[2], &v[3], &v[4]) == WIRE_FIELDS) {
 		char *end = NULL;
 		double w = strtod(line + strlen("line "), &end) / 2;
 
+		pr->w = 2 * w;
 		wire_record(sv, pr, 1, end, w);
 		return;
 	}
@@ -1031,6 +1310,7 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 	pr.pg = pg;
 	pr.net = -1;
 	pr.first = sv->nhits;
+	pr.first_wire = sv->nwires;
 	for (const char *l = buf; l && l < buf + len;) {
 		const char *e = memchr(l, '\n', (size_t)(buf + len - l));
 		size_t n = e ? (size_t)(e - l) : (size_t)(buf + len - l);
@@ -1147,6 +1427,12 @@ static void load(struct schv *sv)
 	sv->npages = 0;
 	sv->nflags = 0;
 	sv->nhits = 0;
+	for (size_t i = 0; i < sv->nwires; i++) {
+		free(sv->wires[i].where);
+		free(sv->wires[i].xy);
+	}
+	sv->nwires = 0;
+	sv->sel_wire = -1;
 	for (size_t i = 0; i < sv->nnotes; i++) {
 		free(sv->notes[i].text);
 	}
@@ -1228,6 +1514,7 @@ static void net(struct vg *vg, const char *name)
 	struct schv *sv = vg->user;
 
 	sv->sel_net = vg_net_find(&sv->vg, name);
+	sv->sel_wire = -1;
 	turn(sv, net_page(sv, sv->sel_net));
 }
 
@@ -1263,12 +1550,13 @@ static long page(struct vg *vg, long p)
 	return (long)sv->now;
 }
 
-// Parts added to the selection: the net cleared.
+// Parts added to the selection: the net and the wire cleared.
 static void clear(struct vg *vg)
 {
 	struct schv *sv = vg->user;
 
 	sv->sel_net = -1;
+	sv->sel_wire = -1;
 }
 
 // Whether the file is of the page shown: a box selects on it alone.
@@ -1291,7 +1579,8 @@ static void reload(struct vg *vg)
 			free(sv->note_files[p]);
 		}
 	}
-	sv->badge_of = -2; // The notes are new: the badge open is made anew.
+	sv->badge_of = -2; // The notes are new: the badge open is made anew,
+	sv->wire_of = -2; // and the wire selected.
 	load(sv);
 	if (sv->now < sv->npages) {
 		vg_box(&sv->vg, sv->pages[sv->now]->box);
@@ -1326,6 +1615,8 @@ int main(int argc, char **argv)
 	vg_setup(&ctx.vg, &ctx);
 	ctx.typing = -1;
 	ctx.sel_net = -1;
+	ctx.sel_wire = -1;
+	ctx.wire_of = -1;
 	ctx.hover = -1;
 	ctx.px = -1;
 	ctx.py = -1;
