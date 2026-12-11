@@ -2516,21 +2516,19 @@ static struct lead from_lead(const struct from_try *ft, int off)
 
 // Whether part k, placed from a pin as ft says, stands clear fixed units
 // along the lead, where its line puts it; if so it is placed there, else
-// that is told.  past tells it keeps out of the loops of the pin's
-// neighbours anyway.
+// that is told.  The line wins over the loops of wires: it may stand in
+// one.
 static int from_fixed(struct reader *rd, size_t k, const struct from_try *ft,
-		      int past, int fixed)
+		      int fixed)
 {
 	const struct place *pl = &rd->places[k];
 	struct pinrec *a = &rd->pins[pl->pid[0]];
-	int lead = 0;
 	int how = 0;
 	double t = 0;
 	size_t st = 0;
 
 	from_spot(&rd->s->part[k], ft, fixed);
-	lead = past || out_of_loops(rd, k, from_lead(ft, fixed));
-	if (lead && clear_aligned(rd, k)) {
+	if (clear_aligned(rd, k)) {
 		a->reach = fixed > a->reach ? fixed : a->reach;
 		a->series = ft->dir == ft->pd;
 		rd->anchor_of[k] = (long)pl->pid[0];
@@ -2539,7 +2537,7 @@ static int from_fixed(struct reader *rd, size_t k, const struct from_try *ft,
 	}
 	// Told, it is placed as if no line were said.
 	if (lay_line(rd, k, &how, &t, &st)) {
-		tell_unaligned(rd, k, &rd->aligns[st], !lead);
+		tell_unaligned(rd, k, &rd->aligns[st], 0);
 	}
 	return 0;
 }
@@ -2591,7 +2589,7 @@ static int place_from(struct reader *rd, size_t k)
 	}
 	st = from_line(rd, k, &ft, &fixed);
 	if (st >= 0 && fixed >= 0) {
-		if (from_fixed(rd, k, &ft, past, fixed)) {
+		if (from_fixed(rd, k, &ft, fixed)) {
 			return 1;
 		}
 		st = -1;
