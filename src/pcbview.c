@@ -19,10 +19,15 @@
 // one on the copper of a zone (no track, via or element of a part there,
 // a courtyard's inside too) the zone, each brightened, its net in the
 // corner, and prints "net NAME".  Where parts of both sides of the
-// board are, a click or a box takes the top's, or the bottom's if a
-// layer of the bottom (B.*) was raised by a layer key with Shift above
-// any raised of the top (F.*); of the other side only if none is
-// there.  The
+// board are, a click or a box takes the side's seen, or the other's if
+// a layer of it (F.* the top, B.* the bottom) was raised by a layer key
+// with Shift above any raised of the side seen; of the other side only
+// if none is there.  PageDown shows the board from below, PageUp from
+// above (at first): from below mirrored left for right about the middle
+// of the view, the layers of a side or of copper in the reverse of the
+// files' order among their places (the holes and the edge in theirs),
+// the names of the copper read from below, and "bottom" right of the
+// bar.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
@@ -39,7 +44,7 @@
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
 // "layer topsilk", "layer bottomsilk", "layer edge",
 // "layer drill", "layer all", "layer none", "courtyard", "zones fill",
-// "zones outline" and "bar".
+// "zones outline", "bar", "view top" and "view bottom".
 //
 // The opaque layers are drawn from the top down at depths, so a pixel is
 // drawn about once; of each, its runs alike in polarity from the last
@@ -81,6 +86,7 @@ static const char *const help[] = {
 	"m p             solder mask, paste on and off",
 	"z               zones filled or outlined (at first outlined)",
 	"a A             all layers on, all off",
+	"PageDown PageUp the board from below, from above",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
@@ -98,7 +104,8 @@ static const char *const help[] = {
 // read: of the pads (the number and the net), of the tracks (the net,
 // along them) and of the vias (the net, across), each by the size of its text, a file of text for each
 // size twice as large as the one before (NAMES of them, from 1/256 mm),
-// so a frame draws only those large enough, and they go to the GPU once.
+// so a frame draws only those large enough, and they go to the GPU once;
+// a set for each side the board is seen from, each read from there.
 enum {
 	NAMES = 14,
 	NAME_EXP = 8, // The first file's sizes from 2^-NAME_EXP mm.
@@ -201,7 +208,7 @@ struct zone {
 };
 
 struct names {
-	struct vg_file pad[NAMES], track[NAMES];
+	struct vg_file pad[2][NAMES], track[2][NAMES]; // From above, below.
 	struct track *tracks;
 	size_t ntracks;
 	double (*pads)[4]; // The boxes of the pads.
@@ -236,7 +243,11 @@ struct layer {
 // key gives its layers the next, so they go on top and the rest keep
 // their order; the names of the vias, once for all the layers; and
 // whether a net is selected whole (by "net NAME", the text of the corner
-// in sel_net), its index (vg_net, -1 for a net of zones alone).
+// in sel_net), its index (vg_net, -1 for a net of zones alone); of each
+// layer, its place in the order of the files seen from below (the
+// layers of a side or of copper reversed among themselves, the others
+// kept), and the layers by their ranks, as they are seen, from the
+// lowest.
 struct pcbv {
 	struct vg vg;
 	struct layer *ls;
@@ -252,8 +263,9 @@ struct pcbv {
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
-	struct vg_file via_names[NAMES];
+	struct vg_file via_names[2][NAMES];
 	int whole, net;
+	size_t *mirror, *order;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 
@@ -439,11 +451,35 @@ static void draw_names(struct pcbv *pv, const struct vg_file *f)
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 }
 
+// The rank of layer i as the board is seen: from below, one of the
+// files' order is that of its place reversed (mirror); one raised by a
+// layer key with Shift is its own.
+static size_t rank_of(const struct pcbv *pv, size_t i)
+{
+	size_t r = pv->ls[i].rank;
+
+	return pv->vg.flip && r < pv->nls ? pv->mirror[i] : r;
+}
+
+// The layers by their ranks as seen, from the lowest, into order.
+static void sort_layers(struct pcbv *pv)
+{
+	for (size_t i = 0; i < pv->nls; i++) {
+		size_t j = i;
+
+		for (; j > 0 && rank_of(pv, pv->order[j - 1]) > rank_of(pv, i);
+		     j--) {
+			pv->order[j] = pv->order[j - 1];
+		}
+		pv->order[j] = i;
+	}
+}
+
 // The depth of layer i by its rank, the higher nearer.
-static double depth_of(struct pcbv *pv, size_t i, double within)
+static double depth_of(const struct pcbv *pv, size_t i, double within)
 {
 	return 1 -
-	       (((double)pv->ls[i].rank + within) / (double)(pv->ranks + 2));
+	       (((double)rank_of(pv, i) + within) / (double)(pv->ranks + 2));
 }
 
 // Whether the text of file b of the names can be read at the zoom: the
@@ -469,9 +505,9 @@ static void names_of(struct pcbv *pv, const struct layer *l, double depth)
 			continue;
 		}
 		pv->name_color = pad_ink;
-		draw_names(pv, &l->names->pad[b]);
+		draw_names(pv, &l->names->pad[pv->vg.flip][b]);
 		pv->name_color = track_ink;
-		draw_names(pv, &l->names->track[b]);
+		draw_names(pv, &l->names->track[pv->vg.flip][b]);
 	}
 }
 
@@ -488,7 +524,7 @@ static void via_names_of(struct pcbv *pv)
 			continue;
 		}
 		copper |= pv->ls[i].names != NULL;
-		if (top < 0 || pv->ls[i].rank > pv->ls[top].rank) {
+		if (top < 0 || rank_of(pv, i) > rank_of(pv, (size_t)top)) {
 			top = (long)i;
 		}
 	}
@@ -502,7 +538,7 @@ static void via_names_of(struct pcbv *pv)
 	pv->name_color = pad_ink;
 	for (int b = 0; b < NAMES; b++) {
 		if (legible(pv, b)) {
-			draw_names(pv, &pv->via_names[b]);
+			draw_names(pv, &pv->via_names[pv->vg.flip][b]);
 		}
 	}
 }
@@ -546,8 +582,8 @@ static int top_key(struct pcbv *pv)
 
 	for (size_t i = 0; i < pv->nls; i++) {
 		if (pv->ls[i].shown && pv->ls[i].key && pv->ls[i].key != 'e' &&
-		    (!k || pv->ls[i].rank > best)) {
-			best = pv->ls[i].rank;
+		    (!k || rank_of(pv, i) > best)) {
+			best = rank_of(pv, i);
 			k = pv->ls[i].key;
 		}
 	}
@@ -664,7 +700,10 @@ static void draw(struct vg *vg)
 	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
 	glDepthFunc(GL_LEQUAL);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-	for (size_t i = pv->nls; i-- > 0;) {
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		size_t i = pv->order[o];
+
 		if (pv->ls[i].shown && pv->ls[i].rgba[3] >= 1 &&
 		    pv->ls[i].key != 'e') {
 			draw_layer(pv, &pv->ls[i], depth_of(pv, i, 1));
@@ -672,7 +711,9 @@ static void draw(struct vg *vg)
 	}
 	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
-	for (size_t i = 0; i < pv->nls; i++) {
+	for (size_t o = 0; o < pv->nls; o++) {
+		size_t i = pv->order[o];
+
 		if (pv->ls[i].shown && pv->ls[i].rgba[3] < 1) {
 			draw_layer(pv, &pv->ls[i], depth_of(pv, i, 1));
 		}
@@ -698,20 +739,26 @@ static void draw(struct vg *vg)
 	}
 }
 
-// The keys of the bar, from the top down, each with its last layer (the
-// one on top), and z last; returns how many.
+// The keys of the bar, from the top down, each with its layer on top as
+// the board is seen, and z last; returns how many.
 static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 		    const struct layer *of[BAR_MAX])
 {
 	int n = 0;
 
 	for (const char *o = "t123456789bskmpyed"; *o; o++) {
-		for (size_t i = pv->nls; i-- > 0;) {
-			if (pv->ls[i].key == *o) {
-				keys[n] = (unsigned char)*o;
-				of[n++] = &pv->ls[i];
-				break;
+		long best = -1;
+
+		for (size_t i = 0; i < pv->nls; i++) {
+			if (pv->ls[i].key == *o &&
+			    (best < 0 ||
+			     rank_of(pv, i) > rank_of(pv, (size_t)best))) {
+				best = (long)i;
 			}
+		}
+		if (best >= 0) {
+			keys[n] = (unsigned char)*o;
+			of[n++] = &pv->ls[best];
 		}
 	}
 	keys[n] = 'z';
@@ -812,6 +859,18 @@ static void overlay(struct vg *vg)
 		vg_stroke(&pv->vg, (i * cw) + NAME_MARGIN,
 			  pv->vg.h - ch - NAME_MARGIN - VG_CAP, name);
 	}
+	// Seen from below: said right of the bar.
+	if (pv->vg.flip) {
+		double x = pv->bar_on ? n * cw : 0;
+
+		glColor3d(NAME_GROUND, NAME_GROUND, NAME_GROUND);
+		glRectd(x, pv->vg.h,
+			x + (2 * NAME_MARGIN) + stroke_width("bottom", VG_CAP),
+			pv->vg.h - ch);
+		glColor3d(1, 1, 1);
+		vg_stroke(&pv->vg, x + NAME_MARGIN, pv->vg.h - KEY_TOP - VG_CAP,
+			  "bottom");
+	}
 }
 
 // A pad of a layer's file: its box, its net and its pin's number.
@@ -828,12 +887,13 @@ struct sizes {
 };
 
 // The text of a name, centered at (x, y), turned a degrees and upright,
-// of the size s, into the stream of its size.
+// of the size s, into the stream of its size; with flip, as it reads from
+// below, mirrored on the board.
 static void name(struct sizes *o, const char *text, double x, double y,
-		 double a, double s)
+		 double a, double s, int flip)
 {
 	int b = 0;
-	double r = a * PI / HALF_TURN;
+	double r = (flip ? -a : a) * PI / HALF_TURN;
 
 	while (b < NAMES && ldexp(1, b + 1 - NAME_EXP) <= s) {
 		b++; // The file of sizes from 2^(b - NAME_EXP) mm.
@@ -849,13 +909,15 @@ static void name(struct sizes *o, const char *text, double x, double y,
 	}
 	// The middle of the capitals on (x, y); an error shows as the file
 	// is read back.
-	(void)fprintf(o->out[b], "text %.5f %.3f 1 %.5f %.5f %s\n", s, a,
-		      x + (s * sin(r) / 2), y - (s * cos(r) / 2), text);
+	(void)fprintf(o->out[b], "text %.5f %.3f 1 %.5f %.5f %s\n",
+		      flip ? -s : s, flip ? -a : a, x + (s * sin(r) / 2),
+		      y - (s * cos(r) / 2), text);
 }
 
 // The names of a pad as KiCad lays them out: its number over its net,
-// along its longer side, each as large as fits.
-static void pad_names(struct sizes *o, const struct pad *p)
+// along its longer side, each as large as fits; with flip, as seen from
+// below.
+static void pad_names(struct sizes *o, const struct pad *p, int flip)
 {
 	double w = p->b[2] - p->b[0];
 	double h = p->b[3] - p->b[1];
@@ -865,7 +927,7 @@ static void pad_names(struct sizes *o, const struct pad *p)
 	double along = up ? h : w;
 	double across = up ? w : h;
 	double a = up ? QUARTER_TURN : 0;
-	double ux = up ? -1 : 0;
+	double ux = up ? (flip ? 1 : -1) : 0;
 	double uy = up ? 0 : 1; // Across, the upper side.
 	double tn = stroke_width(p->num, 1);
 	double tw = stroke_width(p->net, 1);
@@ -877,23 +939,25 @@ static void pad_names(struct sizes *o, const struct pad *p)
 				 ALONG_FILL * along / fmax(tw, TEXT_LEAST));
 
 		name(o, p->num, x + (ux * across * NUM_OFF),
-		     y + (uy * across * NUM_OFF), a, sn);
+		     y + (uy * across * NUM_OFF), a, sn, flip);
 		name(o, p->net, x - (ux * across * NET_OFF),
-		     y - (uy * across * NET_OFF), a, sw);
+		     y - (uy * across * NET_OFF), a, sw, flip);
 	} else if (*p->num || *p->net) {
 		const char *t = *p->num ? p->num : p->net;
 		double tt = *p->num ? tn : tw;
 
 		name(o, t, x, y, a,
 		     fmin(across * ONE_HEIGHT,
-			  ALONG_FILL * along / fmax(tt, TEXT_LEAST)));
+			  ALONG_FILL * along / fmax(tt, TEXT_LEAST)),
+		     flip);
 	}
 }
 
 // The names of a track: its net along each of its segments long enough
-// for it, its capitals half its width high, upright.
+// for it, its capitals half its width high, upright (with flip, as seen
+// from below).
 static void track_names(struct sizes *o, const char *net, const double *v,
-			int n)
+			int n, int flip)
 {
 	double s = v[0] / 2;
 	double tw = stroke_width(net, s);
@@ -901,7 +965,7 @@ static void track_names(struct sizes *o, const char *net, const double *v,
 	for (int k = 1; k + 3 < n; k += 2) {
 		double dx = v[k + 2] - v[k];
 		double dy = v[k + 3] - v[k + 1];
-		double a = atan2(dy, dx) * HALF_TURN / PI;
+		double a = atan2(dy, flip ? -dx : dx) * HALF_TURN / PI;
 
 		if (hypot(dx, dy) < tw * TRACK_ROOM || s <= 0) {
 			continue;
@@ -910,19 +974,20 @@ static void track_names(struct sizes *o, const char *net, const double *v,
 			a += a > 0 ? -HALF_TURN : HALF_TURN; // Upright.
 		}
 		name(o, net, (v[k] + v[k + 2]) / 2, (v[k + 1] + v[k + 3]) / 2,
-		     a, s);
+		     a, s, flip);
 	}
 }
 
 // The name of a via: its net, centered, level, as large as its box fits
 // in the via's ring, its diagonal ALONG_FILL of the diameter, its
-// capitals no higher than a pad's name alone.
-static void via_name(struct sizes *o, const struct via *v)
+// capitals no higher than a pad's name alone (with flip, as seen from
+// below).
+static void via_name(struct sizes *o, const struct via *v, int flip)
 {
 	double tw = fmax(stroke_width(v->net, 1), TEXT_LEAST);
 
 	name(o, v->net, v->x, v->y, 0,
-	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)));
+	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)), flip);
 }
 
 // Whether (x, y) is in a pad of the layer.
@@ -991,12 +1056,13 @@ static void group_tracks(struct names *nm)
 }
 
 // What make_names keeps as it reads a layer: the names, the streams of
-// the names of the pads and of the tracks, the net and its class of the
+// the names of the pads and of the tracks, from above and from below,
+// the net and its class of the
 // records that follow, the pads, whether the records are a part's or a
 // zone's, and whether they are dark.
 struct reader {
 	struct names *nm;
-	struct sizes out[2];
+	struct sizes out[2][2]; // [flip][a track's]
 	char net[NET_NAME_LEN], klass[CLASS_LEN];
 	struct pad *pads;
 	size_t npad;
@@ -1058,7 +1124,9 @@ static void track_record(struct reader *rd, const double *v, int n)
 	struct names *nm = rd->nm;
 	struct track *t = NULL;
 
-	track_names(&rd->out[1], rd->net, v, n);
+	for (int f = 0; f < 2; f++) {
+		track_names(&rd->out[f][1], rd->net, v, n, f);
+	}
 	if (n < TRACK_LEAST) {
 		return;
 	}
@@ -1262,21 +1330,26 @@ static void record(struct reader *rd, char *line)
 }
 
 // Reads the streams of the names into their files.
-static void load_names(struct pcbv *pv, struct names *nm, struct sizes *out)
+static void load_names(struct pcbv *pv, struct names *nm,
+		       struct sizes out[2][2])
 {
-	for (int k = 0; k < 2; k++) {
-		for (int b = 0; b < NAMES; b++) {
-			FILE *f = out[k].out[b];
+	for (int fl = 0; fl < 2; fl++) {
+		for (int k = 0; k < 2; k++) {
+			for (int b = 0; b < NAMES; b++) {
+				FILE *f = out[fl][k].out[b];
 
-			if (!f) {
-				continue;
+				if (!f) {
+					continue;
+				}
+				if (!stream_rewind(f)) {
+					no_temp();
+				}
+				vg_load_stream(&pv->vg,
+					       k ? &nm->track[fl][b] :
+						   &nm->pad[fl][b],
+					       f, -1);
+				(void)fclose(f);
 			}
-			if (!stream_rewind(f)) {
-				no_temp();
-			}
-			vg_load_stream(&pv->vg, k ? &nm->track[b] : &nm->pad[b],
-				       f, -1);
-			(void)fclose(f);
 		}
 	}
 }
@@ -1301,7 +1374,8 @@ static struct names *make_names(struct pcbv *pv, const char *path)
 		record(&rd, line);
 	}
 	for (size_t i = 0; i < rd.npad; i++) {
-		pad_names(&rd.out[0], &rd.pads[i]);
+		pad_names(&rd.out[0][0], &rd.pads[i], 0);
+		pad_names(&rd.out[1][0], &rd.pads[i], 1);
 	}
 	rd.nm->pads = malloc((rd.npad + 1) * sizeof *rd.nm->pads);
 	for (size_t i = 0; rd.nm->pads && i < rd.npad; i++) {
@@ -1337,11 +1411,11 @@ static int by_place(const void *a, const void *b)
 // its name.
 static void make_via_names(struct pcbv *pv)
 {
-	struct sizes o;
+	struct sizes o[2];
 	struct via *all = NULL;
 	size_t n = 0;
 
-	memset(&o, 0, sizeof o);
+	memset(o, 0, sizeof o);
 	for (size_t i = 0; i < pv->nls; i++) {
 		const struct names *nm = pv->ls[i].names;
 		struct via *q = NULL;
@@ -1369,29 +1443,34 @@ static void make_via_names(struct pcbv *pv)
 		       !strcmp(all[j].net, v.net)) {
 			v.d = fmin(v.d, all[j++].d);
 		}
-		via_name(&o, &v);
+		via_name(&o[0], &v, 0);
+		via_name(&o[1], &v, 1);
 		i = j;
 	}
 	free(all);
-	for (int b = 0; b < NAMES; b++) {
-		if (!o.out[b]) {
-			continue;
+	for (int f = 0; f < 2; f++) {
+		for (int b = 0; b < NAMES; b++) {
+			if (!o[f].out[b]) {
+				continue;
+			}
+			if (!stream_rewind(o[f].out[b])) {
+				no_temp();
+			}
+			vg_load_stream(&pv->vg, &pv->via_names[f][b],
+				       o[f].out[b], -1);
+			(void)fclose(o[f].out[b]);
 		}
-		if (!stream_rewind(o.out[b])) {
-			no_temp();
-		}
-		vg_load_stream(&pv->vg, &pv->via_names[b], o.out[b], -1);
-		(void)fclose(o.out[b]);
 	}
 }
 
-// The side of the board whose parts a click or a box takes first: the
-// bottom (-1) if a layer of it was raised on top (a layer key with
-// Shift) above any raised layer of the top, else the top (1).
+// The side of the board whose parts a click or a box takes first: that
+// of a layer raised on top (a layer key with Shift) above any raised
+// layer of the other, else the side seen, the top (1) or the bottom (-1).
 static int side_up(const struct pcbv *pv)
 {
 	size_t best = 0;
-	int side = 1;
+	int seen = pv->vg.flip ? -1 : 1;
+	int side = seen;
 
 	for (size_t i = 0; i < pv->nls; i++) {
 		const struct layer *l = &pv->ls[i];
@@ -1401,7 +1480,7 @@ static int side_up(const struct pcbv *pv)
 		    l->rank < best) {
 			continue;
 		}
-		side = l->rank > best || l->side == side ? l->side : 1;
+		side = l->rank > best || l->side == side ? l->side : seen;
 		best = l->rank;
 	}
 	return side;
@@ -1460,6 +1539,11 @@ static int key(struct vg *vg, KeySym k)
 	const char *at = k < ASCII_END && k ? strchr(shifted, (int)k) : NULL;
 	int any = k == 'z' || k == 'a' || k == 'A';
 
+	// The board seen from below, from above.
+	if (k == XK_Next || k == XK_Prior) {
+		pv->vg.flip = k == XK_Next;
+		return 1;
+	}
 	// Esc clears the track and its net too.
 	if (k == XK_Escape) {
 		pv->sel_layer = -1;
@@ -1526,6 +1610,8 @@ static int command(struct vg *vg, const char *s)
 		}
 	} else if (starts(s, "zones ")) {
 		pv->outline = s[strlen("zones ")] == 'o';
+	} else if (!strcmp(s, "view top") || !strcmp(s, "view bottom")) {
+		pv->vg.flip = s[strlen("view ")] == 'b';
 	}
 	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
 		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
@@ -1548,12 +1634,14 @@ static double seg_dist(double x, double y, const double *a, const double *b)
 }
 
 // The track under a point of the board within tol, on the copper shown
-// from the top down, out of the pads (a pad is its part's), and its layer
-// into *layer; NULL for none.
+// from the layer on top down, out of the pads (a pad is its part's), and
+// its layer into *layer; NULL for none.
 static const struct track *track_at(struct pcbv *pv, double x, double y,
 				    double tol, size_t *layer)
 {
-	for (size_t i = pv->nls; i-- > 0;) {
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		size_t i = pv->order[o];
 		const struct names *nm = pv->ls[i].names;
 
 		for (size_t k = 0; nm && pv->ls[i].shown && k < nm->ntracks;
@@ -1651,7 +1739,7 @@ static int zone_under(struct pcbv *pv, double x, double y, size_t *layer)
 		size_t at = 0;
 
 		for (size_t i = 0; i < pv->nls; i++) {
-			size_t p = (pv->ls[i].rank * pv->nls) + i;
+			size_t p = (rank_of(pv, i) * pv->nls) + i;
 
 			if (pv->ls[i].shown && pv->ls[i].names && p < above &&
 			    (top < 0 || p > at)) {
@@ -1954,6 +2042,12 @@ static int move(struct vg *vg, int x, int y)
 	return changed;
 }
 
+// Whether a layer is of the board's stack: of a side, or of copper.
+static int stacked(const struct layer *l)
+{
+	return l->side || (l->key >= '1' && l->key <= '9');
+}
+
 // Reads the file of layer i: its drawing, and for copper its names.
 static void load_layer(struct pcbv *pv, size_t i)
 {
@@ -2023,6 +2117,34 @@ static int shows(struct vg *vg, const struct vg_file *f)
 	return 0;
 }
 
+// The places of the layers in the files' order seen from below: those
+// of a side or of copper in the reverse of theirs, among their places,
+// the others (the holes, the edge) in theirs.
+static void mirror(struct pcbv *pv)
+{
+	size_t lo = 0;
+	size_t hi = pv->nls;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		pv->mirror[i] = i;
+	}
+	for (;;) {
+		while (lo < pv->nls && !stacked(&pv->ls[lo])) {
+			lo++;
+		}
+		while (hi > 0 && !stacked(&pv->ls[hi - 1])) {
+			hi--;
+		}
+		if (hi == 0 || lo >= hi - 1) {
+			return;
+		}
+		pv->mirror[lo] = hi - 1;
+		pv->mirror[hi - 1] = lo;
+		lo++;
+		hi--;
+	}
+}
+
 // F5: every layer read again, shown and ordered as it was.
 // The box of all the layers.
 static void layers_box(const struct pcbv *pv, double box[4])
@@ -2046,9 +2168,13 @@ static void reload(struct vg *vg)
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
 		if (pv->ls[i].names) {
-			for (int b = 0; b < NAMES; b++) {
-				vg_free(&pv->vg, &pv->ls[i].names->pad[b]);
-				vg_free(&pv->vg, &pv->ls[i].names->track[b]);
+			struct names *nm = pv->ls[i].names;
+
+			for (int b = 0; b < 2 * NAMES; b++) {
+				vg_free(&pv->vg,
+					&nm->pad[b / NAMES][b % NAMES]);
+				vg_free(&pv->vg,
+					&nm->track[b / NAMES][b % NAMES]);
 			}
 			for (size_t t = 0; t < pv->ls[i].names->ntracks; t++) {
 				free(pv->ls[i].names->tracks[t].xy);
@@ -2065,8 +2191,8 @@ static void reload(struct vg *vg)
 		}
 		load_layer(pv, i);
 	}
-	for (int b = 0; b < NAMES; b++) {
-		vg_free(&pv->vg, &pv->via_names[b]);
+	for (int b = 0; b < 2 * NAMES; b++) {
+		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
 	}
 	make_via_names(pv);
 	pv->sel_layer = -1;
@@ -2115,12 +2241,18 @@ int main(int argc, char **argv)
 	ctx.paths = argv + a;
 	ctx.vg.paths = (const char *const *)ctx.paths;
 	ctx.vg.npaths = ctx.nls;
-	for (size_t i = 0; ctx.ls && i < ctx.nls; i++) {
+	ctx.mirror = calloc(ctx.nls + 1, sizeof *ctx.mirror);
+	ctx.order = calloc(ctx.nls + 1, sizeof *ctx.order);
+	if (!ctx.ls || !ctx.mirror || !ctx.order) {
+		out_of_memory();
+	}
+	for (size_t i = 0; i < ctx.nls; i++) {
 		style(ctx.paths[i], &ctx.ls[i]);
 		ctx.ls[i].rank = i;
 		ctx.ls[i].shown = 1;
 		load_layer(&ctx, i);
 	}
+	mirror(&ctx);
 	make_via_names(&ctx);
 	layers_box(&ctx, box);
 	vg_loop(&ctx.vg, box);

@@ -28,8 +28,15 @@ left a crossing (touching); Shift adds.
 A click selects the part under the pointer (Shift toggles), else a
 track (its connected track, showing net, width and routed length), else
 a zone (net and layer).
-Clicks and boxes take the top side's parts first, the bottom side's
-when a bottom layer is raised with Shift.
+Clicks and boxes take the side seen first, the other side's when a
+layer of it is raised with Shift.
+The board is seen from above at first; from below, it is mirrored left
+for right about the middle of the view, the layers of a side or of
+copper stack in the reverse of the files' order (the holes and the
+outline keep their places), the names of the copper read from below,
+and
+.B bottom
+shows right of the layer bar.
 Selections print
 .B select
 and
@@ -44,7 +51,8 @@ Keys: t, b top and bottom copper; 1 ... 9 inner layers; y courtyards;
 s, k silkscreens; m mask; p paste; e outline; d holes; a, A all on or
 off; with Shift any layer key (T, B, S, K, M, P, Y, E, D, ! ... ()
 raises it on top; z zones filled or outlined; c center the selection or
-zoom in, C zoom out; F fit the selection; / find a part by designator
+zoom in, C zoom out; F fit the selection; PageDown, PageUp the board
+from below, from above; / find a part by designator
 or name, each key selecting the best match (Enter keeps it, Esc goes
 back), n and N the next and
 previous match; Alt+BackSpace back to the view before the last search
@@ -65,6 +73,8 @@ top|bottom|N|silk|topsilk|bottomsilk|edge|drill|all|none,
 .BR courtyard ,
 .BR center ,
 .BR bar ,
+.B view
+top|bottom,
 .B zones
 fill|outline,
 .BR fit ,
