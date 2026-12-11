@@ -2204,6 +2204,80 @@ static int link_pad(const struct check *ck, int n, const char *key,
 	return 0;
 }
 
+// Whether pad e is of pin p: one part, one pad name.
+static int of_pin(const struct pcb *b, struct pcb_end e, struct pcb_end p)
+{
+	return e.part == p.part && !strcmp(b->part[e.part].fp->pad[e.pad].name,
+					   b->part[p.part].fp->pad[p.pad].name);
+}
+
+// Whether a connection of net n in the lock joins pins a and c.
+static int pins_linked(const struct check *ck, int n, struct pcb_end a,
+		       struct pcb_end c)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t l = 0; l < b->nlink; l++) {
+		const struct pcb_link *lk = &b->link[l];
+		struct pcb_end e[2];
+
+		if (lk->net != n || !link_pad(ck, n, lk->a, &e[0]) ||
+		    !link_pad(ck, n, lk->b, &e[1])) {
+			continue;
+		}
+		if ((of_pin(b, e[0], a) && of_pin(b, e[1], c)) ||
+		    (of_pin(b, e[0], c) && of_pin(b, e[1], a))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The path statements kept: a connection between each two pins in
+// turn, else the path is not as it says (the net joined some other
+// way).
+static void check_paths(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t s = 0; s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		int n = -1;
+
+		if (strcmp(st->w[0], "path") != 0 || st->n < 4) {
+			continue;
+		}
+		for (size_t k = 0; k < b->nnet; k++) {
+			if (!strcmp(b->net[k].name, st->w[1])) {
+				n = (int)k;
+			}
+		}
+		if (n < 0 || b->net[n].waits) {
+			continue;
+		}
+		for (int i = 2; i + 1 < st->n; i++) {
+			struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
+			struct pcb_spot sp;
+			char msg[LONG_MSG_LEN];
+
+			if (!pcb_pin(b, st->w[i], &p[0]) ||
+			    !pcb_pin(b, st->w[i + 1], &p[1]) ||
+			    !b->part[p[0].part].placed ||
+			    !b->part[p[1].part].placed ||
+			    pins_linked(ck, n, p[0], p[1])) {
+				continue;
+			}
+			pcb_spot(b, &b->part[p[0].part], p[0].pad, &sp);
+			(void)snprintf(msg, sizeof msg,
+				       "line %d: path %.200s: no track joins "
+				       "%.300s to %.300s",
+				       st->line, st->w[1], st->w[i],
+				       st->w[i + 1]);
+			fault(ck, msg, sp.x, sp.y);
+		}
+	}
+}
+
 // Whether two pads are the same.
 static int same_pad(struct pcb_end a, struct pcb_end b)
 {
@@ -4726,6 +4800,7 @@ int main(int argc, char **argv)
 	check_widths(&ctx);
 	check_closed(&ctx);
 	check_on(&ctx);
+	check_paths(&ctx);
 	check_tracks(&ctx);
 	check_zoned(&ctx);
 	check_silk(&ctx);
