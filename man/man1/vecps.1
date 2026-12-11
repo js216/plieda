@@ -23,6 +23,10 @@ vecps \- draw vector files as pages of PostScript
 .br
 .B vecps \-b
 [
+.B \-t
+|
+.B \-u
+] [
 .B \-w
 .I x0 y0 x1 y1
 ] [
@@ -79,10 +83,18 @@ Every page shows the same window (by default everything) at the same
 scale and place, seen from the top, nothing mirrored: the largest
 whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
 the reduction that fits, rounded up to a tenth (1:1.7).
+The board is turned a quarter counterclockwise, its x up the page, on
+every page alike, when that gives a larger scale;
+.B \-t
+turns it always and
+.B \-u
+never.
+Text atop the room and of the template stays upright; the board's own
+turns with it.
 A layer is in KiCad's color of it, darkened to read on paper, or in the
 color given; the outline is black and the holes white.
-Atop the room stand the layer's name, the note of the view and scale,
-and a 10 mm scale bar.
+Atop the room stand the layer's name, the note of the view, turn and
+scale, and a 10 mm scale bar.
 .B \-s
 draws each page on the sheet template
 .I sheet
@@ -96,8 +108,8 @@ is the value of the field: the page's own, given after its file, each
 up to the next colon, the last given; else that of
 .BR \-f ,
 the last given; else, for these alone, the value made: $Page the page,
-$Pages the number of pages, $Scale the scale (2:1, 1:1.7) and $File the
-file; else nothing.
+$Pages the number of pages, $Scale the scale (2:1, 1:1.7), $Turn the
+turn in degrees (90 or 0) and $File the file; else nothing.
 A text $Bar is the 10 mm scale bar instead, its ticks as high as the
 text's capitals, turned and flush as the text.
 A template with a text $Scale has no caption: the room is all the
