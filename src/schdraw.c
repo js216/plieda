@@ -21,7 +21,10 @@
 // flag are a group, and the other pins of the net are one group with
 // the first of them.  A group is routed as a tree: first the wires the
 // source names, then the two pins that face each other on one line
-// farthest apart, so the line of the signal is straight; then each
+// farthest apart, so the line of the signal is straight; then each pin
+// that faces a pin of the tree on one line, the farthest first, runs
+// along it to the tree, where nothing else is in the way, though the
+// tree may join that line short of the pin; then each
 // further pin, the nearest first, takes the cheapest path to the tree,
 // by Dijkstra's method over the points of the grid and the way a wire
 // comes into each.  A path leaves a pin and comes into one along the
@@ -1216,6 +1219,102 @@ static void route_spine(struct draw *dr, size_t g, struct group_pins *gp,
 	gp->done[0] = 1;
 }
 
+// Lays the wire of group g from the pin s straight out the way it points
+// to the pin t that faces it on that line, or to the first point of the
+// group's tree on the way, where it makes a T, if nothing else stands on
+// the way: no body, pin, wire or text.  Returns whether it laid it.
+static int lay_line(struct draw *dr, size_t g, struct sch_at s, struct sch_at t)
+{
+	struct group *gr = &dr->groups[g];
+	int d = s.dir;
+	int len = abs(t.x - s.x) + abs(t.y - s.y);
+	int n = 0;
+	int c = 0;
+
+	for (n = 1; n <= len; n++) {
+		struct gpt p = { s.x + (way_dx[d] * n), s.y + (way_dy[d] * n) };
+		int a = idx(dr, p.x, p.y);
+		int e = edge(dr, (struct gstep){ idx(dr, p.x - way_dx[d],
+						     p.y - way_dy[d]),
+						 d });
+		unsigned mine = ways(dr, a, &dr->groups[g]);
+
+		if (e < 0 || dr->eown[e] >= 0 || dr->etext[e]) {
+			return 0;
+		}
+		c += STEP;
+		if (n == len) {
+			break;
+		}
+		if (dr->blocked[a] || dr->pinnet[a] != -1 ||
+		    (ways(dr, a, NULL) & ~mine)) {
+			return 0;
+		}
+		if (mine) {
+			if (bits(mine) > 2 || (mine & way_bit((d + 2) % 4))) {
+				return 0;
+			}
+			break;
+		}
+		c += near_cost(dr, p, gr);
+	}
+	gr->edge =
+		xrealloc(gr->edge, (gr->nedge + (size_t)n) * sizeof *gr->edge);
+	for (int i = 0; i < n; i++) {
+		int e = edge(dr, (struct gstep){ idx(dr, s.x + (way_dx[d] * i),
+						     s.y + (way_dy[d] * i)),
+						 d });
+
+		dr->eown[e] = (int)g;
+		gr->edge[gr->nedge++] = e;
+	}
+	gr->cost += c;
+	return 1;
+}
+
+// Lays the line from each pin of group g not yet wired to a pin wired
+// that faces it on one line, the longest first, where lay_line may: so
+// a signal runs straight to its pin even where the tree began with the
+// source's wires, as a bundle of pins tied together, and the other pins
+// would join that nearer, with a bend.
+static void route_lines(struct draw *dr, size_t g, struct group_pins *gp)
+{
+	const struct sch_at *p = gp->p;
+	char *tried = sch_alloc(gp->m);
+
+	for (;;) {
+		int far = 0;
+		size_t si = gp->m;
+		size_t sj = gp->m;
+
+		for (size_t i = 0; i < gp->m; i++) {
+			for (size_t j = 0;
+			     !gp->done[i] && !tried[i] && j < gp->m; j++) {
+				int len = abs(p[j].x - p[i].x) +
+					  abs(p[j].y - p[i].y);
+
+				if (gp->done[j] &&
+				    p[j].dir == (p[i].dir + 2) % 4 &&
+				    p[i].x + (way_dx[p[i].dir] * len) ==
+					    p[j].x &&
+				    p[i].y + (way_dy[p[i].dir] * len) ==
+					    p[j].y &&
+				    len > far) {
+					far = len;
+					si = i;
+					sj = j;
+				}
+			}
+		}
+		if (si == gp->m) {
+			break;
+		}
+		tried[si] = 1;
+		gp->done[si] = lay_line(dr, g, p[si], p[sj]);
+	}
+	free(tried);
+}
+
 // The pin of gp not wired nearest a pin wired, or gp->m if none.
 static size_t nearest_pin(const struct group_pins *gp)
 {
@@ -1423,6 +1522,7 @@ static int route_group(struct draw *dr, size_t g)
 		route_spine(dr, g, &gp, &wired);
 	}
 	if (ok) {
+		route_lines(dr, g, &gp);
 		ok = route_rest(dr, g, &gp, wired);
 	}
 	if (ok && under) {
