@@ -208,9 +208,14 @@ if it is in the way, and the line wins over pins that
 lines up and over the loop a wire keeps clear of other nets.
 A line that cannot be kept is a fault naming what is in the way, and
 the part is placed as if none were said.
-A PIN's line is where its lead, run out its way as far as a turn from
-there runs clear, turns toward the parts: each, hung alone across a
-lead, slides along it to stand there, and the wire to it is straight.
+A PIN pointing across the line has it where its lead, run out its way
+as far as a turn from there runs clear, turns toward the parts: each,
+hung alone across a lead, slides along it to stand there, and the wire
+to it is straight.
+A PIN pointing along the line has it run through the pin: each part's
+first pin on the pin's net stands on it, the part's block moved only
+across it, and the wire between them is straight.
+A part on no net of a PIN is a fault.
 Symbols may have no pins, be of the bill of materials alone, or be
 drawings with no designator: the grounds earth, frame and common,
 placed down from their pin, naming no net.

@@ -4825,10 +4825,57 @@ static void pair_line(struct reader *rd, size_t u, const struct align_st *a,
 	rd->s->part[m].aligned = r;
 }
 
+// Whether pin pid, as align statement a names it, points along the
+// line, and part k has a pin on its net: if so, how far part k must
+// move across the line for the first such pin to stand level with
+// pid, into *d.
+static int level_pin(struct reader *rd, const struct align_st *a, size_t pid,
+		     size_t k, int *d)
+{
+	const struct pinrec *r = &rd->pins[pid];
+	struct sch_at p = sch_pin_at(&rd->s->part[r->part], r->pin);
+	const struct sch_part *q = &rd->s->part[k];
+	int ax = align_axis(a->how);
+
+	for (size_t e = 0; p.dir % 2 != ax && e < q->dev->shape->npin; e++) {
+		if (root(rd, rd->base[k] + e) == root(rd, pid)) {
+			struct sch_at o = sch_pin_at(q, e);
+
+			*d = ax ? p.y - o.y : p.x - o.x;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Moves unit u so that a part's pin stands level with a pin as align
+// statement a says (level_pin), d across the line, unless held holds
+// the block on that axis already and it is not there, a fault.
+static void pin_level(struct reader *rd, size_t u, const struct align_st *a,
+		      int d, int *held)
+{
+	int ax = align_axis(a->how);
+
+	if (d && held[ax]) {
+		at_line(rd, a->line);
+		fault(rd->faults,
+		      "%s: the block cannot stand level with the pin as "
+		      "well as on the lines said before",
+		      rd->where);
+		return;
+	}
+	if (d) {
+		shift_unit(rd, u, ax ? 0 : d, ax ? d : 0);
+	}
+	held[ax] = 1;
+}
+
 // Moves unit u, laid out and about to be placed, so that each part of it
 // an align statement names stands on the line of a part named with it
-// that stands (pair_line); held tells the axes the lines then hold the
-// block on: held[0] across (x), held[1] up (y).
+// that stands (pair_line), or has its pin on the net of a pin named
+// with it, of a part that stands, level with that pin, or the pin of
+// u level with the pin of the part (pin_level); held tells the axes the
+// lines then hold the block on: held[0] across (x), held[1] up (y).
 static void block_line(struct reader *rd, size_t u, int held[2])
 {
 	held[0] = held[1] = 0;
@@ -4838,10 +4885,23 @@ static void block_line(struct reader *rd, size_t u, int held[2])
 		for (int x = 0; x < a->n * a->n; x++) {
 			long m = a->part[x / a->n];
 			long r = a->part[x % a->n];
+			long p = a->pin[x % a->n];
+			size_t o = p >= 0 ? rd->pins[p].part : 0;
+			int d = 0;
 
 			if (m >= 0 && r >= 0 && unit_of(rd, (size_t)m) == u &&
 			    unit_of(rd, (size_t)r) != u && rd->placed[r]) {
 				pair_line(rd, u, a, m, r, held);
+			}
+			if (m < 0 || p < 0 ||
+			    unit_of(rd, (size_t)m) == unit_of(rd, o) ||
+			    !level_pin(rd, a, (size_t)p, (size_t)m, &d)) {
+				continue;
+			}
+			if (unit_of(rd, (size_t)m) == u && rd->placed[o]) {
+				pin_level(rd, u, a, d, held);
+			} else if (unit_of(rd, o) == u && rd->placed[m]) {
+				pin_level(rd, u, a, -d, held);
 			}
 		}
 	}
@@ -5482,8 +5542,10 @@ static int straight_wire(struct reader *rd, size_t pid, size_t k)
 // statement a says: k, hung across a lead along which the line runs
 // across, slides along it so its middle stands where pid's lead, run
 // out its way as far as it is clear (lead_reach), turns; and the wire
-// from pid to k is laid straight, so it turns there.  What cannot be
-// done is a fault.
+// from pid to k is laid straight, so it turns there.  A pin pointing
+// along the line had k's pin on its net set level with it as the blocks
+// were placed (block_line): the wire is laid straight, or, if it is not
+// level, that is a fault.  What cannot be done is a fault.
 static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
 		     size_t k)
 {
@@ -5500,7 +5562,21 @@ static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
 	size_t e = 0;
 
 	at_line(rd, a->line);
-	if (p.dir % 2 != ax || n < 1) {
+	if (p.dir % 2 != ax) {
+		if (!level_pin(rd, a, pid, k, &d)) {
+			fault(rd->faults, "%s: %s is on no net of the pin",
+			      rd->where, q->name);
+		} else if (d) {
+			fault(rd->faults,
+			      "%s: the pin of %s on the net of the pin does "
+			      "not stand level with it",
+			      rd->where, q->name);
+		} else {
+			(void)straight_wire(rd, pid, k);
+		}
+		return;
+	}
+	if (n < 1) {
 		fault(rd->faults,
 		      "%s: the pin's lead does not run %s, clear of what "
 		      "stands, to turn onto a line for %s",
