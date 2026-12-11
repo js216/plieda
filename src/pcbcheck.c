@@ -3875,6 +3875,97 @@ static void doubled(const struct check *ck)
 	}
 }
 
+// Whether the run from a to c of track t lies in a pad or a via of its
+// net: the pad's copper (pcb(5), Shape).
+static int in_own_pad(const struct pcb *b, const struct pcb_track *t,
+		      const double a[2], const double c[2])
+{
+	struct pcb_seg sa = { { a[0], a[1] }, { a[0], a[1] } };
+	struct pcb_seg sc = { { c[0], c[1] }, { c[0], c[1] } };
+	struct pcb_piece pa = pcb_new_piece(t->net, t->layer, sa, 0);
+	struct pcb_piece pc = pcb_new_piece(t->net, t->layer, sc, 0);
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		for (size_t k = 0; pt->placed && pt->fp && k < pt->fp->npad;
+		     k++) {
+			struct pcb_piece o;
+
+			if (pcb_net_of(b, q, k) != t->net) {
+				continue;
+			}
+			o = pcb_pad_piece(b, q, k);
+			if ((o.layer < 0 || o.layer == t->layer) &&
+			    pcb_gap(&pa, &o) < TOUCH &&
+			    pcb_gap(&pc, &o) < TOUCH) {
+				return 1;
+			}
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		struct pcb_piece o;
+
+		if (b->via[i].net != t->net) {
+			continue;
+		}
+		o = pcb_via_piece(b, &b->via[i]);
+		if (pcb_gap(&pa, &o) < TOUCH && pcb_gap(&pc, &o) < TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// A note for each sharp turn of a track (pcb_sharp_turn), at the angle
+// of its runs, and each short run (pcb_short_run) not in a pad or via
+// of its net (in_own_pad), from its end of the lesser x (of x alike, the
+// lesser y) to the other.
+static void sharp(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const char *net = t->net >= 0 ? b->net[t->net].name : "-";
+
+		for (size_t k = 1; k < t->n; k++) {
+			const double *a = t->xy + (2 * k) - 2;
+			int up = a[0] > a[2] + SLACK ||
+				 (fabs(a[0] - a[2]) <= SLACK && a[1] > a[3]);
+
+			if (k + 1 < t->n && pcb_sharp_turn(t->xy, k)) {
+				double d[4] = { a[0] - a[2], a[1] - a[3],
+						a[4] - a[2], a[5] - a[3] };
+				double ang =
+					atan2(fabs((d[0] * d[3]) -
+						   (d[1] * d[2])),
+					      (d[0] * d[2]) + (d[1] * d[3])) *
+					180 / M_PI;
+
+				tell(ck,
+				     "%s: note: net %s: a track on %s bends "
+				     "at an acute angle, %.0f degrees, at "
+				     "%.3f %.3f\n",
+				     b->file, net, b->layer[t->layer].name, ang,
+				     a[2], a[3]);
+			}
+			if (pcb_short_run(a[2] - a[0], a[3] - a[1]) &&
+			    !in_own_pad(b, t, a, a + 2)) {
+				tell(ck,
+				     "%s: note: net %s: a run of a track on %s "
+				     "is %.3f mm long, under %.2f, from %.3f "
+				     "%.3f to %.3f %.3f\n",
+				     b->file, net, b->layer[t->layer].name,
+				     hypot(a[2] - a[0], a[3] - a[1]),
+				     PCB_SHORT_RUN, a[up ? 2 : 0],
+				     a[up ? 3 : 1], a[up ? 0 : 2],
+				     a[up ? 1 : 3]);
+			}
+		}
+	}
+}
+
 // How far point p is from the tracks of net n on the top, less half
 // the width of the nearest: to the edge of its copper.
 static double off_net(const struct pcb *b, int n, struct pcb_pt p)
@@ -4951,6 +5042,7 @@ int main(int argc, char **argv)
 	check_probes(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
+	sharp(&ctx);
 	paired(&ctx);
 	fill_note(&ctx);
 	if (room) {
