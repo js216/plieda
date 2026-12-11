@@ -22,9 +22,10 @@ enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // (nopaste) is a contact pad, never soldered.  A hole a screw goes
 // through has a keep-out, a circle of diameter keep round it (0 for
 // none), which keeps the parts of both sides off, and the vias.
+// Joined, its pin's pads are joined inside the part (joined NAME...).
 struct fp_pad {
 	char *name;
-	int shape, hole, nopaste;
+	int shape, hole, nopaste, joined;
 	double x, y, w, h, drill, keep;
 };
 

@@ -19,6 +19,7 @@ drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
 court circle X Y R
 silk W X Y X Y ...
+joined NAME...
 assembly at DX DY rot R
 bom no
 cpl no
@@ -35,7 +36,14 @@ net on any layer, the part's own pads included, within rule holegap of
 its wall
 .RI ( pcb (5)),
 no silkscreen on it; keep K is as for a hole, of every net.
-Pads of one name are one pin, joined inside the part.
+Pads of one name are one pin; PART.PIN/N names its Nth pad
+.RI ( pcb (5)).
+A joined record, after the pads, names the pins whose pads are joined
+inside the part; a name of no pin of two pads or more is a fault.
+No track joins the pads of one pin;
+.IR pcbcheck (1)
+faults those of a pin on a net that no joined record names and no
+copper of the board joins.
 Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault
@@ -70,6 +78,16 @@ hole 2 5 0 2 1
 court circle 2.5 0 5.25
 .fi
 .PP
+A tactile switch, each pin two leads joined inside it:
+.PP
+.nf
+hole 1 -3.25 2.25 1.7 1.0
+hole 1 3.25 2.25 1.7 1.0
+hole 2 -3.25 -2.25 1.7 1.0
+hole 2 3.25 -2.25 1.7 1.0
+joined 1 2
+.fi
+.PP
 A back-mount LED, shining through a hole between its pads:
 .PP
 .nf
@@ -85,4 +103,4 @@ silk 0.15 -3.4 2.55 1.95 2.55
 silk 0.15 -1.95 -2.55 1.95 -2.55
 .fi
 .SH SEE ALSO
-pcb(5)
+pcb(5), pcbcheck(1)

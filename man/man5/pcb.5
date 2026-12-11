@@ -14,9 +14,9 @@ Names are the netlist's (schnet): a part is PAGE.GROUP...PART
 number (outputs.ch1.jack.j.1), a group the part's path without the part.
 A pin of several pads names all of them; PART.PIN/N names its N-th pad
 (power.pos5.reg.2/2).
-The pads of one pin are joined inside the part
-.RI ( pcbfp (5)):
-no track joins them.
+No track joins the pads of one pin: a footprint's joined record says
+they are joined inside the part
+.RI ( pcbfp (5)).
 .PP
 A statement a line, words separated by blanks; # starts a comment.
 Lengths are mm; angles degrees, rot R 0, 90, 180 or 270.

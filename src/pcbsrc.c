@@ -478,6 +478,33 @@ static void assembly_record(struct pcb *b, int line, struct fp *f, char **w,
 	}
 }
 
+// Marks joined the pads of each pin the n words w of a joined record
+// (joined NAME...) of f name; a name of no pin of two pads or more is a
+// fault of the line of b.  The pads come before.
+static void joined_record(struct pcb *b, int line, struct fp *f, char **w,
+			  int n)
+{
+	if (n < 2) {
+		pcb_error(b, line, "%s: joined NAME...", f->name);
+	}
+	for (int i = 1; i < n; i++) {
+		size_t pads = 0;
+
+		for (size_t k = 0; k < f->npad; k++) {
+			if (!strcmp(f->pad[k].name, w[i])) {
+				f->pad[k].joined = 1;
+				pads++;
+			}
+		}
+		if (pads < 2) {
+			pcb_error(b, line,
+				  "%s: joined %s: no pin of two pads or more "
+				  "before it",
+				  f->name, w[i]);
+		}
+	}
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
@@ -515,6 +542,8 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			}
 		} else if (!strcmp(w[0], "assembly")) {
 			assembly_record(b, line, f, w, n);
+		} else if (!strcmp(w[0], "joined")) {
+			joined_record(b, line, f, w, n);
 		} else if (n == 2 && !strcmp(w[0], "bom") &&
 			   !strcmp(w[1], "no")) {
 			f->nobom = 1;

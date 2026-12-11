@@ -10,7 +10,8 @@
 // layer), and a via or hole, or a pad on a plane layer, of the plane's
 // net joins the plane.  Then:
 //   each net must be one piece of copper, and no piece may hold pads of
-//   two nets (a short);
+//   two nets (a short); the pads of one pin join inside the part only
+//   where its footprint's joined record says so, else by copper;
 //   the zones of two nets on one layer, the regions of planes and the
 //   areas as drawn, keep rule zonegap apart;
 //   copper of two nets keeps the clearance apart, and the edge rule from
@@ -1085,8 +1086,8 @@ static void check_silk(struct check *ck)
 }
 
 // Whether pieces i and j of copper are two pads of one pin of one part
-// (a tab and a lead of one number), which join inside the part
-// (pcbfp(5)).
+// (a tab and a lead of one number) that its footprint says join inside
+// the part (joined, pcbfp(5)).
 static int one_pin(const struct check *ck, size_t i, size_t j)
 {
 	const struct pcb_piece *a = &ck->items[i];
@@ -1098,7 +1099,68 @@ static int one_pin(const struct check *ck, size_t i, size_t j)
 		return 0;
 	}
 	f = ck->b.part[a->part].fp;
-	return !strcmp(f->pad[a->pad].name, f->pad[b->pad].name);
+	return f->pad[a->pad].joined &&
+	       !strcmp(f->pad[a->pad].name, f->pad[b->pad].name);
+}
+
+// The number of pad k of part q among the pads of its pin, from 1.
+static int pad_number(const struct check *ck, size_t q, size_t k)
+{
+	const struct fp *f = ck->b.part[q].fp;
+	int n = 1;
+
+	for (size_t i = 0; i < k; i++) {
+		n += !strcmp(f->pad[i].name, f->pad[k].name);
+	}
+	return n;
+}
+
+// The pads of a pin on a net that no joined record says join inside
+// the part: each joined to the pin's first pad by the copper of the
+// board, else a fault; then one, so the net is told whole.
+static void check_unjoined(struct check *ck)
+{
+	for (size_t i = 0; i < ck->nitems; i++) {
+		const struct pcb_piece *a = &ck->items[i];
+		const struct pcb_part *p = NULL;
+		const struct fp_pad *pa = NULL;
+
+		if (a->part < 0 || a->pad < 0 || a->via || a->net < 0) {
+			continue;
+		}
+		p = &ck->b.part[a->part];
+		pa = &p->fp->pad[a->pad];
+		if (pa->joined ||
+		    pad_number(ck, (size_t)a->part, (size_t)a->pad) != 1) {
+			continue;
+		}
+		for (size_t j = i + 1; j < ck->nitems; j++) {
+			const struct pcb_piece *o = &ck->items[j];
+			char msg[MSG_LEN];
+			char hint[HINT_LEN];
+
+			if (o->part != a->part || o->pad < 0 || o->via ||
+			    strcmp(p->fp->pad[o->pad].name, pa->name) != 0 ||
+			    find(ck, i) == find(ck, j)) {
+				continue;
+			}
+			(void)snprintf(msg, sizeof msg,
+				       "pads %s.%s/1 and %s.%s/%d (%s) of one "
+				       "pin are joined neither inside the part "
+				       "nor by copper",
+				       p->name, pa->name, p->name, pa->name,
+				       pad_number(ck, (size_t)o->part,
+						  (size_t)o->pad),
+				       pcb_ref(p));
+			(void)snprintf(hint, sizeof hint,
+				       "; if they join inside, joined %s in "
+				       "footprint %s",
+				       pa->name, p->fp->name);
+			fault_hint(ck, msg, (a->ax + a->bx + o->ax + o->bx) / 4,
+				   (a->ay + a->by + o->ay + o->by) / 4, hint);
+			ck->up[find(ck, j)] = find(ck, i);
+		}
+	}
 }
 
 // Joins pieces i and j of copper that touch; tells them if they are of
@@ -1681,6 +1743,7 @@ static void check_copper(struct check *ck)
 	}
 	join_areas(ck, ck->nitems + nplane);
 	lost_vias(ck, base);
+	check_unjoined(ck);
 	check_pieces(ck);
 	check_shorts(ck);
 }
