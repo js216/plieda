@@ -7,6 +7,7 @@
 
 #include "schsrc.h"
 #include "stroke.h"
+#include "util.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <limits.h>
@@ -899,7 +900,8 @@ static void read_clearances(struct reader *rd, struct sch *s)
 	double *v[CLEARS] = { &s->clear_body, &s->clear_text, &s->clear_label,
 			      &s->clear_flag };
 	char *path = sch_sheet_path(s);
-	char buf[LINE];
+	char *buf = NULL;
+	size_t cap = 0;
 	char kind[KIND_LEN];
 	int have[CLEARS] = { 0, 0, 0, 0 };
 	FILE *f = path ? fopen(path, "r") : NULL;
@@ -910,7 +912,7 @@ static void read_clearances(struct reader *rd, struct sch *s)
 		free(path);
 		return;
 	}
-	while (fgets(buf, sizeof buf, f)) {
+	while (get_line(&buf, &cap, f) > 0) {
 		double d = NAN;
 
 		if (!clear_record(buf, kind, &d)) {
@@ -924,6 +926,7 @@ static void read_clearances(struct reader *rd, struct sch *s)
 		}
 	}
 	(void)fclose(f);
+	free(buf);
 	for (int i = 0; i < CLEARS; i++) {
 		if (!have[i]) {
 			fault(rd->faults, "%s: no clear %s", path, what[i]);

@@ -52,6 +52,7 @@
 
 #include "schsrc.h"
 #include "stroke.h"
+#include "util.h"
 #include <limits.h>
 #include <ctype.h>
 #include <math.h>
@@ -109,7 +110,6 @@ enum {
 	LABEL_OUTS = 4, // The steps a label moves out.
 	RUNS_MOST = 256, // The most runs of the text of a flag,
 	PIECE_LEN = 8, // and room for a piece of its list of pages.
-	LINE = 4096, // The longest line of a sheet.
 	TEXT_NUMBERS = 4, // The numbers of a text record but its alignment.
 	DECIMAL = 10,
 	TURN = 90, // A text that reads upward is turned so, in degrees.
@@ -229,16 +229,6 @@ struct draw {
 	double frame[4];
 	double title[4];
 };
-
-static void *xrealloc(void *p, size_t n)
-{
-	void *q = realloc(p, n ? n : 1);
-
-	if (!q) {
-		sch_die("out of memory");
-	}
-	return q;
-}
 
 static int idx(const struct draw *dr, int x, int y)
 {
@@ -2526,6 +2516,60 @@ static void line_box(double b[4], const char *s)
 	}
 }
 
+// Whether s, a poly record after its word, is rings of three points or
+// more, a word hole before each but the first, then maybe a comment.
+static int poly_rings(const char *s)
+{
+	for (;;) {
+		double v[2];
+		int n = 0;
+		int k = 0;
+
+		while ((k = read_numbers(s, v, 2, &s)) == 2) {
+			n++;
+		}
+		while (isspace((unsigned char)*s)) {
+			s++;
+		}
+		if (k == 1 || n < 3) {
+			return 0;
+		}
+		if (!*s || *s == '#') {
+			return 1;
+		}
+		if (strncmp(s, "hole", strlen("hole")) != 0 ||
+		    !isspace((unsigned char)s[strlen("hole")])) {
+			return 0;
+		}
+		s += strlen("hole");
+	}
+}
+
+// Writes the poly record s of a sheet, after its word: its first ring
+// filled, each ring after a hole clear.
+static void sheet_poly(const char *s)
+{
+	double v[2];
+	int holes = 0;
+
+	printf("poly");
+	for (;;) {
+		while (read_numbers(s, v, 2, &s) == 2) {
+			printf(" %.3f %.3f", v[0], v[1]);
+		}
+		while (isspace((unsigned char)*s)) {
+			s++;
+		}
+		if (strncmp(s, "hole", strlen("hole")) != 0) {
+			break;
+		}
+		s += strlen("hole");
+		printf("\nclear\npoly");
+		holes = 1;
+	}
+	printf(holes ? "\ndark\n" : "\n");
+}
+
 // Grows the title block by the line record s, unless it spans the
 // width or the height of the frame, a line of the border.
 static void title_line(struct draw *dr, const char *s)
@@ -2544,7 +2588,8 @@ static void title_line(struct draw *dr, const char *s)
 static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 {
 	char *path = sch_sheet_path(&dr->sch);
-	char buf[LINE];
+	char *buf = NULL;
+	size_t cap = 0;
 	FILE *f = NULL;
 
 	room[0] = room[1] = room[2] = room[3] = 0;
@@ -2560,12 +2605,18 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 	if (!f) {
 		sch_die("%s: cannot read", path);
 	}
-	while (fgets(buf, sizeof buf, f)) {
+	while (get_line(&buf, &cap, f) > 0) {
 		const char *end = NULL;
 
 		buf[strcspn(buf, "\n")] = 0;
 		if (!strncmp(buf, "line ", strlen("line "))) {
 			line_box(dr->frame, buf + strlen("line"));
+		}
+		if (!strncmp(buf, "poly ", strlen("poly ")) &&
+		    !poly_rings(buf + strlen("poly"))) {
+			sch_die("%s: a poly needs rings of three points or "
+				"more, a hole before each but the first",
+				path);
 		}
 		if (!strncmp(buf, "paper", strlen("paper")) &&
 		    read_numbers(buf + strlen("paper"), paper, 2, &end) == 2) {
@@ -2582,17 +2633,20 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 			   !print) {
 		} else if (!strncmp(buf, "line ", strlen("line "))) {
 			printf("line %.2f%s\n", LW, buf + 4);
+		} else if (!strncmp(buf, "poly ", strlen("poly "))) {
+			sheet_poly(buf + strlen("poly"));
 		} else {
 			sheet_text(dr, buf);
 		}
 	}
 	rewind(f);
-	while (fgets(buf, sizeof buf, f)) {
+	while (get_line(&buf, &cap, f) > 0) {
 		if (!strncmp(buf, "line ", strlen("line "))) {
 			title_line(dr, buf + strlen("line"));
 		}
 	}
 	(void)fclose(f);
+	free(buf);
 	if (!(paper[0] > 0) || !(room[2] > room[0])) {
 		sch_die("%s: no paper or room", path);
 	}
