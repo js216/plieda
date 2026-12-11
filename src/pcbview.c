@@ -32,7 +32,10 @@
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
 // paste, e the edge, d the holes;
-// a shows all and A hides all; a layer key with Shift (T, B, S, K, M,
+// a shows all and A hides all; 0 shows the layer on top alone, the
+// edge and the holes aside and kept as they were, and again the layers
+// as they were before it, whatever was shown or hidden between; a layer
+// key with Shift (T, B, S, K, M,
 // P, Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
 // shown, the others keeping their order; z draws the zones filled or as
 // outlines (outlines at first), each zone polygon edged either way by
@@ -86,6 +89,7 @@ static const char *const help[] = {
 	"m p             solder mask, paste on and off",
 	"z               zones filled or outlined (at first outlined)",
 	"a A             all layers on, all off",
+	"0               the layer on top alone; again, as before",
 	"PageDown PageUp the board from below, from above",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
@@ -221,13 +225,14 @@ struct names {
 	size_t nzones;
 };
 
-// A layer: its file, shown or not, the key that shows it (0: always
-// shown), its side (1 the top, a layer F.*, -1 the bottom, B.*, 0
-// neither), its color and opacity, its names (copper only), and the
-// zones of the net selected whole, as sel_file holds a zone's.
+// A layer: its file, shown or not (and before the key 0), the key that
+// shows it (0: always shown), its side (1 the top, a layer F.*, -1 the
+// bottom, B.*, 0 neither), its color and opacity, its names (copper
+// only), and the zones of the net selected whole, as sel_file holds a
+// zone's.
 struct layer {
 	struct vg_file f, netz;
-	int shown, key, side;
+	int shown, was, key, side;
 	size_t rank; // Its place in the order of drawing, the highest on top.
 	double rgba[4];
 	struct names *names;
@@ -241,8 +246,9 @@ struct layer {
 // the layer drawn; the
 // color of the names drawn; the rank above all: each Shift of a layer
 // key gives its layers the next, so they go on top and the rest keep
-// their order; the names of the vias, once for all the layers; and
-// whether a net is selected whole (by "net NAME", the text of the corner
+// their order; the names of the vias, once for all the layers;
+// whether the key 0 shows the layer on top alone; and whether a net is
+// selected whole (by "net NAME", the text of the corner
 // in sel_net), its index (vg_net, -1 for a net of zones alone); of each
 // layer, its place in the order of the files seen from below (the
 // layers of a side or of copper reversed among themselves, the others
@@ -264,7 +270,7 @@ struct pcbv {
 	const double *name_color;
 	size_t ranks;
 	struct vg_file via_names[2][NAMES];
-	int whole, net;
+	int solo, whole, net;
 	size_t *mirror, *order;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
@@ -588,6 +594,41 @@ static int top_key(struct pcbv *pv)
 		}
 	}
 	return k;
+}
+
+// The key 0: the shown layers of the highest rank as seen alone, the
+// edge and the holes aside and as they were, each
+// layer's shown kept in was; again, every layer's shown back from was.
+static void solo(struct pcbv *pv)
+{
+	size_t best = 0;
+	int any = 0;
+
+	if (pv->solo) {
+		for (size_t i = 0; i < pv->nls; i++) {
+			pv->ls[i].shown = pv->ls[i].was;
+		}
+		pv->solo = 0;
+		return;
+	}
+	for (size_t i = 0; i < pv->nls; i++) {
+		int k = pv->ls[i].key;
+
+		if (pv->ls[i].shown && k && k != 'e' && k != 'd' &&
+		    (!any || rank_of(pv, i) > best)) {
+			best = rank_of(pv, i);
+			any = 1;
+		}
+	}
+	for (size_t i = 0; any && i < pv->nls; i++) {
+		struct layer *l = &pv->ls[i];
+
+		l->was = l->shown;
+		if (l->key != 'e' && l->key != 'd') {
+			l->shown = l->shown && l->key && rank_of(pv, i) == best;
+		}
+	}
+	pv->solo = any;
 }
 
 // The outline of zone polygon z, n numbers, and its hatch, as KiCad
@@ -1548,6 +1589,11 @@ static int key(struct vg *vg, KeySym k)
 	if (k == XK_Escape) {
 		pv->sel_layer = -1;
 		drop_net(pv);
+		return 1;
+	}
+	// 0: the layer on top alone; again, the layers as before.
+	if (k == '0') {
+		solo(pv);
 		return 1;
 	}
 	// A shifted layer key: that layer on top, shown; again, back.
