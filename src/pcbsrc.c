@@ -594,9 +594,11 @@ struct pend_net {
 	size_t n;
 };
 
-// The pins pending, net by net.
+// The pins pending, net by net, and the pins on no net (the netlist's
+// pin records).
 struct pending {
 	struct pend_net *net;
+	struct pend_net lone;
 };
 
 // Sets the word *field to v, a new string, the old one freed.
@@ -778,6 +780,30 @@ static void netlist_net(struct pcb *b, const struct pcb_stmt *r,
 	}
 }
 
+// Reads the pin record w, pin REF.PIN nc|-, of a pin on no net, into
+// the pins pd->lone.
+static void netlist_pin(const struct pcb *b, char **w, struct pending *pd)
+{
+	struct pend_net *pn = &pd->lone;
+	char *dot = strrchr(w[1], '.');
+	size_t q = 0;
+
+	if (!dot) {
+		return;
+	}
+	*dot = 0;
+	while (q < b->npart && strcmp(b->part[q].ref, w[1]) != 0) {
+		q++;
+	}
+	if (q == b->npart) {
+		return; // Off the board.
+	}
+	pn->part = pcb_grow(pn->part, pn->n, sizeof *pn->part);
+	pn->num = (char **)pcb_grow((void *)pn->num, pn->n, sizeof *pn->num);
+	pn->part[pn->n] = q;
+	pn->num[pn->n++] = pcb_strdup(dot + 1);
+}
+
 // Reads the netlist: the parts and their nets, the pins pending in pd.
 static void read_netlist(struct pcb *b, const char *path, int line,
 			 struct pending *pd)
@@ -799,6 +825,8 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 			netlist_part(b, line, w, r.n);
 		} else if (r.n >= 2 && !strcmp(w[0], "net")) {
 			netlist_net(b, &r, path, pd);
+		} else if (r.n == 3 && !strcmp(w[0], "pin")) {
+			netlist_pin(b, w, pd);
 		}
 	}
 	(void)fclose(f);
@@ -844,6 +872,73 @@ static void leave_unplaced(struct pcb *b, const struct pending *pd)
 	}
 }
 
+// Whether pn holds a pin of part q, numbered num (any, if NULL).
+static int has_pin(const struct pend_net *pn, size_t q, const char *num)
+{
+	for (size_t j = 0; j < pn->n; j++) {
+		if (pn->part[j] == q && (!num || !strcmp(pn->num[j], num))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells each pin of the netlist pending in pd that its part's footprint
+// has no pad of, and each pad of a footprint of no pin of its part; a
+// part with no pin is passed over.
+static void match_pads(struct pcb *b, const struct pending *pd)
+{
+	for (size_t k = 0; pd->net && k <= b->nnet; k++) {
+		const struct pend_net *pn = k < b->nnet ? &pd->net[k] :
+							  &pd->lone;
+
+		for (size_t j = 0; j < pn->n; j++) {
+			const struct pcb_part *q = &b->part[pn->part[j]];
+			size_t p = 0;
+
+			while (q->fp && p < q->fp->npad &&
+			       strcmp(q->fp->pad[p].name, pn->num[j]) != 0) {
+				p++;
+			}
+			if (q->fp && p == q->fp->npad) {
+				pcb_error(b, 0,
+					  "%s (%s) pin %s: no pad of "
+					  "footprint %s",
+					  q->name, pcb_ref(q), pn->num[j],
+					  q->fp->name);
+			}
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct fp *f = b->part[q].fp;
+		int any = has_pin(&pd->lone, q, NULL);
+
+		for (size_t k = 0; pd->net && !any && k < b->nnet; k++) {
+			any = has_pin(&pd->net[k], q, NULL);
+		}
+		for (size_t p = 0; any && f && p < f->npad; p++) {
+			const char *num = f->pad[p].name;
+			int pin = has_pin(&pd->lone, q, num);
+			int seen = 0;
+
+			for (size_t k = 0; pd->net && !pin && k < b->nnet;
+			     k++) {
+				pin = has_pin(&pd->net[k], q, num);
+			}
+			for (size_t e = 0; e < p; e++) {
+				seen = seen || !strcmp(f->pad[e].name, num);
+			}
+			if (!pin && !seen) {
+				pcb_error(b, 0,
+					  "%s (%s) pad %s of footprint %s: "
+					  "no pin",
+					  b->part[q].name, pcb_ref(&b->part[q]),
+					  num, f->name);
+			}
+		}
+	}
+}
+
 static void give_pads(struct pcb *b, struct pending *pd)
 {
 	for (size_t k = 0; pd->net && k < b->nnet; k++) {
@@ -868,6 +963,11 @@ static void give_pads(struct pcb *b, struct pending *pd)
 	}
 	free(pd->net);
 	pd->net = NULL;
+	for (size_t j = 0; j < pd->lone.n; j++) {
+		free(pd->lone.num[j]);
+	}
+	free((void *)pd->lone.num);
+	free(pd->lone.part);
 	b->netby = (char **)pcb_alloc((b->nnet + 1) * sizeof *b->netby);
 	b->netpad = (char ***)pcb_alloc((b->nnet + 1) * sizeof *b->netpad);
 	b->nnetpad = pcb_alloc((b->nnet + 1) * sizeof *b->nnetpad);
@@ -6429,7 +6529,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 {
 	static const char own[] = "/footprints";
 	struct fp_search fs = { NULL, lib->ndir + 1, lib };
-	struct pending pd = { NULL };
+	struct pending pd = { NULL, { NULL, NULL, 0 } };
 	const char *slash = strrchr(file, '/');
 	size_t dn = slash ? (size_t)(slash - file) : 1;
 	FILE *f = fopen(file, "r");
@@ -6508,6 +6608,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 						   b->part[i].type);
 		}
 	}
+	match_pads(b, &pd);
 	give_pads(b, &pd);
 	read_copies(b);
 	read_overlaps(b);

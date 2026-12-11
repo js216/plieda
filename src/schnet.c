@@ -15,9 +15,10 @@
 // part of the bill of materials alone is marked board no, one not
 // fitted dnp yes; its fields go
 // as they are, escaped (netlist(5)); each pin on no net is a pin record
-// of its own, after the nets, nc if the source leaves it unconnected on purpose, -
-// if not; last, each layout note is a layout record, by its group's
-// full path (- outside any), in the order of the pages and the source.
+// of its own, after the nets, nc if the source leaves it unconnected on
+// purpose, - if not, and each number a pin table has nc, nc; last, each
+// layout note is a layout record, by its group's full path (- outside
+// any), in the order of the pages and the source.
 // The parts and the pins of a net are sorted by designator and
 // pin, the nets by name, so the output of a source is always the same.
 
@@ -346,7 +347,7 @@ static int on_net(const struct sch *s, size_t j, size_t p)
 }
 
 // Writes the pin records of the pins on no net: of each part, in the
-// order of its pins.
+// order of its pins, then the numbers its pin table has nc.
 static void write_lone_pins(const struct at *part, size_t npart)
 {
 	for (size_t k = 0; k < npart; k++) {
@@ -359,6 +360,16 @@ static void write_lone_pins(const struct at *part, size_t npart)
 				       sch_pnum(q->dev, p),
 				       q->nc && q->nc[p] ? "nc" : "-");
 			}
+		}
+		if (q->dev->nc) {
+			// The package's pins on no pin of the shape.
+			char *buf = sch_strdup(q->dev->nc);
+
+			for (char *w = strtok(buf, " "); w;
+			     w = strtok(NULL, " ")) {
+				printf("pin %s.%s nc\n", q->ref, w);
+			}
+			free(buf);
 		}
 	}
 }

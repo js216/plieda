@@ -49,7 +49,8 @@ from
 (power for flags) and is mapped to geometry by
 .IR pcb (5).
 Parts come first; a pin is on one net at most; pin records, after the
-nets, list pins on no net, nc if on purpose, \- if not.
+nets, list pins on no net, nc if on purpose, \- if not, and the package
+pins a pin table leaves on no pin of the shape, nc.
 Layout records come last: each a layout note of the schematic, a brief
 for the layout of the board, by the full path of its group (\- for
 none), text to the end of the line.
