@@ -1141,9 +1141,38 @@ static void lost_vias(struct check *ck, size_t base)
 	}
 }
 
+// Whether the connection between the pads of keys k, either way round,
+// lies whole on an area of its net on layer ly: it is in the lock, has
+// no track left, and its net has an area there, which took its track
+// off.
+static int on_in_area(const struct pcb *b, char *const k[2], int ly)
+{
+	for (size_t i = 0; i < b->nlink; i++) {
+		const struct pcb_link *l = &b->link[i];
+		int bare = 1;
+
+		if (!((!strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) ||
+		      (!strcmp(l->a, k[1]) && !strcmp(l->b, k[0])))) {
+			continue;
+		}
+		for (size_t t = 0; bare && t < b->ntrack; t++) {
+			bare = b->track_[t].link != (int)i ||
+			       !b->track_[t].n;
+		}
+		for (size_t r = 0; bare && r < b->nregion; r++) {
+			if (b->region[r].area && b->region[r].net == l->net &&
+			    b->region[r].layer == ly) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // The on statements kept: no track of the net of on LAYER NET on
 // another layer, but the neck of a pad's via; and a track on LAYER
-// between the two pins of on LAYER PIN PIN.
+// between the two pins of on LAYER PIN PIN, or none, taken off where
+// it lay whole on an area of its net there.
 static void check_on(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -1191,6 +1220,9 @@ static void check_on(struct check *ck)
 				fault(ck, msg, t->xy[0], t->xy[1]);
 				break;
 			}
+		}
+		if (k[0] && !made) {
+			made = on_in_area(b, k, ly);
 		}
 		if (k[0] && !made) {
 			struct pcb_spot sp;
