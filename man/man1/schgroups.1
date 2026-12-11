@@ -10,6 +10,10 @@ schgroups \- print the groups of a schematic in the order of layout
 .B \-L
 .I lib
 ] ...
+[
+.B \-l
+.I group
+]
 .I sheet.sch
 .SH DESCRIPTION
 .I Schgroups
@@ -23,9 +27,15 @@ out.
 Every group is printed; the board source says which are blocks
 .RI ( pcb (5)).
 To lay out a group before its sibling, write it first.
+With
+.BR \-l ,
+it prints instead the layout notes of the group of that name (of
+.BR board ,
+those outside any group), a text a line, in source order.
 .SH EXAMPLES
 .nf
 schgroups outputs.sch
+schgroups \-l outputs.ch1.gain outputs.sch
 .fi
 .SH SEE ALSO
 sch(5), pcb(5), pcbplace(1), pcbroute(1), pcb-howto(7)

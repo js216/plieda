@@ -2,7 +2,7 @@
 // schgroups.c -- Print the groups of a schematic in the order of layout
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: schgroups [-L LIB]... sheet.sch
+// Usage: schgroups [-L LIB]... [-l GROUP] sheet.sch
 //
 // Reads the source (sch(5)), every page of it, and its symbols, as
 // schnet does, and prints its groups one name a line, as pcbplace(1)
@@ -10,14 +10,16 @@
 // the order of the source (of the pages, then of their first parts),
 // and last the board's round, board.  A group is known by its parts on
 // the board (not of the bill of materials alone): its name is that of
-// a part, past the page, short of the part's own.
+// a part, past the page, short of the part's own.  With -l GROUP it
+// prints instead the layout notes said in the group of that name (of
+// board, those outside any group), a text a line, in source order.
 
 #include "schsrc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define USAGE "usage: schgroups [-L LIB]... sheet.sch"
+#define USAGE "usage: schgroups [-L LIB]... [-l GROUP] sheet.sch"
 
 // A group: its name and depth (the dots in it), and its place in the
 // source.
@@ -26,7 +28,10 @@ struct group {
 	size_t depth, at;
 };
 
-static struct sch_lib read_options(int argc, char **argv, int *argi)
+// Reads the options; *argi is set to the sheet's argument, *layout to
+// the group of -l (NULL without).
+static struct sch_lib read_options(int argc, char **argv, int *argi,
+				   const char **layout)
 {
 	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
 	int i = 1;
@@ -44,6 +49,8 @@ static struct sch_lib read_options(int argc, char **argv, int *argi)
 			sl.dir[sl.ndir] = sch_alloc(n);
 			(void)snprintf(sl.dir[sl.ndir++], n, "%s/symbols",
 				       argv[++i]);
+		} else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
+			*layout = argv[++i];
 		} else {
 			sch_die(USAGE);
 		}
@@ -99,6 +106,19 @@ static void add_groups(struct group **g, size_t *ng, const char *name)
 	}
 }
 
+// Prints the layout notes of page s said in group g, by its name as
+// printed (board: outside any group).
+static void print_layout(const struct sch *s, const char *g)
+{
+	for (size_t j = 0; j < s->nnote; j++) {
+		const struct sch_note *nt = &s->note[j];
+
+		if (nt->layout && !strcmp(nt->group ? nt->group : "board", g)) {
+			printf("%s\n", nt->text);
+		}
+	}
+}
+
 // The deepest first, then by the place in the source.
 static int by_depth(const void *lhs, const void *rhs)
 {
@@ -114,7 +134,8 @@ static int by_depth(const void *lhs, const void *rhs)
 int main(int argc, char **argv)
 {
 	int i = 0;
-	struct sch_lib sl = read_options(argc, argv, &i);
+	const char *layout = NULL;
+	struct sch_lib sl = read_options(argc, argv, &i, &layout);
 	struct sch first;
 	struct group *g = NULL;
 	size_t ng = 0;
@@ -129,6 +150,10 @@ int main(int argc, char **argv)
 		} else {
 			s = first;
 		}
+		if (layout) {
+			print_layout(&s, layout);
+			continue;
+		}
 		for (size_t j = 0; j < s.npart; j++) {
 			const struct sch_part *q = &s.part[j];
 
@@ -138,12 +163,14 @@ int main(int argc, char **argv)
 			}
 		}
 	}
-	qsort(g, ng, sizeof *g, by_depth);
-	for (size_t k = 0; k < ng; k++) {
-		printf("%s\n", g[k].name);
-		free(g[k].name);
+	if (!layout) {
+		qsort(g, ng, sizeof *g, by_depth);
+		for (size_t k = 0; k < ng; k++) {
+			printf("%s\n", g[k].name);
+			free(g[k].name);
+		}
+		printf("board\n");
 	}
-	printf("board\n");
 	free(g);
 	for (size_t k = 0; k < sl.ndir; k++) {
 		free(sl.dir[k]);
