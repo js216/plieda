@@ -39,7 +39,7 @@
 // in one window (by default all the files) at one scale: the largest
 // whole enlargement (1:1, 2:1, ...) whose window fits the room of the
 // page, else reduced to fit, the reduction rounded up to a tenth.  The page is a sheet template's (-s, as
-// schdraw reads it: its paper, room, lines and texts, each $NAME a
+// schdraw reads it: its paper, room, lines, polys and texts, each $NAME a
 // field of -f, $Page the page and $File the file by default), or a
 // letter page, landscape.  A file of layer Edge.Cuts, the outline, is
 // drawn on every page and a Drill file on every copper page, as holes;
@@ -336,8 +336,9 @@ static void track_port(char *buf, const struct look *lk, struct pen *pn)
 	pn->nsp = 0;
 }
 
-// Writes the points of a line or poly record from s as a path.
-static void put_points(const char *s)
+// Writes the points of a line or poly record from s as a path; returns
+// the end of its numbers.
+static const char *put_points(const char *s)
 {
 	char *end = NULL;
 	int first = 1;
@@ -355,6 +356,7 @@ static void put_points(const char *s)
 		printf(" %.4f %.4f %s", x, y, first ? "moveto" : "lineto");
 		first = 0;
 	}
+	return s;
 }
 
 // Draws a text record, or a name record's name, its capitals names
@@ -1163,18 +1165,20 @@ struct board_page {
 	size_t nedge, ndrill;
 };
 
-// Reads the sheet template: its paper, room, and line and text records.
+// Reads the sheet template: its paper, room, and line, poly and text
+// records.
 static void read_sheet(const char *path, struct board_page *bp)
 {
 	FILE *f = fopen(path, "r");
-	char buf[PARTS_LINE];
+	char *buf = NULL;
+	size_t cap = 0;
 
 	if (!f) {
 		fail(path, "cannot read");
 	}
 	bp->paper[0] = bp->paper[1] = 0;
 	bp->room[0] = bp->room[2] = 0;
-	while (fgets(buf, sizeof buf, f)) {
+	while (get_line(&buf, &cap, f) > 0) {
 		const char *r = buf;
 
 		buf[strcspn(buf, "\n")] = 0;
@@ -1187,11 +1191,13 @@ static void read_sheet(const char *path, struct board_page *bp)
 			 &bp->room[2], &bp->room[3]) == 4) {
 			continue;
 		}
-		if (starts(buf, "line ") || starts(buf, "text ")) {
+		if (starts(buf, "line ") || starts(buf, "poly ") ||
+		    starts(buf, "text ")) {
 			add_arg(&bp->rec, &bp->nrec, xstrdup(buf));
 		}
 	}
 	(void)fclose(f);
+	free(buf);
 	if (!(bp->paper[0] > 0) || !(bp->room[2] > bp->room[0])) {
 		fail(path, "no paper or room");
 	}
@@ -1225,6 +1231,31 @@ static void ps_string(const char *s)
 	putchar(')');
 }
 
+// Draws a poly record of a sheet from s, after its word: its first ring
+// filled, each ring after a hole painted white, the paper showing
+// through.
+static void sheet_poly(const char *s)
+{
+	int holes = 0;
+
+	for (;;) {
+		printf("newpath");
+		s = put_points(s);
+		printf(" closepath fill\n");
+		s += strspn(s, " \t");
+		if (!starts(s, "hole")) {
+			break;
+		}
+		s += strlen("hole");
+		if (!holes++) {
+			printf("1 setgray\n");
+		}
+	}
+	if (holes) {
+		printf("0 setgray\n");
+	}
+}
+
 // Draws the template of page pg, the page of file, its fields filled.
 static void put_sheet(const struct board_page *bp, const struct opts *o, int pg,
 		      const char *file)
@@ -1245,6 +1276,8 @@ static void put_sheet(const struct board_page *bp, const struct opts *o, int pg,
 			printf("%.2f setlinewidth newpath", SHEET_LW);
 			put_points(rec + strlen("line "));
 			printf(" stroke\n");
+		} else if (starts(rec, "poly ")) {
+			sheet_poly(rec + strlen("poly"));
 		} else if (scan(&r, "text %lf %lf %d %lf %lf %n", &v[0], &v[1],
 				&align, &v[2], &v[3], &at) == TEXT_FIELDS &&
 			   at > 0) {
