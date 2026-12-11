@@ -602,7 +602,9 @@ void vg_layer(const char *path, char *name, size_t size)
 
 // The shader of the segments: the vertex places a corner of the quad a
 // pixel past the half width (at least half a pixel); the fragment takes
-// its coverage from its distance to the segment, fainter for a line
+// its coverage from its distance to the segment, its place (p) the
+// vertex's pixels interpolated, not gl_FragCoord, which a framebuffer
+// of its own counts from the other edge on some drivers, fainter for a line
 // thinner than a pixel (unless vg_solid); a half width below 0 is in
 // pixels, the same at every zoom: a hairline.  Fitted to the pixels
 // (fit; vecgl.h), a line (1) takes a whole width and ends on the grid of
@@ -620,7 +622,7 @@ static const char *const vs =
 	"uniform vec2 view;\n"
 	"uniform vec3 font;\n"
 	"uniform float zoom, solid, fit;\n"
-	"varying vec2 a, b;\n"
+	"varying vec2 a, b, p;\n"
 	"varying float hw, fade;\n"
 	"float col(float t, float m) {\n"
 	"  return floor(t + (t > m ? 0.51 : 0.49));\n"
@@ -659,16 +661,17 @@ static const char *const vs =
 	"  int c = int(hc.y + 0.5);\n"
 	"  vec2 q = (c == 0 || c == 3 || c == 5) ? a - u * e : b + u * e;\n"
 	"  q += (c == 0 || c == 1 || c == 3) ? -n * e : n * e;\n"
+	"  p = q;\n"
 	"  gl_Position = vec4(q / view * 2.0 - 1.0, A.z, 1.0);\n"
 	"  gl_FrontColor = gl_Color;\n"
 	"}\n";
 static const char *const fs =
 	"#version 120\n"
 	"uniform float brighter;\n"
-	"varying vec2 a, b;\n"
+	"varying vec2 a, b, p;\n"
 	"varying float hw, fade;\n"
 	"void main() {\n"
-	"  vec2 p = gl_FragCoord.xy, d = b - a;\n"
+	"  vec2 d = b - a;\n"
 	"  float l = dot(d, d);\n"
 	"  float t = l > 0.0 ? clamp(dot(p - a, d) / l, 0.0, 1.0) : 0.0;\n"
 	"  float r = length(p - a - t * d);\n"
