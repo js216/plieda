@@ -2,7 +2,7 @@
 // pcbgerber.c -- Write the Gerber and drill files of a board
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbgerber [-L LIB]... -o DIR board.pcb < board.lock
+// Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.lock
 //
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and writes into DIR one RS-274X file for each copper layer, named
@@ -15,7 +15,9 @@
 // six decimals, all seen from the top; what each layer draws is pcbplot's.  Each pad
 // carries the name of its part (TO.C, the name from the schematic) and
 // each object its net (TO.N), so a viewer can name what is under the
-// mouse.
+// mouse.  With -n NAME the files are named as KiCad names them for a
+// board NAME (NAME-F_Cu.gbr, NAME-In1_Cu.gbr, NAME-Edge_Cuts.gbr,
+// NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -44,6 +46,7 @@ struct ap {
 struct gerber_out {
 	const struct pcb *b;
 	const char *dir;
+	const char *name; // Of -n: KiCad's names, or NULL.
 	struct ap *aps;
 	size_t naps;
 	FILE *out;
@@ -81,15 +84,60 @@ static void close_out(const struct gerber_out *g, FILE *f)
 	}
 }
 
+// KiCad's layer name of the plot file f, as F_Cu or In2_Cu, into s.
+static void kicad_layer(struct plot_file f, char *s, size_t len)
+{
+	static const char *const ours[][2] = {
+		{ "edge", "Edge_Cuts" },	   { "topmask", "F_Mask" },
+		{ "bottommask", "B_Mask" },	   { "toppaste", "F_Paste" },
+		{ "bottompaste", "B_Paste" },	   { "topsilk", "F_Silkscreen" },
+		{ "bottomsilk", "B_Silkscreen" }, { "topcourt", "F_Courtyard" },
+		{ "bottomcourt", "B_Courtyard" },
+	};
+	int l = 0;
+	char pos[4] = "";
+
+	if (sscanf(f.function, "Copper,L%d,%3s", &l, pos) == 2) {
+		if (!strcmp(pos, "Top")) {
+			(void)snprintf(s, len, "F_Cu");
+		} else if (!strcmp(pos, "Bot")) {
+			(void)snprintf(s, len, "B_Cu");
+		} else {
+			(void)snprintf(s, len, "In%d_Cu", l - 1);
+		}
+		return;
+	}
+	for (size_t i = 0; i < sizeof ours / sizeof ours[0]; i++) {
+		if (!strcmp(f.name, ours[i][0])) {
+			(void)snprintf(s, len, "%s", ours[i][1]);
+			return;
+		}
+	}
+	(void)snprintf(s, len, "%s", f.name);
+}
+
+// The name of the file of g: ours, of the extension ext, or with -n
+// KiCad's, NAME-KIND.ext.
+static void file_name(const struct gerber_out *g, const char *ours,
+		      const char *kind, const char *ext, char *file,
+		      size_t len)
+{
+	int n = g->name ? snprintf(file, len, "%s-%s.%s", g->name, kind, ext) :
+			  snprintf(file, len, "%s.%s", ours, ext);
+
+	if (n < 0 || (size_t)n >= len) {
+		pcb_die("%s: the name of a file is too long", ours);
+	}
+}
+
 static void g_begin(void *ctx, struct plot_file f)
 {
 	struct gerber_out *g = ctx;
 	char file[NAME_LEN];
-	int n = snprintf(file, sizeof file, "%s.gbr", f.name);
+	char kind[NAME_LEN];
 
-	if (n < 0 || (size_t)n >= sizeof file) {
-		pcb_die("%s: the name of a layer is too long", f.name);
-	}
+	kicad_layer(f, kind, sizeof kind);
+	file_name(g, f.name, kind, "gbr", file, sizeof file);
 	g->out = open_out(g, file);
 	free(g->aps);
 	g->aps = NULL;
@@ -262,8 +310,12 @@ static void drill_holes(FILE *f, const struct pcb *b, double d)
 // The Excellon file: a tool for each size, then its holes.
 static void drill(const struct gerber_out *g)
 {
-	FILE *f = open_out(g, "drill.drl");
+	char file[NAME_LEN];
+	FILE *f = NULL;
 	struct tools t;
+
+	file_name(g, "drill", "PTH", "drl", file, sizeof file);
+	f = open_out(g, file);
 
 	drill_sizes(g->b, &t);
 	(void)fprintf(f, "M48\nMETRIC,TZ\n");
@@ -304,6 +356,7 @@ static void npth_holes(FILE *f, const struct pcb *b, struct tools *t, double d)
 // for each size, then its holes.
 static void npth_drill(const struct gerber_out *g)
 {
+	char file[NAME_LEN];
 	FILE *f = NULL;
 	struct tools t;
 
@@ -312,7 +365,8 @@ static void npth_drill(const struct gerber_out *g)
 	if (!t.n) {
 		return;
 	}
-	f = open_out(g, "npth.drl");
+	file_name(g, "npth", "NPTH", "drl", file, sizeof file);
+	f = open_out(g, file);
 	(void)fprintf(f, "M48\nMETRIC,TZ\n");
 	for (size_t k = 0; k < t.n; k++) {
 		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
@@ -333,9 +387,9 @@ static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbgerber [-L LIB]... -o DIR board.pcb < board.lock";
+		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.lock";
 	struct pcb b;
-	struct gerber_out g = { &b, NULL, NULL, 0, NULL, 0 };
+	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0 };
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;
 
@@ -344,6 +398,8 @@ int main(int argc, char **argv)
 			pcb_add_lib(&lib, argv[++i]);
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
 			g.dir = argv[++i];
+		} else if (!strcmp(argv[i], "-n") && i + 1 < argc) {
+			g.name = argv[++i];
 		} else {
 			pcb_die("%s", usage);
 		}

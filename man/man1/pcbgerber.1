@@ -10,6 +10,10 @@ pcbgerber \- write the Gerber and drill files of a board
 .B \-L
 .I lib
 ] ...
+[
+.B \-n
+.I name
+]
 .B \-o
 .I dir
 .I board.pcb
@@ -24,6 +28,16 @@ bottommask.gbr, bottompaste.gbr, topsilk.gbr, bottomsilk.gbr,
 topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
 drill.drl, of the vias and plated holes, and npth.drl, of the unplated
 holes, written only if there are any.
+With
+.B \-n
+.I name
+the files are named as KiCad names them for a board
+.IR name :
+name\-F_Cu.gbr, name\-In1_Cu.gbr, ..., name\-B_Cu.gbr,
+name\-Edge_Cuts.gbr, name\-F_Mask.gbr, name\-F_Paste.gbr,
+name\-B_Mask.gbr, name\-B_Paste.gbr, name\-F_Silkscreen.gbr,
+name\-B_Silkscreen.gbr, name\-F_Courtyard.gbr, name\-B_Courtyard.gbr,
+name\-PTH.drl and name\-NPTH.drl.
 The mask opens 0.05 mm round each pad and over plated holes, and over
 an unplated hole as wide as its drill; vias are tented.
 Paste covers each pad that takes it (not nopaste pads or holes).
@@ -34,5 +48,7 @@ cuts them, as G36 regions with clear holes.
 Pads carry TO.C, objects TO.N.
 .SH EXAMPLES
 pcbgerber -o gerber ch1.pcb < ch1.lock
+.br
+pcbgerber \-n ch1 \-o fab ch1.pcb < ch1.lock
 .SH SEE ALSO
 pcb(5), gbrvec(1)
