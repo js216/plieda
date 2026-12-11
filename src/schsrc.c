@@ -364,15 +364,37 @@ struct sym_read {
 	size_t *draw_ln;
 };
 
-// The record pin NAME X Y DIR of a symbol.
-static void sym_pin(struct sym_read *sr, char **w)
+// The electrical type of a pin, the word s, as kept (NULL for passive);
+// *ok is cleared if it is none.
+static const char *pin_type(const char *s, int *ok)
+{
+	static const char *const types[] = { "in",   "out",   "bidir",	"tri",
+					     "free", "pwrin", "pwrout", "oc",
+					     "oe",   "nc" };
+
+	if (!strcmp(s, "passive")) {
+		return NULL;
+	}
+	for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
+		if (!strcmp(s, types[i])) {
+			return types[i];
+		}
+	}
+	*ok = 0;
+	return NULL;
+}
+
+// The record pin NAME X Y DIR [TYPE] of a symbol, of n words w.
+static void sym_pin(struct sym_read *sr, char **w, int n)
 {
 	struct sch_shape *s = sr->s;
 	struct sch_pin p;
+	int ok = 1;
 
 	p.name = sch_strdup(w[1]);
 	p.dir = dir_of(w[4]);
-	if (!integer(w[2], &p.x) || !integer(w[3], &p.y) || p.dir < 0) {
+	p.type = n > PIN_WORDS ? pin_type(w[PIN_WORDS], &ok) : NULL;
+	if (!integer(w[2], &p.x) || !integer(w[3], &p.y) || p.dir < 0 || !ok) {
 		sch_die("%s:%zu: bad pin", sr->path, sr->ln);
 	}
 	s->pin = grow(s->pin, s->npin, sizeof *s->pin);
@@ -440,8 +462,9 @@ static void sym_record(struct sym_read *sr, char **w, int n)
 		kw[0] = 1;
 		kw[1] = 2;
 	}
-	if (strcmp(w[0], "pin") == 0 && n == PIN_WORDS) {
-		sym_pin(sr, w);
+	if (strcmp(w[0], "pin") == 0 &&
+	    (n == PIN_WORDS || n == PIN_WORDS + 1)) {
+		sym_pin(sr, w, n);
 	} else if (strcmp(w[0], "box") == 0 && n == PIN_WORDS) {
 		for (int i = 0; i < 4; i++) {
 			s->box[i] = strtod(w[i + 1], NULL);

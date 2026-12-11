@@ -17,7 +17,7 @@ in a backslash goes on on the next:
 .RS
 .nf
 prefix R
-pin NAME X Y WAY
+pin NAME X Y WAY [TYPE]
 box X0 Y0 X1 Y1
 side right|above|left|below
 swap NAME...
@@ -39,6 +39,30 @@ disk X Y R              a filled circle
 .PP
 A pin is a lead end at X Y in grid units (0.1 in, 7.2 points), wired
 the way WAY points (r, u, l, d); the box, in grid units, is the body.
+TYPE is the pin's electrical type, for
+.IR schcheck (1):
+.B in
+(input),
+.B out
+(output),
+.B bidir
+(bidirectional),
+.B tri
+(tristate),
+.B passive
+(as a pin of none),
+.B free
+(not joined inside: anything may meet it),
+.B pwrin
+(power input),
+.B pwrout
+(power output),
+.B oc
+(open collector or drain),
+.B oe
+(open emitter or source) or
+.B nc
+(joined to nothing); another word is a fault.
 prefix starts designators; side is where the text goes (two-pin parts:
 above flat, right upright); swap pins may trade; the flip pair trades
 when flipped; drawing records after
@@ -128,4 +152,4 @@ The lines that reach into the frame and span neither its width nor its
 height make the title block; a line wholly outside it, as a zone tick
 in the margin, is of neither.
 .SH SEE ALSO
-schdraw(1), sch(5)
+schdraw(1), schcheck(1), sch(5)

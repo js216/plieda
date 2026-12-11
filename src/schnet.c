@@ -9,6 +9,7 @@
 // for each part, by its designator, and a net record for each net, with
 // its pins by their numbers and its class (power for the net of a
 // supply or ground flag); a global net of several pages is one net.  A
+// part with a pin not passive has the pins' electrical types (types).  A
 // net of two classes is a fault, and then no netlist is written.
 // Flags are not parts, nor are the symbols that are only drawings; a
 // part of the bill of materials alone is marked board no, one not
@@ -128,6 +129,22 @@ static void write_lists(const struct sch_part *q)
 	}
 }
 
+// Writes the key types of a part with a pin not passive: each such
+// pin's number and its type, NUMBER:TYPE, in the order of the pins.
+static void write_types(const struct sch_part *q)
+{
+	const struct sch_shape *sh = q->dev->shape;
+	int first = 1;
+
+	for (size_t p = 0; p < sh->npin; p++) {
+		if (sh->pin[p].type) {
+			printf("%s%s:%s", first ? " types " : ",",
+			       sch_pnum(q->dev, p), sh->pin[p].type);
+			first = 0;
+		}
+	}
+}
+
 // Writes the part record of a part.
 static void write_part(const struct sch_part *q)
 {
@@ -170,6 +187,7 @@ static void write_part(const struct sch_part *q)
 			       q->dev->shape->pin[p].name, sch_pnum(q->dev, p));
 		}
 	}
+	write_types(q);
 	write_lists(q);
 	printf(" name %s\n", q->name);
 }

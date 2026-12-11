@@ -33,6 +33,10 @@ no (left off the bill of materials),
 (pins that may trade, 1,2),
 .B pins
 (pin names of a pin table, in+:3,out:6),
+.B types
+(electrical types of the pins not passive,
+.IR schsym (5),
+by number, 3:in,6:out),
 .B board
 no (bill of materials alone, left off by the board programs but
 pcbbom) and
@@ -52,10 +56,10 @@ none), text to the end of the line.
 .SH EXAMPLES
 .nf
 part R401 resistor value 249R field mpn=RC0603FR-07249RL swap 1,2 name ch1.gain.rg
-part U401 ti/lmh6609 value LMH6609 name ch1.gain.amp
+part U401 ti/lmh6609 value LMH6609 types 2:in,3:in,6:out,4:pwrin,7:pwrin name ch1.gain.amp
 net GND global class power R401.2
 net ch1.gain.amp.in- R401.1 U401.2
 layout ch1.gain the feedback resistor at the inverting input
 .fi
 .SH SEE ALSO
-schnet(1), netdiff(1), sch(5)
+schnet(1), netdiff(1), schcheck(1), sch(5), schsym(5)

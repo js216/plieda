@@ -386,7 +386,8 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 			const char *k = w[i];
 			const char *x = w[i + 1];
 
-			if (!strcmp(k, "name") || !strcmp(k, "pins")) {
+			if (!strcmp(k, "name") || !strcmp(k, "pins") ||
+			    !strcmp(k, "types")) {
 				i++;
 				continue;
 			}

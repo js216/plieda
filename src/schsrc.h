@@ -27,10 +27,12 @@ enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
 #define SCH_LW 0.5 // The weight of every line but the bold ones.
 
 // A pin of a shape: its name, where its end lies in grid units from the
-// origin of the shape, and the way a wire leaves it.
+// origin of the shape, the way a wire leaves it, and its electrical
+// type (in, out, ... as schsym(5) has them; NULL for passive).
 struct sch_pin {
 	char *name;
 	int x, y, dir;
+	const char *type;
 };
 
 // A record of the drawing of a shape, in points from its origin: a line

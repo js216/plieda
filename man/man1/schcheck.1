@@ -14,15 +14,35 @@ schcheck \- check a netlist for what a schematic leaves undone
 reads a netlist,
 .IR netlist (5),
 from the file or stdin, and tells on a line each pin on no net not
-marked nc, each net of one pin, each part with all pins on one net, and
-each net of two classes.
+marked nc or typed nc, each net of one pin, each part with all pins on
+one net, and each net of two classes.
+.PP
+By the electrical types of the pins
+.RB ( types ,
+.IR netlist (5);
+untyped pins are passive) it tells each pair of types on one net that
+KiCad's default ERC pin matrix has as an error, a fault, or as a
+warning, a warning, once a pair; the pairs that are not well are
+.PP
+.RS
+.nf
+fault     out with out, pwrout, oc or oe; pwrout with pwrout, tri,
+          oc or oe; nc with anything
+warning   tri with out, pwrin, oc or oe; bidir with pwrout or oe
+.fi
+.RE
+.PP
+A net with a pwrin pin and no pwrout pin, or with an in pin and no
+out, pwrout, passive, tri or bidir pin, is a fault, but a net of class
+power (a supply or ground flag's), which is driven as by a power output
+and meets no pin.
 .SH EXAMPLES
 .nf
 schnet sheet.sch | schcheck
 schcheck out/sheet.nl
 .fi
 .SH SEE ALSO
-schnet(1), netlist(5), sch(5)
+schnet(1), netlist(5), sch(5), schsym(5)
 .SH DIAGNOSTICS
 FILE: and the fault (stdin: for none), as
 .PP
@@ -32,7 +52,12 @@ sheet.nl: R101.2 is on no net, and not marked nc
 sheet.nl: net N has one pin alone, R101.1
 sheet.nl: C102 has all its pins on net GND
 sheet.nl:12: net N is of class power and of class signal
+sheet.nl: net N joins out U401.6 and out U402.6
+sheet.nl: warning: net N joins tri U401.6 and out U402.6
+sheet.nl: net N: input U401.3, and no driver
+sheet.nl: net N: power input U401.4, and no power output or class power
 .fi
 .RE
 .PP
-Exit status 1 on a fault, 2 if the file cannot be read.
+Warnings do not change the exit status: 1 on a fault, 2 if the file
+cannot be read.
