@@ -61,9 +61,10 @@ an exact place a statement gives are laid before the others.
 A small two-pin part (pads 1 mm2 or less) has its pad on its plane's
 layer relieved, joined by a neck along the pad's long side.
 Of a plane net only on and path connections are routed.
-Last, each corner of two runs at right angles of the round's own
-copper, kept or laid anew, is cut with a run at 45 degrees where it
-fits (pcb(5) Shape), its legs the longest that fit up to three times
+Last, the round's own copper, kept or laid anew, is tidied (pcb(5)
+Shape): each track is laid with the fewest runs that fit, no longer,
+and each corner of two runs at right angles is cut with a run at 45
+degrees where it fits, its legs the longest that fit up to three times
 the track's width; a round short of time leaves the rest to the next.
 .PP
 Each connection keeps clearance and the edge rule, stays out of pass
@@ -84,8 +85,8 @@ out smaller blocks, or give their way by path, pass or on.
 With
 .B \-v
 each net, via, decoupling join laid as a stub and a 45, kept
-connection laid anew or kept unsquare, round's corners cut, and round's
-time is told on stderr.
+connection laid anew or kept unsquare, round's runs taken off and
+corners cut, and round's time is told on stderr.
 A copy is not routed but copied from its source.
 .SH DIAGNOSTICS
 Each fault is a line, FILE: net NAME:, then what failed and the

@@ -198,8 +198,11 @@ enum {
 #define MITER_STEP 0.05
 // What the cosine of the angle of two runs at a corner cut may be off.
 #define MITER_SQUARE 1e-3
-// The share of the round's budget past which no corner is cut.
-#define MITER_BUDGET 0.75
+// The most runs of a track laid anew at once with fewer
+// (straighten_track).
+#define STRAIGHT_RUNS 8
+// The share of the round's budget past which no copper is tidied.
+#define TIDY_BUDGET 0.75
 enum {
 	LABEL_LEN = 1100, // Room for a part's label,
 	PAD_LABEL_LEN = 1200, // for a pad's,
@@ -7324,17 +7327,17 @@ static void reshape(struct router *rt)
 	}
 }
 
-// The copper of a net on a layer, besides a track's own, that a cut of
-// a corner of the track must keep joined (struct miter): its pads, its
-// vias and the runs of its other tracks, each piece of a kind.
+// The copper of a net on a layer, besides a track's own, that tidying
+// the track must keep joined (struct miter): its pads, its vias and the
+// runs of its other tracks, each piece of a kind.
 enum { OWN_PAD, OWN_VIA, OWN_RUN };
 
-// A track being cut at its corners (miter_track): it; its points as
-// laid (p, n of them); the points it is laid anew with so far (out, m
-// of them) and room to try a cut (try), each of 2n; the copper of its
-// net on its layer not its own (own, nown of them, each of kind kind);
-// the ends of the other tracks of its net there (end, nend of them);
-// and whether the edge holds.
+// A track being tidied (straighten_track, miter_track): it; its points
+// as they stand (p, n of them); room for points laid anew (out, m of
+// them) and to try them (try), each of 4n; the copper of its net on its
+// layer not its own (own, nown of them, each of kind kind); the ends of
+// the other tracks of its net there (end, nend of them); and whether
+// the edge holds.
 struct miter {
 	const struct pcb_track *t;
 	const double *p;
@@ -7420,6 +7423,30 @@ static void own_copper(const struct router *rt, const struct net_pads *np,
 	}
 }
 
+// Sets mt up to tidy track t, its points p (n of them), copper kept to
+// the edge or not.
+static void miter_open(const struct router *rt, const struct net_pads *np,
+		       struct miter *mt, const struct pcb_track *t, int edge)
+{
+	memset(mt, 0, sizeof *mt);
+	mt->t = t;
+	mt->p = t->xy;
+	mt->n = t->n;
+	mt->edge = edge;
+	mt->out = pcb_alloc(4 * t->n * sizeof *mt->out);
+	mt->try = pcb_alloc(4 * t->n * sizeof *mt->try);
+	own_copper(rt, np, mt);
+}
+
+static void miter_close(struct miter *mt)
+{
+	free(mt->out);
+	free(mt->try);
+	free(mt->own);
+	free(mt->kind);
+	free(mt->end);
+}
+
 // The turn at point k of p (n points) of two runs at right angles,
 // each along x or y or at 45 degrees: 1 left, -1 right; else 0.
 static int right_turn(const double *p, size_t n, size_t k)
@@ -7474,21 +7501,41 @@ static void put_point(double *xy, size_t *m, const double q[2])
 	(*m)++;
 }
 
-// Whether corner k of the track of mt may be cut at all: not in a pad
-// of its net, on another track's run of its net or in an area of its
-// net (copper joined there), nor where a via of its net is.
-static int corner_free(const struct router *rt, const struct miter *mt,
-		       size_t k)
+// Whether point v of the track of mt may go (or move): it is in no pad
+// or via of its net (but, with ends set, one an end of the track is in,
+// which stays joined there), on no other track's run of its net, nor in
+// an area of its net: copper is joined there.
+static int point_free(const struct router *rt, const struct miter *mt,
+		      const double v[2], int ends)
 {
 	const struct pcb_track *t = mt->t;
-	const double *v = mt->p + (2 * k);
 	struct pcb_seg at = { { v[0], v[1] }, { v[0], v[1] } };
 	struct pcb_piece pt = pcb_new_piece(t->net, t->layer, at, 0);
 
 	for (size_t j = 0; j < mt->nown; j++) {
-		if (pcb_gap(&pt, &mt->own[j]) < PCB_ON) {
-			return 0;
+		const struct pcb_piece *o = &mt->own[j];
+
+		if (pcb_gap(&pt, o) >= PCB_ON) {
+			continue;
 		}
+		if (mt->kind[j] != OWN_RUN && ends) {
+			int held = 0;
+
+			for (int e = 0; e < 2; e++) {
+				const double *q =
+					mt->p + (e ? (2 * mt->n) - 2 : 0);
+				struct pcb_seg qs = { { q[0], q[1] },
+						      { q[0], q[1] } };
+				struct pcb_piece qp =
+					pcb_new_piece(t->net, t->layer, qs, 0);
+
+				held |= pcb_gap(&qp, o) < PCB_TOUCH;
+			}
+			if (held) {
+				continue;
+			}
+		}
+		return 0;
 	}
 	for (size_t l = 0; l < rt->b.nregion; l++) {
 		const struct pcb_region *r = &rt->b.region[l];
@@ -7502,16 +7549,341 @@ static int corner_free(const struct router *rt, const struct miter *mt,
 	return 1;
 }
 
-// Whether the cut of corner k from a to c keeps every rule: no other
-// track of its net ends on the copper it takes off (a tee) and no via
-// of its net touches it; each pad and run of its net that touches the
-// copper it takes off touches what stays; its run at 45 degrees keeps
-// every rule of copper (pcb_piece_legal); and the track as square as it
-// was (pcb_track_square: of its runs out of its pads, the stubs).
+// Whether the copper of the track of mt along the runs gone (ngone of
+// them) may give way to that along the runs stay (nstay of them; the
+// rest of the track stays as it is): no other track of its net ends on
+// the copper gone (a tee) but on a run that stays, and each pad, via
+// and run of its net that touches the copper gone touches what stays.
+static int keeps_joins(const struct miter *mt, const struct pcb_seg *gone,
+		       size_t ngone, const struct pcb_seg *stay, size_t nstay)
+{
+	const struct pcb_track *t = mt->t;
+	struct pcb_piece g[STRAIGHT_RUNS], s[STRAIGHT_RUNS + 2];
+
+	for (size_t i = 0; i < ngone; i++) {
+		g[i] = pcb_new_piece(t->net, t->layer, gone[i], t->w);
+	}
+	for (size_t i = 0; i < nstay; i++) {
+		s[i] = pcb_new_piece(t->net, t->layer, stay[i], t->w);
+	}
+	for (size_t j = 0; j < mt->nend; j++) {
+		int on = 0;
+		int kept = 0;
+
+		for (size_t i = 0; i < ngone; i++) {
+			on |= pcb_seg_dist(mt->end[j], gone[i]) <=
+			      (t->w / 2) + PCB_ON;
+		}
+		for (size_t i = 0; on && i < nstay; i++) {
+			kept |= pcb_seg_dist(mt->end[j], stay[i]) <= PCB_ON;
+		}
+		if (on && !kept) {
+			return 0;
+		}
+	}
+	for (size_t j = 0; j < mt->nown; j++) {
+		int on = 0;
+		int kept = 0;
+
+		for (size_t i = 0; i < ngone; i++) {
+			on |= pcb_gap(&mt->own[j], &g[i]) < PCB_TOUCH;
+		}
+		for (size_t i = 0; on && i < nstay; i++) {
+			kept |= pcb_gap(&mt->own[j], &s[i]) < PCB_TOUCH;
+		}
+		if (on && !kept) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the run of the track of mt from a to c keeps every rule of
+// copper (pcb_piece_legal).
+static int run_legal(struct router *rt, const struct miter *mt,
+		     const double a[2], const double c[2])
+{
+	double ac[4] = { a[0], a[1], c[0], c[1] };
+	struct pcb_track run = *mt->t;
+	struct pcb_piece pc;
+
+	run.xy = ac;
+	run.n = 2;
+	pc = pcb_seg_piece(&rt->b, &run, 1);
+	return pcb_piece_legal(&rt->b, &pc, mt->edge, NULL);
+}
+
+// Whether the track of mt laid along points xy (m of them) is square
+// (pcb_track_square: of its runs out of its pads, the stubs).
+static int track_square(const struct router *rt, const struct miter *mt,
+			double *xy, size_t m)
+{
+	struct pcb_track run = *mt->t;
+
+	run.xy = xy;
+	run.n = m;
+	return pcb_track_square(&rt->b, &run, NULL);
+}
+
+// The turns at right angles of the points xy (n of them).
+static size_t right_turns(const double *xy, size_t n)
+{
+	size_t r = 0;
+
+	for (size_t k = 1; k + 1 < n; k++) {
+		r += right_turn(xy, n, k) != 0;
+	}
+	return r;
+}
+
+// The length of the points xy from point i to point j.
+static double run_length(const double *xy, size_t i, size_t j)
+{
+	double len = 0;
+
+	for (size_t k = i + 1; k <= j; k++) {
+		len += hypot(xy[2 * k] - xy[(2 * k) - 2],
+			     xy[(2 * k) + 1] - xy[(2 * k) - 1]);
+	}
+	return len;
+}
+
+// How far the track of mt runs from its end at point e (0 or n - 1)
+// the way (ux, uy) before a bend, for the stub out of the pad of its
+// net it ends in (pcb_stub), to the steps of the layout; 0 if it ends
+// in none.
+static double end_stub(const struct router *rt, const struct miter *mt,
+		       size_t e, double ux, double uy)
+{
+	const double *q = mt->p + (2 * e);
+	struct pcb_seg qs = { { q[0], q[1] }, { q[0], q[1] } };
+	struct pcb_piece qp = pcb_new_piece(mt->t->net, mt->t->layer, qs, 0);
+
+	for (size_t j = 0; j < mt->nown; j++) {
+		const struct pcb_piece *o = &mt->own[j];
+		struct pcb_spot sp;
+
+		if (mt->kind[j] != OWN_PAD || pcb_gap(&qp, o) >= PCB_TOUCH) {
+			continue;
+		}
+		pcb_spot(&rt->b, &rt->b.part[o->part], (size_t)o->pad, &sp);
+		return ceil(pcb_stub(&sp, q, ux, uy, mt->t->w) * LAYOUT_UNITS) /
+		       LAYOUT_UNITS;
+	}
+	return 0;
+}
+
+// Whether the run from a to c, at 45 degrees, lies in a pad of the net
+// of the track of mt: legs in a pad go along x and y (pcb(5) Shape).
+static int in_one_pad(const struct miter *mt, const double a[2],
+		      const double c[2])
+{
+	struct pcb_seg sa = { { a[0], a[1] }, { a[0], a[1] } };
+	struct pcb_seg sc = { { c[0], c[1] }, { c[0], c[1] } };
+	struct pcb_piece pa = pcb_new_piece(mt->t->net, mt->t->layer, sa, 0);
+	struct pcb_piece pc = pcb_new_piece(mt->t->net, mt->t->layer, sc, 0);
+
+	if (fabs(c[0] - a[0]) < PCB_SQUARE || fabs(c[1] - a[1]) < PCB_SQUARE) {
+		return 0;
+	}
+	for (size_t j = 0; j < mt->nown; j++) {
+		if (mt->kind[j] == OWN_PAD &&
+		    pcb_gap(&pa, &mt->own[j]) < PCB_TOUCH &&
+		    pcb_gap(&pc, &mt->own[j]) < PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the points of the track of mt from i to j may give way to the
+// points q (nq of them, q[0] point i and the last point j), the rest
+// as they are: the points that go free (point_free), the copper joined
+// as it was (keeps_joins), the runs no longer and legal (run_legal),
+// in no pad at 45 degrees (in_one_pad), the track square and with no
+// more turns at right angles; if so, lays it so in mt->p (from
+// mt->try).
+static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
+		   const double *q, size_t nq)
+{
+	struct pcb_seg gone[STRAIGHT_RUNS], stay[STRAIGHT_RUNS + 2];
+	size_t ngone = 0;
+	size_t nstay = 0;
+	size_t m = 0;
+	double len = 0;
+
+	for (size_t k = i + 1; k < j; k++) {
+		if (!point_free(rt, mt, mt->p + (2 * k), 1)) {
+			return 0;
+		}
+	}
+	for (size_t k = 1; k < nq; k++) {
+		len += hypot(q[2 * k] - q[(2 * k) - 2],
+			     q[(2 * k) + 1] - q[(2 * k) - 1]);
+	}
+	if (len > run_length(mt->p, i, j) + SAME) {
+		return 0;
+	}
+	for (size_t k = 0; k < i; k++) {
+		put_point(mt->try, &m, mt->p + (2 * k));
+	}
+	for (size_t k = 0; k < nq; k++) {
+		put_point(mt->try, &m, q + (2 * k));
+	}
+	for (size_t k = j + 1; k < mt->n; k++) {
+		put_point(mt->try, &m, mt->p + (2 * k));
+	}
+	if (right_turns(mt->try, m) > right_turns(mt->p, mt->n) ||
+	    !track_square(rt, mt, mt->try, m)) {
+		return 0;
+	}
+	for (size_t k = i + 1; k <= j; k++) {
+		const double *a = mt->p + (2 * k) - 2;
+
+		gone[ngone++] =
+			(struct pcb_seg){ { a[0], a[1] }, { a[2], a[3] } };
+	}
+	if (i > 0) {
+		const double *a = mt->p + (2 * i) - 2;
+
+		stay[nstay++] =
+			(struct pcb_seg){ { a[0], a[1] }, { a[2], a[3] } };
+	}
+	for (size_t k = 1; k < nq; k++) {
+		const double *a = q + (2 * k) - 2;
+
+		stay[nstay++] =
+			(struct pcb_seg){ { a[0], a[1] }, { a[2], a[3] } };
+	}
+	if (j + 1 < mt->n) {
+		const double *a = mt->p + (2 * j);
+
+		stay[nstay++] =
+			(struct pcb_seg){ { a[0], a[1] }, { a[2], a[3] } };
+	}
+	if (!keeps_joins(mt, gone, ngone, stay, nstay)) {
+		return 0;
+	}
+	for (size_t k = 1; k < nq; k++) {
+		if (!run_legal(rt, mt, q + (2 * k) - 2, q + (2 * k)) ||
+		    in_one_pad(mt, q + (2 * k) - 2, q + (2 * k))) {
+			return 0;
+		}
+	}
+	memcpy(mt->out, mt->try, 2 * m * sizeof *mt->out);
+	mt->p = mt->out;
+	mt->n = m;
+	return 1;
+}
+
+// Lays points i to j of the track of mt anew with fewer runs, along x
+// or y or at 45 degrees, no longer (span_ok): one run where it is
+// straight, else a run along the longer of x and y and one at 45
+// degrees, either way round, or the run along x or y in two, the cut
+// at 45 degrees between them right past the stub out of the pad an end
+// of the track is in (end_stub).  Returns whether it did.
+static int straighten_span(struct router *rt, struct miter *mt, size_t i,
+			   size_t j)
+{
+	const double *a = mt->p + (2 * i);
+	const double *c = mt->p + (2 * j);
+	double dx = c[0] - a[0];
+	double dy = c[1] - a[1];
+	int alx = fabs(dx) >= fabs(dy); // The longer along x.
+	double lng = alx ? fabs(dx) : fabs(dy);
+	double sht = alx ? fabs(dy) : fabs(dx);
+	double ux = alx ? (dx < 0 ? -1 : 1) : 0;
+	double uy = alx ? 0 : (dy < 0 ? -1 : 1);
+	double s[4];
+	size_t ns = 0;
+
+	if (pcb_square_run(dx, dy)) {
+		double q[4] = { a[0], a[1], c[0], c[1] };
+
+		return j - i > 1 && span_ok(rt, mt, i, j, q, 2);
+	}
+	if (j - i < 3) {
+		// Two runs at least as they are: no fewer.
+		return 0;
+	}
+	// The first run along x or y this long, then the cut, then the
+	// rest along x or y.
+	s[ns++] = lng - sht;
+	s[ns++] = 0;
+	if (i == 0) {
+		s[ns++] = end_stub(rt, mt, 0, ux, uy);
+	}
+	if (j + 1 == mt->n) {
+		s[ns++] = lng - sht - end_stub(rt, mt, j, -ux, -uy);
+	}
+	for (size_t k = 0; k < ns; k++) {
+		double q[8];
+		size_t nq = 0;
+		double b1[2] = { a[0] + (s[k] * ux), a[1] + (s[k] * uy) };
+		double b2[2] = { b1[0] + (alx ? sht * ux : dx),
+				 b1[1] + (alx ? dy : sht * uy) };
+
+		if (s[k] < -SAME || s[k] > lng - sht + SAME) {
+			continue;
+		}
+		put_point(q, &nq, a);
+		put_point(q, &nq, b1);
+		put_point(q, &nq, b2);
+		put_point(q, &nq, c);
+		if (nq - 1 < j - i && span_ok(rt, mt, i, j, q, nq)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Lays track i anew with the fewest runs that keep every rule, no
+// longer (straighten_span over each stretch of up to STRAIGHT_RUNS
+// runs, the longest first, again while it takes any off); returns the
+// runs taken off.
+static size_t straighten_track(struct router *rt, const struct net_pads *np,
+			       size_t i, int edge)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+	struct miter mt;
+	size_t was = t->n;
+	int more = 1;
+
+	if (t->n < 3) {
+		return 0;
+	}
+	miter_open(rt, np, &mt, t, edge);
+	while (more) {
+		more = 0;
+		for (size_t a = 0; !more && a + 2 < mt.n; a++) {
+			for (size_t c = a + STRAIGHT_RUNS < mt.n ?
+						a + STRAIGHT_RUNS :
+						mt.n - 1;
+			     !more && c > a + 1; c--) {
+				// mt.out holds the points once they
+				// change: tried in mt.try.
+				more = straighten_span(rt, &mt, a, c);
+			}
+		}
+	}
+	if (mt.n < was) {
+		free(t->xy);
+		t->xy = mt.out;
+		t->n = mt.n;
+		mt.out = NULL;
+		pcb_index_stale(&rt->b);
+	}
+	miter_close(&mt);
+	return was - t->n;
+}
+
+// Whether the cut of corner k from a to c keeps every rule: the point
+// of the corner may go (point_free, in no pad of its net at all), the
+// copper joined as it was (keeps_joins), its run at 45 degrees legal
+// (run_legal) and the track square (pad stubs not shortened).
 static int cut_ok(struct router *rt, struct miter *mt, size_t k,
 		  const double a[2], const double c[2])
 {
-	const struct pcb_track *t = mt->t;
 	const double *v = mt->p + (2 * k);
 	const double *prev = mt->out + (2 * mt->m) - 2;
 	const double *next = mt->p + (2 * k) + 2;
@@ -7522,46 +7894,9 @@ static int cut_ok(struct router *rt, struct miter *mt, size_t k,
 		{ { a[0], a[1] }, { c[0], c[1] } },
 		{ { c[0], c[1] }, { next[0], next[1] } }
 	};
-	struct pcb_piece g[2], s[3];
-	double ac[4] = { a[0], a[1], c[0], c[1] };
-	struct pcb_track run = *t;
-	struct pcb_piece pc;
 	size_t m = mt->m;
 
-	for (int i = 0; i < 3; i++) {
-		s[i] = pcb_new_piece(t->net, t->layer, stay[i], t->w);
-		if (i < 2) {
-			g[i] = pcb_new_piece(t->net, t->layer, gone[i], t->w);
-		}
-	}
-	for (size_t j = 0; j < mt->nend; j++) {
-		const struct pcb_pt e = mt->end[j];
-
-		if ((pcb_seg_dist(e, gone[0]) <= (t->w / 2) + PCB_ON ||
-		     pcb_seg_dist(e, gone[1]) <= (t->w / 2) + PCB_ON) &&
-		    hypot(e.x - a[0], e.y - a[1]) > PCB_ON &&
-		    hypot(e.x - c[0], e.y - c[1]) > PCB_ON) {
-			return 0;
-		}
-	}
-	for (size_t j = 0; j < mt->nown; j++) {
-		const struct pcb_piece *o = &mt->own[j];
-
-		if (pcb_gap(o, &g[0]) >= PCB_TOUCH &&
-		    pcb_gap(o, &g[1]) >= PCB_TOUCH) {
-			continue;
-		}
-		if (mt->kind[j] == OWN_VIA ||
-		    (pcb_gap(o, &s[0]) >= PCB_TOUCH &&
-		     pcb_gap(o, &s[1]) >= PCB_TOUCH &&
-		     pcb_gap(o, &s[2]) >= PCB_TOUCH)) {
-			return 0;
-		}
-	}
-	run.xy = ac;
-	run.n = 2;
-	pc = pcb_seg_piece(&rt->b, &run, 1);
-	if (!pcb_piece_legal(&rt->b, &pc, mt->edge, NULL)) {
+	if (!keeps_joins(mt, gone, 2, stay, 3) || !run_legal(rt, mt, a, c)) {
 		return 0;
 	}
 	memcpy(mt->try, mt->out, 2 * mt->m * sizeof *mt->try);
@@ -7570,9 +7905,7 @@ static int cut_ok(struct router *rt, struct miter *mt, size_t k,
 	for (size_t j = k + 1; j < mt->n; j++) {
 		put_point(mt->try, &m, mt->p + (2 * j));
 	}
-	run.xy = mt->try;
-	run.n = m;
-	return pcb_track_square(&rt->b, &run, NULL);
+	return track_square(rt, mt, mt->try, m);
 }
 
 // The ends of the cut of corner k of the track of mt with legs leg
@@ -7662,42 +7995,33 @@ static size_t miter_track(struct router *rt, const struct net_pads *np,
 	if (t->n < 3) {
 		return 0;
 	}
-	memset(&mt, 0, sizeof mt);
-	mt.t = t;
-	mt.p = t->xy;
-	mt.n = t->n;
-	mt.edge = edge;
-	mt.out = pcb_alloc(4 * t->n * sizeof *mt.out);
-	mt.try = pcb_alloc(4 * t->n * sizeof *mt.try);
-	own_copper(rt, np, &mt);
+	miter_open(rt, np, &mt, t, edge);
 	put_point(mt.out, &mt.m, t->xy);
 	for (size_t k = 1; k + 1 < t->n; k++) {
-		if (right_turn(t->xy, t->n, k) && corner_free(rt, &mt, k)) {
+		// A corner in a pad is the pad's copper.
+		if (right_turn(t->xy, t->n, k) &&
+		    point_free(rt, &mt, t->xy + (2 * k), 0)) {
 			cut += (size_t)miter_corner(rt, &mt, k);
 		} else {
 			put_point(mt.out, &mt.m, t->xy + (2 * k));
 		}
 	}
 	put_point(mt.out, &mt.m, t->xy + (2 * t->n) - 2);
-	free(mt.try);
-	free(mt.own);
-	free(mt.kind);
-	free(mt.end);
-	if (!cut) {
-		free(mt.out);
-		return 0;
+	if (cut) {
+		free(t->xy);
+		t->xy = mt.out;
+		t->n = mt.m;
+		mt.out = NULL;
+		pcb_index_stale(&rt->b);
 	}
-	free(t->xy);
-	t->xy = mt.out;
-	t->n = mt.m;
-	pcb_index_stale(&rt->b);
+	miter_close(&mt);
 	return cut;
 }
 
-// Whether the copper of connection l may be cut at its corners: the
-// round's own (not a block's), legal and square, of no pair, neck or
-// statement's track.
-static int may_miter(const struct router *rt, long l)
+// Whether the copper of connection l may be tidied: the round's own
+// (not a block's), legal and square, of no pair, neck or statement's
+// track.
+static int may_tidy(const struct router *rt, long l)
 {
 	int n = rt->b.link[l].net;
 	int any = 0;
@@ -7744,26 +8068,29 @@ static void net_pads(const struct pcb *b, struct net_pads *np)
 	}
 }
 
-// Cuts each corner at right angles of the round's copper, kept or laid
-// anew, with a run at 45 degrees where it fits (miter_track), each
-// connection then held to every rule of its copper as a whole
-// (pcb_link_legal), else laid back as it was.  Stops short of the
-// round's budget: what is left is cut in the next round.
-static void miter(struct router *rt)
+// Tidies the round's copper, kept or laid anew, connection by
+// connection: each track laid with the fewest runs that keep every
+// rule (straighten_track), then each corner at right angles cut with a
+// run at 45 degrees where it fits (miter_track); the connection then
+// held to every rule of its copper as a whole (pcb_link_legal), else
+// laid back as it was.  Stops short of the round's budget: what is
+// left is tidied in the next round.
+static void tidy(struct router *rt)
 {
 	struct net_pads np;
+	size_t runs = 0;
 	size_t cut = 0;
 
 	net_pads(&rt->b, &np);
 	for (size_t l = 0; l < rt->b.nlink; l++) {
 		struct pcb_track *was = NULL;
 		size_t nwas = 0;
-		size_t got = 0;
+		size_t got[2] = { 0, 0 };
 
-		if (cpu() - rt->t0 > MITER_BUDGET * ROUND_BUDGET) {
+		if (cpu() - rt->t0 > TIDY_BUDGET * ROUND_BUDGET) {
 			break;
 		}
-		if (!may_miter(rt, (long)l)) {
+		if (!may_tidy(rt, (long)l)) {
 			continue;
 		}
 		for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -7777,9 +8104,11 @@ static void miter(struct router *rt)
 			       2 * t.n * sizeof *t.xy);
 			was = pcb_grow(was, nwas, sizeof *was);
 			was[nwas++] = t;
-			got += miter_track(rt, &np, i, !alone(rt));
+			got[0] += straighten_track(rt, &np, i, !alone(rt));
+			got[1] += miter_track(rt, &np, i, !alone(rt));
 		}
-		if (got && !pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL)) {
+		if ((got[0] || got[1]) &&
+		    !pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL)) {
 			size_t k = 0;
 
 			for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -7792,13 +8121,14 @@ static void miter(struct router *rt)
 				}
 			}
 			pcb_index_stale(&rt->b);
-			got = 0;
+			got[0] = got[1] = 0;
 		}
 		for (size_t k = 0; k < nwas; k++) {
 			free(was[k].xy);
 		}
 		free(was);
-		cut += got;
+		runs += got[0];
+		cut += got[1];
 	}
 	for (size_t n = 0; n < rt->b.nnet; n++) {
 		free(np.pad[n]);
@@ -7806,8 +8136,10 @@ static void miter(struct router *rt)
 	free(np.pad);
 	free(np.npad);
 	if (rt->all->verbose) {
-		(void)fprintf(stderr, "%s: %zu corners cut at 45 degrees\n",
-			      rt->b.file, cut);
+		(void)fprintf(stderr,
+			      "%s: %zu runs taken off tracks, %zu corners cut "
+			      "at 45 degrees\n",
+			      rt->b.file, runs, cut);
 	}
 }
 
@@ -8303,7 +8635,7 @@ static int pass(const struct pcb_run *r)
 	left = route_all(rt, order);
 	plane_vias(rt, order, 1);
 	reshape(rt);
-	miter(rt);
+	tidy(rt);
 	lost_faults(rt);
 	stage[3] = cpu();
 	if (vias_made) {
