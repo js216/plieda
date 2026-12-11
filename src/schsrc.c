@@ -343,6 +343,10 @@ struct reader {
 	struct align_st *aligns;
 	size_t naligns;
 	char *in_align;
+	// Whether the part tried keeps no room of its own round its body,
+	// only the room of the parts placed: one on the line of an align
+	// statement where it finds none with both.
+	int tight;
 };
 
 // Reads the shape NAME.sym: its records (schsym(5)), a line each, or
@@ -1658,7 +1662,7 @@ static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 	if (label_side(rd, q, skip) == -2) {
 		return -2;
 	}
-	padded_box(q, q->dev->shape->flag ? 0 : CLEAR_PAD, cb.a);
+	padded_box(q, q->dev->shape->flag || rd->tight ? 0 : CLEAR_PAD, cb.a);
 	for (size_t i = 0; i < rd->s->npart; i++) {
 		const struct sch_part *o = &rd->s->part[i];
 
@@ -2578,10 +2582,26 @@ static int lay_line(const struct reader *rd, size_t k, int *how, double *t,
 	return 0;
 }
 
-// Whether part k, placed where an align statement puts it, stands clear;
-// if the text of a part placed is in its way, that part's text tries
-// its other sides (one its source gives a side keeps it), and takes the
-// first that leaves both clear.
+// Whether part k stands clear, as clear_unit has it, or, if not, with
+// no room of its own round its body: the room of the parts placed
+// round theirs keeps them apart.
+static int clear_tight(struct reader *rd, size_t k)
+{
+	int ok = clear_unit(rd, k);
+
+	if (!ok) {
+		rd->tight = 1;
+		ok = clear_unit(rd, k);
+		rd->tight = 0;
+	}
+	return ok;
+}
+
+// Whether part k, placed where an align statement puts it, stands clear,
+// as clear_tight has it, so parts on one line may stand as near as the
+// room of one body; if the text of a part placed is in its way, that
+// part's text tries its other sides (one its source gives a side keeps
+// it), and takes the first that leaves both clear.
 static int clear_aligned(struct reader *rd, size_t k)
 {
 	for (int tries = 0; tries < 4; tries++) {
@@ -2589,7 +2609,7 @@ static int clear_aligned(struct reader *rd, size_t k)
 		struct sch_part *p = NULL;
 		int was = 0;
 
-		if (clear_unit(rd, k)) {
+		if (clear_tight(rd, k)) {
 			return 1;
 		}
 		o = in_way(rd, &rd->s->part[k], -1);
@@ -2612,7 +2632,7 @@ static int clear_aligned(struct reader *rd, size_t k)
 			return 0;
 		}
 	}
-	return clear_unit(rd, k);
+	return clear_tight(rd, k);
 }
 
 // Tells that part k cannot stand on the line the align statement a
@@ -4690,7 +4710,7 @@ static int leads_apart(const struct reader *rd, size_t i, size_t k)
 	const struct sch_part *o = &rd->s->part[k];
 	struct clear_boxes cb;
 
-	padded_box(q, q->dev->shape->flag ? 0 : CLEAR_PAD, cb.a);
+	padded_box(q, q->dev->shape->flag || rd->tight ? 0 : CLEAR_PAD, cb.a);
 	padded_box(o, CLEAR_PAD, cb.b);
 	cb.has_lb = label_box(rd->s, o, cb.lb);
 	for (size_t p = 0; p < o->dev->shape->npin; p++) {
