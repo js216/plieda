@@ -454,6 +454,8 @@ static double across(const struct vg *vg)
 // The picture, moved by (sx, sy) pixels, over the window cleared.
 static void moved_picture(struct vg *vg, int sx, int sy)
 {
+	sx -= vg->mx;
+	sy -= vg->my;
 	glMatrixMode(GL_PROJECTION);
 	glPushMatrix();
 	glLoadIdentity();
@@ -467,11 +469,11 @@ static void moved_picture(struct vg *vg, int sx, int sy)
 	glTexCoord2i(0, 0);
 	glVertex2i(sx, sy);
 	glTexCoord2i(1, 0);
-	glVertex2i(sx + vg->w, sy);
+	glVertex2i(sx + vg->tw, sy);
 	glTexCoord2i(1, 1);
-	glVertex2i(sx + vg->w, sy + vg->h);
+	glVertex2i(sx + vg->tw, sy + vg->th);
 	glTexCoord2i(0, 1);
-	glVertex2i(sx, sy + vg->h);
+	glVertex2i(sx, sy + vg->th);
 	glEnd();
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glDisable(GL_TEXTURE_2D);
@@ -479,62 +481,127 @@ static void moved_picture(struct vg *vg, int sx, int sy)
 	glPopMatrix();
 }
 
-// Keeps the window's drawing as the picture, made at the view now.
-static void keep_picture(struct vg *vg)
+// Sizes the buffers of the picture to tw by th.
+static void size_picture(struct vg *vg, int tw, int th)
 {
+	GLint samples = 0;
+
+	glGetIntegerv(GL_SAMPLES, &samples);
+	glBindTexture(GL_TEXTURE_2D, vg->tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexImage2D(GL_TEXTURE_2D, 0, vg->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+		     tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+			       GL_TEXTURE_2D, vg->tex, 0);
+	glBindRenderbuffer(GL_RENDERBUFFER, vg->rcol);
+	glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples,
+					 vg->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+					 tw, th);
+	glBindRenderbuffer(GL_RENDERBUFFER, vg->rdep);
+	glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples,
+					 GL_DEPTH24_STENCIL8, tw, th);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+				  GL_RENDERBUFFER, vg->rcol);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+				  GL_RENDERBUFFER, vg->rdep);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	vg->tw = tw;
+	vg->th = th;
+}
+
+// Draws the picture at the view now: the drawing of the window and a
+// quarter of it more on each side, as far as the buffers may grow, so a
+// pan uncovers drawing, not blank.  Returns whether it could.
+static int make_picture(struct vg *vg)
+{
+	GLint most = 0;
+	int w = vg->w;
+	int h = vg->h;
+
 	if (!vg->fbo) {
 		glGenFramebuffers(1, &vg->fbo);
+		glGenFramebuffers(1, &vg->rfbo);
 		glGenTextures(1, &vg->tex);
+		glGenRenderbuffers(1, &vg->rcol);
+		glGenRenderbuffers(1, &vg->rdep);
 	}
-	if (!vg->fbo || !vg->tex) {
-		return;
+	if (!vg->fbo || !vg->rfbo || !vg->tex || !vg->rcol || !vg->rdep) {
+		return 0;
 	}
-	if (vg->tw != vg->w || vg->th != vg->h) {
-		glBindTexture(GL_TEXTURE_2D, vg->tex);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-				GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
-				GL_NEAREST);
-		glTexImage2D(GL_TEXTURE_2D, 0,
-			     vg->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, vg->w,
-			     vg->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-		glBindTexture(GL_TEXTURE_2D, 0);
-		glBindFramebuffer(GL_FRAMEBUFFER, vg->fbo);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-				       GL_TEXTURE_2D, vg->tex, 0);
+	glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &most);
+	vg->mx = w / 4;
+	vg->my = h / 4;
+	if (w + (2 * vg->mx) > most) {
+		vg->mx = most > w ? (most - w) / 2 : 0;
+	}
+	if (h + (2 * vg->my) > most) {
+		vg->my = most > h ? (most - h) / 2 : 0;
+	}
+	if (vg->tw != w + (2 * vg->mx) || vg->th != h + (2 * vg->my)) {
+		size_picture(vg, w + (2 * vg->mx), h + (2 * vg->my));
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) !=
+	    GL_FRAMEBUFFER_COMPLETE) {
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-		vg->tw = vg->w;
-		vg->th = vg->h;
+		return 0;
 	}
+	glViewport(0, 0, vg->tw, vg->th);
+	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
+		GL_DEPTH_BUFFER_BIT);
+	glMatrixMode(GL_PROJECTION);
+	glPushMatrix();
+	glLoadIdentity();
+	glOrtho(vg->x - (across(vg) * vg->tw / (2 * vg->zoom)),
+		vg->x + (across(vg) * vg->tw / (2 * vg->zoom)),
+		vg->y - (vg->th / (2 * vg->zoom)),
+		vg->y + (vg->th / (2 * vg->zoom)), -1, 1);
+	vg->w = vg->tw;
+	vg->h = vg->th;
+	vg->viewer->draw(vg);
+	vg->w = w;
+	vg->h = h;
+	glPopMatrix();
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, vg->rfbo);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vg->fbo);
-	glBlitFramebuffer(0, 0, vg->w, vg->h, 0, 0, vg->w, vg->h,
+	glBlitFramebuffer(0, 0, vg->tw, vg->th, 0, 0, vg->tw, vg->th,
 			  GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, w, h);
 	vg->cx = vg->x;
 	vg->cy = vg->y;
 	vg->scene_ok = 1;
+	return 1;
 }
 
-// The viewer's drawing.  While a button is down it is kept as a
-// picture, and a frame of a drag shows the picture moved with the view,
-// the edge it uncovers blank, so a pan or a box grows at the speed of
-// the window, not of the drawing; the drawing is made anew when the
-// drag pauses (vg_loop) or ends.  The picture is sRGB as the window is,
-// so its samples are resolved as the window's are and come back as
-// they were.
+// The viewer's drawing.  While a button is down it is drawn as a
+// picture larger than the window, and a frame of a drag shows the
+// picture moved with the view, so a pan or a box grows at the speed of
+// the window, not of the drawing; the picture is made anew when a pan
+// passes its margin, when the drag pauses (vg_loop) and when it ends.
+// The picture is sRGB as the window is, so its samples are resolved as
+// the window's are and come back as they were.
 static void draw_scene(struct vg *vg)
 {
+	int sx = (int)lround((vg->cx - vg->x) * vg->zoom * across(vg));
+	int sy = (int)lround((vg->cy - vg->y) * vg->zoom);
+
+	if (vg->down &&
+	    (!vg->scene_ok || abs(sx) > vg->mx || abs(sy) > vg->my)) {
+		vg->scene_ok = make_picture(vg);
+		sx = sy = 0;
+	}
 	if (!vg->down || !vg->scene_ok) {
 		vg->viewer->draw(vg);
-		if (vg->down) {
-			keep_picture(vg);
-		} else {
-			vg->scene_ok = 0;
-		}
+		vg->scene_ok = 0;
 		return;
 	}
-	moved_picture(vg, (int)lround((vg->cx - vg->x) * vg->zoom * across(vg)),
-		      (int)lround((vg->cy - vg->y) * vg->zoom));
+	moved_picture(vg, sx, sy);
 }
 
 // Whether the picture shown is of a view moved since: the drawing is

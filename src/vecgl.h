@@ -176,12 +176,15 @@ struct vg {
 	// was down (it adds to the selection).
 	int down, moved, lx, ly, mon[4], ax, ay, add;
 	// The picture of the drawing while a button is down, without what
-	// is drawn over it: a framebuffer and its texture (0 none yet),
-	// their size, the view's center it was made at, and whether it
-	// holds the drawing as it is.  A drag only pans the view, grows
-	// its box or measures, so a frame of it moves the picture.
-	unsigned fbo, tex;
-	int tw, th;
+	// is drawn over it, larger than the window by a margin mx, my on
+	// each side: the framebuffer it is drawn in (multisampled as the
+	// window is) and its buffers, the framebuffer of its texture (0
+	// none yet), their size, the view's center it was made at, and
+	// whether it holds the drawing as it is.  A drag only pans the
+	// view, grows its box or measures, so a frame of it moves the
+	// picture.
+	unsigned rfbo, rcol, rdep, fbo, tex;
+	int tw, th, mx, my;
 	double cx, cy;
 	int scene_ok;
 	// The names of the parts, nets and classes of nets (vecgl.c).
