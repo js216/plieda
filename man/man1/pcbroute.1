@@ -32,7 +32,8 @@ or stdin (a missing file is empty) and writing it with the copper.
 An unknown group is a fault; a group with no round is written back
 unchanged, with a note.
 .PP
-Kept copper is not moved; the rest is routed anew round it.
+Kept copper is not moved, but for its corners cut (below); the rest is
+routed anew round it.
 A connection is kept while its statements, pads and width are
 unchanged and it is still legal.
 Blocks' copper comes from their sections and is not rerouted, but
@@ -60,6 +61,10 @@ an exact place a statement gives are laid before the others.
 A small two-pin part (pads 1 mm2 or less) has its pad on its plane's
 layer relieved, joined by a neck along the pad's long side.
 Of a plane net only on and path connections are routed.
+Last, each corner of two runs at right angles of the round's own
+copper, kept or laid anew, is cut with a run at 45 degrees where it
+fits (pcb(5) Shape), its legs the longest that fit up to three times
+the track's width; a round short of time leaves the rest to the next.
 .PP
 Each connection keeps clearance and the edge rule, stays out of pass
 strips, clear courtyards and, for other nets, screw keep-outs
@@ -79,8 +84,8 @@ out smaller blocks, or give their way by path, pass or on.
 With
 .B \-v
 each net, via, decoupling join laid as a stub and a 45, kept
-connection laid anew or kept unsquare, and round's time is told on
-stderr.
+connection laid anew or kept unsquare, round's corners cut, and round's
+time is told on stderr.
 A copy is not routed but copied from its source.
 .SH DIAGNOSTICS
 Each fault is a line, FILE: net NAME:, then what failed and the
