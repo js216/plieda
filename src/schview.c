@@ -17,8 +17,8 @@
 // (its symbol's body, a text of it) selects the part, of the smallest
 // such element, and prints "select NAME" on stdout; a click on none
 // clears the selection here alone, and prints nothing.  A click on a
-// wire, a dot or a pin's end out of any part, or on a global's mark or
-// name, selects the net, drawn light cyan with its flags, its name in
+// wire, a dot, a pin's end or a name of a net out of any part, or on a
+// global's mark or name, selects the net, drawn light cyan with its flags, its name in
 // the upper right corner, after its class and a colon if it has one
 // (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout, then
 // "pins PIN..." of its wires (vec(5) wire records), and the nearest
@@ -101,7 +101,7 @@ static const char *const help[] = {
 	"left drag left  select the parts it touches (labels aside)",
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
-	"click a wire    select it and its net, print them (a dot, a pin too)",
+	"click a wire    select it and its net, print them (a name, a pin too)",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
@@ -138,8 +138,9 @@ struct flag {
 	size_t page;
 };
 
-// What a click selects a net by: a wire, a dot or a pin's end, of the
-// net (vg_net), by page; a pin's end is a point, a dot a disk.
+// What a click selects a net by: a wire, a dot, a pin's end or a text
+// of the net (a name on its wire), of the net (vg_net), by page; a
+// pin's end is a point, a dot a disk, a text its box a to b (r -1).
 struct hit {
 	double a[2], b[2], r;
 	int net;
@@ -928,8 +929,9 @@ static int group_at(struct vg *vg, int px, int py, unsigned char *in)
 }
 
 // A click: on a flag, as flag_click; on a part, the part (vgview's); on
-// a wire, a dot or a pin's end out of any part, within 3 pixels, its
-// net selected and the part cleared; on nothing, both cleared.
+// a wire, a dot, a pin's end or a name of a net out of any part, within
+// 3 pixels, its net and its nearest wire selected and the part cleared;
+// on nothing, all cleared.
 static int click(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
@@ -938,6 +940,7 @@ static int click(struct vg *vg, int px, int py)
 	double x = w.x;
 	double y = w.y;
 	double tol = 3 / sv->vg.zoom;
+	size_t i = 0;
 
 	if (flag_click(sv, x, y, tol)) {
 		return 1;
@@ -947,7 +950,7 @@ static int click(struct vg *vg, int px, int py)
 	if (pick(&sv->vg, x, y, tol) >= 0) {
 		return 0;
 	}
-	for (size_t i = 0; i < sv->nhits; i++) {
+	for (i = 0; i < sv->nhits; i++) {
 		const struct hit *h = &sv->hits[i];
 		double dx = h->b[0] - h->a[0];
 		double dy = h->b[1] - h->a[1];
@@ -955,6 +958,15 @@ static int click(struct vg *vg, int px, int py)
 		double u = NAN;
 
 		if (h->page != sv->now) {
+			continue;
+		}
+		if (h->r < 0) {
+			const double b[4] = { h->a[0], h->a[1], h->b[0],
+					      h->b[1] };
+
+			if (box_dist(b, x, y) <= tol) {
+				break;
+			}
 			continue;
 		}
 		u = l > 0 ? ((x - h->a[0]) * dx + (y - h->a[1]) * dy) / l : 0;
@@ -965,12 +977,15 @@ static int click(struct vg *vg, int px, int py)
 		}
 		if (hypot(x - h->a[0] - (u * dx), y - h->a[1] - (u * dy)) <=
 		    h->r + tol) {
-			sv->sel_net = h->net;
-			sv->sel_wire = wire_at(sv, h->net, x, y);
-			vg_select(&sv->vg, -1);
-			report_net(sv, h->net);
-			return 1;
+			break;
 		}
+	}
+	if (i < sv->nhits) {
+		sv->sel_net = sv->hits[i].net;
+		sv->sel_wire = wire_at(sv, sv->sel_net, x, y);
+		vg_select(&sv->vg, -1);
+		report_net(sv, sv->sel_net);
+		return 1;
 	}
 	return 0;
 }
@@ -1232,7 +1247,8 @@ static void pin_end(struct schv *sv, const struct page_reader *pr, double x,
 		    double y)
 {
 	for (size_t i = pr->first; i < sv->nhits; i++) {
-		if ((hypot(sv->hits[i].a[0] - x, sv->hits[i].a[1] - y) <
+		if (sv->hits[i].r >= 0 &&
+		    (hypot(sv->hits[i].a[0] - x, sv->hits[i].a[1] - y) <
 			     PIN_TOL ||
 		     hypot(sv->hits[i].b[0] - x, sv->hits[i].b[1] - y) <
 			     PIN_TOL)) {
@@ -1322,6 +1338,13 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 		l = e ? e + 1 : NULL;
 		if (!span_record(&pr, line)) {
 			page_record(sv, &pr, line);
+		} else if (pr.net >= 0) {
+			const double *b = pr.sp[pr.nsp - 1].b;
+			struct hit h = {
+				{ b[0], b[1] }, { b[2], b[3] }, -1, pr.net, pg
+			};
+
+			add_hit(sv, &h);
 		}
 	}
 }

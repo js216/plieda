@@ -18,9 +18,11 @@ The wheel zooms, the right or middle button pans; PgDn, PgUp and g N
 turn pages.
 .PP
 A left drag selects parts on the page (right: window, left: crossing;
-Shift adds); a click selects a part (Shift toggles), else a net (its
-name and class in the corner); a click on a port goes to its next page,
-on a listed page number to that page, centered on the port there.
+Shift adds); a click selects a part (Shift toggles), else a net, by
+a wire, a dot, a pin's end, a name on its wire or a global's or a
+label's flag (its name and class in the corner); a click on a port goes
+to its next page, on a listed page number to that page, centered on the
+port there.
 Selections print
 .B select
 and
@@ -33,9 +35,10 @@ then
 .B pins
 .IR PIN ...
 (the pins its wires join on every page, as REF.PIN, in order).
-A click on a wire, a dot or a pin's end selects the wire too, the
-nearest (of two, the shorter), yellow over its net's cyan, and a click
-on a global's mark or name the wire to its flag; three more lines
+A click on a wire, a dot, a pin's end or a net's name selects the wire
+too, the nearest (of two, the shorter), yellow over its net's cyan, and
+a click on a global's or a label's flag the wire to its flag; three
+more lines
 follow, of the wire's
 .IR vec (5)
 records:
