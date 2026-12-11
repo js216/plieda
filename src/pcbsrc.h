@@ -289,6 +289,10 @@ struct pcb {
 	// The size of a designator, which the rule tries first and a ref
 	// statement takes when it says none.
 	double refsize;
+	// The silkscreen: its least line width, its least text height (the
+	// smallest a designator by rule shrinks to), and the least gap from
+	// its ink to a mask opening or an unplated hole.
+	double silkwidth, silktext, silkgap;
 	// The least gap between two zones of other nets on one layer: the
 	// planes, the regions of planes and the areas.
 	double zonegap;

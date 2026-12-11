@@ -43,7 +43,11 @@ leaves the name and its dash off (F_Cu.gbr, PTH.drl).
 The mask opens 0.05 mm round each pad and over plated holes, and over
 an unplated hole as wide as its drill; vias are tented.
 Paste covers each pad that takes it (not nopaste pads or holes).
-The silkscreen is footprint silk and designators, cut by the mask.
+The silkscreen is footprint silk, designators and texts, cut rule
+silkgap
+.RI ( pcb (5),
+0.15) clear of each mask opening (round about a round pad, a box
+about any other) and unplated hole.
 Planes reach 0.3 mm in from the outline; regions and areas are drawn as
 .IR pcb (5)
 cuts them, as G36 regions with clear holes.

@@ -77,6 +77,7 @@
 
 #include "pcbgeom.h"
 #include "pcbsrc.h"
+#include "stroke.h"
 #include "util.h"
 #include <math.h>
 #include <stdarg.h>
@@ -88,7 +89,7 @@
 #define SLACK PCB_SLACK // What a rule lets go of rounding, in mm.
 #define ON PCB_ON // A point this near copper is on it, in mm.
 #define MEET 1e-9 // Courtyards that overlap by less do not, as pcb_clash's.
-#define STROKE_STEP 0.05 // The step along a stroke against an opening.
+#define STROKE_STEP 0.05 // The step along a stroke to where it crosses.
 // Inked strokes nearer than this past touching overlap, in mm: of the
 // layout's rounding and more, less than any line's width.
 #define INK_TOUCH 0.005
@@ -266,26 +267,6 @@ static void fault(struct check *ck, const char *what, double x, double y)
 	fault_hint(ck, what, x, y, "");
 }
 
-// Whether a stroke runs into the box, by points along it STROKE_STEP
-// apart.
-static int stroke_in(const struct pcb_stroke *s, const double o[4])
-{
-	double len = hypot(s->x1 - s->x0, s->y1 - s->y0);
-	double r = s->w / 2;
-	int n = 1 + (int)(len / STROKE_STEP);
-
-	for (int i = 0; i <= n; i++) {
-		double x = s->x0 + ((s->x1 - s->x0) * i / n);
-		double y = s->y0 + ((s->y1 - s->y0) * i / n);
-
-		if (x > o[0] - r && x < o[2] + r && y > o[1] - r &&
-		    y < o[3] + r) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 // The parts against each other: no two courtyards on one side overlap
 // (of a pair an overlap statement names, a note), and no courtyard on
 // either side, nor any via, comes into the keep-out of a hole a screw
@@ -429,21 +410,54 @@ static void refs_overlap(struct check *ck, const struct pcb_strokes *ss,
 	fault_hint(ck, msg, a[0], a[1], hint);
 }
 
+// The silkscreen the designator of part q is on, 1 the bottom; -1 for
+// none.
+static int ref_side(const struct pcb_strokes *ss, size_t q)
+{
+	for (size_t i = 0; i < ss->nt; i++) {
+		if (ss->t[i].part == q) {
+			return ss->t[i].bottom;
+		}
+	}
+	return -1;
+}
+
+// Every designator found room; one with none is told alone, not by
+// what it runs into.
+static void check_room(struct check *ck, const struct pcb_strokes *ss)
+{
+	for (size_t i = 0; i < ss->nt; i++) {
+		const struct pcb_text *t = &ss->t[i];
+		char msg[MSG_LEN];
+		char hint[HINT_LEN];
+
+		if (!no_room(ss, t->part)) {
+			continue;
+		}
+		source_hint(ck, ss, t->part, hint);
+		(void)snprintf(msg, sizeof msg,
+			       "the designator of %s has no room at %.1f mm",
+			       label(ck, &ck->b.part[t->part]), t->size);
+		fault_hint(ck, msg, t->x, t->y, hint);
+	}
+}
+
 // No two designators of one side overlap.
 static void check_refs(struct check *ck, const struct pcb_strokes *ss)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		double a[4];
 
-		if (!pcb_ref_box(ss, q, a)) {
+		if (no_room(ss, q) || !pcb_ref_box(ss, q, a)) {
 			continue;
 		}
 		for (size_t o = q + 1; o < ck->b.npart; o++) {
 			double c[4];
 
-			if (ck->b.part[o].bottom == ck->b.part[q].bottom &&
-			    pcb_ref_box(ss, o, c) && a[0] < c[2] &&
-			    c[0] < a[2] && a[1] < c[3] && c[1] < a[3]) {
+			if (ref_side(ss, o) == ref_side(ss, q) &&
+			    !no_room(ss, o) && pcb_ref_box(ss, o, c) &&
+			    a[0] < c[2] && c[0] < a[2] && a[1] < c[3] &&
+			    c[1] < a[3]) {
 				const size_t qo[2] = { q, o };
 
 				refs_overlap(ck, ss, qo, a);
@@ -470,52 +484,104 @@ static const char *silk_of(struct check *ck, const struct pcb_stroke *s)
 	return buf;
 }
 
-// Whether stroke s runs into the opening o of the mask round the pad
-// at: of a round pad or a hole, a disk, as wide as the pad or the
-// drill, whichever is wider; of any other pad, its box (stroke_in).  An
-// unplated hole's opening is its drill (silk_over_pad).
-static int stroke_on_opening(const struct check *ck, const struct pcb_stroke *s,
-			     struct pcb_end at, const double o[4])
+// The gap from the ink of stroke s to the opening o of the mask round
+// the pad at, 0 where they meet: of a round pad or a hole, a disk, as
+// wide as the pad or the drill, whichever is wider; of any other pad,
+// its box.  An unplated hole's opening is its drill (silk_near_pad).
+static double opening_gap(const struct check *ck, const struct pcb_stroke *s,
+			  struct pcb_end at, const double o[4])
 {
 	struct pcb_spot sp;
 	struct pcb_seg g = { { s->x0, s->y0 }, { s->x1, s->y1 } };
-	double grow = NAN;
+	struct pcb_piece ink = pcb_new_piece(-1, 0, g, s->w);
+	struct pcb_piece op = ink;
 
 	pcb_spot(&ck->b, &ck->b.part[at.part], at.pad, &sp);
 	if (sp.shape != PAD_CIRCLE && sp.layer >= 0 && sp.drill <= sp.w) {
-		return stroke_in(s, o);
+		op.rect = 1;
+		op.ax = o[0];
+		op.ay = o[1];
+		op.bx = o[2];
+		op.by = o[3];
+		op.r = 0;
+	} else {
+		op.ax = op.bx = sp.x;
+		op.ay = op.by = sp.y;
+		op.r = (fmax(sp.w, sp.drill) / 2) +
+		       (((o[2] - o[0]) - sp.w) / 2);
 	}
-	grow = ((o[2] - o[0]) - sp.w) / 2;
-	return pcb_seg_dist((struct pcb_pt){ sp.x, sp.y }, g) <
-	       (fmax(sp.w, sp.drill) / 2) + grow + (s->w / 2) - INK_TOUCH;
+	return pcb_gap(&ink, &op);
 }
 
-// Whether stroke i of ss runs over a pad of its side, or an unplated
-// hole; if so, tells it, once for its part.
-static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
+// Stroke s for a message: a part's designator or silkscreen graphics,
+// or a text statement's text.
+static const char *stroke_name(struct check *ck, const struct pcb_stroke *s)
+{
+	static char buf[NAME_LEN];
+
+	if (s->part >= ck->b.npart) {
+		return silk_of(ck, s);
+	}
+	(void)snprintf(buf, sizeof buf, "the %s of %s",
+		       s->ref ? "designator" : "silkscreen graphics",
+		       label(ck, &ck->b.part[s->part]));
+	return buf;
+}
+
+// Tells that stroke s runs over thing (a pad, an unplated hole), or is
+// gap from it under rule silkgap; with a designator's hint.
+static void tell_near(struct check *ck, const struct pcb_strokes *ss,
+		      const struct pcb_stroke *s, const char *thing, double gap)
+{
+	char msg[LONG_MSG_LEN];
+	char hint[HINT_LEN] = "";
+	// Graphics are many lines; a designator or a text is one thing.
+	int many = s->part < ck->b.npart && !s->ref;
+
+	if (s->ref && s->part < ck->b.npart) {
+		source_hint(ck, ss, s->part, hint);
+	}
+
+	if (gap <= TOUCH) {
+		(void)snprintf(msg, sizeof msg, "%s %s over %s",
+			       stroke_name(ck, s), many ? "run" : "runs",
+			       thing);
+	} else {
+		(void)snprintf(msg, sizeof msg,
+			       "%s %s %.3f mm from %s, under rule silkgap %.3f",
+			       stroke_name(ck, s), many ? "are" : "is", gap,
+			       thing, ck->b.silkgap);
+	}
+	fault_hint(ck, msg, s->x0, s->y0, hint);
+}
+
+// Whether stroke i of ss comes within rule silkgap of the mask opening
+// of a pad of its side, or of an unplated hole; if so, tells it, once
+// for its thing.  A designator with no room is check_room's.
+static int silk_near_pad(struct check *ck, const struct pcb_strokes *ss,
 			 size_t i)
 {
 	const struct pcb_stroke *s = &ss->s[i];
+	double lim = ck->b.silkgap - SLACK;
 
-	for (size_t q = 0; q < ck->b.npart; q++) {
+	for (size_t q = 0; s->ref != 2 && q < ck->b.npart; q++) {
 		for (size_t k = 0;
 		     ck->b.part[q].placed && k < ck->b.part[q].fp->npad; k++) {
 			struct pcb_end at = { q, k };
-			char msg[MSG_LEN];
-			char hint[HINT_LEN] = "";
+			char pad[NAME_LEN];
 			double o[4];
+			double gap = NAN;
 
-			if (!pcb_opening(&ck->b, at, s->bottom, o) ||
-			    !stroke_on_opening(ck, s, at, o)) {
+			if (!pcb_opening(&ck->b, at, s->bottom, o)) {
 				continue;
 			}
-			if (s->ref && s->part < ck->b.npart) {
-				source_hint(ck, ss, s->part, hint);
+			gap = opening_gap(ck, s, at, o);
+			if (!(gap < lim || gap <= TOUCH)) {
+				continue;
 			}
-			(void)snprintf(msg, sizeof msg,
-				       "the silkscreen of %s runs over pad %s",
-				       silk_of(ck, s), pad_name(ck, q, k));
-			fault_hint(ck, msg, s->x0, s->y0, hint);
+			(void)snprintf(pad, sizeof pad, "pad %s",
+				       pad_name(ck, q, k));
+			tell_near(ck, ss, s, pad, gap);
 			return 1;
 		}
 		for (size_t k = 0;
@@ -524,22 +590,18 @@ static int silk_over_pad(struct check *ck, const struct pcb_strokes *ss,
 						   { s->x1, s->y1 } };
 			struct pcb_disk d;
 			char hole[NAME_LEN];
-			char msg[MSG_LEN];
-			char hint[HINT_LEN] = "";
+			double gap = NAN;
 
 			pcb_npth_at(&ck->b.part[q], k, &d);
-			if (pcb_seg_dist((struct pcb_pt){ d.x, d.y }, g) >=
-			    d.r + (s->w / 2) - INK_TOUCH) {
+			gap = fmax(pcb_seg_dist((struct pcb_pt){ d.x, d.y },
+						g) -
+					   d.r - (s->w / 2),
+				   0);
+			if (!(gap < lim || gap <= TOUCH)) {
 				continue;
 			}
-			if (s->ref && s->part < ck->b.npart) {
-				source_hint(ck, ss, s->part, hint);
-			}
 			pcb_npth_name(&ck->b.part[q], hole, sizeof hole);
-			(void)snprintf(msg, sizeof msg,
-				       "the silkscreen of %s runs over %s",
-				       silk_of(ck, s), hole);
-			fault_hint(ck, msg, s->x0, s->y0, hint);
+			tell_near(ck, ss, s, hole, gap);
 			return 1;
 		}
 	}
@@ -648,7 +710,7 @@ static void check_ref_edge(struct check *ck, const struct pcb_strokes *ss)
 		char hint[HINT_LEN];
 		double a[4];
 
-		if (!pcb_ref_box(ss, q, a) ||
+		if (no_room(ss, q) || !pcb_ref_box(ss, q, a) ||
 		    pcb_edge_dist(&ck->b, 1, a, 0, NULL) >=
 			    ck->b.edge - SLACK) {
 			continue;
@@ -713,7 +775,8 @@ static struct ink ink_of(const struct check *ck, const struct pcb_strokes *ss)
 		double h = t->w / 2;
 		double *b = k.box[o];
 
-		if (o >= k.nown) {
+		// A designator with no room is check_room's.
+		if (o >= k.nown || t->ref == 2) {
 			continue;
 		}
 		if (k.side[o] < 0) {
@@ -919,6 +982,62 @@ static void check_ink_edge(struct check *ck, const struct pcb_strokes *ss,
 	}
 }
 
+// The height of the text of thing o, a designator or a text statement's
+// (its pen is STROKE_PEN of its height, stroke.h); 0 for graphics.
+static double ink_height(const struct check *ck, const struct pcb_strokes *ss,
+			 const struct ink *k, size_t o)
+{
+	size_t np = ck->b.npart;
+
+	for (size_t i = 0; ink_kind(ck, o) == INK_REF && i < ss->nt; i++) {
+		if (ss->t[i].part == o - np) {
+			return ss->t[i].size;
+		}
+	}
+	return ink_kind(ck, o) == INK_TEXT ? ss->s[k->first[o]].w / STROKE_PEN :
+					     0;
+}
+
+// No line of the silkscreen narrower than rule silkwidth, no text
+// lower than rule silktext: one fault a thing, its height first.
+static void check_silk_size(struct check *ck, const struct pcb_strokes *ss,
+			    const struct ink *k)
+{
+	for (size_t o = 0; o < k->nown; o++) {
+		char name[NAME_LEN];
+		char msg[LONG_MSG_LEN];
+		double h = 0;
+		size_t at = k->first[o];
+
+		if (k->side[o] < 0) {
+			continue;
+		}
+		for (size_t i = at; i != (size_t)-1; i = k->next[i]) {
+			at = ss->s[i].w < ss->s[at].w ? i : at;
+		}
+		h = ink_height(ck, ss, k, o);
+		ink_name(ck, o, name, sizeof name);
+		if (h > 0 && h < ck->b.silktext - SLACK) {
+			(void)snprintf(msg, sizeof msg,
+				       "%s is %.2f mm tall, under rule "
+				       "silktext %.2f",
+				       name, h, ck->b.silktext);
+		} else if (ss->s[at].w < ck->b.silkwidth - SLACK) {
+			(void)snprintf(msg, sizeof msg,
+				       "%s %s %.3f mm wide, under rule "
+				       "silkwidth %.3f",
+				       name,
+				       ink_kind(ck, o) == INK_GRAPHICS ?
+					       "are" :
+					       "is stroked",
+				       ss->s[at].w, ck->b.silkwidth);
+		} else {
+			continue;
+		}
+		fault(ck, msg, ss->s[at].x0, ss->s[at].y0);
+	}
+}
+
 // The silkscreen against the openings of the mask: one fault a part.
 static void check_silk(struct check *ck)
 {
@@ -928,9 +1047,11 @@ static void check_silk(struct check *ck)
 
 	struct ink k = ink_of(ck, &ss);
 
+	check_room(ck, &ss);
 	check_refs(ck, &ss);
 	check_shrunk(ck, &ss);
 	check_ref_edge(ck, &ss);
+	check_silk_size(ck, &ss, &k);
 	check_ink(ck, &ss, &k);
 	check_ink_edge(ck, &ss, &k);
 	free_ink(&k);
@@ -949,8 +1070,9 @@ static void check_silk(struct check *ck)
 			fault(ck, msg, s[i].x0, s[i].y0);
 			off = s[i].part;
 		}
-		if (silk_over_pad(ck, &ss, i)) {
-			while (i + 1 < ss.n && s[i + 1].part == s[i].part) {
+		if (silk_near_pad(ck, &ss, i)) {
+			while (i + 1 < ss.n && s[i + 1].part == s[i].part &&
+			       s[i + 1].ref == s[i].ref) {
 				i++;
 			}
 		}

@@ -627,8 +627,8 @@ static void ref_text(const struct plotter *pl, const struct pcb_strokes *ss,
 	}
 }
 
-// The silkscreen of one side, cut where the mask opens and at the
-// unplated holes.
+// The silkscreen of one side, cut rule silkgap clear of where the mask
+// opens (round about a round pad) and of the unplated holes.
 static void silk(const struct plotter *pl, int bottom)
 {
 	const struct pcb *b = pl->b;
@@ -662,15 +662,18 @@ static void silk(const struct plotter *pl, int bottom)
 		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
 		     k++) {
 			double o[4];
-
+			struct pcb_spot sp;
 			struct pcb_end at = { q, k };
 
 			if (pcb_opening(b, at, bottom, o)) {
+				double g = 2 * b->silkgap;
 				struct plot_flash fl = { 1, (o[0] + o[2]) / 2,
 							 (o[1] + o[3]) / 2,
-							 o[2] - o[0],
-							 o[3] - o[1] };
+							 o[2] - o[0] + g,
+							 o[3] - o[1] + g };
 
+				pcb_spot(b, &b->part[q], k, &sp);
+				fl.rect = sp.shape != PAD_CIRCLE;
 				p->flash(pl->ctx, fl);
 			}
 		}
@@ -680,8 +683,10 @@ static void silk(const struct plotter *pl, int bottom)
 			struct pcb_disk d;
 
 			pcb_npth_at(&b->part[q], k, &d);
-			p->flash(pl->ctx, (struct plot_flash){ 0, d.x, d.y,
-							       2 * d.r, 0 });
+			p->flash(pl->ctx,
+				 (struct plot_flash){
+					 0, d.x, d.y,
+					 (2 * d.r) + (2 * b->silkgap), 0 });
 		}
 	}
 	p->dark(pl->ctx, 1);

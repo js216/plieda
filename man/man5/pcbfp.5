@@ -36,6 +36,10 @@ its wall
 .RI ( pcb (5)),
 no silkscreen on it; keep K is as for a hole, of every net.
 Pads of one name are one pin, joined inside the part.
+Silk draws lines W wide through the points; under the board's rule
+silkwidth, or within its rule silkgap of a mask opening or an
+unplated hole, they are a fault
+.RI ( pcb (5)).
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
 The assembly record gives the body for pick and place: its centre
@@ -77,8 +81,8 @@ drill 0 0 2.1
 A body outline with a mark at pin 1:
 .PP
 .nf
-silk 0.12 -3.4 2.55 1.95 2.55
-silk 0.12 -1.95 -2.55 1.95 -2.55
+silk 0.15 -3.4 2.55 1.95 2.55
+silk 0.15 -1.95 -2.55 1.95 -2.55
 .fi
 .SH SEE ALSO
 pcb(5)

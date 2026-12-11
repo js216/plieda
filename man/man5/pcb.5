@@ -34,6 +34,7 @@ rule viagap D | maskweb D | drillgap D | holegap D
 rule planemargin D
 rule edge D [except PART...]
 rule railtrack L | decap L | probe D | refsize S
+rule silkwidth W | silktext H | silkgap D
 rule zonegap D [on LAYER]
 footprint MPN FP                     footprint of a part number or type
 block GROUP                          a group laid out alone
@@ -68,8 +69,10 @@ area NET on LAYER over THING... [GAP]
 area NET on LAYER poly X Y X Y X Y... of PART
 clear PART|GROUP
 unplaced GROUP
-ref PART|GROUP SIDE [ALIGN] [rot 90] [size H]
-ref PART at DX DY [rot R] [size H] of PART
+ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
+ref PART|GROUP [top|bottom]
+ref PART|GROUP off
+ref PART at DX DY [rot R] [size H] of PART [top|bottom]
 text TEXT at X Y [size H] [bottom]
 note TEXT                            for the readers
 .fi
@@ -135,8 +138,15 @@ between zones (planes, regions, areas) of two nets on one layer (0.5,
 at least rule clearance, less is a fault), per layer with on LAYER, the
 last line holding;
 .B refsize
-designator size, 0.5 to 0.8 (0.8; outside is a fault), for copying a
-reference's small text, with a note naming it.
+designator size, 0.5 to 2.0 (1.0; outside is a fault);
+.B silkwidth
+the narrowest silkscreen line (0.15);
+.B silktext
+the lowest designator or text (1.0);
+.B silkgap
+silkscreen ink to a mask opening or an unplated hole (0.15).
+Silkscreen past these three is a fault, from a footprint, a designator
+or a text alike; the defaults are JLCPCB's least.
 .PP
 decap CAP.PIN PIN L allows L for that one join where no place is
 nearer:
@@ -334,19 +344,25 @@ stays, a fault.
 .B ref
 SIDE puts a designator by that side of the courtyard, at its start,
 middle (default) or end, rot 90 reading upward, H tall (rule refsize);
+top or bottom prints it on that side's silkscreen, not its part's,
+reading there as any text of the side; off leaves it off;
 at DX DY of PART centers it exactly at that point of PART's frame:
 from its origin, turned and mirrored with it as its pads are; rot R
 turns it R more than PART, reading left to right or upward.
 A group's ref holds for its parts without one.
-Without ref a designator takes the first clear place by its courtyard,
-sizes from refsize down to 0.5, never moving a part;
+Without ref, or with only top or bottom, a designator takes the first
+clear place by its courtyard,
+sizes from refsize down to rule silktext, never moving a part, clear
+of courtyards, of other designators and by rule silkgap of mask
+openings and unplated holes;
 .IR pcbcheck (1)
 tells one with no room or shrunk.
 .B text
 writes on the top (or bottom) silkscreen, baseline from X Y, H tall
-(0.8).
+(1.0).
 Both use the stroke font of
-.IR vec (5).
+.IR vec (5),
+stroked 0.15 of their height (0.15 mm at 1.0).
 .B unplaced
 leaves a group off the board, and out of any block holding it: its
 nets wait unrouted, plane vias aside.
