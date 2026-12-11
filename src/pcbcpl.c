@@ -6,7 +6,8 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and the lock,
 // and writes the component placement list as CSV (RFC 4180), a row for
-// each part on the board but those not fitted (dnp), in the order of the
+// each part on the board but those not fitted (dnp) or of a footprint
+// of cpl no, in the order of the
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
 // seen from the top), Layer (Top or Bottom) and Rotation (of the body's
 // zero, in degrees counterclockwise, in (-180, 180]), as KiCad's
@@ -55,7 +56,7 @@ static int faults(const struct pcb *b)
 		const struct pcb_part *p = &b->part[q];
 		size_t o = 0;
 
-		if (!p->fp || p->dnp) {
+		if (!p->fp || p->dnp || p->fp->nocpl) {
 			continue;
 		}
 		if (!p->placed) {
@@ -124,7 +125,7 @@ int main(int argc, char **argv)
 	failed = faults(&b) > 0;
 	part = (const struct pcb_part **)xcalloc(b.npart + 1, sizeof *part);
 	for (size_t q = 0; q < b.npart; q++) {
-		if (b.part[q].fp && !b.part[q].dnp) {
+		if (b.part[q].fp && !b.part[q].dnp && !b.part[q].fp->nocpl) {
 			part[n++] = &b.part[q];
 		}
 	}

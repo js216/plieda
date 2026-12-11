@@ -508,6 +508,12 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			}
 		} else if (!strcmp(w[0], "assembly")) {
 			assembly_record(b, line, f, w, n);
+		} else if (n == 2 && !strcmp(w[0], "bom") &&
+			   !strcmp(w[1], "no")) {
+			f->nobom = 1;
+		} else if (n == 2 && !strcmp(w[0], "cpl") &&
+			   !strcmp(w[1], "no")) {
+			f->nocpl = 1;
 		} else {
 			pcb_error(b, line, "%s: a bad record %s", f->name,
 				  w[0]);

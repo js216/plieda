@@ -67,6 +67,9 @@ struct fp {
 	// zero turned from the origin and zero; has_asm 0 for none.
 	int has_asm;
 	double asm_x, asm_y, asm_rot;
+	// Left off the bill of materials (bom no) and off the placement
+	// list (cpl no): bare copper, nothing to buy or place.
+	int nobom, nocpl;
 };
 
 // A part: its name from the schematic (ch1.gain.rf), its designator,

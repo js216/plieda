@@ -84,7 +84,7 @@ static int by_seq(const void *lhs, const void *rhs)
 }
 
 // Gathers the parts of b, on the board and off it, but those left off
-// the bill of materials (bom no), in the order of the netlist, and the
+// the bill of materials (bom no, of the part or its footprint), in the order of the netlist, and the
 // names of their fields in the order of first sight.
 static void gather(const struct pcb *b, struct bom *m)
 {
@@ -95,7 +95,7 @@ static void gather(const struct pcb *b, struct bom *m)
 		const struct pcb_part *q = i < b->npart ? &b->part[i] :
 							  &b->off[i - b->npart];
 
-		if (!q->nobom) {
+		if (!q->nobom && !(q->fp && q->fp->nobom)) {
 			m->part[m->npart++] = q;
 		}
 	}
