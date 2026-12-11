@@ -1225,6 +1225,140 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 	}
 }
 
+static int underlines(const struct sch_part *q, double l[4]);
+
+// How many units out from its pin the line under the name of flag q
+// reaches, or 0 if it has none.
+static int under_units(const struct sch_part *q)
+{
+	double l[4];
+
+	return q->dev->shape->flag && underlines(q, l) ?
+		       hi(fabs(l[2] - l[0]) / GRID) :
+		       0;
+}
+
+// Whether the edge of step st is free for group gr to lay, to the
+// point a: no wire on it, and, but at pin end, nothing at a.
+static int lay_free(const struct draw *dr, struct gstep st, int a, int end)
+{
+	int e = edge(dr, st);
+
+	return e >= 0 && dr->eown[e] < 0 &&
+	       (end ||
+		(!dr->blocked[a] && dr->pinnet[a] == -1 && !ways(dr, a, NULL)));
+}
+
+// Whether the source says a wire from the pin end i of group gr to
+// another of its pins.
+static int wire_said(const struct draw *dr, const struct group *gr, size_t i)
+{
+	const struct sch_end *e = &dr->sch.net[gr->net].end[gr->end[i]];
+
+	for (size_t h = 0; h < dr->sch.nhint; h++) {
+		const struct sch_hint *hn = &dr->sch.hint[h];
+
+		for (int s = 0; !hn->near && s < 2; s++) {
+			if (hn->part[s] == e->part && hn->pin[s] == e->pin &&
+			    hint_pin(dr, gr, hn, 1 - s) >= 0) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Lays the wire of group g from a pin to the flag j of the pins gp that
+// stands out in line from it, a supply on a pin across, and on under the
+// flag's name, if a wire the source says leaves the pin for another of
+// the group and nothing is in the way: the run the name underlines,
+// which the rest of the group joins.  Marks the two wired; returns whether it laid it.
+static int lay_under(struct draw *dr, size_t g, struct group_pins *gp, size_t j)
+{
+	struct group *gr = &dr->groups[g];
+	const struct sch_end *fe = &dr->sch.net[gr->net].end[gr->end[j]];
+	int run = under_units(&dr->sch.part[fe->part]);
+	struct sch_at f = gp->p[j];
+	size_t h = gp->m;
+	int k = 0;
+	int n = 0;
+
+	for (size_t i = 0; run && gp->m > 2 && i < gp->m; i++) {
+		struct sch_at a = gp->p[i];
+		int dx = f.x - a.x;
+		int dy = f.y - a.y;
+		int d = abs(dx) + abs(dy);
+
+		if (i != j && a.dir == (f.dir + 2) % 4 && d > 0 &&
+		    dx == way_dx[a.dir] * d && dy == way_dy[a.dir] * d) {
+			h = i;
+			k = d;
+		}
+	}
+	if (h == gp->m || !wire_said(dr, gr, h)) {
+		return 0;
+	}
+	n = k + run;
+	for (int i = 0; i < n; i++) {
+		struct sch_at a = gp->p[h];
+		int x = a.x + (way_dx[a.dir] * (i + 1));
+		int y = a.y + (way_dy[a.dir] * (i + 1));
+		struct gstep st = {
+			idx(dr, x - way_dx[a.dir], y - way_dy[a.dir]), a.dir
+		};
+
+		if (!inside(dr, x, y) ||
+		    !lay_free(dr, st, idx(dr, x, y), i + 1 == k)) {
+			return 0;
+		}
+	}
+	gr->edge =
+		xrealloc(gr->edge, (gr->nedge + (size_t)n) * sizeof *gr->edge);
+	for (int i = 0; i < n; i++) {
+		struct sch_at a = gp->p[h];
+		int e = edge(dr,
+			     (struct gstep){ idx(dr, a.x + (way_dx[a.dir] * i),
+						 a.y + (way_dy[a.dir] * i)),
+					     a.dir });
+
+		dr->eown[e] = (int)g;
+		gr->edge[gr->nedge++] = e;
+	}
+	gr->cost += STEP * n;
+	gp->done[h] = gp->done[j] = 1;
+	return 1;
+}
+
+// Takes off the wires of group g that end at no pin and meet no other
+// of its wires: of a run under a name that no wire joined past the end.
+static void trim_ends(struct draw *dr, size_t g)
+{
+	struct group *gr = &dr->groups[g];
+
+	for (int more = 1; more;) {
+		more = 0;
+		for (size_t i = 0; i < gr->nedge; i++) {
+			int e = gr->edge[i];
+			int a = e / 2;
+			int b = e % 2 ? a + dr->w : a + 1;
+			int dead = 0;
+
+			for (int t = 0; t < 2; t++) {
+				int pt = t ? b : a;
+
+				dead = dead || (dr->pinnet[pt] == -1 &&
+						bits(ways(dr, pt, gr)) == 1);
+			}
+			if (dead) {
+				dr->eown[e] = -1;
+				gr->edge[i--] = gr->edge[--gr->nedge];
+				gr->cost -= STEP;
+				more = 1;
+			}
+		}
+	}
+}
+
 // Routes group g as a tree.  Returns 0 if a pin finds no way.
 static int route_group(struct draw *dr, size_t g)
 {
@@ -1232,6 +1366,7 @@ static int route_group(struct draw *dr, size_t g)
 	const struct sch_net *t = &dr->sch.net[gr->net];
 	struct group_pins gp = { gr->nend, NULL, NULL };
 	int wired = 0;
+	int under = 0;
 	int ok = 1;
 
 	gp.p = sch_alloc(gp.m * sizeof *gp.p);
@@ -1239,12 +1374,19 @@ static int route_group(struct draw *dr, size_t g)
 	for (size_t j = 0; j < gp.m; j++) {
 		gp.p[j] = end_at(dr, &t->end[gr->end[j]]);
 	}
+	for (size_t j = 0; j < gp.m; j++) {
+		under = lay_under(dr, g, &gp, j) || under;
+	}
+	wired = under;
 	ok = route_hints(dr, g, &gp, &wired);
 	if (ok && !wired) {
 		route_spine(dr, g, &gp, &wired);
 	}
 	if (ok) {
 		ok = route_rest(dr, g, &gp, wired);
+	}
+	if (ok && under) {
+		trim_ends(dr, g);
 	}
 	free(gp.p);
 	free(gp.done);
@@ -2881,6 +3023,28 @@ static void extent(struct draw *dr, double e[4])
 // The text of a flag: the name of its net beyond its end; of a port,
 // its name and each piece of its list of pages a text of its own (BUF,
 // (, 1, ",", 2, )), so a reader finds where each page number stands.
+// Whether a wire of its net runs on under the name of flag q, all the
+// way its line would: the line is the wire's.
+static int wire_under(struct draw *dr, const struct sch_part *q)
+{
+	struct sch_at at = sch_pin_at(q, 0);
+	int out = (at.dir + 2) % 4;
+	int run = under_units(q);
+	int net = net_of(dr, (size_t)(q - dr->sch.part), 0);
+
+	for (size_t i = 0; run && i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		if ((int)p->net == net &&
+		    on_poly(p, at.x + way_dx[out], at.y + way_dy[out]) &&
+		    on_poly(p, at.x + (way_dx[out] * run),
+			    at.y + (way_dy[out] * run))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void flag_text(struct draw *dr, const struct sch_part *q)
 {
 	double b[4];
@@ -2894,7 +3058,7 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 	if (!flag_box(q, b, &ta)) {
 		return;
 	}
-	if (underlines(q, b)) {
+	if (underlines(q, b) && !wire_under(dr, q)) {
 		printf("line %.3f %.3f %.3f %.3f %.3f\n", LW * dr->sc,
 		       dr->ox + (b[0] * dr->sc), dr->oy + (b[1] * dr->sc),
 		       dr->ox + (b[2] * dr->sc), dr->oy + (b[3] * dr->sc));
