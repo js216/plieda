@@ -1217,8 +1217,9 @@ static void winds(const struct edges *es, const struct columns *cl, int k,
 				int64_t d =
 					((f->b.x - f->a.x) * (m.y - f->a.y)) -
 					((f->b.y - f->a.y) * (m.x - f->a.x));
-				int on = (f->i != i) & (f->a.x <= m.x) &
-					 (m.x < f->b.x) & (d < 0);
+				int on = (int)(f->i != i) *
+					 (int)(f->a.x <= m.x) *
+					 (int)(m.x < f->b.x) * (int)(d < 0);
 
 				s[0] += on * f->w[0];
 				s[1] += on * f->w[1];
