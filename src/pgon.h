@@ -67,6 +67,8 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 // A disk's arcs are chords outside it, so it takes off up to PG_CHORD
 // more than the disk would.
 struct pg_set pg_open(const struct pg_set *s, double r);
+// What of the clean set s pg_open takes off: s less the disks.
+struct pg_set pg_thin(const struct pg_set *s, double r);
 // The piece of the clean set s that holds the point (x, y), mm, or -1.
 long pg_piece_at(const struct pg_set *s, double x, double y);
 // Whether the disk at (x, y) of radius r lies whole in a piece of the

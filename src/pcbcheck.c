@@ -4861,7 +4861,7 @@ static void check_zonegap(struct check *ck)
 
 // The copper of an area as laid no narrower than rule fillwidth: what
 // of its pieces kept a disk of the rule's width inside them does not
-// cover (pg_open, PG_CHORD less, which the pour's own opening may take
+// cover (pg_thin, PG_CHORD less, which the pour's own opening may take
 // off), each part of it longer round than twice the rule, a nib at a
 // corner being shorter, one fault, about as wide as twice its area over
 // its length round, at the middle of its longest edge; a part thinner
@@ -4875,7 +4875,6 @@ static void check_fillwidth(struct check *ck)
 		const struct pcb_region *r = &b->region[l];
 		const struct pcb_area *a = &ck->areas[l];
 		struct pg_set kept = { NULL, 0, 0 };
-		struct pg_set open = { NULL, 0, 0 };
 		struct pg_set thin = { NULL, 0, 0 };
 
 		if (!r->area || !a->cut.n) {
@@ -4888,8 +4887,7 @@ static void check_fillwidth(struct check *ck)
 				kept.r[kept.n++] = a->cut.r[k];
 			}
 		}
-		open = pg_open(&kept, (w / 2) - PG_CHORD);
-		thin = pg_op(&kept, &open, PG_DIFF);
+		thin = pg_thin(&kept, (w / 2) - PG_CHORD);
 		for (size_t k = 0; k < thin.n; k++) {
 			const struct pg_ring *g = &thin.r[k];
 			double *xy = NULL;
@@ -4928,7 +4926,6 @@ static void check_fillwidth(struct check *ck)
 			fault(ck, msg, at[0], at[1]);
 		}
 		free(kept.r);
-		pg_free(&open);
 		pg_free(&thin);
 	}
 }

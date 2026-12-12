@@ -429,23 +429,36 @@ static struct pg_set edge_band(const struct pg_set *o, double r)
 	return none;
 }
 
+// What the disks of radius r inside the clean set s cover, not clean:
+// its core, the centers of the disks that fit, s less r round its
+// rings, grown back by r.
+static struct pg_set disks_in(const struct pg_set *s, double r)
+{
+	struct pg_set edges = edge_band(s, r);
+	struct pg_set core = pg_op(s, &edges, PG_DIFF);
+	struct pg_set grown = edge_band(&core, r);
+
+	pg_add(&grown, &core);
+	pg_free(&edges);
+	pg_free(&core);
+	return grown;
+}
+
 struct pg_set pg_open(const struct pg_set *s, double r)
 {
-	struct pg_set edges = { NULL, 0, 0 };
-	struct pg_set grown = { NULL, 0, 0 };
-	struct pg_set core = { NULL, 0, 0 };
-	struct pg_set out = { NULL, 0, 0 };
+	struct pg_set grown = disks_in(s, r);
+	struct pg_set out = pg_op(&grown, s, PG_COMMON);
 
-	// Its core, the centers of the disks that fit: s less r round its
-	// rings; the core grown back by r, within s.
-	edges = edge_band(s, r);
-	core = pg_op(s, &edges, PG_DIFF);
-	grown = edge_band(&core, r);
-	pg_add(&grown, &core);
-	out = pg_op(&grown, s, PG_COMMON);
-	pg_free(&edges);
 	pg_free(&grown);
-	pg_free(&core);
+	return out;
+}
+
+struct pg_set pg_thin(const struct pg_set *s, double r)
+{
+	struct pg_set grown = disks_in(s, r);
+	struct pg_set out = pg_op(s, &grown, PG_DIFF);
+
+	pg_free(&grown);
 	return out;
 }
 
