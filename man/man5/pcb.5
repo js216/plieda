@@ -201,6 +201,13 @@ A neck, the track from a pad to its via, plane or (with no via room)
 its net's copper, is as wide as its net but no wider than the pad's
 narrow side, and on a plane net's two-pin part no wider than its other
 pad's copper; width statements do not hold necks.
+A neck to a via its statement places exactly (via PIN WAY DIST, or at DX
+DY of PART), on the pad's axis, that at that width would break a rule
+of copper (the clearance or holegap from a via beside it) narrows just
+enough to pass straight, in steps of 0.001 mm, to no less than rule
+track; with none that fits it is laid as Shape says.
+It narrows for every via placed exactly, whichever is laid first; for
+a via placed otherwise, only one laid before it.
 A decoupling capacitor (symbol capacitor, two pins, one on a net whose
 name holds GND, one on a power-class plane net) whose center is within
 its own length of a pad of that net on a part of three pins or more is
@@ -383,7 +390,9 @@ though it leaves a long pad across its length: one straight run along x
 or y from the center of the one to the center of the other, where the
 gap it crosses between them is no longer than either pad along the run
 and the track is no wider than either pad across it.
-A neck is such a stub and, to a via off the axis, a jog of 45 degrees.
+A neck is such a stub and, to a via off the axis, a jog of 45 degrees;
+to a via on the axis it is one straight run, narrowed if it must be
+(Widths).
 A via stands straight out of its pad, or the way its statement says;
 with no statement and no clear place out, at the nearest straight along
 x or y another way, and nowhere else.

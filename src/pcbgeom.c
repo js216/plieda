@@ -1738,6 +1738,21 @@ int pcb_is_neck(const struct pcb *b, long l)
 	       (!strcmp(b->link[l].b, "via") || !strcmp(b->link[l].b, "plane"));
 }
 
+int pcb_neck_narrowed(const struct pcb *b, const struct pcb_track *t, double w,
+		      int edge)
+{
+	struct pcb_track u = *t;
+	struct pcb_piece p;
+	struct pcb_breach br;
+
+	if (t->n != 2 || t->w >= w - PCB_SLACK || t->w < b->track - PCB_SLACK) {
+		return 0;
+	}
+	u.w = w;
+	p = pcb_seg_piece(b, &u, 1);
+	return !pcb_piece_legal(b, &p, edge, &br);
+}
+
 // Grows box c over box e.
 static void ix_over(double c[4], const double e[4])
 {

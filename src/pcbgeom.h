@@ -171,8 +171,15 @@ int pcb_link_stated(const struct pcb *b, long l);
 // Whether connection l (-1 none) is a neck: the track from a pad to its
 // via (of a plane, or of a layer change) or to its plane, the one copper
 // that may be narrower than the connections of its pad, as wide as
-// pcb_neck_width says and held to that alone.
+// pcb_neck_width says (or narrowed, pcb_neck_narrowed) and held to that
+// alone.
 int pcb_is_neck(const struct pcb *b, long l);
+// Whether track t, a neck narrower than its width w (pcb_neck_width),
+// is narrowed as pcb(5) Widths lets it: one straight run, no narrower
+// than rule track, that at w would break a rule of copper
+// (pcb_piece_legal, with edge the edge rule).
+int pcb_neck_narrowed(const struct pcb *b, const struct pcb_track *t, double w,
+		      int edge);
 // Whether tracks t and u of one net on one layer double each other
 // (pcb_side_by_side, the stretch into *s): copper laid twice, but for a
 // neck beside a track (each pad's own, square out of it) and two

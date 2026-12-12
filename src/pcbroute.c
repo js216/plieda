@@ -171,6 +171,7 @@ enum {
 };
 #define NS (WIN * WIN * WAYS) // The states: a cell and the way it is entered.
 #define SAME 1e-6 // Points this near are one, in mm.
+#define NECK_STEP 1e-3 // The steps a neck narrows by, in mm.
 #define FAR 1e300 // Beyond any length.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define BIG 1e9 // Beyond the board, in mm.
@@ -352,8 +353,13 @@ struct router {
 	// more than a quarter from it; 0 for any way.
 	int lead;
 	// Whether the vias of the plane nets go only where a statement
-	// says exactly (plane_vias).
+	// says exactly (plane_vias); whether they are only taken, then,
+	// into pend, of npend: the places of those vias, before any is
+	// laid, so a neck laid first keeps clear of a via laid after it.
 	int exact_only;
+	int collect;
+	struct pcb_via *pend;
+	size_t npend;
 	// The way a track comes into the start of a section that is not
 	// its first, plus 1 (0 none): it goes on that way at a start where
 	// it may not turn (mark_square).
@@ -5100,7 +5106,8 @@ static int decap_later(const struct router *rt, int n, const struct pcb_end *e)
 // A pad of a plane net that wants a via: its end, its spot, its part,
 // the width of its neck, the way the source says (-1 for none) and the
 // distance it says (NAN for none); of via PIN at DX DY of PART, its
-// statement, else NULL, and the place it says.
+// statement, else NULL, and the place it says; whether its neck may be
+// narrowed to pass straight (neck_narrow).
 struct via_pad {
 	const struct pcb_end *e;
 	struct pcb_spot s;
@@ -5111,6 +5118,7 @@ struct via_pad {
 	double dist;
 	const struct pcb_stmt *at;
 	struct pcb_pt pt;
+	int narrow;
 };
 
 // Whether the pad of vp has a pin with a hole too, which needs no via.
@@ -5312,14 +5320,65 @@ static int neck_ok(const struct router *rt, const struct via_pad *vp,
 			*who = br->who;
 			return 0;
 		}
+		for (size_t i = 0; i < rt->npend; i++) {
+			const struct pcb_via *v = &rt->pend[i];
+			struct pcb_piece o = pcb_via_piece(&rt->b, v);
+
+			if (v->net != vp->net &&
+			    (pcb_gap(&p, &o) < rt->b.clearance - PCB_SLACK ||
+			     pcb_hole_gap(&rt->b, &p, &o) <
+				     rt->b.holegap - PCB_SLACK)) {
+				*who = "the via a statement places beside it";
+				return 0;
+			}
+		}
 	}
 	return 1;
 }
 
+// Whether neck t of the pad of vp, one straight run that does not keep
+// clear at its width, does narrowed (pcb(5) Widths): the widest of
+// steps of NECK_STEP down from its width to rule track that keeps
+// clear (neck_ok), into t->w.
+static int neck_narrow(const struct router *rt, const struct via_pad *vp,
+		       struct pcb_track *t)
+{
+	const char *by = NULL;
+	struct pcb_breach br;
+	double w = t->w;
+	double lo = rt->b.track;
+	int k0 = 0;
+	int k1 = 0;
+
+	if (t->n != 2 || lo >= w - NECK_STEP) {
+		return 0;
+	}
+	// Steps above lo: k0 keeps clear, k1 does not.
+	k1 = (int)floor(((w - lo) / NECK_STEP) + SAME);
+	t->w = lo;
+	if (!neck_ok(rt, vp, t, &by, &br)) {
+		t->w = w;
+		return 0;
+	}
+	while (k1 - k0 > 1) {
+		int k = (k0 + k1) / 2;
+
+		t->w = lo + (k * NECK_STEP);
+		if (neck_ok(rt, vp, t, &by, &br)) {
+			k0 = k;
+		} else {
+			k1 = k;
+		}
+	}
+	t->w = lo + (k0 * NECK_STEP);
+	return 1;
+}
+
 // Whether a neck of the pad of vp to a via at at keeps clear (neck_ok):
-// of the shapes of neck_track, the first that does into t over xy; else
-// 0, what is in the way of the first into *who, and br the rule it
-// breaks (its rule NULL for none).
+// of the shapes of neck_track, the first that does into t over xy, else
+// with vp->narrow the straight one narrowed (neck_narrow); else 0, what
+// is in the way of the first into *who, and br the rule it breaks (its
+// rule NULL for none).
 static int neck_shape(const struct router *rt, const struct via_pad *vp,
 		      const double at[2], double xy[8], struct pcb_track *t,
 		      const char **who, struct pcb_breach *br)
@@ -5341,6 +5400,10 @@ static int neck_shape(const struct router *rt, const struct via_pad *vp,
 			*who = by;
 			*br = first;
 		}
+	}
+	if (vp->narrow && neck_track(rt, vp, at, 0, xy, t) &&
+	    neck_narrow(rt, vp, t)) {
+		return 1;
 	}
 	if (!*who) {
 		*who = "the pad's edge: no neck square out of the pad reaches "
@@ -5465,6 +5528,35 @@ static int via_here(const struct router *rt, const struct via_pad *vp,
 	return 1;
 }
 
+// The place a via statement says for the via of the pad of vp, exactly
+// (exact): at the distance it says out along its way, or at the point
+// it says; into at.
+static void exact_place(const struct via_pad *vp, double at[2])
+{
+	double a = vp->want * PI / VIA_HALF;
+
+	if (vp->at) {
+		at[0] = vp->pt.x;
+		at[1] = vp->pt.y;
+	} else {
+		at[0] = vp->s.x + (cos(a) * vp->dist);
+		at[1] = vp->s.y + (sin(a) * vp->dist);
+	}
+}
+
+// Takes into rt->pend the via of the pad of vp at the place its
+// statement says (exact_place).
+static void pend_via(struct router *rt, const struct via_pad *vp)
+{
+	double at[2];
+
+	exact_place(vp, at);
+	rt->pend = pcb_grow(rt->pend, rt->npend, sizeof *rt->pend);
+	rt->pend[rt->npend++] = (struct pcb_via){
+		vp->net, -1, at[0], at[1], rt->b.via_dia, rt->b.via_drill
+	};
+}
+
 // The place of the via of the pad of vp at the distance its via
 // statement says, out along its way, or at the point it says, into at,
 // if it is clear there; else 0, what is in the way there into who, of
@@ -5472,19 +5564,15 @@ static int via_here(const struct router *rt, const struct via_pad *vp,
 static int via_at(const struct router *rt, const struct via_pad *vp,
 		  double at[2], char *who)
 {
-	double a = vp->want * PI / VIA_HALF;
-	struct disk_on v = { vp->s.x + (cos(a) * vp->dist),
-			     vp->s.y + (sin(a) * vp->dist), rt->b.via_dia / 2,
-			     -1, vp->net };
+	struct disk_on v = { 0, 0, rt->b.via_dia / 2, -1, vp->net };
 	const char *by = "";
 
+	exact_place(vp, at);
 	if (vp->at) {
-		at[0] = vp->pt.x;
-		at[1] = vp->pt.y;
 		return via_here(rt, vp, at, who);
 	}
-	at[0] = v.x;
-	at[1] = v.y;
+	v.x = at[0];
+	v.y = at[1];
 	if (free_at(rt, &v, &by) && neck_clear(rt, vp, at, &by)) {
 		return 1;
 	}
@@ -5550,15 +5638,18 @@ static int pad_way(const struct via_pad *vp)
 	return oy < 0 ? 3 : 1;
 }
 
-// The place for the via of the pad of vp, into at: the nearest clear
-// straight out of the pad (pad_way), or the way the source says; with
-// no statement and none clear there, the best of the other ways along x
-// and y (via_along), and no other.  Returns 0 if none is, what is in the way straight out
-// (or the way the source says) into who, of PAD_LABEL_LEN.
-static int via_spot(const struct router *rt, const struct via_pad *vp,
-		    double at[2], char *who)
+// The place for the via of the pad of vp, into at: where its statement
+// says exactly, its neck narrowed if it must be (via_at); else the
+// nearest clear straight out of the pad (pad_way), or the way the
+// source says; with no statement and none clear there, the best of the
+// other ways along x and y (via_along), and no other.  Returns 0 if
+// none is, what is in the way straight out (or the way the source says)
+// into who, of PAD_LABEL_LEN.
+static int via_spot(const struct router *rt, struct via_pad *vp, double at[2],
+		    char *who)
 {
-	if (exact(vp)) {
+	vp->narrow = exact(vp);
+	if (vp->narrow) {
 		return via_at(rt, vp, at, who);
 	}
 	int out = vp->want >= 0 ? vp->want : pad_way(vp);
@@ -5578,7 +5669,8 @@ static int via_spot(const struct router *rt, const struct via_pad *vp,
 	return best <= NEAR_FAR;
 }
 
-// Adds the via at to the pad of vp, of key, on a neck track.
+// Adds the via at to the pad of vp, of key, on a neck track, narrowed
+// if it must be (neck_shape) to a via its statement places exactly.
 static void add_via(struct router *rt, const struct via_pad *vp,
 		    const char *key, const double at[2])
 {
@@ -5587,6 +5679,7 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	struct pcb_via v = {
 		n, l, at[0], at[1], rt->b.via_dia, rt->b.via_drill
 	};
+	struct via_pad np = *vp;
 	struct pcb_track t;
 	double xy[8];
 
@@ -5595,7 +5688,8 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	const char *by = NULL;
 	struct pcb_breach br;
 
-	if (!neck_shape(rt, vp, at, xy, &t, &by, &br)) {
+	np.narrow = exact(vp);
+	if (!neck_shape(rt, &np, at, xy, &t, &by, &br)) {
 		// None square is clear (via_here holds the via a statement
 		// places): straight, the source's own (pcb_link_stated).
 		t = (struct pcb_track){ n, vp->s.layer, l, vp->w, xy, 2 };
@@ -5604,6 +5698,7 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 		xy[2] = at[0];
 		xy[3] = at[1];
 	}
+	rt->b.link[l].w = t.w;
 	t.link = l;
 	t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
 	memcpy(t.xy, xy, 2 * t.n * sizeof *t.xy);
@@ -5655,6 +5750,7 @@ static int end_spot(struct router *rt, const struct conn *cn,
 	vp.e = e;
 	vp.q = &rt->b.part[e->part];
 	vp.net = n;
+	vp.narrow = 0;
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
 	*s = vp.s;
 	if (vp.s.layer < 0 || vp.s.layer == cn->layer) {
@@ -5862,6 +5958,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	vp.e = e;
 	vp.q = &rt->b.part[e->part];
 	vp.net = n;
+	vp.narrow = 0;
 	if (!vp.q->placed || vp.q->outside) {
 		return 1;
 	}
@@ -5890,6 +5987,11 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 		vp.want = via_way(rt, &vp);
 		if (rt->exact_only != exact(&vp)) {
 			// Its pass is the other.
+			free(key);
+			return 1;
+		}
+		if (rt->collect) {
+			pend_via(rt, &vp);
 			free(key);
 			return 1;
 		}
@@ -6076,9 +6178,24 @@ static int link_in_region(const struct router *rt, long l)
 	return 1;
 }
 
+// Whether connection l, a neck, is laid narrower than its width w as it
+// may be (pcb_neck_narrowed), as wide as its connection says.
+static int kept_narrowed(const struct router *rt, long l, double w)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->link == l) {
+			return fabs(t->w - rt->b.link[l].w) < SAME &&
+			       pcb_neck_narrowed(&rt->b, t, w, !alone(rt));
+		}
+	}
+	return 0;
+}
+
 // Whether connection l of net n may be kept: its pads where they stood
 // (now, as the layout tells them) and its width what the statements give
-// now.
+// now, of a neck or narrowed as it may be (kept_narrowed).
 static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 {
 	const struct pcb_link *k = &rt->b.link[l];
@@ -6107,7 +6224,7 @@ static int keep_link(struct router *rt, long l, char **now, size_t nnow)
 	e.pad = pad;
 	w = to_pad ? pcb_pads_width(&rt->b, n, e, k->a, k->b) :
 		     pcb_neck_width(&rt->b, e.part, e.pad, n);
-	return fabs(w - k->w) < SAME;
+	return fabs(w - k->w) < SAME || (!to_pad && kept_narrowed(rt, l, w));
 }
 
 // The size of a net, to order them: its pads and their spread.
@@ -8443,11 +8560,17 @@ static void plane_vias(struct router *rt, const int *order, int join)
 {
 	for (int pass = 1; pass >= 0; pass--) {
 		rt->exact_only = pass;
-		for (size_t o = 0; o < rt->b.nnet; o++) {
-			if (rt->b.net[order[o]].plane >= 0) {
-				vias(rt, order[o], join);
+		for (rt->collect = pass; rt->collect >= 0; rt->collect--) {
+			for (size_t o = 0; o < rt->b.nnet; o++) {
+				if (rt->b.net[order[o]].plane >= 0) {
+					vias(rt, order[o], join);
+				}
 			}
 		}
+		rt->collect = 0;
+		free(rt->pend);
+		rt->pend = NULL;
+		rt->npend = 0;
 	}
 }
 

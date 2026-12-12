@@ -61,7 +61,10 @@ rule.
 A plane pad's via goes on a neck at the nearest clear place straight
 out of the pad, else straight along x or y another way, keeping viagap,
 maskweb, drillgap and clearance; via statements turn it, and vias at
-an exact place a statement gives are laid before the others.
+an exact place a statement gives are laid before the others, their
+necks narrowed just enough to pass straight by a neighbour's via
+.RI ( pcb (5),
+Widths).
 A small two-pin part (pads 1 mm2 or less) has its pad on its plane's
 layer relieved, joined by a neck along the pad's long side.
 Of a plane net only on and path connections are routed.

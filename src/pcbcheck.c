@@ -27,7 +27,8 @@
 //   the point of a tee on another track of its net;
 //   the copper between two pins of a width statement, and each
 //   connection of every net, is no narrower than its width
-//   (pcb_pads_width between two pads; a neck, pcb_neck_width);
+//   (pcb_pads_width between two pads; a neck, pcb_neck_width, or
+//   narrowed to pass straight, pcb_neck_narrowed);
 //   every via and plated hole is drilled no smaller than rule drill,
 //   its annular ring no narrower than rule viaring or ring, and every
 //   unplated hole no smaller than rule unplated;
@@ -2838,10 +2839,12 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 		return;
 	}
 	// A neck as wide as pcb_neck_width, the copper between two pads
-	// as pcb_pads_width, as the router lays them.
+	// as pcb_pads_width, as the router lays them; a neck narrowed to
+	// pass straight (pcb_neck_narrowed) is held to that rule instead.
 	w = neck ? pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
 		   pcb_pads_width(&ck->b, l->net, ab[0], l->a, l->b);
-	if (t->w >= w - SLACK || (!neck && stated(ck, ab))) {
+	if (t->w >= w - SLACK || (!neck && stated(ck, ab)) ||
+	    (neck && pcb_neck_narrowed(&ck->b, t, w, 1))) {
 		return;
 	}
 	done[t->link] = 1;
