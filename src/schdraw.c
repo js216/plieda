@@ -2241,11 +2241,11 @@ static void measure(struct label *b)
 	b->h = DESCENT + TEXT + (b->nline - 1) * LEAD;
 }
 
-// Where a text goes: its point, and its alignment, left (0), centered
-// (1) or right (2).
+// Where a text goes: its point, its alignment, left (0), centered (1)
+// or right (2), and whether it reads upward.
 struct text_at {
 	double x, y;
-	int align;
+	int align, up;
 };
 
 // Whether the flag q is a supply on a pin across, which underlines its
@@ -2274,6 +2274,7 @@ static int flag_box(const struct draw *dr, const struct sch_part *q,
 	}
 	ta->x = at[0];
 	ta->y = at[1];
+	ta->up = q->turn;
 	return 1;
 }
 
@@ -2376,7 +2377,7 @@ static double wires_clash(const struct draw *dr, const double a[4], long n)
 // 0 for a part whose pins have no numbers drawn.
 static int pin_number_box(const struct sch_part *q, size_t p, double b[4])
 {
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 	double w = NAN;
 
 	if (!pin_number_at(q, p, &ta)) {
@@ -2472,7 +2473,7 @@ static double clash_but(const struct draw *dr, const double a[4], size_t self,
 
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
-		struct text_at ta = { NAN, NAN, 0 };
+		struct text_at ta = { NAN, NAN, 0, 0 };
 		double m = q->dev->shape->flag ? dr->sch.clear_flag :
 						 dr->sch.clear_text;
 
@@ -2557,7 +2558,7 @@ static int label_near(const struct draw *dr, const double b[4], int s,
 {
 	const struct label *lb = &dr->labels[self];
 	double c[4];
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 
 	for (size_t k = 0; k < dr->sch.nnetname; k++) {
 		if (name_box(dr, k, c) && level_near(lb, b, s, c)) {
@@ -2826,7 +2827,7 @@ static int text_near(const struct draw *dr, int up, const double b[4], long n)
 {
 	double a[4] = { b[0], b[1], b[2], b[3] };
 	double c[4];
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 
 	a[up] -= FLAG_TEXT;
 	a[up + 2] += FLAG_TEXT;
@@ -3185,10 +3186,12 @@ static void labels_all(struct draw *dr)
 	}
 }
 
-// Writes a text record of a run, from (x, y) of the drawing, flush left.
-static void text_run(struct draw *dr, const struct run *r, double x, double y)
+// Writes a text record of a run, from (x, y) of the drawing, flush left,
+// reading upward if up.
+static void text_run(struct draw *dr, const struct run *r, double x, double y,
+		     int up)
 {
-	printf("text %.3f 0 0 %.3f %.3f %s\n", r->size * dr->sc,
+	printf("text %.3f %d 0 %.3f %.3f %s\n", r->size * dr->sc, up ? TURN : 0,
 	       dr->ox + (x * dr->sc), dr->oy + (y * dr->sc), r->s);
 }
 
@@ -3204,10 +3207,17 @@ static void text_runs(struct draw *dr, const struct run *r, int n,
 	for (int i = 0; i < n; i++) {
 		w += sch_text_width(r[i].s, r[i].size);
 	}
-	x -= w * align / 2;
+	if (at.up) {
+		y -= w * align / 2;
+	} else {
+		x -= w * align / 2;
+	}
 	for (int i = 0; i < n; i++) {
-		text_run(dr, &r[i], x, y);
-		x += sch_text_width(r[i].s, r[i].size);
+		double a = sch_text_width(r[i].s, r[i].size);
+
+		text_run(dr, &r[i], x, y, at.up);
+		x += at.up ? 0 : a;
+		y += at.up ? a : 0;
 	}
 }
 
@@ -3661,7 +3671,7 @@ static int wire_under(struct draw *dr, const struct sch_part *q)
 static void flag_text(struct draw *dr, const struct sch_part *q)
 {
 	double b[4];
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 	int n = 1;
 	size_t len = strlen(q->name);
 	struct run r[RUNS_MOST];
@@ -3703,7 +3713,7 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 static void pin_numbers(struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
-		struct text_at ta = { NAN, NAN, 0 };
+		struct text_at ta = { NAN, NAN, 0, 0 };
 		struct run r = { q->dev->pnum[p], PINNUM };
 
 		if (pin_number_at(q, p, &ta)) {
@@ -3806,7 +3816,7 @@ static int meets_part(struct draw *dr, size_t i, const double b[4])
 {
 	const struct sch_part *q = &dr->sch.part[i];
 	const struct label *l = &dr->labels[i];
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 	double c[4];
 
 	body(dr, i, c);
@@ -4723,7 +4733,7 @@ static void nc_crosses(struct draw *dr, const struct sch_part *q)
 static void label_lines(struct draw *dr, const struct label *b)
 {
 	for (int l = 0; l < b->nline; l++) {
-		struct text_at at = { b->x, b->y + b->h - TEXT - (l * LEAD),
+		struct text_at at = { b->x, b->y + b->h - TEXT - (l * LEAD), 0,
 				      0 };
 
 		if (b->side == SCH_U || b->side == SCH_D) {
@@ -5129,7 +5139,7 @@ static void text_edges(struct draw *dr)
 	dr->etext = sch_alloc(2 * (size_t)dr->w * (size_t)dr->h);
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
-		struct text_at ta = { NAN, NAN, 0 };
+		struct text_at ta = { NAN, NAN, 0, 0 };
 		double b[4];
 
 		if (q->text_slid && dr->labels[i].nline) {
@@ -5188,7 +5198,7 @@ static void part_marks(struct draw *dr, size_t i, struct marks *ms)
 {
 	const struct sch_part *q = &dr->sch.part[i];
 	struct mark mk = { { 0, 0, 0, 0 }, MARK_BODY, i, 0 };
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 
 	body(dr, i, mk.b);
 	add_mark(ms, mk);
@@ -6257,7 +6267,7 @@ static size_t spans(struct draw *dr, size_t a, struct span *sp)
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		double b[4];
 		double t[4];
-		struct text_at ta = { NAN, NAN, 0 };
+		struct text_at ta = { NAN, NAN, 0, 0 };
 		int flag = dr->sch.part[i].dev->shape->flag != NULL;
 
 		body(dr, i, b);
@@ -6692,7 +6702,7 @@ static void wire_box(const struct draw *dr, size_t i, double b[4])
 static void any_box(struct draw *dr, size_t i, double b[4])
 {
 	size_t np = dr->sch.npart;
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 	double t[4];
 
 	if (i >= 2 * np) {
@@ -7522,7 +7532,7 @@ static void look_flag(const struct draw *dr, size_t i, struct look_texts *ts)
 {
 	const struct sch_part *q = &dr->sch.part[i];
 	struct look_text t = look_blank(LOOK_FLAG, i, 0, FLAG_TEXT);
-	struct text_at ta = { NAN, NAN, 0 };
+	struct text_at ta = { NAN, NAN, 0, 0 };
 	size_t len = strlen(q->name);
 	const char *rest = q->text + (strncmp(q->text, q->name, len) ? 0 : len);
 	const char *first = rest == q->text ? q->text : q->name;
@@ -7547,8 +7557,10 @@ static void look_flag(const struct draw *dr, size_t i, struct look_texts *ts)
 		w += sch_text_width(piece, FLAG_TEXT);
 		s += k;
 	}
-	x = ta.x - (w * ta.align / 2);
-	ink_add(t.b, first, FLAG_TEXT, x, ta.y, 0);
+	t.up = ta.up;
+	x = (ta.up ? ta.y : ta.x) - (w * ta.align / 2);
+	ink_add(t.b, first, FLAG_TEXT, ta.up ? ta.x : x, ta.up ? x : ta.y,
+		ta.up);
 	x += sch_text_width(first, FLAG_TEXT);
 	n = 1;
 	for (const char *s = rest; *s && n < RUNS_MOST; n++) {
@@ -7556,7 +7568,8 @@ static void look_flag(const struct draw *dr, size_t i, struct look_texts *ts)
 
 		memcpy(piece, s, k);
 		piece[k] = 0;
-		ink_add(t.b, piece, FLAG_TEXT, x, ta.y, 0);
+		ink_add(t.b, piece, FLAG_TEXT, ta.up ? ta.x : x,
+			ta.up ? x : ta.y, ta.up);
 		x += sch_text_width(piece, FLAG_TEXT);
 		s += k;
 	}
@@ -7598,7 +7611,7 @@ static void look_part(const struct draw *dr, size_t i, struct look_texts *ts)
 	}
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		struct look_text t = look_blank(LOOK_PINNUM, i, p, PINNUM);
-		struct text_at ta = { NAN, NAN, 0 };
+		struct text_at ta = { NAN, NAN, 0, 0 };
 		const char *s = sch_pnum(q->dev, p);
 		double b[4];
 

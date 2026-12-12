@@ -116,6 +116,9 @@ struct sch_part {
 	// -1 for none.
 	long aligned;
 	char *text; // The text of a flag: the name of its net.
+	// Whether the text of a label reads upward along its lead, as in a
+	// row of labels on pins side by side that point up or down.
+	int turn;
 	// Of each pin, whether an nc statement leaves it unconnected on
 	// purpose; NULL for none.
 	unsigned char *nc;
@@ -327,7 +330,8 @@ double sch_name_descent(const char *s);
 int sch_underlines(const struct sch_part *q, double l[4]);
 // The box of the text of flag q, in points, into b, and where its text
 // goes, into at, flush as *align says (left 0, centred 1, right 2):
-// beyond its end, the way out from the part; over the line that
+// beyond its end, the way out from the part, reading upward from at if
+// it is turned; over the line that
 // underlines it, back from its place there by back, and as far over
 // the line as the strokes reach under it, descent.  Returns 0 for a
 // flag without text.

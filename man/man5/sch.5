@@ -189,6 +189,17 @@ text stays centred.
 .B near
 hangs a branch three units out, across the neighbouring wires (a bus
 pull-up).
+Parts hung each its pin's own way from pins of one part side by side,
+a unit apart and pointing alike, stand as a row: each of one or two
+pins, alone on its pin, with no flag on the pin and no wire said to it,
+not near and on no line of an align statement.
+Where they cannot all stand level, each with its text, its flags and
+its lead clear of the others', every second one from the left (or the
+bottom) stands further out, else each further out than the next toward
+the side of their text, by as few units as keep them clear; their
+leads run straight and their text stands on the side they say alike,
+else their own.
+A row that cannot stand clear so is a fault.
 .TP
 .B of
 next to the part, not joined, a shared net's pins in line; of a part of
@@ -320,6 +331,10 @@ has it.
 joins the pins labelled NAME on its page into one net, named as if
 wired; it is drawn as NAME at the end of a short lead from the pin, and
 a label alone on its page is warned of.
+Labels on pins of one part side by side, a unit apart and pointing up
+or down, whose names centred over their leads would stand nearer each
+other than three spaces read upward along their leads instead, every
+second lead from the left the longer by the longest name and a space.
 .B name
 calls the net of PIN NAME, in the netlist too, and writes NAME on the
 wire of PIN, adding none; the wire leaves PIN straight for the length of

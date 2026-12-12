@@ -347,6 +347,14 @@ struct reader {
 	// only the room of the parts placed: one on the line of an align
 	// statement where it finds none with both.
 	int tight;
+	// The rows of parts hung straight out from pins side by side
+	// (stagger): of each part its row, named by its first part, -1 if
+	// none, -2 if not yet known; how much further out than the base of
+	// its row it stands; and of the first part of a row, the base once
+	// found, else -1.
+	long *row_of;
+	int *lift;
+	int *row_base;
 };
 
 // Reads the shape NAME.sym: its records (schsym(5)), a line each, or
@@ -1485,6 +1493,15 @@ static int flag_label_box(const struct sch *s, const struct sch_part *q,
 		return 1;
 	}
 	w = (sch_text_width(q->text, SCH_FLAG_TEXT) / SCH_GRID) + FLAG_PAD;
+	if (q->turn && (out == SCH_U || out == SCH_D)) {
+		// Its text reads upward along the lead, the capitals across
+		// it, the room of text on each side.
+		b[0] = at.x - ((SCH_FLAG_TEXT + s->clear_text) / 2 / SCH_GRID);
+		b[2] = b[0] + h;
+		b[1] = out == SCH_U ? at.y + FLAG_OUT : at.y - FLAG_OUT - w;
+		b[3] = b[1] + w;
+		return 1;
+	}
 	ox = w / 2;
 	if (out == SCH_L) {
 		ox = w;
@@ -1593,6 +1610,17 @@ int sch_flag_text(const struct sch_part *q, double back, double descent,
 	off = flag_off(fl);
 	px = (pin_at.x * SCH_GRID) + (way_dx[out] * off);
 	py = (pin_at.y * SCH_GRID) + (way_dy[out] * off);
+	if (q->turn && (out == SCH_U || out == SCH_D)) {
+		// Read upward, the capitals centred on the lead.
+		*align = 0;
+		at[0] = px + (SCH_FLAG_TEXT / 2);
+		at[1] = out == SCH_U ? py : py - w;
+		b[0] = at[0] - SCH_FLAG_TEXT;
+		b[1] = at[1];
+		b[2] = at[0] + SCH_FLAG_DESCENT;
+		b[3] = at[1] + w;
+		return 1;
+	}
 	at[0] = px;
 	if (out == SCH_U || out == SCH_D) {
 		*align = 1;
@@ -1686,6 +1714,15 @@ static int label_box(const struct sch *s, const struct sch_part *q, double b[4])
 	return label_box_at(s, q, q->side, b);
 }
 
+// Whether parts a and b, both of the page, stand in one row hung from
+// pins side by side (stagger), which keeps its parts clear of each
+// other by its own measure.
+static int same_row(const struct reader *rd, size_t a, size_t b)
+{
+	return rd->row_of && rd->row_of[a] >= 0 &&
+	       rd->row_of[a] == rd->row_of[b];
+}
+
 // A label tried: on the side, among the parts placed but skip.
 struct label_try {
 	int side;
@@ -1708,7 +1745,8 @@ static int label_clear(struct reader *rd, const struct sch_part *q,
 		double b[4];
 		double lb[4];
 
-		if (!rd->placed[i] || (long)i == skip || o == q) {
+		if (!rd->placed[i] || (long)i == skip || o == q ||
+		    same_row(rd, (size_t)(q - rd->s->part), i)) {
 			continue;
 		}
 		sch_box(o, b);
@@ -1830,7 +1868,8 @@ static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 	for (size_t i = 0; i < rd->s->npart; i++) {
 		const struct sch_part *o = &rd->s->part[i];
 
-		if (!rd->placed[i] || (long)i == skip) {
+		if (!rd->placed[i] || (long)i == skip ||
+		    same_row(rd, (size_t)(q - rd->s->part), i)) {
 			continue;
 		}
 		padded_box(o, CLEAR_PAD, cb.b);
@@ -1967,13 +2006,85 @@ static int taken(struct reader *rd, size_t i)
 	return (r->series || r->led) && leads(rd, i);
 }
 
-// Stands the flag of pin i off units out from the pin, facing it.
+// The pin of part k dx units along the edge from its pin at, pointing
+// the same way, if it has a label of its own whose way out is free; else
+// -1.
+static long label_beside(struct reader *rd, size_t k, struct sch_at at, int dx)
+{
+	const struct sch_part *q = &rd->s->part[k];
+
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+		size_t i = rd->base[k] + p;
+		const struct pinrec *r = &rd->pins[i];
+
+		if (o.dir != at.dir || o.x != at.x + dx || o.y != at.y) {
+			continue;
+		}
+		if (r->flagpart < 0 || strcmp(r->flag->flag, "label") != 0 ||
+		    !rd->s->part[r->flagpart].text || taken(rd, i)) {
+			return -1;
+		}
+		return (long)i;
+	}
+	return -1;
+}
+
+// How much further out than its column the label of pin i stands, and
+// whether its text reads upward (*turn).  The labels on a row of pins
+// side by side, each a unit from the next, that point up or down, whose
+// texts centred over their leads would stand nearer each other than
+// SCH_LEVEL_GAP spaces (of their text) end to end, turn their texts to
+// read upward along their leads, and every second lead, from the left,
+// is longer by the longest of the texts and a space, so no two texts
+// stand side by side.
+static int label_lift(struct reader *rd, size_t i, int *turn)
+{
+	const struct pinrec *r = &rd->pins[i];
+	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
+	double wmax = 0;
+	double wl = -1;
+	int left = 0;
+	int crowd = 0;
+
+	*turn = 0;
+	if (at.dir % 2 == 0 || label_beside(rd, r->part, at, 0) != (long)i) {
+		return 0;
+	}
+	while (label_beside(rd, r->part, at, -(left + 1)) >= 0) {
+		left++;
+	}
+	for (int dx = -left;; dx++) {
+		long p = label_beside(rd, r->part, at, dx);
+		double w = 0;
+
+		if (p < 0) {
+			break;
+		}
+		w = sch_text_width(rd->s->part[rd->pins[p].flagpart].text,
+				   SCH_FLAG_TEXT);
+		crowd = crowd ||
+			(wl >= 0 && SCH_GRID - ((w + wl) / 2) <
+					    SCH_LEVEL_GAP * SCH_FLAG_TEXT);
+		wmax = fmax(wmax, w);
+		wl = w;
+	}
+	if (!crowd) {
+		return 0;
+	}
+	*turn = 1;
+	return left % 2 ? (int)ceil((wmax + SCH_FLAG_TEXT) / SCH_GRID) : 0;
+}
+
+// Stands the flag of pin i off units out from the pin, facing it, or
+// further in a row of labels (label_lift).
 static void put_flag(struct reader *rd, size_t i, int off)
 {
 	const struct pinrec *r = &rd->pins[i];
 	struct sch_part *f = &rd->s->part[r->flagpart];
 	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
 
+	off += label_lift(rd, i, &f->turn);
 	f->rot = ((at.dir + 2) % 4 - f->dev->shape->pin[0].dir + 4) % 4;
 	f->x = at.x + (way_dx[at.dir] * off);
 	f->y = at.y + (way_dy[at.dir] * off);
@@ -2102,7 +2213,8 @@ static int crowds_on(struct reader *rd, size_t k, int side)
 	for (size_t i = 0; n && i < rd->s->npart; i++) {
 		const struct sch_part *o = &rd->s->part[i];
 
-		if (!rd->placed[i] || i == k || o->dev->shape->flag) {
+		if (!rd->placed[i] || i == k || o->dev->shape->flag ||
+		    same_row(rd, k, i)) {
 			continue;
 		}
 		for (size_t p = 0; p < o->dev->shape->npin; p++) {
@@ -3069,6 +3181,461 @@ static int from_fixed(struct reader *rd, size_t k, const struct from_try *ft,
 	return 0;
 }
 
+// Sets up ft to place part k from its pin, as place_from_upto tries it,
+// the part turned to suit; returns its joining pin, or -1.
+static size_t from_setup(struct reader *rd, size_t k, struct from_try *ft)
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *a = &rd->pins[pl->pid[0]];
+	size_t entry = entry_pin(rd, q, pl->dir, pl);
+	struct sch_at at;
+
+	if (entry == (size_t)-1) {
+		return entry;
+	}
+	at = sch_pin_at(&rd->s->part[a->part], a->pin);
+	ft->x = at.x;
+	ft->y = at.y;
+	ft->pd = at.dir;
+	ft->dir = pl->dir;
+	q->x = q->y = 0;
+	at = sch_pin_at(q, entry);
+	ft->ex = at.x;
+	ft->ey = at.y;
+	ft->out = FIRST;
+	ft->start = from_start(rd, pl->pid[0], ft->dir, ft->pd, pl->near);
+	return entry;
+}
+
+// The part hung straight out from pin pid, which points dir, alone: of
+// one or two pins, placed from it its own way, not near and on no line
+// of an align statement, with nothing else placed against the pin, no
+// flag on it and no wire said to it; else -1.
+static long hung_straight(struct reader *rd, size_t pid, int dir)
+{
+	const struct pinrec *r = &rd->pins[pid];
+	long got = -1;
+
+	if (r->flagpart >= 0 || wired_pin(rd, r->part, r->pin)) {
+		return -1;
+	}
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		const struct place *pl = &rd->places[k];
+		int on = (pl->kind == FROM && pl->pid[0] == pid) ||
+			 (pl->kind == BETWEEN &&
+			  (pl->pid[0] == pid || pl->pid[1] == pid));
+
+		if (rd->dead[k] || !on) {
+			continue;
+		}
+		if (got >= 0 || pl->kind != FROM || pl->dir != dir ||
+		    pl->near || rd->in_align[k] ||
+		    rd->s->part[k].dev->shape->npin > 2) {
+			return -1;
+		}
+		got = (long)k;
+	}
+	return got;
+}
+
+// The part hung straight (hung_straight) from the pin of part u that
+// points the same way as its pin at, d units further along the edge.
+static long hung_beside(struct reader *rd, size_t u, struct sch_at at, int d)
+{
+	const struct sch_part *q = &rd->s->part[u];
+	int ax = at.dir % 2; // Pins up or down stand along x.
+
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+
+		if (o.dir == at.dir && o.x == at.x + (ax ? d : 0) &&
+		    o.y == at.y + (ax ? 0 : d)) {
+			return hung_straight(rd, rd->base[u] + p, at.dir);
+		}
+	}
+	return -1;
+}
+
+// What a room measured in points lets go, as the drawing has it.
+#define ROW_SLACK 0.01
+
+// The distance between the boxes a and b, 0 where they meet, with the
+// slack of a room.
+static double box_gap(const double a[4], const double b[4])
+{
+	return hypot(fmax(0, fmax(b[0] - a[2], a[0] - b[2])),
+		     fmax(0, fmax(b[1] - a[3], a[1] - b[3]))) +
+	       ROW_SLACK;
+}
+
+// What a part of a row takes, in points, where it stands: its body and
+// any ground flag of its pins, as bodies; its lead from the pin it hangs
+// from and the stubs of the flags of its other pins, as wires; the lines
+// of its label and the texts of those flags, as texts.
+enum { ROW_MARKS = 8 };
+struct row_marks {
+	double body[ROW_MARKS][4], wire[ROW_MARKS][4], text[ROW_MARKS][4];
+	int nbody, nwire, ntext;
+};
+
+// Adds the line from (ax, ay) to (bx, by), in grid units, to the wires
+// of rm.
+static void row_wire(struct row_marks *rm, int ax, int ay, int bx, int by)
+{
+	double *w = rm->wire[rm->nwire++];
+
+	w[0] = fmin(ax, bx) * SCH_GRID;
+	w[1] = fmin(ay, by) * SCH_GRID;
+	w[2] = fmax(ax, bx) * SCH_GRID;
+	w[3] = fmax(ay, by) * SCH_GRID;
+}
+
+// Adds the box of part q, in points, to the bodies of rm.
+static void row_body(struct row_marks *rm, const struct sch_part *q)
+{
+	double *b = rm->body[rm->nbody++];
+
+	sch_box(q, b);
+	for (int i = 0; i < 4; i++) {
+		b[i] *= SCH_GRID;
+	}
+}
+
+// What part k of a row takes where it stands (row_marks), its flags
+// stood where they go.
+static void row_marks(struct reader *rd, size_t k, struct row_marks *rm)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *a = &rd->pins[pl->pid[0]];
+	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
+	struct sch_at from = sch_pin_at(&rd->s->part[a->part], a->pin);
+	struct sch_at to = sch_pin_at(q, e);
+	double t[2][4];
+	int n = label_lines(rd->s, q, -1, t);
+
+	rm->nbody = rm->nwire = rm->ntext = 0;
+	row_body(rm, q);
+	row_wire(rm, from.x, from.y, to.x, to.y);
+	for (int l = 0; l < n; l++) {
+		memcpy(rm->text[rm->ntext++], t[l], sizeof t[l]);
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		size_t i = rd->base[k] + p;
+		struct sch_part *f = NULL;
+		struct sch_at pa = sch_pin_at(q, p);
+		struct sch_at fa;
+		double at[2];
+		int align = 0;
+
+		if (p == e || rd->pins[i].flagpart < 0) {
+			continue;
+		}
+		f = &rd->s->part[rd->pins[i].flagpart];
+		if (grounds(rd, i)) {
+			ground_spot(rd, i, &f->x, &f->y);
+			row_body(rm, f);
+			continue;
+		}
+		if (taken(rd, i)) {
+			continue;
+		}
+		put_flag(rd, i, column(rd, k, pa.dir));
+		fa = sch_pin_at(f, 0);
+		row_wire(rm, pa.x, pa.y, fa.x, fa.y);
+		if (sch_flag_text(f, 0, sch_name_descent(f->text),
+				  rm->text[rm->ntext], at, &align)) {
+			rm->ntext++;
+		}
+	}
+}
+
+// Whether parts a and b of a row, where they stand, keep their rooms
+// (row_marks): bodies the room of bodies off bodies and wires, texts the
+// room of text off bodies and wires, and off each other as sch_too_near
+// has it.
+static int row_apart(struct reader *rd, size_t a, size_t b)
+{
+	struct row_marks m[2];
+	const double body = rd->s->clear_body;
+	const double text = rd->s->clear_text;
+
+	row_marks(rd, a, &m[0]);
+	row_marks(rd, b, &m[1]);
+	for (int o = 0; o < 2; o++) {
+		const struct row_marks *x = &m[o];
+		const struct row_marks *y = &m[!o];
+
+		for (int i = 0; i < x->nbody; i++) {
+			for (int j = 0; j < y->nbody; j++) {
+				if (box_gap(x->body[i], y->body[j]) < body) {
+					return 0;
+				}
+			}
+			for (int j = 0; j < y->nwire; j++) {
+				if (box_gap(x->body[i], y->wire[j]) < body) {
+					return 0;
+				}
+			}
+		}
+		for (int i = 0; i < x->ntext; i++) {
+			for (int j = 0; j < y->nbody; j++) {
+				if (box_gap(x->text[i], y->body[j]) < text) {
+					return 0;
+				}
+			}
+			for (int j = 0; j < y->nwire; j++) {
+				if (box_gap(x->text[i], y->wire[j]) < text) {
+					return 0;
+				}
+			}
+			for (int j = 0; j < y->ntext; j++) {
+				if (sch_too_near(x->text[i], y->text[j])) {
+					return 0;
+				}
+			}
+		}
+	}
+	return 1;
+}
+
+// How the parts of a row stand out from the base of the row: all level,
+// every second one further out, or each further out than the next one
+// toward the side of their text.
+enum { ROW_LEVEL, ROW_EVERY, ROW_STEPS };
+enum { ROW_STEP_MOST = 8 }; // The most units between two levels.
+
+// The lift of each of the n parts m of a row, in order along the edge
+// (axis ax), as pattern pat with steps of st units stands them, the side
+// of their text side; 0 if the pattern cannot do so.
+static int row_lifts(int pat, int st, int n, int ax, int side, int *lift)
+{
+	int toward = ax ? SCH_R : SCH_U; // The way along the edge.
+
+	for (int i = 0; i < n; i++) {
+		if (pat == ROW_LEVEL) {
+			lift[i] = 0;
+		} else if (pat == ROW_EVERY) {
+			lift[i] = (i % 2) * st;
+		} else if (side == toward) {
+			lift[i] = (n - 1 - i) * st;
+		} else if (side == (toward + 2) % 4) {
+			lift[i] = i * st;
+		} else {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Puts part k, and the flags of its pins, in row r (-1: in none).
+static void row_join(struct reader *rd, size_t k, long r)
+{
+	const struct sch_part *q = &rd->s->part[k];
+
+	rd->row_of[k] = r;
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		long f = rd->pins[rd->base[k] + p].flagpart;
+
+		if (f >= 0) {
+			rd->row_of[f] = r;
+		}
+	}
+}
+
+// Whether part i, not a flag, is in row r.
+static int row_member(const struct reader *rd, size_t i, long r)
+{
+	return rd->row_of[i] == r && !rd->s->part[i].dev->shape->flag;
+}
+
+// Finds the row of part k, hung straight from a pin: the parts hung so
+// from the pins of the same part side by side, each a unit from the
+// next, that point the same way.  If they cannot all stand level, each
+// clear of the rest (row_apart), they stand every second one further
+// out, else each further out than the next toward the side of their
+// text (the side said, else their own, kept), by as few units as keep
+// them clear; with none, that is a fault and they are placed as if in
+// no row.
+static void find_row(struct reader *rd, size_t k)
+{
+	const struct place *pl = &rd->places[k];
+	const struct pinrec *a = &rd->pins[pl->pid[0]];
+	size_t u = a->part;
+	struct sch_at at = sch_pin_at(&rd->s->part[u], a->pin);
+	int lo = 0;
+	int n = 0;
+	int side = -1;
+	int found = 0;
+	int base = 0;
+	size_t *m = NULL;
+	int *lift = NULL;
+	int *was = NULL;
+
+	rd->row_of[k] = -1;
+	if (hung_beside(rd, u, at, 0) != (long)k) {
+		return;
+	}
+	while (hung_beside(rd, u, at, -(lo + 1)) >= 0) {
+		lo++;
+	}
+	while (hung_beside(rd, u, at, n - lo) >= 0) {
+		n++;
+	}
+	if (n < 2) {
+		return;
+	}
+	m = sch_alloc((size_t)n * sizeof *m);
+	lift = sch_alloc((size_t)n * sizeof *lift);
+	was = sch_alloc((size_t)n * sizeof *was);
+	for (int i = 0; i < n; i++) {
+		m[i] = (size_t)hung_beside(rd, u, at, i - lo);
+		was[i] = rd->s->part[m[i]].side;
+	}
+	for (int i = 0; i < n; i++) {
+		struct from_try ft = { 0, 0, 0, 0, 0, 0, 0, 0 };
+		struct sch_part *q = &rd->s->part[m[i]];
+		int sd = 0;
+
+		if (from_setup(rd, m[i], &ft) == (size_t)-1) {
+			goto done;
+		}
+		base = ft.start > base ? ft.start : base;
+		sd = q->side >= 0 ? q->side : sch_own_side(q);
+		if (i && sd != side) {
+			goto done;
+		}
+		side = sd;
+	}
+	for (int pat = ROW_LEVEL; pat <= ROW_STEPS && !found; pat++) {
+		for (int st = 1; st <= ROW_STEP_MOST && !found; st++) {
+			if (!row_lifts(pat, st, n, at.dir % 2, side, lift)) {
+				break;
+			}
+			found = 1;
+			for (int i = 0; i < n; i++) {
+				struct from_try ft;
+
+				(void)from_setup(rd, m[i], &ft);
+				rd->s->part[m[i]].side = side;
+				from_spot(&rd->s->part[m[i]], &ft,
+					  base + lift[i]);
+			}
+			for (int i = 0; i < n && found; i++) {
+				for (int j = i + 1; j < n && found; j++) {
+					found = row_apart(rd, m[i], m[j]);
+				}
+			}
+			if (found && pat == ROW_LEVEL) {
+				goto done; // Level, they need no row.
+			}
+			if (pat == ROW_LEVEL) {
+				break;
+			}
+		}
+	}
+	if (!found) {
+		const struct sch_shape *sh = rd->s->part[u].dev->shape;
+		size_t p0 = rd->pins[rd->places[m[0]].pid[0]].pin;
+		size_t p1 = rd->pins[rd->places[m[n - 1]].pid[0]].pin;
+
+		fault(rd->faults,
+		      "%s: the parts hung from the pins of %s from %s to %s, "
+		      "a unit apart, cannot stand clear of each other and "
+		      "of the leads beside them, level, every second one "
+		      "further out or in steps",
+		      rd->where, rd->s->part[u].name, sh->pin[p0].name,
+		      sh->pin[p1].name);
+		goto done;
+	}
+	for (int i = 0; i < n; i++) {
+		row_join(rd, m[i], (long)m[0]);
+		rd->lift[m[i]] = lift[i];
+	}
+done:
+	for (int i = 0; i < n; i++) {
+		if (rd->row_of[m[i]] < 0) {
+			rd->row_of[m[i]] = -1;
+			rd->s->part[m[i]].side = was[i];
+		}
+	}
+	free(m);
+	free(lift);
+	free(was);
+}
+
+// Where part k stands along its lead in its row (find_row): the base of
+// the row plus its lift.  The first part of the row placed finds the
+// base, the first place out where all its parts stand clear, or the
+// first within FAR of it where their text keeps off other text too.
+// -1 if it is in no row, the row finds no base, so it is in none, or
+// the part does not stand clear there, so it leaves its row.
+static int row_spot(struct reader *rd, size_t k, const struct from_try *ft)
+{
+	long r = 0;
+	int off = 0;
+
+	if (rd->row_of[k] == -2) {
+		find_row(rd, k);
+	}
+	r = rd->row_of[k];
+	if (r < 0) {
+		return -1;
+	}
+	if (rd->row_base[r] < 0) {
+		int first = -1;
+		int best = -1;
+		int base = 0;
+
+		for (size_t i = 0; i < rd->s->npart; i++) {
+			struct from_try fi;
+
+			if (row_member(rd, i, r)) {
+				(void)from_setup(rd, i, &fi);
+				base = fi.start - rd->lift[i] > base ?
+					       fi.start - rd->lift[i] :
+					       base;
+			}
+		}
+		for (int b = base; b <= base + FAR && best < 0; b++) {
+			int ok = 1;
+			int calm = 1;
+
+			for (size_t i = 0; i < rd->s->npart && ok; i++) {
+				struct from_try fi;
+				int o = b + rd->lift[i];
+
+				if (!row_member(rd, i, r)) {
+					continue;
+				}
+				(void)from_setup(rd, i, &fi);
+				from_spot(&rd->s->part[i], &fi, o);
+				ok = out_of_loops(rd, i, from_lead(&fi, o)) &&
+				     clear_unit(rd, i);
+				calm = calm && ok && !text_crowds(rd, i);
+			}
+			first = ok && first < 0 ? b : first;
+			best = ok && calm ? b : best;
+		}
+		if (first < 0) {
+			for (size_t i = 0; i < rd->s->npart; i++) {
+				rd->row_of[i] =
+					rd->row_of[i] == r ? -1 : rd->row_of[i];
+			}
+			return -1;
+		}
+		rd->row_base[r] = best >= 0 ? best : first;
+	}
+	off = rd->row_base[r] + rd->lift[k];
+	from_spot(&rd->s->part[k], ft, off);
+	if (!clear_unit(rd, k)) {
+		row_join(rd, k, -1); // It leaves the row.
+		return -1;
+	}
+	return off;
+}
+
 static int place_from_upto(struct reader *rd, size_t k, int last);
 
 static int place_from(struct reader *rd, size_t k)
@@ -3137,6 +3704,18 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 				 near_out(rd, pl->pid[0], ft.dir,
 					  reach_past(q, entry, ft.dir)) :
 				 FIRST;
+	}
+	if (st < 0 && ft.dir == ft.pd && !pl->near && last < 0) {
+		int off = row_spot(rd, k, &ft);
+
+		if (off >= 0) {
+			from_spot(q, &ft, off);
+			a->reach = off;
+			a->series = 1;
+			rd->anchor_of[k] = (long)pl->pid[0];
+			rd->along_of[k] = a->reach;
+			return 1;
+		}
 	}
 	for (int off = ft.start;; off++) {
 		if (last >= 0 && off > last) {
@@ -4769,6 +5348,7 @@ static void stand_aside(struct reader *rd, size_t i)
 	int run = wire_run(rd, i);
 	int first[3] = { 0, 0, -1 }; // The first clear spot: along, out, way.
 
+	f->turn = 0;
 	for (int along = 1; along < run || along == 1; along++) {
 		for (int off = 1; off <= FAR; off++) {
 			int found = 0;
@@ -6509,8 +7089,13 @@ static void place_all(struct reader *rd)
 	units(rd);
 	rd->laid = sch_alloc((n + 1) * sizeof *rd->laid);
 	rd->seed = sch_alloc((n + 1) * sizeof *rd->seed);
+	rd->row_of = sch_alloc((n + 1) * sizeof *rd->row_of);
+	rd->lift = sch_alloc((n + 1) * sizeof *rd->lift);
+	rd->row_base = sch_alloc((n + 1) * sizeof *rd->row_base);
 	for (size_t i = 0; i < n; i++) {
 		rd->seed[i] = -1;
+		rd->row_of[i] = -2;
+		rd->row_base[i] = -1;
 	}
 	resolve_aligns(rd);
 	lay_blocks(rd);
@@ -8136,6 +8721,11 @@ static void forget(struct reader *rd)
 	free(rd->unit);
 	free(rd->laid);
 	free(rd->seed);
+	free(rd->row_of);
+	free(rd->lift);
+	free(rd->row_base);
+	rd->row_of = NULL;
+	rd->lift = rd->row_base = NULL;
 	free(rd->in_align);
 	for (size_t i = 0; i < rd->naligns; i++) {
 		for (int j = 0; j < rd->aligns[i].n; j++) {
