@@ -146,7 +146,11 @@ struct check {
 	size_t (*edge)[2];
 	double *elen;
 	size_t nedges;
-	struct pcb_area *areas; // The areas as laid.
+	// The areas as laid, and with them the regions of the planes
+	// (pcb_areas, of planes 0 and 1): each laid once, the areas
+	// shared, as one is laid alike in both.
+	struct pcb_area *areas;
+	struct pcb_area *drawn;
 };
 
 static void add(struct check *ck, struct pcb_piece it)
@@ -1344,7 +1348,7 @@ static void join_area(struct check *ck, const struct pcb_region *r,
 // so far, n of them.
 static void join_areas(struct check *ck, size_t n)
 {
-	struct pcb_area *a = pcb_areas(&ck->b, 0);
+	const struct pcb_area *a = ck->areas;
 
 	for (size_t l = 0; l < ck->b.nregion; l++) {
 		const struct pcb_region *r = &ck->b.region[l];
@@ -1360,7 +1364,6 @@ static void join_areas(struct check *ck, size_t n)
 		join_area(ck, r, &a[l], n);
 		n += a[l].cut.npiece + 1;
 	}
-	pcb_free_areas(&ck->b, a);
 }
 
 // A via of a plane's net that no copper joins to a region of the plane:
@@ -3720,12 +3723,12 @@ static int decap_far(struct check *ck, const struct pcb_decap *dc,
 // part against its ground pad.
 static void decaps(struct check *ck)
 {
-	struct pcb_area *a = NULL;
+	const struct pcb_area *a = NULL;
 
 	decap_stmts(ck);
 	for (size_t r = 0; r < ck->b.nregion; r++) {
-		if (ck->b.region[r].area && !a) {
-			a = pcb_areas(&ck->b, 0);
+		if (ck->b.region[r].area) {
+			a = ck->areas;
 		}
 	}
 	for (size_t q = 0; q < ck->b.npart; q++) {
@@ -3756,9 +3759,6 @@ static void decaps(struct check *ck)
 			}
 		}
 		against_ground(ck, &dc);
-	}
-	if (a) {
-		pcb_free_areas(&ck->b, a);
 	}
 }
 
@@ -4507,22 +4507,19 @@ static void bare_rails(struct check *ck, const char *told)
 // never long tracks.
 static void check_rails(struct check *ck)
 {
-	struct pcb_area *a = NULL;
+	const struct pcb_area *a = NULL;
 	char *told = NULL;
 
 	if (ck->b.nlayer <= 2) {
 		return;
 	}
 	if (rail_areas(&ck->b)) {
-		a = pcb_areas(&ck->b, 0);
+		a = ck->areas;
 	}
 	told = pcb_alloc(ck->b.nnet + 1);
 	long_rails(ck, a, told);
 	bare_rails(ck, told);
 	free(told);
-	if (a) {
-		pcb_free_areas(&ck->b, a);
-	}
 }
 
 // The gap from point p to segment s, into *d if less, and then the
@@ -4675,8 +4672,8 @@ static double zone_gap(const struct pcb_area *a, const struct pcb_area *o,
 static void check_zonegap(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
-	struct pcb_area *a = pcb_areas(b, 0);
-	struct pcb_area *drawn = NULL;
+	const struct pcb_area *a = ck->areas;
+	const struct pcb_area *drawn = ck->drawn;
 	struct pcb_area *z = pcb_alloc((b->nregion + 1) * sizeof *z);
 	size_t most_pieces = 0;
 	char *all = NULL;
@@ -4710,9 +4707,6 @@ static void check_zonegap(struct check *ck)
 			    !(zone_gap(&z[i], &z[j], most, at) < most)) {
 				continue;
 			}
-			if (!drawn) {
-				drawn = pcb_areas(b, 1);
-			}
 			d = zone_gap(&drawn[i], &drawn[j], most, at);
 			if (d < most) {
 				(void)snprintf(msg, sizeof msg,
@@ -4730,8 +4724,6 @@ static void check_zonegap(struct check *ck)
 	}
 	free(all);
 	free(z);
-	pcb_free_areas(b, drawn);
-	pcb_free_areas(b, a);
 }
 
 // The copper of an area as laid no narrower than rule fillwidth: what
@@ -4815,7 +4807,7 @@ static void check_fillwidth(struct check *ck)
 static void check_spokes(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
-	struct pcb_area *drawn = pcb_areas(b, 1);
+	const struct pcb_area *drawn = ck->drawn;
 
 	for (size_t l = 0; l < b->nregion; l++) {
 		const struct pcb_region *r = &b->region[l];
@@ -4852,7 +4844,6 @@ static void check_spokes(struct check *ck)
 			}
 		}
 	}
-	pcb_free_areas(b, drawn);
 }
 
 // The name of piece it of copper for a fault: pad PART.PAD (REF), a
@@ -5294,7 +5285,14 @@ int main(int argc, char **argv)
 	pcb_read(&ctx.b, argv[i], &lib, stdin, NULL);
 	pcb_tell_copies(&ctx.b);
 	pcb_regions(&ctx.b, 1);
-	ctx.areas = pcb_areas(&ctx.b, 0);
+	ctx.drawn = pcb_areas(&ctx.b, 1);
+	ctx.areas = pcb_alloc((ctx.b.nregion + 1) * sizeof *ctx.areas);
+	memset(ctx.areas, 0, (ctx.b.nregion + 1) * sizeof *ctx.areas);
+	for (size_t l = 0; l < ctx.b.nregion; l++) {
+		if (ctx.b.region[l].area) {
+			ctx.areas[l] = ctx.drawn[l];
+		}
+	}
 	gather(&ctx);
 	check_copper(&ctx);
 	check_viagap(&ctx);
@@ -5335,7 +5333,8 @@ int main(int argc, char **argv)
 		print_lengths(&ctx.b);
 		loops(&ctx);
 	}
-	pcb_free_areas(&ctx.b, ctx.areas);
+	free(ctx.areas);
+	pcb_free_areas(&ctx.b, ctx.drawn);
 	free_check(&ctx);
 	ctx.faults |= ctx.b.failed;
 	pcb_free(&ctx.b);
