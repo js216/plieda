@@ -95,6 +95,9 @@ struct pcb_part {
 	size_t seq; // Its place among the part records of the netlist.
 	int dnp; // Not fitted (dnp yes): on the board, but not assembled.
 	int nobom; // Left off the bill of materials (bom no).
+	// Probed from the bottom (probe PART|GROUP... bottom names it or
+	// its group): a test point is checked from that side.
+	int probebottom;
 	// The footprint the footprint statements give it, even if it is
 	// left off the board.
 	const struct fp *given;

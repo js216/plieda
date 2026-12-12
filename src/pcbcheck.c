@@ -50,8 +50,9 @@
 //   plane, a region or an area: no connection of it has more track than
 //   rule railtrack, and one with no plane, region or area has few pads
 //   close together;
-//   a test point is on the top, under no other part's courtyard and
-//   rule probe from every one that is not flat;
+//   a test point is on the side a probe reaches it from (the top, or
+//   the bottom by a probe statement), under no other part's courtyard
+//   of that side and rule probe from every one that is not flat;
 //   no two courtyards on one side overlap, and no courtyard on either
 //   side, nor any via, comes into the keep-out of a hole or an unplated
 //   hole (pcbfp(5)), whatever the nets;
@@ -5077,8 +5078,8 @@ static void check_npth(struct check *ck)
 	}
 }
 
-// Faults test point q against part o of the top: its pad under o's
-// courtyard, or nearer it than rule probe.
+// Faults test point q against part o of the side it is probed from:
+// its pad under o's courtyard, or nearer it than rule probe.
 static void probe_room(struct check *ck, size_t q, size_t o)
 {
 	const struct pcb *b = &ck->b;
@@ -5135,34 +5136,37 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 	}
 }
 
-// Test points to probe: each on the top, its pad in open room, rule
-// probe from the courtyard of every other part of the top that is not
-// flat (is_flat), and under none (a plug-in module).
+// Test points to probe: each on the side its probe reaches it from
+// (the top, the bottom by a probe statement), its pad in open room,
+// rule probe from the courtyard of every other part of that side that
+// is not flat (is_flat), and under none (a plug-in module).
 static void check_probes(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
+	static const char *const side[] = { "top", "bottom" };
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
+		int from = p->probebottom;
 		char msg[LONG_MSG_LEN];
 
 		if (!p->placed || !p->fp || !is_testpoint(p)) {
 			continue;
 		}
-		if (p->bottom) {
-			(void)snprintf(
-				msg, sizeof msg,
-				"test point %s is on the bottom: a probe "
-				"reaches it from the top",
-				label(ck, p));
+		if (p->bottom != from) {
+			(void)snprintf(msg, sizeof msg,
+				       "test point %s is on the %s: a probe "
+				       "reaches it from the %s",
+				       label(ck, p), side[p->bottom],
+				       side[from]);
 			fault(ck, msg, p->x, p->y);
 			continue;
 		}
 		for (size_t o = 0; o < b->npart; o++) {
 			const struct pcb_part *op = &b->part[o];
 
-			if (o != q && op->placed && op->fp && !op->bottom &&
-			    !is_flat(op)) {
+			if (o != q && op->placed && op->fp &&
+			    op->bottom == from && !is_flat(op)) {
 				probe_room(ck, q, o);
 			}
 		}

@@ -3353,8 +3353,8 @@ static int copy_alike(struct pcb *b, struct pcb_copy *cp, int tell)
 // Whether statement st of the source is the copy's too, renamed: a
 // block statement of a group in the source; a place statement of a
 // part or group of the source against one of it; a ref, width, path,
-// fork, pair, pass, clear, via, on, area, hop, track or overlap statement
-// naming a part, pin or net of the source (a net the copy has another
+// fork, pair, pass, clear, via, on, area, hop, track, overlap or probe
+// statement naming a part, pin or net of the source (a net the copy has another
 // of) and no part or pin outside it.
 static int copied(const struct pcb *b, const struct pcb_copy *cp,
 		  const struct pcb_stmt *st)
@@ -3384,7 +3384,7 @@ static int copied(const struct pcb *b, const struct pcb_copy *cp,
 	    strcmp(k, "clear") != 0 && strcmp(k, "via") != 0 &&
 	    strcmp(k, "on") != 0 && strcmp(k, "area") != 0 &&
 	    strcmp(k, "hop") != 0 && strcmp(k, "track") != 0 &&
-	    strcmp(k, "overlap") != 0) {
+	    strcmp(k, "overlap") != 0 && strcmp(k, "probe") != 0) {
 		return 0;
 	}
 	for (int i = 1; i < st->n; i++) {
@@ -6744,6 +6744,46 @@ static void read_solids(struct pcb *b)
 	}
 }
 
+// Reads the probe statements (probe PART|GROUP... bottom), marking the
+// parts named and those of the groups named; the source's own told
+// their faults: malformed, or a word that is no part or group.
+static void read_probes(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int tell = i < b->nown;
+
+		if (strcmp(st->w[0], "probe") != 0) {
+			continue;
+		}
+		if (st->n < 3 || strcmp(st->w[st->n - 1], "bottom") != 0) {
+			if (tell) {
+				pcb_error(b, st->line,
+					  "probe PART|GROUP... bottom");
+			}
+			continue;
+		}
+		for (int j = 1; j < st->n - 1; j++) {
+			int any = 0;
+
+			for (size_t q = 0; q < b->npart; q++) {
+				struct pcb_part *p = &b->part[q];
+
+				if (!strcmp(p->name, st->w[j]) ||
+				    of_group(p->name, st->w[j])) {
+					p->probebottom = 1;
+					any = 1;
+				}
+			}
+			if (!any && tell) {
+				pcb_error(b, st->line,
+					  "probe %s: no part or group",
+					  st->w[j]);
+			}
+		}
+	}
+}
+
 // Reads the overlap statements, the source's own told their faults: a
 // part not of the board, a part named twice, a pair stated twice.
 static void read_overlaps(struct pcb *b)
@@ -6894,6 +6934,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	net_at_pads(b);
 	read_copies(b);
 	read_overlaps(b);
+	read_probes(b);
 	read_solids(b);
 	read_rooted(b);
 	net_widths(b);

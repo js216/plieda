@@ -73,6 +73,7 @@ area NET on LAYER over THING... [GAP]
 area NET on LAYER poly X Y X Y X Y... of PART
 solid PART|PIN...
 clear PART|GROUP
+probe PART|GROUP... bottom
 unplaced GROUP
 ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
 ref PART|GROUP [top|bottom]
@@ -151,7 +152,8 @@ one connection (10);
 the most copper, pad center to pad center, from a decoupling
 capacitor's supply pad to its pin (2.5);
 .B probe
-room from a top test point's pad to a non-flat part's courtyard (1.5);
+room from a test point's pad to the courtyard of a non-flat part on
+the side its probe reaches it from (1.5);
 .B zonegap
 between zones (planes, regions, areas) of two nets on one layer (0.5,
 at least rule clearance, less is a fault), per layer with on LAYER, the
@@ -277,6 +279,13 @@ block.
 the nearest clear spot inside the edge rule, out from THING (also a
 cutout or edge) in 0.1 mm steps, on side WAY, GAP (0) off; a block
 moves whole; unturned without rot.
+.PP
+A test point is probed from the top;
+.B probe
+names test points, or groups of them, probed from the bottom.
+The probe rule measures from the side the probe reaches it from,
+whose parts may not cover it; a test point on the other side is a
+fault.
 .PP
 at, align, between, row and column are exact: not clear is a fault
 naming what is in the way.
