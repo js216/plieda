@@ -987,15 +987,39 @@ static void give_pads(struct pcb *b, struct pending *pd)
 
 int pcb_net_of(const struct pcb *b, size_t q, size_t k)
 {
-	for (size_t i = 0; i < b->nnet; i++) {
+	if (q >= b->nnetbase || b->netbase[q] + k >= b->netbase[q + 1]) {
+		return -1;
+	}
+	return b->netat[b->netbase[q] + k];
+}
+
+// The net of each pad, for pcb_net_of: the first net with an end at it,
+// as the nets give no pad more ends after they are read.
+static void net_at_pads(struct pcb *b)
+{
+	b->nnetbase = b->npart;
+	b->netbase = pcb_alloc((b->npart + 1) * sizeof *b->netbase);
+	b->netbase[0] = 0;
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct fp *f = b->part[q].fp;
+
+		b->netbase[q + 1] = b->netbase[q] + (f ? f->npad : 0);
+	}
+	b->netat = pcb_alloc((b->netbase[b->npart] + 1) * sizeof *b->netat);
+	for (size_t i = 0; i < b->netbase[b->npart]; i++) {
+		b->netat[i] = -1;
+	}
+	for (size_t i = b->nnet; i-- > 0;) {
 		for (size_t j = 0; j < b->net[i].nend; j++) {
-			if (b->net[i].end[j].part == q &&
-			    b->net[i].end[j].pad == k) {
-				return (int)i;
+			const struct pcb_end *e = &b->net[i].end[j];
+
+			if (e->part < b->npart &&
+			    b->netbase[e->part] + e->pad <
+				    b->netbase[e->part + 1]) {
+				b->netat[b->netbase[e->part] + e->pad] = (int)i;
 			}
 		}
 	}
-	return -1;
 }
 
 int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at)
@@ -6866,6 +6890,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	}
 	match_pads(b, &pd);
 	give_pads(b, &pd);
+	net_at_pads(b);
 	read_copies(b);
 	read_overlaps(b);
 	read_solids(b);
@@ -6903,6 +6928,8 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 
 void pcb_free(struct pcb *b)
 {
+	free(b->netat);
+	free(b->netbase);
 	free(b->sec_now);
 	free((void *)b->rooted);
 	for (size_t i = 0; i < b->nexcept; i++) {

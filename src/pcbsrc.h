@@ -368,6 +368,12 @@ struct pcb {
 	// they stood then, a line each (pcb_net_pads).
 	char **netby, ***netpad;
 	size_t *nnetpad;
+	// The net of each pad of the parts as the nets were read, the first
+	// that holds it, or -1 (pcb_net_of): of part q's pad k netat[netbase[q]
+	// + k], below netbase[q + 1], for the nnetbase parts then.
+	int *netat;
+	size_t *netbase;
+	size_t nnetbase;
 	int failed; // Set by pcb_error.
 	// A part of a group is placed in the board's round, in no block, or
 	// a page is made a block: the board's round is not laid out.
