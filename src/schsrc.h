@@ -104,6 +104,9 @@ struct sch_part {
 	// part was slid along its lead so that its text fits on that side,
 	// where the wires then keep off it.
 	int said_side, text_slid;
+	// Whether it stands across two lines (across PIN and PIN): its
+	// pins on their wires, which run on through them.
+	int across;
 	// A part of the unit its unit was placed of, which the drawing
 	// keeps it with; -1 for none.
 	long tie;

@@ -223,6 +223,9 @@ struct draw {
 	unsigned char *etext;
 	unsigned char *lead;
 	unsigned char *namerun;
+	// At the pin of a part placed across two lines, the way it points
+	// and 1, which a wire of its net may pass straight across.
+	unsigned char *thru;
 	int *pinnet;
 	int *eown;
 	struct group *groups;
@@ -372,6 +375,9 @@ static void mark_pins(struct draw *dr, size_t i)
 		}
 		dr->pinnet[a] = n < 0 ? -2 : n;
 		dr->blocked[a] = 0;
+		dr->thru[a] = dr->sch.part[i].across ?
+				      (unsigned char)(pin_at.dir + 1) :
+				      0;
 	}
 }
 
@@ -439,6 +445,7 @@ static void grid(struct draw *dr)
 	dr->blocked = sch_alloc(n);
 	dr->lead = sch_alloc(n);
 	dr->namerun = sch_alloc(n);
+	dr->thru = sch_alloc(n);
 	dr->pinnet = sch_alloc(n * sizeof *dr->pinnet);
 	dr->eown = sch_alloc(2 * n * sizeof *dr->eown);
 	for (size_t i = 0; i < n; i++) {
@@ -698,6 +705,21 @@ struct leg {
 	int straight; // Said straight: one turn at the most, if it may.
 };
 
+// Whether a wire of group g may pass the point a the way d: no body
+// there, and no pin but one of a part placed across two lines, of the
+// group's net, that points across the way.
+static int may_pass(const struct draw *dr, int a, int g, int d)
+{
+	if (dr->blocked[a]) {
+		return 0;
+	}
+	if (dr->pinnet[a] == -1) {
+		return 1;
+	}
+	return dr->thru[a] && dr->pinnet[a] == (int)dr->groups[g].net &&
+	       (dr->thru[a] - 1) % 2 != d % 2;
+}
+
 // Starts the search of the leg lg: the point out from its pin, if a
 // wire may start there.  Returns 0 if not.
 static int route_start(struct draw *dr, const struct leg *lg)
@@ -742,7 +764,7 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 		if (nd != (lg->t.dir + 2) % 4) {
 			return -1;
 		}
-	} else if (dr->blocked[b] || dr->pinnet[b] != -1) {
+	} else if (!may_pass(dr, b, lg->g, nd)) {
 		return -1;
 	}
 	bm = ways(dr, b, gr);
@@ -779,8 +801,10 @@ static void expand(struct draw *dr, const struct leg *lg, int s, struct gpt x)
 		int c = 0;
 		int ns = 0;
 
+		// Across the pin of a part placed across, straight on.
 		if (nd == (d + 2) % 4 || !inside(dr, p.x, p.y) ||
-		    (other && nd != d)) {
+		    ((other || (dr->pinnet[a] != -1 && dr->thru[a])) &&
+		     nd != d)) {
 			continue;
 		}
 		e = edge(dr, (struct gstep){ a, nd });
@@ -1010,8 +1034,8 @@ static int route_straight(struct draw *dr, const struct leg *lg)
 		if (e < 0 || dr->eown[e] >= 0 || dr->etext[e]) {
 			return 0;
 		}
-		if (i > 0 && (dr->blocked[a] || dr->pinnet[a] != -1 ||
-			      ways(dr, a, NULL))) {
+		if (i > 0 &&
+		    (!may_pass(dr, a, lg->g, d) || ways(dr, a, NULL))) {
 			return 0;
 		}
 		c += i > 0 ? near_cost(dr, p, gr) : 0;
@@ -1347,6 +1371,12 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 
 		if (best == gp->m) {
 			return 1;
+		}
+		// A pin a wire of the tree runs across is joined there.
+		if (ways(dr, idx(dr, gp->p[best].x, gp->p[best].y),
+			 &dr->groups[g])) {
+			gp->done[best] = 1;
+			continue;
 		}
 		lg.s = gp->p[best];
 		if (!wired) {
@@ -2163,7 +2193,9 @@ static int on_poly(const struct poly *p, int x, int y)
 // for each running through.
 static int arms(struct draw *dr, int x, int y)
 {
-	int n = 0;
+	// The lead of a pin of a part placed across, which wires pass.
+	int n = inside(dr, x, y) && dr->pinnet[idx(dr, x, y)] != -1 &&
+		dr->thru[idx(dr, x, y)];
 
 	for (size_t i = 0; i < dr->npolys; i++) {
 		const struct poly *p = &dr->polys[i];
@@ -4274,9 +4306,32 @@ static int dot_drawn(struct draw *dr, struct poly_end pe)
 }
 
 // Writes the junction dots of net k, once each, at the ends of its
-// polylines.
+// polylines, and where they run across the pin of a part placed across.
 static void net_dots(struct draw *dr, size_t k)
 {
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+
+		for (size_t p = 0; q->across && p < q->dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(q, p);
+			int end = 0;
+
+			for (size_t m = 0; m < dr->npolys && !end; m++) {
+				const struct poly *o = &dr->polys[m];
+
+				end = (o->xy[0] == at.x && o->xy[1] == at.y) ||
+				      (o->xy[(2 * o->n) - 2] == at.x &&
+				       o->xy[(2 * o->n) - 1] == at.y);
+			}
+			if (net_of(dr, i, p) == (int)k && !end &&
+			    dot_at(dr, at.x, at.y)) {
+				printf("disk %.3f %.3f %.3f\n",
+				       dr->ox + (at.x * GRID * dr->sc),
+				       dr->oy + (at.y * GRID * dr->sc),
+				       DOT_R * dr->sc);
+			}
+		}
+	}
 	for (size_t i = 0; i < dr->npolys; i++) {
 		const struct poly *p = &dr->polys[i];
 
@@ -7254,6 +7309,7 @@ static void clear_page(struct draw *dr)
 	free(dr->blocked);
 	free(dr->lead);
 	free(dr->namerun);
+	free(dr->thru);
 	free(dr->etext);
 	free(dr->pinnet);
 	free(dr->eown);
@@ -7271,6 +7327,7 @@ static void clear_page(struct draw *dr)
 	dr->blocked = NULL;
 	dr->lead = NULL;
 	dr->namerun = NULL;
+	dr->thru = NULL;
 	dr->etext = NULL;
 	dr->pinnet = dr->eown = NULL;
 	dr->heap = dr->cost = dr->from = NULL;

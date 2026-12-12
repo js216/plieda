@@ -980,6 +980,7 @@ enum { FLAT = 1, UPRIGHT }; // How a part of two pins is said to lie.
 struct place {
 	int kind, dir, line;
 	int lie; // FLAT or UPRIGHT if its statement says so, else 0.
+	int across; // Whether between is said across, of two lines.
 	char *by; // The pin of the part said to join by, or NULL,
 	size_t bypin; // and its index.
 	int near; // Whether it hangs right at its pin, said near.
@@ -4040,6 +4041,91 @@ static int place_between(struct reader *rd, size_t k)
 	return 1;
 }
 
+// Places a two-pin part k across two lines, the leads of two pins
+// placed that point along one axis: standing across them, its joining
+// pin on the line of the first, its other on that of the second, on
+// the stretch both leads run, at the first spot out along it that
+// stands clear.  A part longer than the lines are apart is a fault; a
+// shorter stands midway between them.
+static int place_across(struct reader *rd, size_t k)
+{
+	struct sch_part *q = &rd->s->part[k];
+	const struct place *pl = &rd->places[k];
+	struct sch_at a = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				     rd->pins[pl->pid[0]].pin);
+	struct sch_at b = sch_pin_at(&rd->s->part[rd->pins[pl->pid[1]].part],
+				     rd->pins[pl->pid[1]].pin);
+	size_t e = joining_pin(q, pl, -1);
+	int flat = a.dir % 2 == 0; // The lines run left and right.
+	int la = flat ? a.y : a.x; // Where each line stands across,
+	int lb = flat ? b.y : b.x;
+	int sa = flat ? a.x : a.y; // and where its pin ends along.
+	int sb = flat ? b.x : b.y;
+	int dd = 0; // The way along the stretch is walked,
+	int s0 = 0; // from here,
+	int s1 = 0; // to here at most, if it ends.
+	int ends = 0;
+	struct sch_at pe;
+	struct sch_at po;
+	int span = 0;
+	int off = 0;
+
+	if (a.dir % 2 != b.dir % 2 || la == lb) {
+		fault(rd->faults,
+		      "%s: across takes two pins that point along two lines "
+		      "side by side",
+		      rd->where);
+		return 0;
+	}
+	turn_pin(q, e,
+		 flat ? (la > lb ? SCH_U : SCH_D) : (la > lb ? SCH_R : SCH_L));
+	if (!lie_ok(rd, k)) {
+		return 0;
+	}
+	q->x = q->y = 0;
+	pe = sch_pin_at(q, e);
+	po = sch_pin_at(q, 1 - e);
+	span = abs(flat ? pe.y - po.y : pe.x - po.x);
+	if (span > abs(la - lb)) {
+		fault(rd->faults, "%s: %s is longer than the lines are apart",
+		      rd->where, q->name);
+		return 0;
+	}
+	// The stretch both leads run: on past both ends, or between two
+	// that face each other.
+	dd = a.dir < 2 ? 1 : -1;
+	if (a.dir == b.dir) {
+		s0 = dd > 0 ? (sa > sb ? sa : sb) : (sa < sb ? sa : sb);
+	} else if ((sb - sa) * dd > 0) {
+		s0 = sa;
+		s1 = sb;
+		ends = 1;
+	} else {
+		fault(rd->faults,
+		      "%s: the lines of the pins %s goes across run apart",
+		      rd->where, q->name);
+		return 0;
+	}
+	for (off = FIRST;; off++) {
+		int at = s0 + (dd * off);
+		int mid = (la + lb - (flat ? pe.y + po.y : pe.x + po.x)) / 2;
+
+		if (off > FAR || (ends && (s1 - at) * dd < FIRST)) {
+			fault(rd->faults, "%s: no room for %s", rd->where,
+			      q->name);
+			return 0;
+		}
+		// Pin e on the line of the first, or as near it as a part
+		// midway between the lines stands.
+		q->x = flat ? at - pe.x : mid;
+		q->y = flat ? mid : at - pe.y;
+		if (clear_unit(rd, k)) {
+			q->across = 1;
+			return 1;
+		}
+	}
+}
+
 // The right edge of what is placed, for a part placed against nothing.
 static int right_edge(struct reader *rd)
 {
@@ -4398,7 +4484,7 @@ static int rank(struct reader *rd, size_t k)
 	case OF:
 		return 2;
 	case BETWEEN:
-		return 3;
+		return pl->across ? 1 : 3;
 	default:
 		return 4;
 	}
@@ -4465,7 +4551,8 @@ static long best_ready(struct reader *rd, int between)
 		    (rd->block >= 0 && unit_of(rd, k) != (size_t)rd->block) ||
 		    rd->s->part[k].dev->shape->flag || !ready(rd, k) ||
 		    rd->places[k].kind == BOTTOM ||
-		    (rd->places[k].kind == BETWEEN) != between) {
+		    (rd->places[k].kind == BETWEEN && !rd->places[k].across) !=
+			    between) {
 			continue;
 		}
 		if (best < 0 || rank(rd, k) < rank(rd, (size_t)best)) {
@@ -4556,7 +4643,9 @@ static void place_ready(struct reader *rd, int between)
 				     place_of(rd, (size_t)best);
 			break;
 		case BETWEEN:
-			ok = place_between(rd, (size_t)best);
+			ok = rd->places[best].across ?
+				     place_across(rd, (size_t)best) :
+				     place_between(rd, (size_t)best);
 			break;
 		default:
 			ok = place_root(rd, (size_t)best);
@@ -6468,13 +6557,14 @@ static int lacks_word(char **w, int n, int i)
 		(dir_word(w[i]) >= 0 || !strcmp(w[i], "show") ||
 		 !strcmp(w[i], "by") || !strcmp(w[i], "hide") ||
 		 !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
-		 !strcmp(w[i], "between") || !strcmp(w[i], "bom")));
+		 !strcmp(w[i], "between") || !strcmp(w[i], "across") ||
+		 !strcmp(w[i], "bom")));
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
 // into pl: WAY from PIN, WAY of PART[.PIN], beside PART [WAY], between PIN
-// and PIN WAY or bottom; *i is set to its last word.  Returns 1 if it is one,
-// 0 if not, -1 on a fault.
+// and PIN WAY, across PIN and PIN or bottom; *i is set to its last
+// word.  Returns 1 if it is one, 0 if not, -1 on a fault.
 static int read_placement(struct reader *rd, char **w, int n, int *i,
 			  struct place *pl)
 {
@@ -6517,6 +6607,18 @@ static int read_placement(struct reader *rd, char **w, int n, int *i,
 		pl->ref[1] = sch_strdup(w[k + 3]);
 		pl->dir = dir_word(w[k + 4]);
 		k += 4;
+	} else if (!strcmp(w[k], "across")) {
+		if (k + 3 >= n || strcmp(w[k + 2], "and") != 0) {
+			fault(rd->faults, "%s: across PIN and PIN", rd->where);
+			return -1;
+		}
+		pl->kind = BETWEEN;
+		pl->across = 1;
+		free(pl->ref[0]);
+		free(pl->ref[1]);
+		pl->ref[0] = sch_strdup(w[k + 1]);
+		pl->ref[1] = sch_strdup(w[k + 3]);
+		k += 3;
 	} else {
 		return 0;
 	}
@@ -6749,7 +6851,8 @@ static int by_pin(struct reader *rd, const struct sch_part *q, struct place *pl)
 	const struct sch_shape *sh = q->dev->shape;
 
 	if (pl->kind != FROM && pl->kind != BETWEEN && pl->kind != OF) {
-		fault(rd->faults, "%s: by PIN goes with from, between or of",
+		fault(rd->faults,
+		      "%s: by PIN goes with from, between, across or of",
 		      rd->where);
 		return 0;
 	}
@@ -8037,6 +8140,8 @@ static const char *value_word(char **w, int n)
 			i += 2;
 		} else if (!strcmp(w[i], "between")) {
 			i += 4;
+		} else if (!strcmp(w[i], "across")) {
+			i += 3;
 		} else if (dir_word(w[i]) >= 0) {
 			i += 2;
 		} else if (strcmp(w[i], "flip") != 0 &&

@@ -60,6 +60,8 @@ WAY of PART[.PIN] [by PIN]
 beside PART [WAY]       in parallel with the part
 between PIN and PIN WAY [by PIN]
                         joined to both pins, out the way past them
+across PIN and PIN [by PIN]
+                        standing across the lines of both pins
 bottom                  in the row at the bottom of the sheet
 .fi
 .RE
@@ -210,6 +212,17 @@ in parallel with a part of the same shape, the row joined by bars.
 .B between
 a two-pin part along the line of two pins, pin 1 (or by PIN) on the
 first.
+.TP
+.B across
+a two-pin part standing across the lines the two pins point along,
+which run side by side: pin 1 (or by PIN) on the line of the first,
+the other on the line of the second, the wires of the lines running
+straight on through them with a junction at each; on the stretch the
+lines run both, out past the ends of the pins or between two that face
+each other, at the first spot that stands clear.
+A part longer than the lines are apart, pins that point across each
+other or apart, or no room within 80 units, is a fault; a shorter part
+stands midway between the lines.
 .TP
 .B bottom
 in the row along the foot of the sheet (mounting holes, fiducials, test
