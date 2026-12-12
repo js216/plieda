@@ -178,6 +178,12 @@ A lead running through another body is a fault.
 A branch alone on its pin, past the leads of the pin's neighbours,
 stands centred between them and the next part along; with a side, at
 the first spot out from the pin where its text fits there.
+A part whose text, centred on its side (the side said, else any side
+it may take), would stand nearer other text than
+.IR schdraw (1)
+lets it stands further out along the lead, with what hangs from it, at
+the first spot, within 80 units, where its text keeps that room; its
+text stays centred.
 .B near
 hangs a branch three units out, across the neighbouring wires (a bus
 pull-up).
@@ -291,6 +297,12 @@ numbers by the room of text; else it ends half a grid short of its
 underline's end, and keeps that room too.
 The names and such NAMEs on the pins of one part share one baseline
 over their wires.
+A flag on a pin whose line runs on to the pin of another part stands
+on a stub off that wire, a unit out from the pin, or as much further
+along the wire, short of its end, as keeps its text off the text of
+the parts, as
+.IR schdraw (1)
+has it.
 .B label
 joins the pins labelled NAME on its page into one net, named as if
 wired; it is drawn as NAME at the end of a short lead from the pin, and

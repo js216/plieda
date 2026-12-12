@@ -84,9 +84,6 @@
 // The room round a note box that a corner must have to be taken in the
 // first pass, in points of the drawing: two units of the grid.
 #define NOTE_WIDE (2 * GRID)
-#define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
-#define PORT_TIP 1.7 // and the tip of a port before it,
-#define GLOBAL_TIP 1.2 // and of a global.
 #define NAME_GAP SCH_NAME_GAP // The text of a name off its wire, in points,
 #define NAME_PAD SCH_NAME_PAD // and in from the ends of its piece, at least.
 #define PINNUM_IN \
@@ -99,14 +96,13 @@
 #define BEST_NONE 1e300 // Worse than any place.
 #define LABEL_OUT 3.0 // The steps a label moves out from its side,
 #define LABEL_SLIDE 1.5 // and slides along it, in points,
-#define LABEL_ABOVE 1.5 // and the room above a part, past the gap.
+#define LABEL_ABOVE SCH_LABEL_ABOVE
 #define CLASH_RULE 1e6 // The cost of a place too near to something,
 #define SIDE_COST 8.0 // of each side past the label's own,
 #define SLIDE_COST 0.4 // and of a point of slide.
 #define OVER_COST 1.0 // A point of a name past the ends of its piece,
 #define UNDER_COST 1e4 // and a name under it, beyond any slide,
 #define SPACE_COST 50.0 // and one too near other text (level_near).
-#define LEVEL_GAP 3.0 // The spaces a label keeps from text level with it.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
@@ -2220,38 +2216,11 @@ struct text_at {
 	int align;
 };
 
-// How far beyond the end of a flag its text goes: past the tip of a
-// port or a global, in points.
-static double flag_off(const char *fl)
-{
-	if (!strcmp(fl, "port")) {
-		return PORT_TIP + FLAG_TEXT_OFF;
-	}
-	if (!strcmp(fl, "global")) {
-		return GLOBAL_TIP + FLAG_TEXT_OFF;
-	}
-	return FLAG_TEXT_OFF;
-}
-
-static double name_descent(const char *s);
-
 // Whether the flag q is a supply on a pin across, which underlines its
-// name: the line under it, from the end of the flag out, in points.
+// name (sch_underlines).
 static int underlines(const struct sch_part *q, double l[4])
 {
-	struct sch_at at = sch_pin_at(q, 0);
-	int out = (at.dir + 2) % 4;
-	double run = NAN;
-
-	if (strcmp(q->dev->shape->flag, "supply") != 0 ||
-	    (out != SCH_L && out != SCH_R)) {
-		return 0;
-	}
-	run = (2 * NAME_PAD) + sch_text_width(q->text, FLAG_TEXT);
-	l[0] = l[2] = at.x * GRID;
-	l[1] = l[3] = at.y * GRID;
-	l[2] += way_dx[out] * run;
-	return 1;
+	return sch_underlines(q, l);
 }
 
 // The box of the text of a flag, in points, and where its text goes,
@@ -2264,47 +2233,15 @@ static int flag_box(const struct draw *dr, const struct sch_part *q,
 {
 	size_t i = (size_t)(q - dr->sch.part);
 	long h = dr->hang ? dr->hang[i] : -1;
-	struct sch_at pin_at = sch_pin_at(q, 0);
-	int out = (pin_at.dir + 2) % 4;
-	double px = NAN;
-	double py = NAN;
-	double off = NAN;
-	double w = NAN;
-	const char *fl = q->dev->shape->flag;
+	double at[2];
 
-	if (strcmp(fl, "supply") != 0 && strcmp(fl, "port") != 0 &&
-	    strcmp(fl, "global") != 0 && strcmp(fl, "label") != 0) {
+	if (!sch_flag_text(q, h < 0 ? 0 : dr->back[i],
+			   h < 0 ? sch_name_descent(q->text) : dr->descent[h],
+			   b, at, &ta->align)) {
 		return 0;
 	}
-	w = sch_text_width(q->text, FLAG_TEXT);
-	if (underlines(q, b)) {
-		ta->align = out == SCH_L ? 2 : 0;
-		ta->x = b[0] +
-			(way_dx[out] * (NAME_PAD - (h < 0 ? 0 : dr->back[i])));
-		ta->y = b[1] + NAME_GAP +
-			(h < 0 ? name_descent(q->text) : dr->descent[h]);
-		b[0] = out == SCH_L ? ta->x - w : ta->x;
-		b[1] += NAME_GAP;
-		b[2] = b[0] + w;
-		b[3] = ta->y + FLAG_TEXT;
-		return 1;
-	}
-	off = flag_off(fl);
-	px = pin_at.x * GRID + way_dx[out] * off;
-	py = pin_at.y * GRID + way_dy[out] * off;
-	ta->x = px;
-	if (out == SCH_U || out == SCH_D) {
-		ta->align = 1;
-		ta->y = out == SCH_U ? py : py - FLAG_TEXT;
-		b[0] = px - w / 2;
-	} else {
-		ta->align = out == SCH_L ? 2 : 0;
-		ta->y = py - FLAG_TEXT / 2;
-		b[0] = out == SCH_L ? px - w : px;
-	}
-	b[1] = ta->y - FLAG_DESCENT;
-	b[2] = b[0] + w;
-	b[3] = ta->y + FLAG_TEXT;
+	ta->x = at[0];
+	ta->y = at[1];
 	return 1;
 }
 
@@ -2565,28 +2502,15 @@ static void label_line_box(const struct label *b, const double at[4], int s,
 }
 
 // Whether the text in the box c stands too near a line of the label b
-// in the box at, on side s, so that the two would read as one: level
-// with it (sharing half the height of the lower) nearer than LEVEL_GAP
-// spaces (a space the height of the text) end to end, else nearer than
-// a space beside, above or below it.
+// in the box at, on side s, as sch_too_near has it.
 static int level_near(const struct label *b, const double at[4], int s,
 		      const double c[4])
 {
 	for (int l = 0; l < b->nline; l++) {
 		double t[4];
-		double h = 0;
-		double gap = 0;
 
 		label_line_box(b, at, s, l, t);
-		h = fmin(t[3] - t[1], c[3] - c[1]);
-		gap = (fmin(t[3], c[3]) - fmax(t[1], c[1]) >= h / 2 ?
-			       LEVEL_GAP :
-			       1) *
-		      TEXT;
-		if (cover((double[4]){ t[0] - gap, t[1], t[2] + gap, t[3] },
-			  c) > 0 ||
-		    cover((double[4]){ t[0], t[1] - TEXT, t[2], t[3] + TEXT },
-			  c) > 0) {
+		if (sch_too_near(t, c)) {
 			return 1;
 		}
 	}
@@ -2644,25 +2568,13 @@ struct label_try {
 	double out, t;
 };
 
-// Where the label b of part q, its box bx in points, stands at the try
-// lt, into x and y.
+// Where the label of part q stands at the try lt, into x and y.
 static void label_spot(const struct draw *dr, const struct sch_part *q,
-		       const double bx[4], const struct label_try *lt,
-		       double *xy)
+		       const struct label_try *lt, double *xy)
 {
 	const struct label *b = &dr->labels[q - dr->sch.part];
-	double gap = dr->sch.clear_label;
-	int s = lt->s;
 
-	if (s == 0 || s == 2) {
-		xy[0] = s == 0 ? bx[2] + gap + lt->out :
-				 bx[0] - gap - lt->out - b->w;
-		xy[1] = q->y * GRID - b->h / 2 + lt->t;
-	} else {
-		xy[0] = q->x * GRID - b->w / 2 + lt->t;
-		xy[1] = s == 1 ? bx[3] + gap + LABEL_ABOVE + lt->out :
-				 bx[1] - gap - lt->out - b->h - 1;
-	}
+	sch_label_spot(&dr->sch, q, lt->s, b->w, b->h, lt->out, lt->t, xy);
 }
 
 struct mark;
@@ -2704,18 +2616,22 @@ static void place_label(struct draw *dr, size_t i)
 		int s = order[r];
 		double span = s % 2 ? (bx[2] - bx[0] + b->w) / 2 :
 				      (bx[3] - bx[1] + b->h) / 2;
-		int nslide = steps_upto(2 * span, LABEL_SLIDE);
+		// The slides each way from the middle, which is tried.
+		int nslide = (int)floor((span / LABEL_SLIDE) + STEP_SLACK);
 
 		for (int k = 0; k <= LABEL_OUTS; k++) {
-			for (int j = 0; j < nslide; j++) {
-				struct label_try lt = { s, r, LABEL_OUT * k,
-							-span + (LABEL_SLIDE *
-								 j) };
+			// Out from the middle, right or up of a pair first.
+			for (int j = 0; j <= 2 * nslide; j++) {
+				struct label_try lt = {
+					s, r, LABEL_OUT * k,
+					LABEL_SLIDE * ((j + 1) / 2) *
+						(j % 2 ? 1 : -1)
+				};
 				double xy[2];
 				double box[4];
 				double c = NAN;
 
-				label_spot(dr, q, bx, &lt, xy);
+				label_spot(dr, q, &lt, xy);
 				box[0] = xy[0];
 				box[1] = xy[1];
 				box[2] = xy[0] + b->w;
@@ -2778,20 +2694,6 @@ static void make_labels(struct draw *dr)
 		}
 		measure(b);
 	}
-}
-
-// How far the text of a name reaches under its baseline, in points.
-static double name_descent(const char *s)
-{
-	double *seg = NULL;
-	size_t n = stroke_text(s, FLAG_TEXT, &seg);
-	double d = 0;
-
-	for (size_t i = 0; i < n; i++) {
-		d = fmax(d, -fmin(seg[(4 * i) + 1], seg[(4 * i) + 3]));
-	}
-	free(seg);
-	return d;
 }
 
 // The box of the text of the name n, in points, into b; 0 if it found
@@ -3192,8 +3094,9 @@ static void hang_flags(struct draw *dr)
 	for (size_t i = 0; i < dr->sch.nnetname; i++) {
 		size_t k = dr->sch.netname[i].part;
 
-		dr->descent[k] = fmax(dr->descent[k],
-				      name_descent(dr->sch.netname[i].text));
+		dr->descent[k] =
+			fmax(dr->descent[k],
+			     sch_name_descent(dr->sch.netname[i].text));
 	}
 	for (size_t i = 0; i < n; i++) {
 		long h = dr->hang[i];
@@ -3201,7 +3104,7 @@ static void hang_flags(struct draw *dr)
 		if (h >= 0) {
 			dr->descent[h] =
 				fmax(dr->descent[h],
-				     name_descent(dr->sch.part[i].text));
+				     sch_name_descent(dr->sch.part[i].text));
 		}
 	}
 }
@@ -5153,11 +5056,7 @@ static void said_label_edges(struct draw *dr, size_t i)
 	double b[4];
 	double xy[2];
 
-	sch_box(q, b);
-	for (int k = 0; k < 4; k++) {
-		b[k] *= GRID;
-	}
-	label_spot(dr, q, b, &lt, xy);
+	label_spot(dr, q, &lt, xy);
 	b[0] = xy[0];
 	b[1] = xy[1];
 	b[2] = xy[0] + dr->labels[i].w;
@@ -8400,14 +8299,28 @@ static void look_ob_name(struct draw *dr, const struct marks *ms,
 }
 
 // Whether part i, not of the group or the part, has a pin on one of
-// its nets.
+// its nets, wired: a pin that carries a flag of its own is joined by
+// the flag, not wired.
 static int look_joined(struct draw *dr, const struct look_who *w, long i)
 {
 	for (size_t p = 0; i >= 0 && p < dr->sch.part[i].dev->shape->npin;
 	     p++) {
 		int net = net_of(dr, (size_t)i, p);
+		int flagged = 0;
 
-		if (net >= 0 && w->mine[net]) {
+		if (net < 0 || !w->mine[net]) {
+			continue;
+		}
+		for (size_t f = 0; f < dr->sch.npart && !flagged; f++) {
+			size_t on = 0;
+			size_t pin = 0;
+
+			flagged = dr->sch.part[f].dev->shape->flag &&
+				  net_of(dr, f, 0) == net &&
+				  flag_by(dr, f, &on, &pin) &&
+				  on == (size_t)i && pin == p;
+		}
+		if (!flagged) {
 			return 1;
 		}
 	}

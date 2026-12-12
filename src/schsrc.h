@@ -314,6 +314,35 @@ char *sch_value_line(const struct sch_part *q);
 // part of two pins lying flat, above; standing, on its right; of any
 // other, its shape's side, turned with it.
 int sch_own_side(const struct sch_part *q);
+// How far the strokes of a name in the text of flags reach under its
+// baseline, in points.
+double sch_name_descent(const char *s);
+// Whether the flag q is a supply on a pin across, which underlines its
+// name: the line under it, from the end of the flag out, in points.
+int sch_underlines(const struct sch_part *q, double l[4]);
+// The box of the text of flag q, in points, into b, and where its text
+// goes, into at, flush as *align says (left 0, centred 1, right 2):
+// beyond its end, the way out from the part; over the line that
+// underlines it, back from its place there by back, and as far over
+// the line as the strokes reach under it, descent.  Returns 0 for a
+// flag without text.
+int sch_flag_text(const struct sch_part *q, double back, double descent,
+		  double b[4], double at[2], int *align);
+// The room above a part, past the gap of its label, in points.
+#define SCH_LABEL_ABOVE 1.5
+// Where the label of part q, w by h points, stands on side of the part
+// of the page s, out from the side by out and slid along it by t: its
+// lower left corner, in points, into xy.
+void sch_label_spot(const struct sch *s, const struct sch_part *q, int side,
+		    double w, double h, double out, double t, double xy[2]);
+// The spaces a line of a label keeps from text level with it.
+#define SCH_LEVEL_GAP 3.0
+// Whether the text in the box c stands too near a line of a label in
+// the box t, both in points, so the two would read as one: level with
+// it (sharing half the height of the lower) nearer than SCH_LEVEL_GAP
+// spaces (a space the height of the text) end to end, else nearer than
+// a space beside, above or below it.
+int sch_too_near(const double t[4], const double c[4]);
 // The symbols of the library next to the program: ../lib/symbols from
 // the directory of argv0.
 char *sch_default_lib(const char *argv0);

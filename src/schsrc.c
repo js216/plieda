@@ -1035,6 +1035,9 @@ static const char *const way_name[4] = { "right", "up", "left", "down" };
 // Tells a fault of the source and goes on, counted in n.
 #define FLAG_PAD 0.6 // A flag's label beyond its text, in grid units,
 #define FLAG_OUT 0.4 // and how far it stands out from the pin.
+#define FLAG_TEXT_OFF 2.5 // The text of a flag beyond its end, in points,
+#define PORT_TIP 1.7 // and the tip of a port before it,
+#define GLOBAL_TIP 1.2 // and of a global.
 #define LABEL_GAP_X 0.3 // From a body to its label beside it,
 #define LABEL_GAP_Y 0.4 // and above or below it.
 #define EXIT_ROOM 0.5 // Round the first step out of a pin, in grid units.
@@ -1480,6 +1483,130 @@ int sch_own_side(const struct sch_part *q)
 	return (side + q->rot) % 4;
 }
 
+double sch_name_descent(const char *s)
+{
+	double *seg = NULL;
+	size_t n = stroke_text(s, SCH_FLAG_TEXT, &seg);
+	double d = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		d = fmax(d, -fmin(seg[(4 * i) + 1], seg[(4 * i) + 3]));
+	}
+	free(seg);
+	return d;
+}
+
+int sch_underlines(const struct sch_part *q, double l[4])
+{
+	struct sch_at at = sch_pin_at(q, 0);
+	int out = (at.dir + 2) % 4;
+	double run = NAN;
+
+	if (strcmp(q->dev->shape->flag, "supply") != 0 ||
+	    (out != SCH_L && out != SCH_R)) {
+		return 0;
+	}
+	run = (2 * SCH_NAME_PAD) + sch_text_width(q->text, SCH_FLAG_TEXT);
+	l[0] = l[2] = at.x * SCH_GRID;
+	l[1] = l[3] = at.y * SCH_GRID;
+	l[2] += way_dx[out] * run;
+	return 1;
+}
+
+// How far beyond the end of a flag its text goes: past the tip of a
+// port or a global, in points.
+static double flag_off(const char *fl)
+{
+	if (!strcmp(fl, "port")) {
+		return PORT_TIP + FLAG_TEXT_OFF;
+	}
+	if (!strcmp(fl, "global")) {
+		return GLOBAL_TIP + FLAG_TEXT_OFF;
+	}
+	return FLAG_TEXT_OFF;
+}
+
+int sch_flag_text(const struct sch_part *q, double back, double descent,
+		  double b[4], double at[2], int *align)
+{
+	struct sch_at pin_at = sch_pin_at(q, 0);
+	int out = (pin_at.dir + 2) % 4;
+	double px = NAN;
+	double py = NAN;
+	double off = NAN;
+	double w = NAN;
+	const char *fl = q->dev->shape->flag;
+
+	if (!q->text ||
+	    (strcmp(fl, "supply") != 0 && strcmp(fl, "port") != 0 &&
+	     strcmp(fl, "global") != 0 && strcmp(fl, "label") != 0)) {
+		return 0;
+	}
+	w = sch_text_width(q->text, SCH_FLAG_TEXT);
+	if (sch_underlines(q, b)) {
+		*align = out == SCH_L ? 2 : 0;
+		at[0] = b[0] + (way_dx[out] * (SCH_NAME_PAD - back));
+		at[1] = b[1] + SCH_NAME_GAP + descent;
+		b[0] = out == SCH_L ? at[0] - w : at[0];
+		b[1] += SCH_NAME_GAP;
+		b[2] = b[0] + w;
+		b[3] = at[1] + SCH_FLAG_TEXT;
+		return 1;
+	}
+	off = flag_off(fl);
+	px = (pin_at.x * SCH_GRID) + (way_dx[out] * off);
+	py = (pin_at.y * SCH_GRID) + (way_dy[out] * off);
+	at[0] = px;
+	if (out == SCH_U || out == SCH_D) {
+		*align = 1;
+		at[1] = out == SCH_U ? py : py - SCH_FLAG_TEXT;
+		b[0] = px - (w / 2);
+	} else {
+		*align = out == SCH_L ? 2 : 0;
+		at[1] = py - (SCH_FLAG_TEXT / 2);
+		b[0] = out == SCH_L ? px - w : px;
+	}
+	b[1] = at[1] - SCH_FLAG_DESCENT;
+	b[2] = b[0] + w;
+	b[3] = at[1] + SCH_FLAG_TEXT;
+	return 1;
+}
+
+void sch_label_spot(const struct sch *s, const struct sch_part *q, int side,
+		    double w, double h, double out, double t, double xy[2])
+{
+	double bx[4];
+	double gap = s->clear_label;
+
+	sch_box(q, bx);
+	for (int k = 0; k < 4; k++) {
+		bx[k] *= SCH_GRID;
+	}
+	if (side == SCH_R || side == SCH_L) {
+		xy[0] = side == SCH_R ? bx[2] + gap + out :
+					bx[0] - gap - out - w;
+		xy[1] = (q->y * SCH_GRID) - (h / 2) + t;
+	} else {
+		xy[0] = (q->x * SCH_GRID) - (w / 2) + t;
+		xy[1] = side == SCH_U ? bx[3] + gap + SCH_LABEL_ABOVE + out :
+					bx[1] - gap - out - h - 1;
+	}
+}
+
+int sch_too_near(const double t[4], const double c[4])
+{
+	double h = fmin(t[3] - t[1], c[3] - c[1]);
+	double gap = (fmin(t[3], c[3]) - fmax(t[1], c[1]) >= h / 2 ?
+			      SCH_LEVEL_GAP :
+			      1) *
+		     SCH_TEXT;
+
+	return overlap((double[4]){ t[0] - gap, t[1], t[2] + gap, t[3] }, c) ||
+	       overlap((double[4]){ t[0], t[1] - SCH_TEXT, t[2],
+				    t[3] + SCH_TEXT },
+		       c);
+}
+
 static int label_box_at(const struct sch *s, const struct sch_part *q, int want,
 			double b[4])
 {
@@ -1878,6 +2005,148 @@ static int clear_unit(struct reader *rd, size_t k)
 	return 1;
 }
 
+// The lines of the label of part q, centred on side, or on its own
+// side if side is -1, in points, into t; returns their number, 0 for a
+// part without a label.
+static int label_lines(const struct sch *s, const struct sch_part *q, int side,
+		       double t[2][4])
+{
+	const char *line[2] = { q->ref, NULL };
+	char *v = NULL;
+	int n = 1;
+	double wl[2] = { 0, 0 };
+	double w = 0;
+	double h = 0;
+	double xy[2];
+
+	if (q->dev->shape->flag || q->dev->shape->drawing || !q->ref) {
+		return 0;
+	}
+	if (side < 0) {
+		side = q->side >= 0 ? q->side : sch_own_side(q);
+	}
+	v = sch_value_line(q);
+	if (v) {
+		line[n++] = v;
+	}
+	for (int l = 0; l < n; l++) {
+		wl[l] = sch_text_width(line[l], SCH_TEXT);
+		w = fmax(w, wl[l]);
+	}
+	h = SCH_DESCENT + SCH_TEXT + ((n - 1) * SCH_LEAD);
+	sch_label_spot(s, q, side, w, h, 0, 0, xy);
+	for (int l = 0; l < n; l++) {
+		double y = xy[1] + h - SCH_TEXT - (l * SCH_LEAD);
+		double x = xy[0];
+
+		if (side == SCH_U || side == SCH_D) {
+			x += (w - wl[l]) / 2;
+		} else if (side == SCH_L) {
+			x += w - wl[l];
+		}
+		t[l][0] = x;
+		t[l][1] = y - SCH_DESCENT;
+		t[l][2] = x + wl[l];
+		t[l][3] = y + SCH_TEXT;
+	}
+	free(v);
+	return n;
+}
+
+// Whether a line of the label of part k, centred on side, stands too
+// near (sch_too_near) the text of a flag or a line of the label of
+// another part placed, but its own flags: a flag of a pin of a part
+// placed that is not placed yet where it would stand at its pin.
+static int crowds_on(struct reader *rd, size_t k, int side)
+{
+	double t[2][4];
+	int n = label_lines(rd->s, &rd->s->part[k], side, t);
+
+	for (size_t i = 0; n && i < rd->s->npart; i++) {
+		const struct sch_part *o = &rd->s->part[i];
+
+		if (!rd->placed[i] || i == k || o->dev->shape->flag) {
+			continue;
+		}
+		for (size_t p = 0; p < o->dev->shape->npin; p++) {
+			size_t pi = rd->base[i] + p;
+			long f = rd->pins[pi].flagpart;
+			double c[4];
+			double at[2];
+			int align = 0;
+
+			if (f < 0 || grounds(rd, pi)) {
+				continue;
+			}
+			if (!rd->placed[f]) {
+				if (taken(rd, pi)) {
+					continue;
+				}
+				put_flag(rd, pi,
+					 column(rd, i, sch_pin_at(o, p).dir));
+			}
+			if (!sch_flag_text(&rd->s->part[f], 0,
+					   sch_name_descent(rd->s->part[f].text),
+					   c, at, &align)) {
+				continue;
+			}
+			for (int l = 0; l < n; l++) {
+				if (sch_too_near(t[l], c)) {
+					return 1;
+				}
+			}
+		}
+		{
+			double c[2][4];
+			int m = label_lines(rd->s, o, -1, c);
+
+			for (int l = 0; l < n; l++) {
+				for (int j = 0; j < m; j++) {
+					if (sch_too_near(t[l], c[j])) {
+						return 1;
+					}
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+// The side the label of part k takes so it stands clear and keeps off
+// other text (crowds_on): the side said or taken, else the first such
+// in the order label_side tries them; -1 if there is none.
+static int text_side(struct reader *rd, size_t k)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	int own = 0;
+
+	if (q->dev->shape->flag || q->dev->shape->drawing) {
+		return -1;
+	}
+	if (q->side >= 0) {
+		return crowds_on(rd, k, q->side) ? -1 : q->side;
+	}
+	own = sch_own_side(q);
+	for (int i = 0; i < 4; i++) {
+		struct label_try lt = { i == 0 ? own :
+					i == 1 ? (own + 2) % 4 :
+						 (own + i - 1) % 4,
+					-1 };
+
+		if (label_clear(rd, q, &lt) && !crowds_on(rd, k, lt.side)) {
+			return lt.side;
+		}
+	}
+	return -1;
+}
+
+// Whether the label of part k finds no side where it keeps off other
+// text (text_side).
+static int text_crowds(struct reader *rd, size_t k)
+{
+	return text_side(rd, k) < 0;
+}
+
 // Marks part k placed, or not (on), and its ground flags with it.
 static void mark(struct reader *rd, size_t k, int on)
 {
@@ -1937,7 +2206,7 @@ static void tell_traces(struct reader *rd)
 
 static void commit(struct reader *rd, size_t k)
 {
-	int side = label_side(rd, &rd->s->part[k], -1);
+	int side = text_side(rd, k);
 	static const char *const how[] = { "first clear place to the right",
 					   "first clear place along the pin",
 					   "beside its twin",
@@ -1945,6 +2214,9 @@ static void commit(struct reader *rd, size_t k)
 					   "past what stands between the pins",
 					   "in the row at the bottom" };
 
+	if (side < 0) {
+		side = label_side(rd, &rd->s->part[k], -1);
+	}
 	if (rd->lib->verbose) {
 		trace(rd, k, how[rd->places[k].kind], 1);
 	}
@@ -2620,8 +2892,11 @@ static int clear_aligned(struct reader *rd, size_t k)
 		p = &rd->s->part[o];
 		was = p->side;
 		rd->placed[k] = 1;
+		// The other sides in the order label_side tries them.
 		for (int i = 1; i < 4 && p->side == was; i++) {
-			struct label_try lt = { (was + i) % 4, -1 };
+			struct label_try lt = {
+				(was + (i == 1 ? 2 : i - 1)) % 4, -1
+			};
 
 			if (label_clear(rd, p, &lt)) {
 				p->side = lt.side;
@@ -2774,6 +3049,7 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 	struct pinrec *a = &rd->pins[pl->pid[0]];
 	struct from_try ft = { 0, 0, 0, pl->dir, 0, 0, FIRST, 0 };
 	int past = 0;
+	int first = 0; // The place along the lead it takes.
 	int fixed = -1; // The place along the lead a line fixes, or -1.
 	long st = -1;
 	size_t entry = entry_pin(rd, q, pl->dir, pl);
@@ -2837,11 +3113,25 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 		from_spot(q, &ft, off);
 		if ((past || out_of_loops(rd, k, from_lead(&ft, off))) &&
 		    (st >= 0 ? clear_aligned(rd, k) : clear_unit(rd, k))) {
-			a->reach = off;
-			a->series = ft.dir == ft.pd;
+			first = off;
 			break;
 		}
 	}
+	// Its text, centred, keeps off other text where a spot further
+	// out lets it.
+	for (int off = first; st < 0 && !pl->near && off <= first + FAR &&
+			      (last < 0 || off <= last);
+	     off++) {
+		from_spot(q, &ft, off);
+		if ((past || out_of_loops(rd, k, from_lead(&ft, off))) &&
+		    clear_unit(rd, k) && !text_crowds(rd, k)) {
+			first = off;
+			break;
+		}
+	}
+	from_spot(q, &ft, first);
+	a->reach = first;
+	a->series = ft.dir == ft.pd;
 	rd->anchor_of[k] = (long)pl->pid[0];
 	rd->along_of[k] = a->reach;
 	return 1;
@@ -4284,11 +4574,66 @@ static void place_ready(struct reader *rd, int between)
 	}
 }
 
-// Stands the flag of pin i, whose way out is taken, aside: a unit out
-// along the wire of the pin a stub leaves it across, and the flag
-// stands at its end, facing the wire.  The stub goes up from a wire
-// that runs flat, right from one that stands, or the other way, and is
-// as short as stands clear, a unit at the least.
+// How far the wire out of pin i runs straight on its line to the pin
+// of the next part: the part placed from it, or the pin its own part is
+// placed from; 0 if neither.
+static int wire_run(const struct reader *rd, size_t i)
+{
+	const struct pinrec *r = &rd->pins[i];
+	const struct place *pl = &rd->places[r->part];
+	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
+	struct sch_at to = { 0, 0, 0 };
+
+	if (r->series) {
+		return r->reach;
+	}
+	if (pl->kind != FROM) {
+		return 0;
+	}
+	to = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+			rd->pins[pl->pid[0]].pin);
+	if ((way_dx[at.dir] * (to.y - at.y)) -
+		    (way_dy[at.dir] * (to.x - at.x)) !=
+	    0) {
+		return 0;
+	}
+	return (way_dx[at.dir] * (to.x - at.x)) +
+	       (way_dy[at.dir] * (to.y - at.y));
+}
+
+// Whether the text of flag f stands too near a line of the label of a
+// part placed, centred on its side (sch_too_near).
+static int flag_crowds(const struct reader *rd, const struct sch_part *f)
+{
+	double c[4];
+	double at[2];
+	int align = 0;
+
+	if (!sch_flag_text(f, 0, sch_name_descent(f->text), c, at, &align)) {
+		return 0;
+	}
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		double t[2][4];
+		int n = rd->placed[i] ?
+				label_lines(rd->s, &rd->s->part[i], -1, t) :
+				0;
+
+		for (int l = 0; l < n; l++) {
+			if (sch_too_near(t[l], c)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Stands the flag of pin i, whose way out is taken, aside: out along
+// the wire of the pin a stub leaves it across, and the flag stands at
+// its end, facing the wire.  The stub goes up from a wire that runs
+// flat, right from one that stands, or the other way, and is as short
+// as stands clear, a unit at the least.  It leaves the wire a unit out
+// from the pin, or as much further, short of the wire's other end, as
+// keeps its text off the labels of the parts.
 static void stand_aside(struct reader *rd, size_t i)
 {
 	const struct pinrec *r = &rd->pins[i];
@@ -4296,21 +4641,51 @@ static void stand_aside(struct reader *rd, size_t i)
 	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
 	int flat = at.dir == SCH_R || at.dir == SCH_L;
 	const struct label_try lt = { -1, (long)r->part };
+	int run = wire_run(rd, i);
+	int first[3] = { 0, 0, -1 }; // The first clear spot: along, out, way.
 
-	for (int off = 1; off <= FAR; off++) {
-		for (int t = 0; t < 2; t++) {
-			int side = (flat ? SCH_U : SCH_R) + (2 * t);
+	for (int along = 1; along < run || along == 1; along++) {
+		for (int off = 1; off <= FAR; off++) {
+			int found = 0;
 
-			f->rot = ((side + 2) % 4 - f->dev->shape->pin[0].dir +
-				  4) %
-				 4;
-			f->x = at.x + way_dx[at.dir] + (way_dx[side] * off);
-			f->y = at.y + way_dy[at.dir] + (way_dy[side] * off);
-			if (clear(rd, f, (long)r->part) &&
-			    label_clear(rd, f, &lt)) {
-				return;
+			for (int t = 0; t < 2 && !found; t++) {
+				int side = (flat ? SCH_U : SCH_R) + (2 * t);
+
+				// Further along, only on the side found.
+				if (first[2] >= 0 && side != first[2]) {
+					continue;
+				}
+
+				f->rot = ((side + 2) % 4 -
+					  f->dev->shape->pin[0].dir + 4) %
+					 4;
+				f->x = at.x + (way_dx[at.dir] * along) +
+				       (way_dx[side] * off);
+				f->y = at.y + (way_dy[at.dir] * along) +
+				       (way_dy[side] * off);
+				found = clear(rd, f, (long)r->part) &&
+					label_clear(rd, f, &lt);
+				if (found && !flag_crowds(rd, f)) {
+					return;
+				}
+				if (found && first[2] < 0) {
+					first[0] = along;
+					first[1] = off;
+					first[2] = side;
+				}
+			}
+			if (found) {
+				break;
 			}
 		}
+	}
+	if (first[2] >= 0) {
+		f->rot = ((first[2] + 2) % 4 - f->dev->shape->pin[0].dir + 4) %
+			 4;
+		f->x = at.x + (way_dx[at.dir] * first[0]) +
+		       (way_dx[first[2]] * first[1]);
+		f->y = at.y + (way_dy[at.dir] * first[0]) +
+		       (way_dy[first[2]] * first[1]);
 	}
 }
 
