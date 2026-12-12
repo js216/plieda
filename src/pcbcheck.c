@@ -4868,7 +4868,8 @@ static void check_zonegap(struct check *ck)
 // off), each part of it longer round than twice the rule, a nib at a
 // corner being shorter, one fault, about as wide as twice its area over
 // its length round, at the middle of its longest edge; a part thinner
-// than PG_CHORD on the whole is the opening's own rounding.
+// than PG_CHORD on the whole is the opening's own rounding (so pg_thin
+// may leave out a piece less than the rule times PG_CHORD in area).
 static void check_fillwidth(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -4890,7 +4891,7 @@ static void check_fillwidth(struct check *ck)
 				kept.r[kept.n++] = a->cut.r[k];
 			}
 		}
-		thin = pg_thin(&kept, (w / 2) - PG_CHORD);
+		thin = pg_thin(&kept, (w / 2) - PG_CHORD, w * PG_CHORD);
 		for (size_t k = 0; k < thin.n; k++) {
 			const struct pg_ring *g = &thin.r[k];
 			double *xy = NULL;

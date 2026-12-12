@@ -373,10 +373,12 @@ void pg_grown(struct pg_set *s, const struct pg_set *o, double r)
 	edge_stadiums(s, o, r);
 }
 
-// The stadiums of radius r along the edges of the rings of o, as one
-// clean set: those of a run of BAND_EDGES edges of a ring joined first,
-// then the runs two and two, so few edges cross in each join.
-static struct pg_set edge_band(const struct pg_set *o, double r)
+// The stadiums of radius r along the edges of the rings of o (those
+// of ring i edge k for which sel[i] has bit k, or all for sel NULL), as
+// one clean set: those of a run of BAND_EDGES edges of a ring joined
+// first, then the runs two and two, so few edges cross in each join.
+static struct pg_set edge_band(const struct pg_set *o, double r,
+			       char *const *sel)
 {
 	struct pg_set none = { NULL, 0, 0 };
 	struct pg_set *band = NULL;
@@ -397,7 +399,9 @@ static struct pg_set edge_band(const struct pg_set *o, double r)
 						       (double)v.x * PG_UNIT,
 						       (double)v.y * PG_UNIT };
 
-				pg_stadium(&run, xy, r);
+				if (!sel || sel[i][k]) {
+					pg_stadium(&run, xy, r);
+				}
 			}
 			band = xrealloc(band, (n + 1) * sizeof *band);
 			band[n++] = pg_op(&run, &none, PG_UNION);
@@ -429,14 +433,161 @@ static struct pg_set edge_band(const struct pg_set *o, double r)
 	return none;
 }
 
+// The ends of edge k of ring g, mm, and its way as pg_stadium takes it.
+static double edge_way(const struct pg_ring *g, size_t k, double a[2],
+		       double b[2])
+{
+	struct pg_pt u = g->p[k];
+	struct pg_pt v = g->p[(k + 1) % g->n];
+
+	a[0] = (double)u.x * PG_UNIT;
+	a[1] = (double)u.y * PG_UNIT;
+	b[0] = (double)v.x * PG_UNIT;
+	b[1] = (double)v.y * PG_UNIT;
+	return atan2(b[1] - a[1], b[0] - a[0]);
+}
+
+// Takes into s the right half of the stadium of radius r along edge k
+// of ring g without its caps: a rectangle, its corners pg_stadium's.
+static void right_rect(struct pg_set *s, const struct pg_ring *g, size_t k,
+		       double r)
+{
+	double a[2];
+	double b[2];
+	double t = edge_way(g, k, a, b);
+	struct pg_pt *p = NULL;
+	// As arc reckons them.
+	double ra = (t + QUARTER_TURN) + HALF_TURN;
+	double rb = t - QUARTER_TURN;
+
+	if (hypot(b[0] - a[0], b[1] - a[1]) < PG_UNIT) {
+		pg_disk(s, a[0], a[1], r);
+		return;
+	}
+	p = xmalloc(4 * sizeof *p);
+	p[0] = g->p[k];
+	p[1] = (struct pg_pt){ unit(a[0] + (r * cos(ra))),
+			       unit(a[1] + (r * sin(ra))) };
+	p[2] = (struct pg_pt){ unit(b[0] + (r * cos(rb))),
+			       unit(b[1] + (r * sin(rb))) };
+	p[3] = g->p[(k + 1) % g->n];
+	add_ring(s, p, 4);
+}
+
+// Takes into s the sector of radius r at the end of edge k of ring g
+// between the right sides of it and of the next edge, where the ring
+// turns left there (or back): its ends the corners of the two
+// right_rect, its arc chords whose corners lie a unit within it, each
+// two units off it at most.
+static void sector_at(struct pg_set *s, const struct pg_ring *g, size_t k,
+		      double r)
+{
+	struct pg_pt u = g->p[k];
+	struct pg_pt v = g->p[(k + 1) % g->n];
+	struct pg_pt w = g->p[(k + 2) % g->n];
+	struct pg_pt d1 = sub(v, u);
+	struct pg_pt d2 = sub(w, v);
+	int64_t turn = cross(d1, d2);
+	int64_t along = (d1.x * d2.x) + (d1.y * d2.y);
+	double a[2];
+	double b[2];
+	double te = edge_way(g, k, a, b);
+	double tf = 0;
+	double c[2];
+	double phi = 0;
+	size_t m = 0;
+	size_t n = 0;
+	struct pg_pt *p = NULL;
+
+	if (turn < 0 || (turn == 0 && along >= 0)) {
+		return;
+	}
+	c[0] = b[0];
+	c[1] = b[1];
+	tf = edge_way(g, (k + 1) % g->n, a, b);
+	phi = atan2((double)turn, (double)along);
+	// Chords of the circle a unit in, each two units off it at most.
+	m = (size_t)ceil((phi / (2 * acos(1 - (2 * PG_UNIT / (r - PG_UNIT))))) -
+			 1e-9);
+	m = m < 1 ? 1 : m;
+	p = xmalloc((m + 3) * sizeof *p);
+	p[n++] = v;
+	p[n++] = (struct pg_pt){ unit(c[0] + (r * cos(te - QUARTER_TURN))),
+				 unit(c[1] + (r * sin(te - QUARTER_TURN))) };
+	for (size_t i = 1; i < m; i++) {
+		double t = te - QUARTER_TURN + (phi * (double)i / (double)m);
+		double in = r - PG_UNIT;
+
+		p[n++] = (struct pg_pt){ unit(c[0] + (in * cos(t))),
+					 unit(c[1] + (in * sin(t))) };
+	}
+	p[n++] = (struct pg_pt){
+		unit(c[0] + (r * cos((tf + QUARTER_TURN) + HALF_TURN))),
+		unit(c[1] + (r * sin((tf + QUARTER_TURN) + HALF_TURN)))
+	};
+	add_ring(s, p, n);
+}
+
+// The clean set o grown by r, not clean: o, and what lies within r of
+// its rings on their right as one clean set, the right_rect of each
+// edge and sector_at each corner joined as edge_band joins its
+// stadiums.
+static struct pg_set right_grown(const struct pg_set *o, double r)
+{
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set *band = NULL;
+	size_t n = 0;
+
+	for (size_t i = 0; i < o->n; i++) {
+		const struct pg_ring *g = &o->r[i];
+
+		for (size_t j = 0; j < g->n; j += BAND_EDGES) {
+			struct pg_set run = { NULL, 0, 0 };
+
+			for (size_t k = j; k < g->n && k < j + BAND_EDGES;
+			     k++) {
+				right_rect(&run, g, k, r);
+				sector_at(&run, g, k, r);
+			}
+			band = xrealloc(band, (n + 1) * sizeof *band);
+			band[n++] = pg_op(&run, &none, PG_UNION);
+			pg_free(&run);
+		}
+	}
+	while (n > 1) {
+		size_t m = 0;
+
+		for (size_t i = 0; i < n; i += 2) {
+			if (i + 1 < n) {
+				struct pg_set two =
+					pg_op(&band[i], &band[i + 1], PG_UNION);
+
+				pg_free(&band[i]);
+				pg_free(&band[i + 1]);
+				band[m] = two;
+			} else {
+				band[m] = band[i];
+			}
+			m++;
+		}
+		n = m;
+	}
+	if (n) {
+		none = band[0];
+	}
+	free(band);
+	pg_add(&none, o);
+	return none;
+}
+
 // What the disks of radius r inside the clean set s cover, not clean:
 // its core, the centers of the disks that fit, s less r round its
 // rings, grown back by r.
 static struct pg_set disks_in(const struct pg_set *s, double r)
 {
-	struct pg_set edges = edge_band(s, r);
+	struct pg_set edges = edge_band(s, r, NULL);
 	struct pg_set core = pg_op(s, &edges, PG_DIFF);
-	struct pg_set grown = edge_band(&core, r);
+	struct pg_set grown = edge_band(&core, r, NULL);
 
 	pg_add(&grown, &core);
 	pg_free(&edges);
@@ -453,11 +604,83 @@ struct pg_set pg_open(const struct pg_set *s, double r)
 	return out;
 }
 
-struct pg_set pg_thin(const struct pg_set *s, double r)
+// Whether box b, grown by d units, meets box c.
+static int boxes_meet(const int64_t *b, const int64_t *c, int64_t d)
 {
-	struct pg_set grown = disks_in(s, r);
-	struct pg_set out = pg_op(s, &grown, PG_DIFF);
+	return b[0] - d <= c[2] && c[0] <= b[2] + d && b[1] - d <= c[3] &&
+	       c[1] <= b[3] + d;
+}
 
+// The core as pg_open finds it, grown back first by right_grown, which
+// takes no more than edge_band would, so what that leaves holds all
+// pg_open takes off; then, of the pieces it leaves of area least, half
+// least to spare (none less holds a piece of more), what the stadiums
+// of the core's edges that reach them leave: the same as pg_open, as
+// no other stadium reaches them, to the unit its own rounding moves.
+struct pg_set pg_thin(const struct pg_set *s, double r, double least)
+{
+	struct pg_set edges = edge_band(s, r, NULL);
+	struct pg_set core = pg_op(s, &edges, PG_DIFF);
+	struct pg_set grown = right_grown(&core, r);
+	struct pg_set more = pg_op(s, &grown, PG_DIFF);
+	struct pg_set big = { NULL, 0, 0 };
+	struct pg_set out = { NULL, 0, 0 };
+	double *area = NULL;
+	char **sel = NULL;
+	// How far a stadium of radius r reaches from its edge, a unit more.
+	int64_t reach =
+		unit(r / cos(HALF_TURN / (double)chords(r, HALF_TURN) / 2)) + 1;
+
+	area = xcalloc(more.npiece + 1, sizeof *area);
+	for (size_t i = 0; i < more.n; i++) {
+		area[more.r[i].piece] +=
+			(double)ring_area(more.r[i].p, more.r[i].n) / 2;
+	}
+	for (size_t i = 0; i < more.n; i++) {
+		struct pg_ring *g = &more.r[i];
+
+		if (area[g->piece] * PG_UNIT * PG_UNIT >= least / 2) {
+			big.r = xrealloc(big.r, (big.n + 1) * sizeof *big.r);
+			big.r[big.n++] = *g;
+			g->p = NULL;
+		}
+	}
+	sel = xcalloc(core.n + 1, sizeof *sel);
+	for (size_t i = 0; i < core.n; i++) {
+		const struct pg_ring *g = &core.r[i];
+
+		sel[i] = xcalloc(g->n + 1, 1);
+		for (size_t j = 0; j < big.n; j++) {
+			if (!boxes_meet(g->box, big.r[j].box, reach)) {
+				continue;
+			}
+			for (size_t k = 0; k < g->n; k++) {
+				struct pg_pt u = g->p[k];
+				struct pg_pt v = g->p[(k + 1) % g->n];
+				const int64_t e[4] = {
+					u.x < v.x ? u.x : v.x,
+					u.y < v.y ? u.y : v.y,
+					u.x < v.x ? v.x : u.x,
+					u.y < v.y ? v.y : u.y,
+				};
+
+				sel[i][k] |= (char)boxes_meet(e, big.r[j].box,
+							      reach);
+			}
+		}
+	}
+	pg_free(&grown);
+	grown = edge_band(&core, r, sel);
+	out = pg_op(&big, &grown, PG_DIFF);
+	for (size_t i = 0; i < core.n; i++) {
+		free(sel[i]);
+	}
+	free(sel);
+	free(area);
+	pg_free(&big);
+	pg_free(&more);
+	pg_free(&edges);
+	pg_free(&core);
 	pg_free(&grown);
 	return out;
 }
