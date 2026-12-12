@@ -669,8 +669,19 @@ struct win_of {
 	double r, d, h;
 };
 
+// How far from a hole's wall the cells are marked for the track of cn:
+// rule holegap past its edge, to the rule and not past, so a run may
+// pass a hole at it; a diagonal step between two cells clear of it that
+// cuts nearer breaks the rule, and the test of the track's copper
+// finds it.
+static double hole_mark(const struct router *rt, const struct conn *cn)
+{
+	return (cn->w / 2) + rt->b.holegap - PCB_SLACK;
+}
+
 // Marks the pads not of the net of cn, on its layer or of holes, in
-// the window wo.
+// the window wo: their copper grown by the clearance, a plated hole's
+// wall besides by rule holegap (pad_legal).
 static void window_pads(struct router *rt, const struct conn *cn,
 			const struct win_of *wo)
 {
@@ -692,8 +703,17 @@ static void window_pads(struct router *rt, const struct conn *cn,
 			mk.box[2] = sp.x + (sp.w / 2);
 			mk.box[3] = sp.y + (sp.h / 2);
 			mk.round = sp.shape == PAD_CIRCLE;
-			mk.d = hypot((cn->w / 2) + rt->b.holegap, wo->h) + SNAP;
+			mk.d = hypot(wo->d, wo->h) + SNAP;
 			mark_box(rt, &mk);
+			if (sp.drill > 0) {
+				double hr = sp.drill / 2;
+				struct mark hole = { { sp.x - hr, sp.y - hr,
+						       sp.x + hr, sp.y + hr },
+						     1,
+						     hole_mark(rt, cn) };
+
+				mark_box(rt, &hole);
+			}
 		}
 	}
 }
@@ -749,7 +769,7 @@ static void window_npth(struct router *rt, const struct conn *cn,
 			struct mark mk;
 
 			pcb_npth_at(p, k, &d);
-			mk.d = hypot(wo->d, wo->h) + SNAP;
+			mk.d = hole_mark(rt, cn);
 			if (outer && pcb_npth_keepout(p, k, &e) &&
 			    e.r + hypot(cn->w / 2, wo->h) > d.r + mk.d) {
 				d.r = e.r;
@@ -770,7 +790,8 @@ static void window_npth(struct router *rt, const struct conn *cn,
 }
 
 // Marks the tracks of the layer of cn and the vias, of every layer, not
-// of its net in the window wo.
+// of its net in the window wo: a via's copper grown by the clearance,
+// its hole's wall by rule holegap, whichever reaches farther.
 static void window_copper(struct router *rt, const struct conn *cn,
 			  const struct win_of *wo)
 {
@@ -805,11 +826,13 @@ static void window_copper(struct router *rt, const struct conn *cn,
 
 		if (v->net != cn->net && fabs(v->x - mx) < r + v->dia &&
 		    fabs(v->y - my) < r + v->dia) {
+			double hg =
+				hole_mark(rt, cn) - ((v->dia - v->drill) / 2);
 			struct mark mk = {
 				{ v->x - (v->dia / 2), v->y - (v->dia / 2),
 				  v->x + (v->dia / 2), v->y + (v->dia / 2) },
 				1,
-				hypot(wo->d, wo->h) + SNAP
+				fmax(hypot(wo->d, wo->h) + SNAP, hg)
 			};
 
 			mark_box(rt, &mk);
@@ -2530,6 +2553,37 @@ static int decap_pin(const struct router *rt, const struct pcb_end *a,
 	return 0;
 }
 
+// The most copper a decoupling capacitor's pad a may have to its pin c,
+// or c to a: L of a statement decap naming the two, else rule decap
+// (pcb(5)).
+static double decap_room(const struct router *rt, const struct pcb_end *a,
+			 const struct pcb_end *c)
+{
+	for (size_t i = 0; i < rt->b.nown; i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		struct pcb_end e[2];
+		char *end = NULL;
+		double l = 0;
+
+		if (st->n != 4 || strcmp(st->w[0], "decap") != 0 ||
+		    !pcb_pin(&rt->b, st->w[1], &e[0]) ||
+		    !pcb_pin(&rt->b, st->w[2], &e[1])) {
+			continue;
+		}
+		l = strtod(st->w[3], &end);
+		for (int k = 0; *end == '\0' && l > 0 && k < 2; k++) {
+			const struct pcb_end *x = k ? c : a;
+			const struct pcb_end *y = k ? a : c;
+
+			if (e[0].part == x->part && e[0].pad == x->pad &&
+			    e[1].part == y->part && e[1].pad == y->pad) {
+				return l;
+			}
+		}
+	}
+	return rt->b.decap;
+}
+
 // The join from point p of pad s to point q, w wide, square out of s
 // along its axis ax (1 x, 2 y) for its stub and on (pcb_stub), then one
 // run at 45 degrees to q, into xy; returns 0 if there is none such.
@@ -2627,6 +2681,8 @@ static int bridge(struct router *rt, const struct conn *cn,
 	return l;
 }
 
+static double path_len(const struct path *p);
+
 // Joins pad a to pad b by the connection cn, on its layer: from the
 // center of a to the center of b (of a long pad, from any point of the
 // line between its ends, the nearest the other pad first; of a pad not
@@ -2635,8 +2691,8 @@ static int bridge(struct router *rt, const struct conn *cn,
 // the net, left any way, to a, on a grid laid through at, the
 // connection named by a and b all the same.  Pads facing each other
 // across a gap are joined straight, where that is legal (bridge).  A
-// decoupling capacitor and its pin with no square way joined are
-// joined as decap_bend says.
+// decoupling capacitor and its pin with no square way joined, or none
+// within the copper decap_room allows, are joined as decap_bend says.
 // Returns 0 if there is no way, and stuck says where.
 static int connect_once(struct router *rt, const struct conn *cn,
 			const struct pcb_end *a, const struct pcb_end *b,
@@ -2678,6 +2734,27 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	if (!pad_sections(rt, cn, &sn, !at)) {
 		tell_stuck(rt, cn, a, b, "to", sn.near);
 		free(sn.all.xy);
+	} else if (!at && decap_pin(rt, a, b) &&
+		   path_len(&sn.all) > decap_room(rt, a, b) + PCB_SLACK) {
+		// A way round, longer than the decoupling join may be: the
+		// stub and the run at 45 degrees, if one fits, else it.
+		l = decap_bend(rt, cn, a, b, sp, &sn, ka, kb);
+		if (l < 0) {
+			l = add_link_track(rt, cn, ka, kb, sn.all);
+		} else {
+			free(sn.all.xy);
+			if (rt->all->verbose) {
+				(void)fprintf(stderr,
+					      "%s: %s to %s, %.3f wide, a stub "
+					      "and one run at 45 degrees\n",
+					      rt->b.net[cn->net].name,
+					      pad_label(rt, a),
+					      pad_label(rt, b), cn->w);
+			}
+			free(ka);
+			free(kb);
+			return 1;
+		}
 	} else {
 		l = add_link_track(rt, cn, ka, kb, sn.all);
 	}
