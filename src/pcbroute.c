@@ -185,6 +185,11 @@ enum {
 // cells passes a corner nearer than either by up to half a diagonal
 // step, and the layout rounds each point to 0.1 um.
 #define SNAP 2e-4
+
+// The link of the copper of the rounds round this one, an obstacle
+// never written (as PCB_FOREIGN).
+#define OUTER (-3)
+
 #define NEAR_SQ 1e-9 // Squares this near, relatively, may differ by hypot.
 #define PI 3.14159265358979323846
 #define HALF_DIAG 0.70710678 // Half the diagonal of a cell, in cells.
@@ -341,6 +346,12 @@ struct router {
 	size_t naside_track;
 	struct pcb_via *aside_via;
 	size_t naside_via;
+	// The copper of the rounds round this one (outer_copper), while a
+	// via its statement places exactly is sought.
+	struct pcb_track *outer_track;
+	size_t nouter_track;
+	struct pcb_via *outer_via;
+	size_t nouter_via;
 	// Of each connection kept: 1 if its copper keeps every rule but
 	// its shape (reshape).
 	unsigned char *square;
@@ -5746,6 +5757,67 @@ static int via_spot(const struct router *rt, struct via_pad *vp, double at[2],
 	return best <= NEAR_FAR;
 }
 
+// Takes the copper of the rounds round this one off the board (on 0)
+// or puts it back (on 1).
+static void outer_set(struct router *rt, int on)
+{
+	size_t k = 0;
+
+	if (on) {
+		for (size_t i = 0; i < rt->nouter_track; i++) {
+			rt->b.track_ = pcb_grow(rt->b.track_, rt->b.ntrack,
+						sizeof *rt->b.track_);
+			rt->b.track_[rt->b.ntrack++] = rt->outer_track[i];
+		}
+		for (size_t i = 0; i < rt->nouter_via; i++) {
+			rt->b.via = pcb_grow(rt->b.via, rt->b.nvia,
+					     sizeof *rt->b.via);
+			rt->b.via[rt->b.nvia++] = rt->outer_via[i];
+		}
+		rt->nouter_track = rt->nouter_via = 0;
+		return;
+	}
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].link == OUTER) {
+			rt->outer_track = pcb_grow(rt->outer_track,
+						   rt->nouter_track,
+						   sizeof *rt->outer_track);
+			rt->outer_track[rt->nouter_track++] = rt->b.track_[i];
+		} else {
+			rt->b.track_[k++] = rt->b.track_[i];
+		}
+	}
+	rt->b.ntrack = k;
+	k = 0;
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		if (rt->b.via[i].link == OUTER) {
+			rt->outer_via = pcb_grow(rt->outer_via, rt->nouter_via,
+						 sizeof *rt->outer_via);
+			rt->outer_via[rt->nouter_via++] = rt->b.via[i];
+		} else {
+			rt->b.via[k++] = rt->b.via[i];
+		}
+	}
+	rt->b.nvia = k;
+}
+
+// Finds the place of the via of vp (via_spot); one its statement places
+// exactly takes its place whatever copper of the rounds round this one
+// is there, which their rounds then lay anew round it.
+static int place_via(struct router *rt, struct via_pad *vp, double at[2],
+		     char *who)
+{
+	int ok = 0;
+
+	if (!exact(vp)) {
+		return via_spot(rt, vp, at, who);
+	}
+	outer_set(rt, 0);
+	ok = via_spot(rt, vp, at, who);
+	outer_set(rt, 1);
+	return ok;
+}
+
 // Adds the via at to the pad of vp, of key, on a neck track, narrowed
 // if it must be (neck_shape) to a via its statement places exactly.
 static void add_via(struct router *rt, const struct via_pad *vp,
@@ -5841,7 +5913,7 @@ static int end_spot(struct router *rt, const struct conn *cn,
 	} else {
 		vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
 		vp.want = via_way(rt, &vp);
-		ok = via_spot(rt, &vp, at, who);
+		ok = place_via(rt, &vp, at, who);
 		if (ok) {
 			add_via(rt, &vp, key, at);
 		} else {
@@ -6072,7 +6144,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 			free(key);
 			return 1;
 		}
-		if (via_spot(rt, &vp, at, who)) {
+		if (place_via(rt, &vp, at, who)) {
 			add_via(rt, &vp, key, at);
 		} else if (exact(&vp)) {
 			ok = 0; // The place its statement says, or none.
@@ -6513,6 +6585,131 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 			      rt->b.file, st->w[1], mv.x, mv.y);
 	}
 	pcb_free(&lk);
+}
+
+// Whether connection l of lk, the layout of a round round this one, is
+// still there to stay: of a net, a pad of it on a part outside the group
+// routed, each part of its pads placed here where lk has it, the round's
+// layout holding no twin of it (of its net, from and to the same pads:
+// the round's own copper, or its copy in the layout round it), and none
+// of the round's connections from a pad of it on the group made anew:
+// copper ending on what goes is laid anew round it too.
+static int outer_stays(const struct router *rt, const struct pcb *lk, size_t l)
+{
+	const struct pcb_link *k = &lk->link[l];
+	const char *key[2] = { k->a, k->b };
+	int ours[2] = { 0, 0 };
+	int out = 0;
+
+	if (k->net < 0 || (size_t)k->net >= rt->b.nnet) {
+		return 0;
+	}
+	for (int e = 0; e < 2; e++) {
+		long q = -1;
+		const struct pcb_part *p = NULL;
+		const struct pcb_part *o = NULL;
+
+		if (!strcmp(key[e], "via") || !strcmp(key[e], "plane")) {
+			continue;
+		}
+		q = part_of_key(rt, k->net, key[e], NULL);
+		p = q >= 0 ? &rt->b.part[q] : NULL;
+		o = q >= 0 ? &lk->part[q] : NULL;
+		if (!p || !p->placed || !o->placed || p->rot != o->rot ||
+		    p->bottom != o->bottom || fabs(p->x - o->x) > SNAP ||
+		    fabs(p->y - o->y) > SNAP) {
+			return 0;
+		}
+		ours[e] = of_group(p->name, rt->scope);
+		out = out || !ours[e];
+	}
+	for (size_t j = 0; out && j < rt->nkept; j++) {
+		const struct pcb_link *o = &rt->b.link[j];
+
+		if (rt->was[j] != k->net) {
+			continue;
+		}
+		if (o->tee == k->tee && !strcmp(o->a, k->a) &&
+		    !strcmp(o->b, k->b)) {
+			return 0;
+		}
+		// Copper that ends on the round's own, which goes.
+		for (int e = 0; e < 2 && !rt->kept[j]; e++) {
+			if (ours[e] &&
+			    (!strcmp(o->a, key[e]) || !strcmp(o->b, key[e]))) {
+				return 0;
+			}
+		}
+	}
+	return out;
+}
+
+// Takes in the copper of the section of group g (the board's, g NULL),
+// a round round this one, as obstacles never written (OUTER): of
+// each connection that stays (outer_stays).
+static void take_outer(struct router *rt, const char *g)
+{
+	struct pcb lk;
+	char *text = pcb_section(&rt->b, g);
+	FILE *f = text ? text_stream(text, strlen(text)) : NULL;
+
+	if (!f) {
+		return;
+	}
+	pcb_read(&lk, rt->b.file, rt->lib, f, NULL);
+	(void)fclose(f);
+	for (size_t l = 0; l < lk.nlink; l++) {
+		if (!outer_stays(rt, &lk, l)) {
+			continue;
+		}
+		for (size_t i = 0; i < lk.ntrack; i++) {
+			struct pcb_track t = lk.track_[i];
+
+			if (t.link != (int)l) {
+				continue;
+			}
+			t.link = OUTER;
+			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+			memcpy(t.xy, lk.track_[i].xy, 2 * t.n * sizeof *t.xy);
+			rt->b.track_ = pcb_grow(rt->b.track_, rt->b.ntrack,
+						sizeof *rt->b.track_);
+			rt->b.track_[rt->b.ntrack++] = t;
+		}
+		for (size_t i = 0; i < lk.nvia; i++) {
+			struct pcb_via v = lk.via[i];
+
+			if (v.link != (int)l) {
+				continue;
+			}
+			v.link = OUTER;
+			rt->b.via = pcb_grow(rt->b.via, rt->b.nvia,
+					     sizeof *rt->b.via);
+			rt->b.via[rt->b.nvia++] = v;
+		}
+	}
+	pcb_free(&lk);
+}
+
+// Takes in, as obstacles to the copper the round lays anew, the copper
+// that stays of the rounds round it, as the layout has it: of the
+// board's and of each block holding the group, of a round laid out on
+// the board.  So a block laid out again leaves the copper round it where
+// it is.
+static void outer_copper(struct router *rt)
+{
+	if (!rt->scope || !rt->b.onboard) {
+		return;
+	}
+	take_outer(rt, NULL);
+	for (size_t s = 0; s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+
+		if (st->n == 2 && !strcmp(st->w[0], "block") &&
+		    of_group(rt->scope, st->w[1]) &&
+		    pcb_fixed_in(&rt->b, st->w[1])) {
+			take_outer(rt, st->w[1]);
+		}
+	}
 }
 
 // Takes in the copper of each block the layout is made of (the groups
@@ -8991,6 +9188,7 @@ static int pass(const struct pcb_run *r)
 		rip_fresh(rt);
 	} while (keep_legal(rt));
 	drop_aside(rt);
+	outer_copper(rt);
 	net_order(rt, order);
 	stage[0] = cpu();
 	rt->stage = "vias";
@@ -9049,6 +9247,8 @@ static int pass(const struct pcb_run *r)
 	free(rt->owner);
 	free(rt->twin);
 	free(rt->own);
+	free(rt->outer_track);
+	free(rt->outer_via);
 	free(rt->told);
 	free((void *)rt->home);
 	free(rt->homed);

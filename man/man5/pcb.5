@@ -474,7 +474,13 @@ track) naming fixed pins are laid by the deepest such block's round
 holding all their pins.
 A round sees, as fixed obstacles, the blocks whose place is known (a
 fixed part, an offset of a known part, or placed in the current section
-of the round round it), and none of the copper of the rounds round it.
+of the round round it).
+A block laid out on the board (one with a fixed part) also sees the
+copper the layout holds of the rounds round it, but its own: what it
+lays anew keeps clear of each connection there with a pad outside the
+block whose parts stand where they stood, so a block laid out again
+leaves the copper round it as it was; a via its statement places
+exactly takes its place all the same, and that copper is laid anew.
 A block laid out anew leaves its neighbours unknown until the round
 round runs again.
 Blocks of one depth run in schematic order; a block placed at an offset
