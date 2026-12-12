@@ -511,6 +511,15 @@ static inline int within(const struct edge *e, struct pg_pt p)
 	return pt_less(e->a, p) && pt_less(p, e->b);
 }
 
+// The whole number at or below v, as floorl gives it, for v within
+// the range of the units: truncated, then one less below zero.
+static inline int64_t floor_of(long double v)
+{
+	int64_t i = (int64_t)v;
+
+	return (long double)i > v ? i - 1 : i;
+}
+
 // The cuts edges i and j make in each other: at their crossing, rounded,
 // or where an end of one lies on the other.
 static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
@@ -538,8 +547,8 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 		long double t = (long double)cross(sub(f->a, e->a), g) /
 				(long double)cross(d, g);
 		struct pg_pt x = {
-			(int64_t)floorl((long double)e->a.x + (t * d.x) + 0.5L),
-			(int64_t)floorl((long double)e->a.y + (t * d.y) + 0.5L)
+			floor_of((long double)e->a.x + (t * d.x) + 0.5L),
+			floor_of((long double)e->a.y + (t * d.y) + 0.5L)
 		};
 
 		if (!pt_eq(x, e->a) && !pt_eq(x, e->b)) {
@@ -720,6 +729,40 @@ static int pt_before(const struct pg_pt *p, const struct pg_pt *q)
 
 STABLE_SORT(sort_pts, struct pg_pt, pt_before)
 
+// Keeps the first of each point among the n points h, in their order,
+// by a table of open addressing; returns how many are left.
+static size_t distinct_pts(struct pg_pt *h, size_t n)
+{
+	size_t size = 16;
+	size_t *slot = NULL;
+	size_t m = 0;
+
+	while (size < 2 * n) {
+		size *= 2;
+	}
+	slot = xmalloc(size * sizeof *slot);
+	for (size_t k = 0; k < size; k++) {
+		slot[k] = (size_t)-1;
+	}
+	for (size_t i = 0; i < n; i++) {
+		struct pg_pt p = h[i];
+		uint64_t v = (((uint64_t)p.x * 0x9e3779b97f4a7c15u) ^
+			      (uint64_t)p.y) *
+			     0xff51afd7ed558ccdu;
+		size_t k = (size_t)(v ^ (v >> 32)) & (size - 1);
+
+		while (slot[k] != (size_t)-1 && !pt_eq(h[slot[k]], p)) {
+			k = (k + 1) & (size - 1);
+		}
+		if (slot[k] == (size_t)-1) {
+			h[m] = p;
+			slot[k] = m++;
+		}
+	}
+	free(slot);
+	return m;
+}
+
 // Whether edge e passes through the unit square round h, not at an end:
 // whether the corners of the square are not all on one side of it,
 // strictly.  Doubled, a corner is 2 h less or more 1 in x and in y, so
@@ -748,7 +791,6 @@ static inline int near_pixel(const struct edge *e, struct pg_pt h)
 static void snap(const struct edges *es, struct cuts *cs)
 {
 	size_t n = 0;
-	size_t m = 0;
 	struct pg_pt *h = xmalloc(((2 * es->n) + cs->n + 1) * sizeof *h);
 	int64_t box[4];
 	int64_t side = 1;
@@ -765,16 +807,11 @@ static void snap(const struct edges *es, struct cuts *cs)
 	for (size_t i = 0; i < cs->n; i++) {
 		h[n++] = cs->c[i].p;
 	}
-	sort_pts(h, n);
-	for (size_t i = 0; i < n; i++) {
-		if (!m || !pt_eq(h[i], h[m - 1])) {
-			h[m++] = h[i];
-		}
-	}
-	n = m;
+	n = distinct_pts(h, n);
 	box[0] = box[2] = h[0].x;
 	box[1] = box[3] = h[0].y;
 	for (size_t i = 1; i < n; i++) {
+		box[0] = h[i].x < box[0] ? h[i].x : box[0];
 		box[1] = h[i].y < box[1] ? h[i].y : box[1];
 		box[2] = h[i].x > box[2] ? h[i].x : box[2];
 		box[3] = h[i].y > box[3] ? h[i].y : box[3];
@@ -793,13 +830,16 @@ static void snap(const struct edges *es, struct cuts *cs)
 	for (int64_t c = 0; c < side * side; c++) {
 		at[c + 1] += at[c];
 	}
-	// The points of each cell, in the order of h.
+	// The points of each cell, in order of x, then y.
 	cell = xmalloc((n + 1) * sizeof *cell);
 	for (size_t i = 0; i < n; i++) {
 		int64_t c = (((h[i].x - box[0]) / wide) * side) +
 			    ((h[i].y - box[1]) / tall);
 
 		cell[at[c] + fill[c]++] = h[i];
+	}
+	for (int64_t c = 0; c < side * side; c++) {
+		sort_pts(&cell[at[c]], at[c + 1] - at[c]);
 	}
 	for (size_t i = 0, ne = es->n; i < ne; i++) {
 		const struct edge *e = &es->e[i];
