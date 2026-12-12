@@ -1318,42 +1318,283 @@ static int arrow_before(const struct arrow *p, const struct arrow *q)
 
 STABLE_SORT(sort_arrows, struct arrow, arrow_before)
 
-// The edges of es that bound the result of op, the inside on the left.
-static struct arrow *bounds(const struct edges *es, int op, size_t *n)
+// How often each set winds round the side left of edge i of es (above
+// one not upright), by the edges across the ray up from its middle, or
+// of an upright edge right from it and then across it, as winds counts
+// them; into l.  The rays look through columns cl (x, then y) of
+// make_columns, or through every edge where cl is NULL.
+static void ray_left(const struct edges *es, const struct columns *cl, size_t i,
+		     int l[2])
 {
-	struct columns cx = make_columns(es, 0);
-	struct columns cy = make_columns(es, 1);
+	const struct edge *e = &es->e[i];
+	int k = e->a.x == e->b.x;
+	struct pg_pt m = ray_from(es, i, k);
+	int s[2] = { 0, 0 };
+
+	if (cl) {
+		const struct columns *c = &cl[k];
+		size_t at = column(c, half_down(m.x));
+
+		for (size_t j = c->at[at]; j < c->at[at + 1]; j++) {
+			const struct ray_edge *f = &c->re[j];
+
+			if (f->i != i && f->a.x <= m.x && m.x < f->b.x &&
+			    orient(f->a, f->b, m) < 0) {
+				s[0] += f->w[0];
+				s[1] += f->w[1];
+			}
+		}
+	}
+	for (size_t j = 0; !cl && j < es->n; j++) {
+		struct ray_edge f;
+
+		if (j == i || lo_of(&es->e[j], k) == hi_of(&es->e[j], k)) {
+			continue;
+		}
+		f = ray_of(es, j, k);
+		if (f.a.x <= m.x && m.x < f.b.x && orient(f.a, f.b, m) < 0) {
+			s[0] += f.w[0];
+			s[1] += f.w[1];
+		}
+	}
+	l[0] = s[0] + (k ? e->c[0] : 0);
+	l[1] = s[1] + (k ? e->c[1] : 0);
+}
+
+// A side of edge i as it leaves an end: from a (back 0) or from b
+// (back 1), going the way dir.
+struct dart {
+	struct pg_pt from, dir;
+	size_t i;
+	int back;
+};
+
+// Whether way u comes before way v counterclockwise from that of +x,
+// which is first.
+static int way_before(struct pg_pt u, struct pg_pt v)
+{
+	int hu = u.y < 0 || (u.y == 0 && u.x < 0);
+	int hv = v.y < 0 || (v.y == 0 && v.x < 0);
+
+	return hu != hv ? hu < hv : cross(u, v) > 0;
+}
+
+enum {
+	LINE_SEEDS = 2 // The rays face_winds casts through every edge.
+};
+
+// The darts of the edges of es into d, those of each point together,
+// counterclockwise from +x (by a table of open addressing, then by
+// insertion), the darts of point g from (*at)[g] to (*at)[g + 1];
+// returns how many points, or 0 where two darts of a point go one way
+// (edges along each other).
+static size_t darts_round(const struct edges *es, struct dart *d, size_t **at)
+{
+	size_t nd = 2 * es->n;
+	size_t size = 16;
+	size_t *slot = NULL;
+	size_t *group = xmalloc((nd + 1) * sizeof *group);
+	struct pg_pt *pt = xmalloc((nd + 1) * sizeof *pt);
+	size_t *fill = NULL;
+	size_t ng = 0;
+	int ok = 1;
+
+	while (size < 2 * nd) {
+		size *= 2;
+	}
+	slot = xmalloc(size * sizeof *slot);
+	for (size_t k = 0; k < size; k++) {
+		slot[k] = (size_t)-1;
+	}
+	for (size_t j = 0; j < nd; j++) {
+		const struct edge *e = &es->e[j / 2];
+		struct pg_pt p = j % 2 ? e->b : e->a;
+		uint64_t v = (((uint64_t)p.x * 0x9e3779b97f4a7c15U) ^
+			      (uint64_t)p.y) *
+			     0xff51afd7ed558ccdU;
+		size_t k = (size_t)(v ^ (v >> 32)) & (size - 1);
+
+		while (slot[k] != (size_t)-1 && !pt_eq(pt[slot[k]], p)) {
+			k = (k + 1) & (size - 1);
+		}
+		if (slot[k] == (size_t)-1) {
+			pt[ng] = p;
+			slot[k] = ng++;
+		}
+		group[j] = slot[k];
+	}
+	*at = xcalloc(ng + 2, sizeof **at);
+	fill = xcalloc(ng + 1, sizeof *fill);
+	for (size_t j = 0; j < nd; j++) {
+		(*at)[group[j] + 1]++;
+	}
+	for (size_t g = 0; g < ng; g++) {
+		(*at)[g + 1] += (*at)[g];
+	}
+	for (size_t j = 0; j < nd; j++) {
+		const struct edge *e = &es->e[j / 2];
+		int back = (int)(j % 2);
+		struct dart t = { back ? e->b : e->a,
+				  back ? sub(e->a, e->b) : sub(e->b, e->a),
+				  j / 2, back };
+
+		d[(*at)[group[j]] + fill[group[j]]++] = t;
+	}
+	for (size_t g = 0; ok && g < ng; g++) {
+		for (size_t q = (*at)[g] + 1; q < (*at)[g + 1]; q++) {
+			struct dart t = d[q];
+			size_t r = q;
+
+			for (; r > (*at)[g] && way_before(t.dir, d[r - 1].dir);
+			     r--) {
+				d[r] = d[r - 1];
+			}
+			d[r] = t;
+		}
+		for (size_t q = (*at)[g] + 1; ok && q < (*at)[g + 1]; q++) {
+			ok = way_before(d[q - 1].dir, d[q].dir);
+		}
+	}
+	free(slot);
+	free(group);
+	free(pt);
+	free(fill);
+	return ok ? ng : 0;
+}
+
+// How often each set winds round the side left of each edge of es,
+// into l, where no two edges cross or meet but at their ends: each
+// face of them, between two darts from a point turning counterclockwise
+// one to the next, the first's left and the next one's right, and the
+// two sides of an edge differing by the sets that run along it.  One
+// ray (ray_left) gives one side of an edge of each piece of the drawing
+// that hangs together, and the rest follow round its points.  Returns 0,
+// and nothing sure in l, where two ways would give a side apart, which
+// no such drawing does.
+static int face_winds(const struct edges *es, int (*l)[2])
+{
+	size_t nd = 2 * es->n;
+	struct dart *d = xmalloc((nd + 1) * sizeof *d);
+	size_t *at = NULL;
+	size_t ng = darts_round(es, d, &at);
+	size_t *pos = xmalloc((nd + 1) * sizeof *pos);
+	size_t *next = xmalloc((nd + 1) * sizeof *next);
+	size_t *stack = xmalloc((nd + 1) * sizeof *stack);
+	int(*w)[2] = xmalloc((nd + 1) * sizeof *w);
+	char *known = xcalloc(nd + 1, 1);
+	struct columns *cl = NULL;
+	size_t seeds = 0;
+	int ok = ng > 0 || !nd;
+
+	for (size_t g = 0; ok && g < ng; g++) {
+		for (size_t q = at[g]; q < at[g + 1]; q++) {
+			pos[(2 * d[q].i) + (size_t)d[q].back] = q;
+			next[q] = q + 1 < at[g + 1] ? q + 1 : at[g];
+		}
+	}
+	for (size_t p0 = 0; ok && p0 < nd; p0++) {
+		size_t f = 0;
+		size_t n = 0;
+
+		if (known[p0]) {
+			continue;
+		}
+		// The first rays through every edge, then through columns.
+		if (++seeds > LINE_SEEDS && !cl) {
+			cl = xmalloc(2 * sizeof *cl);
+			cl[0] = make_columns(es, 0);
+			cl[1] = make_columns(es, 1);
+		}
+		f = pos[2 * d[p0].i];
+		ray_left(es, cl, d[p0].i, w[f]);
+		known[f] = 1;
+		stack[n++] = f;
+		while (ok && n) {
+			size_t p = stack[--n];
+			int sign = d[p].back ? -1 : 1;
+			const int *c = es->e[d[p].i].c;
+			// The other side of p's edge, and the dart after p.
+			const size_t to[2] = { pos[(2 * d[p].i) + !d[p].back],
+					       next[p] };
+
+			for (int k = 0; ok && k < 2; k++) {
+				size_t t = to[k];
+				int tsign = d[t].back ? -1 : 1;
+				const int *tc = es->e[d[t].i].c;
+				int v[2];
+
+				v[0] = k ? w[p][0] + (tsign * tc[0]) :
+					   w[p][0] - (sign * c[0]);
+				v[1] = k ? w[p][1] + (tsign * tc[1]) :
+					   w[p][1] - (sign * c[1]);
+				if (known[t]) {
+					ok = w[t][0] == v[0] && w[t][1] == v[1];
+				} else {
+					w[t][0] = v[0];
+					w[t][1] = v[1];
+					known[t] = 1;
+					stack[n++] = t;
+				}
+			}
+		}
+	}
+	for (size_t i = 0; ok && i < es->n; i++) {
+		l[i][0] = w[pos[2 * i]][0];
+		l[i][1] = w[pos[2 * i]][1];
+	}
+	if (cl) {
+		free_columns(&cl[0]);
+		free_columns(&cl[1]);
+		free(cl);
+	}
+	free(d);
+	free(at);
+	free(pos);
+	free(next);
+	free(stack);
+	free((void *)w);
+	free(known);
+	return ok;
+}
+
+// The edges of es that bound the result of op, the inside on the left;
+// of edges cut till none cross (plain), the windings by face_winds,
+// else by the rays.
+static struct arrow *bounds(const struct edges *es, int op, int plain,
+			    size_t *n)
+{
 	struct arrow *ar = xmalloc((es->n + 1) * sizeof *ar);
 	int(*w)[2] = xmalloc((es->n + 1) * sizeof *w);
 
-	winds(es, &cx, 0, w);
-	winds(es, &cy, 1, w);
+	if (!plain || !face_winds(es, w)) {
+		struct columns cx = make_columns(es, 0);
+		struct columns cy = make_columns(es, 1);
+
+		winds(es, &cx, 0, w);
+		winds(es, &cy, 1, w);
+		free_columns(&cx);
+		free_columns(&cy);
+		// Of an upright edge the side right of it, then across it.
+		for (size_t i = 0; i < es->n; i++) {
+			if (es->e[i].a.x == es->e[i].b.x) {
+				w[i][0] += es->e[i].c[0];
+				w[i][1] += es->e[i].c[1];
+			}
+		}
+	}
 	*n = 0;
 	for (size_t i = 0; i < es->n; i++) {
 		const struct edge *e = &es->e[i];
-		int l[2];
-		int r[2];
+		const int l[2] = { w[i][0], w[i][1] };
+		const int r[2] = { l[0] - e->c[0], l[1] - e->c[1] };
 
-		if (e->a.x != e->b.x) {
-			l[0] = w[i][0];
-			l[1] = w[i][1];
-			r[0] = l[0] - e->c[0];
-			r[1] = l[1] - e->c[1];
-		} else {
-			r[0] = w[i][0];
-			r[1] = w[i][1];
-			l[0] = r[0] + e->c[0];
-			l[1] = r[1] + e->c[1];
-		}
 		if (inside(op, l) && !inside(op, r)) {
 			ar[(*n)++] = (struct arrow){ e->a, e->b };
 		} else if (inside(op, r) && !inside(op, l)) {
 			ar[(*n)++] = (struct arrow){ e->b, e->a };
 		}
 	}
-	free_columns(&cx);
-	free_columns(&cy);
-	free(w);
+	free((void *)w);
 	sort_arrows(ar, *n);
 	return ar;
 }
@@ -1618,12 +1859,13 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	struct pg_set s = { NULL, 0, 0 };
 	struct arrow *ar = NULL;
 	size_t n = 0;
+	int plain = 0;
 
 	take(&es, a, 0);
 	take(&es, b, 1);
-	(void)cut_all(&es);
+	plain = cut_all(&es);
 	join_same(&es);
-	ar = bounds(&es, op, &n);
+	ar = bounds(&es, op, plain, &n);
 	link(&s, ar, n);
 	free(ar);
 	free(es.e);
