@@ -17,7 +17,7 @@ in a backslash goes on on the next:
 .RS
 .nf
 prefix R
-pin NAME X Y WAY [TYPE]
+pin NAME X Y WAY [TYPE] [number NUMBER]
 box X0 Y0 X1 Y1
 side right|above|left|below
 swap NAME...
@@ -63,6 +63,11 @@ TYPE is the pin's electrical type, for
 (open emitter or source) or
 .B nc
 (joined to nothing); another word is a fault.
+NUMBER is the pin's package number; it wins over a pin table's, and a
+pin with none takes the table's or, without a table, its name.
+A pin's number may be no other pin's name or number, and its name no
+other pin's number: either is a fault that names the file, the line and
+the pin.
 prefix starts designators; side is where the text goes (two-pin parts:
 above flat, right upright); swap pins may trade; the flip pair trades
 when flipped; drawing records after
@@ -72,7 +77,8 @@ or
 are drawn only flipped or not.
 A flag names a net.
 .B numbers
-draws pin numbers by the leads;
+draws pin numbers by the leads, as a part with a pin table or a shape
+that numbers a pin always has them;
 .B names
 draws pin names inside the box.
 A shape may have no pins (a fiducial).
@@ -112,8 +118,8 @@ nc NUMBER...
 .fi
 .RE
 .PP
-nc lists package pins on no shape pin; without a table pins are
-numbered by their names.
+nc lists package pins on no shape pin; a pin of the shape with its own
+number needs no pin record.
 .SS Sheets
 .IB sheets / NAME .sheet
 draws a paper's border and title block, in points from its lower left:

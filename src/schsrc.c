@@ -388,18 +388,42 @@ static const char *pin_type(const char *s, int *ok)
 	return NULL;
 }
 
-// The record pin NAME X Y DIR [TYPE] of a symbol, of n words w.
+// The record pin NAME X Y DIR [TYPE] [number NUMBER] of a symbol, of n
+// words w.
 static void sym_pin(struct sym_read *sr, char **w, int n)
 {
 	struct sch_shape *s = sr->s;
 	struct sch_pin p;
 	int ok = 1;
+	int t = n;
 
+	if (n >= PIN_WORDS + 2 && !strcmp(w[n - 2], "number")) {
+		t = n - 2;
+	}
 	p.name = sch_strdup(w[1]);
 	p.dir = dir_of(w[4]);
-	p.type = n > PIN_WORDS ? pin_type(w[PIN_WORDS], &ok) : NULL;
-	if (!integer(w[2], &p.x) || !integer(w[3], &p.y) || p.dir < 0 || !ok) {
+	p.type = t == PIN_WORDS + 1 ? pin_type(w[PIN_WORDS], &ok) : NULL;
+	p.num = t < n ? sch_strdup(w[n - 1]) : NULL;
+	if (!integer(w[2], &p.x) || !integer(w[3], &p.y) || p.dir < 0 || !ok ||
+	    t > PIN_WORDS + 1) {
 		sch_die("%s:%zu: bad pin", sr->path, sr->ln);
+	}
+	// A number may be no other pin's name or number, nor a name another
+	// pin's number.
+	for (size_t i = 0; i < s->npin; i++) {
+		const struct sch_pin *o = &s->pin[i];
+		const char *clash = NULL;
+
+		if (p.num && (!strcmp(p.num, o->name) ||
+			      (o->num && !strcmp(p.num, o->num)))) {
+			clash = p.num;
+		} else if (o->num && !strcmp(p.name, o->num)) {
+			clash = p.name;
+		}
+		if (clash) {
+			sch_die("%s:%zu: pin %s: %s names or numbers pin %s",
+				sr->path, sr->ln, p.name, clash, o->name);
+		}
 	}
 	s->pin = grow(s->pin, s->npin, sizeof *s->pin);
 	sr->pin_ln = grow(sr->pin_ln, s->npin, sizeof *sr->pin_ln);
@@ -466,8 +490,7 @@ static void sym_record(struct sym_read *sr, char **w, int n)
 		kw[0] = 1;
 		kw[1] = 2;
 	}
-	if (strcmp(w[0], "pin") == 0 &&
-	    (n == PIN_WORDS || n == PIN_WORDS + 1)) {
+	if (strcmp(w[0], "pin") == 0 && n >= PIN_WORDS) {
 		sym_pin(sr, w, n);
 	} else if (strcmp(w[0], "box") == 0 && n == PIN_WORDS) {
 		for (int i = 0; i < 4; i++) {
@@ -779,6 +802,10 @@ static void read_table(struct reader *rd, struct sch_device *d,
 		sch_die("%s: no shape record", path);
 	}
 	for (size_t i = 0; i < d->shape->npin; i++) {
+		if (d->shape->pin[i].num) {
+			free(d->pnum[i]);
+			d->pnum[i] = d->shape->pin[i].num;
+		}
 		if (!d->pnum[i]) {
 			sch_die("%s: no number for pin %s", path,
 				d->shape->pin[i].name);
@@ -794,6 +821,7 @@ static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 {
 	char *path = NULL;
 	struct sch_device *d = NULL;
+	int numbered = 0;
 
 	for (size_t i = 0; i < rd->lib->ndev; i++) {
 		if (strcmp(rd->lib->dev[i]->name, name) == 0) {
@@ -809,6 +837,14 @@ static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 		d->pnum = (char **)sch_alloc(d->shape->npin * sizeof *d->pnum);
 		for (size_t i = 0; i < d->shape->npin; i++) {
 			d->pnum[i] = d->shape->pin[i].name;
+			numbered |= d->shape->pin[i].num != NULL;
+		}
+		// A shape that numbers a pin numbers its pins as a table
+		// does, the rest by their names.
+		for (size_t i = 0; numbered && i < d->shape->npin; i++) {
+			const struct sch_pin *p = &d->shape->pin[i];
+
+			d->pnum[i] = p->num ? p->num : sch_strdup(p->name);
 		}
 	} else {
 		read_table(rd, d, path);
@@ -6832,7 +6868,7 @@ part_device(struct reader *rd, const struct sch_shape *sh, const char *value)
 	}
 	dev = device(rd, rd->s->lib, rd->s->nlib, sh->name, rd->where);
 	for (size_t p = 0; p < sh->npin; p++) {
-		if (!isdigit((unsigned char)sh->pin[p].name[0])) {
+		if (!isdigit((unsigned char)dev->pnum[p][0])) {
 			fault(rd->faults,
 			      "%s: a %s needs a part number with a pin "
 			      "table",
