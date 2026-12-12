@@ -453,28 +453,39 @@ static void check_room(struct check *ck, const struct pcb_strokes *ss)
 	}
 }
 
-// No two designators of one side overlap.
+// No two designators of one side overlap.  Each part's designator is
+// looked up once: whether it found room and has a box, and its side.
 static void check_refs(struct check *ck, const struct pcb_strokes *ss)
 {
-	for (size_t q = 0; q < ck->b.npart; q++) {
-		double a[4];
+	size_t np = ck->b.npart;
+	double(*box)[4] = pcb_alloc((np + 1) * sizeof *box);
+	char *has = pcb_alloc(np + 1);
+	int *side = pcb_alloc((np + 1) * sizeof *side);
 
-		if (no_room(ss, q) || !pcb_ref_box(ss, q, a)) {
+	for (size_t q = 0; q < np; q++) {
+		has[q] = !no_room(ss, q) && pcb_ref_box(ss, q, box[q]);
+		side[q] = ref_side(ss, q);
+	}
+	for (size_t q = 0; q < np; q++) {
+		const double *a = box[q];
+
+		if (!has[q]) {
 			continue;
 		}
-		for (size_t o = q + 1; o < ck->b.npart; o++) {
-			double c[4];
+		for (size_t o = q + 1; o < np; o++) {
+			const double *c = box[o];
 
-			if (ref_side(ss, o) == ref_side(ss, q) &&
-			    !no_room(ss, o) && pcb_ref_box(ss, o, c) &&
-			    a[0] < c[2] && c[0] < a[2] && a[1] < c[3] &&
-			    c[1] < a[3]) {
+			if (side[o] == side[q] && has[o] && a[0] < c[2] &&
+			    c[0] < a[2] && a[1] < c[3] && c[1] < a[3]) {
 				const size_t qo[2] = { q, o };
 
 				refs_overlap(ck, ss, qo, a);
 			}
 		}
 	}
+	free(box);
+	free(has);
+	free(side);
 }
 
 // The silkscreen of stroke s, for a message: its part, or a text
@@ -495,17 +506,37 @@ static const char *silk_of(struct check *ck, const struct pcb_stroke *s)
 	return buf;
 }
 
-// The gap from the ink of stroke s to the opening o of the mask round
-// the pad at, 0 where they meet: of a round pad or a hole, a disk, as
-// wide as the pad or the drill, whichever is wider; of any other pad,
-// its box.  An unplated hole's opening is its drill (silk_near_pad).
-static double opening_gap(const struct check *ck, const struct pcb_stroke *s,
-			  struct pcb_end at, const double o[4])
+// The box of piece p of copper, x0 y0 x1 y1: its rectangle, or its
+// segment grown by its radius.
+static void piece_box(const struct pcb_piece *p, double c[4])
+{
+	double r = p->rect ? 0 : p->r;
+
+	c[0] = fmin(p->ax, p->bx) - r;
+	c[1] = fmin(p->ay, p->by) - r;
+	c[2] = fmax(p->ax, p->bx) + r;
+	c[3] = fmax(p->ay, p->by) + r;
+}
+
+// Whether boxes a and c stand more than d apart in x or in y, so that
+// any gap between what they hold is more than d.
+static int boxes_apart(const double a[4], const double c[4], double d)
+{
+	return a[0] - c[2] > d || c[0] - a[2] > d || a[1] - c[3] > d ||
+	       c[1] - a[3] > d;
+}
+
+// The opening o of the mask round the pad at as a piece, to measure the
+// ink of a stroke against (opening_gap): of a round pad or a hole, a
+// disk, as wide as the pad or the drill, whichever is wider; of any
+// other pad, its box.  An unplated hole's opening is its drill
+// (silk_near_pad).
+static struct pcb_piece opening_piece(const struct check *ck, struct pcb_end at,
+				      const double o[4])
 {
 	struct pcb_spot sp;
-	struct pcb_seg g = { { s->x0, s->y0 }, { s->x1, s->y1 } };
-	struct pcb_piece ink = pcb_new_piece(-1, 0, g, s->w);
-	struct pcb_piece op = ink;
+	const struct pcb_seg none = { { 0, 0 }, { 0, 0 } };
+	struct pcb_piece op = pcb_new_piece(-1, 0, none, 0);
 
 	pcb_spot(&ck->b, &ck->b.part[at.part], at.pad, &sp);
 	if (sp.shape != PAD_CIRCLE && sp.layer >= 0 && sp.drill <= sp.w) {
@@ -521,7 +552,75 @@ static double opening_gap(const struct check *ck, const struct pcb_stroke *s,
 		op.r = (fmax(sp.w, sp.drill) / 2) +
 		       (((o[2] - o[0]) - sp.w) / 2);
 	}
-	return pcb_gap(&ink, &op);
+	return op;
+}
+
+// The gap from the ink of stroke s to the opening op of the mask round
+// a pad (opening_piece), 0 where they meet.
+static double opening_gap(const struct pcb_stroke *s,
+			  const struct pcb_piece *op)
+{
+	struct pcb_seg g = { { s->x0, s->y0 }, { s->x1, s->y1 } };
+	struct pcb_piece ink = pcb_new_piece(-1, 0, g, s->w);
+
+	return pcb_gap(&ink, op);
+}
+
+// The openings of the mask round the pads, made once for the strokes
+// (silk_near_pad): of side s, pad k of part q at base[q] + k, whether
+// it has one (open), the opening as a piece (opening_piece) and its box.
+struct openings {
+	size_t *base;
+	char *open[2];
+	struct pcb_piece *op[2];
+	double (*box[2])[4];
+};
+
+static struct openings make_openings(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	struct openings os;
+	size_t n = 0;
+
+	os.base = pcb_alloc((b->npart + 1) * sizeof *os.base);
+	for (size_t q = 0; q < b->npart; q++) {
+		os.base[q] = n;
+		n += b->part[q].placed ? b->part[q].fp->npad : 0;
+	}
+	for (int side = 0; side < 2; side++) {
+		os.open[side] = pcb_alloc(n + 1);
+		os.op[side] = pcb_alloc((n + 1) * sizeof *os.op[side]);
+		os.box[side] = pcb_alloc((n + 1) * sizeof *os.box[side]);
+		for (size_t q = 0; q < b->npart; q++) {
+			for (size_t k = 0;
+			     b->part[q].placed && k < b->part[q].fp->npad;
+			     k++) {
+				struct pcb_end at = { q, k };
+				size_t j = os.base[q] + k;
+				double o[4];
+
+				os.open[side][j] =
+					(char)pcb_opening(b, at, side, o);
+				if (os.open[side][j]) {
+					os.op[side][j] =
+						opening_piece(ck, at, o);
+					piece_box(&os.op[side][j],
+						  os.box[side][j]);
+				}
+			}
+		}
+	}
+	return os;
+}
+
+static void free_openings(struct openings *os)
+{
+	free(os->base);
+	for (int side = 0; side < 2; side++) {
+		free(os->open[side]);
+		free(os->op[side]);
+		free((void *)os->box[side]);
+	}
 }
 
 // Stroke s for a message: a part's designator or silkscreen graphics,
@@ -570,23 +669,31 @@ static void tell_near(struct check *ck, const struct pcb_strokes *ss,
 // of a pad of its side, or of an unplated hole; if so, tells it, once
 // for its thing.  A designator with no room is check_room's.
 static int silk_near_pad(struct check *ck, const struct pcb_strokes *ss,
-			 size_t i)
+			 size_t i, const struct openings *os)
 {
 	const struct pcb_stroke *s = &ss->s[i];
 	double lim = ck->b.silkgap - SLACK;
+	// An opening whose box stands farther from the stroke's than this
+	// is no nearer it than the rule (SLACK more, for the rounding of
+	// the gap measured).
+	double reach = fmax(lim, TOUCH) + SLACK;
+	const struct pcb_seg ends = { { s->x0, s->y0 }, { s->x1, s->y1 } };
+	struct pcb_piece ink = pcb_new_piece(-1, 0, ends, s->w);
+	double sb[4];
 
+	piece_box(&ink, sb);
 	for (size_t q = 0; s->ref != 2 && q < ck->b.npart; q++) {
 		for (size_t k = 0;
 		     ck->b.part[q].placed && k < ck->b.part[q].fp->npad; k++) {
-			struct pcb_end at = { q, k };
+			size_t j = os->base[q] + k;
 			char pad[NAME_LEN];
-			double o[4];
 			double gap = NAN;
 
-			if (!pcb_opening(&ck->b, at, s->bottom, o)) {
+			if (!os->open[s->bottom][j] ||
+			    boxes_apart(sb, os->box[s->bottom][j], reach)) {
 				continue;
 			}
-			gap = opening_gap(ck, s, at, o);
+			gap = opening_gap(s, &os->op[s->bottom][j]);
 			if (!(gap < lim || gap <= TOUCH)) {
 				continue;
 			}
@@ -1057,6 +1164,7 @@ static void check_silk(struct check *ck)
 	size_t off = (size_t)-1;
 
 	struct ink k = ink_of(ck, &ss);
+	struct openings os = make_openings(ck);
 
 	check_room(ck, &ss);
 	check_refs(ck, &ss);
@@ -1081,13 +1189,14 @@ static void check_silk(struct check *ck)
 			fault(ck, msg, s[i].x0, s[i].y0);
 			off = s[i].part;
 		}
-		if (silk_near_pad(ck, &ss, i)) {
+		if (silk_near_pad(ck, &ss, i, &os)) {
 			while (i + 1 < ss.n && s[i + 1].part == s[i].part &&
 			       s[i + 1].ref == s[i].ref) {
 				i++;
 			}
 		}
 	}
+	free_openings(&os);
 	free(ss.s);
 	free(ss.t);
 }
@@ -1208,6 +1317,19 @@ static int class_clear(struct check *ck, const struct pcb_piece *a,
 		       a->what, c->what, g, klass, d);
 	fault(ck, msg, (a->ax + c->ax) / 2, (a->ay + c->ay) / 2);
 	return 1;
+}
+
+// The most gap pair_gap does anything about: touching, the clearance,
+// a class's or rule holegap; and PCB_SLACK more, for the rounding of
+// the gap measured.
+static double pair_reach(const struct check *ck)
+{
+	double d = fmax(TOUCH, fmax(ck->b.clearance, ck->b.holegap) - SLACK);
+
+	for (size_t n = 0; n < ck->b.nnet; n++) {
+		d = fmax(d, ck->b.net[n].clearance - SLACK);
+	}
+	return d + SLACK;
 }
 
 // Joins pieces i and j of copper that touch; tells them if they are of
@@ -1764,6 +1886,8 @@ static void check_copper(struct check *ck)
 {
 	size_t nplane = ck->b.nregion;
 	size_t base = ck->nitems;
+	double reach = pair_reach(ck);
+	double(*boxes)[4] = NULL;
 
 	// The items, then one node for each region of a plane.
 	ck->up = pcb_alloc((ck->nitems + nplane + 1) * sizeof *ck->up);
@@ -1780,9 +1904,17 @@ static void check_copper(struct check *ck)
 			}
 		}
 	}
+	// Two pieces whose boxes stand farther apart than pair_gap looks
+	// are no pair to it.
+	boxes = pcb_alloc((ck->nitems + 1) * sizeof *boxes);
+	for (size_t i = 0; i < ck->nitems; i++) {
+		piece_box(&ck->items[i], boxes[i]);
+	}
 	for (size_t i = 0; i < ck->nitems; i++) {
 		for (size_t j = i + 1; j < ck->nitems; j++) {
-			pair_gap(ck, i, j);
+			if (!boxes_apart(boxes[i], boxes[j], reach)) {
+				pair_gap(ck, i, j);
+			}
 			if (one_pin(ck, i, j)) {
 				ck->up[find(ck, i)] = find(ck, j);
 			}
@@ -1790,6 +1922,7 @@ static void check_copper(struct check *ck)
 		join_planes(ck, i, base);
 		edge_gap(ck, &ck->items[i]);
 	}
+	free(boxes);
 	join_areas(ck, ck->nitems + nplane);
 	lost_vias(ck, base);
 	check_unjoined(ck);
