@@ -61,40 +61,102 @@ static int64_t unit(double v)
 	return (int64_t)llround(v / PG_UNIT);
 }
 
-static int pt_less(struct pg_pt p, struct pg_pt q)
+static inline int pt_less(struct pg_pt p, struct pg_pt q)
 {
 	return p.x < q.x || (p.x == q.x && p.y < q.y);
 }
 
-static int pt_eq(struct pg_pt p, struct pg_pt q)
+static inline int pt_eq(struct pg_pt p, struct pg_pt q)
 {
 	return p.x == q.x && p.y == q.y;
 }
 
-static int pt_cmp(struct pg_pt p, struct pg_pt q)
+static inline int pt_cmp(struct pg_pt p, struct pg_pt q)
 {
 	return pt_less(p, q) ? -1 : pt_less(q, p);
 }
 
 // The sign of the turn from a to b to p: 1 left, -1 right, 0 in line.
-static int orient(struct pg_pt a, struct pg_pt b, struct pg_pt p)
+static inline int orient(struct pg_pt a, struct pg_pt b, struct pg_pt p)
 {
 	int64_t d = ((b.x - a.x) * (p.y - a.y)) - ((b.y - a.y) * (p.x - a.x));
 
 	return (d > 0) - (d < 0);
 }
 
-static int64_t cross(struct pg_pt u, struct pg_pt v)
+static inline int64_t cross(struct pg_pt u, struct pg_pt v)
 {
 	return (u.x * v.y) - (u.y * v.x);
 }
 
-static struct pg_pt sub(struct pg_pt p, struct pg_pt q)
+static inline struct pg_pt sub(struct pg_pt p, struct pg_pt q)
 {
 	struct pg_pt d = { p.x - q.x, p.y - q.y };
 
 	return d;
 }
+
+// Defines NAME, a stable sort of the n things of type T at a, by
+// BEFORE(p, q), whether *p goes before *q: runs of SORT_RUN sorted by
+// insertion, then merged.  The order is the one qsort gives (a stable
+// merge sort in the C library here); BEFORE is inlined, which is the
+// point of it.
+#define SORT_RUN 8
+#define STABLE_SORT(NAME, T, BEFORE)                                           \
+	static void NAME(T *a, size_t n)                                       \
+	{                                                                      \
+		T *from = a;                                                   \
+		T *to = NULL;                                                  \
+		T *room = NULL;                                                \
+                                                                               \
+		for (size_t lo = 0; lo < n; lo += SORT_RUN) {                  \
+			size_t hi = lo + SORT_RUN < n ? lo + SORT_RUN : n;     \
+                                                                               \
+			for (size_t i = lo + 1; i < hi; i++) {                 \
+				T t = a[i];                                    \
+				size_t j = i;                                  \
+                                                                               \
+				for (; j > lo && BEFORE(&t, &a[j - 1]); j--) { \
+					a[j] = a[j - 1];                       \
+				}                                              \
+				a[j] = t;                                      \
+			}                                                      \
+		}                                                              \
+		if (n <= SORT_RUN) {                                           \
+			return;                                                \
+		}                                                              \
+		room = xmalloc(n * sizeof *room);                              \
+		to = room;                                                     \
+		for (size_t w = SORT_RUN; w < n; w *= 2) {                     \
+			T *t = from;                                           \
+                                                                               \
+			for (size_t lo = 0; lo < n; lo += 2 * w) {             \
+				size_t mid = lo + w < n ? lo + w : n;          \
+				size_t hi = mid + w < n ? mid + w : n;         \
+				size_t i = lo;                                 \
+				size_t j = mid;                                \
+				size_t k = lo;                                 \
+                                                                               \
+				while (i < mid && j < hi) {                    \
+					to[k++] = BEFORE(&from[j], &from[i]) ? \
+							  from[j++] :          \
+							  from[i++];           \
+				}                                              \
+				while (i < mid) {                              \
+					to[k++] = from[i++];                   \
+				}                                              \
+				while (j < hi) {                               \
+					to[k++] = from[j++];                   \
+				}                                              \
+			}                                                      \
+			from = to;                                             \
+			to = t;                                                \
+		}                                                              \
+		if (from != a) {                                               \
+			memcpy(a, from, n * sizeof *a);                        \
+		}                                                              \
+		free(room);                                                    \
+	}
 
 void pg_free(struct pg_set *s)
 {
@@ -444,7 +506,7 @@ static void add_cut(struct cuts *cs, size_t e, struct pg_pt p)
 }
 
 // Whether p, in line with edge e, lies inside it, not at an end.
-static int within(const struct edge *e, struct pg_pt p)
+static inline int within(const struct edge *e, struct pg_pt p)
 {
 	return pt_less(e->a, p) && pt_less(p, e->b);
 }
@@ -457,9 +519,19 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 	const struct edge *f = &es->e[j];
 	int o1 = orient(e->a, e->b, f->a);
 	int o2 = orient(e->a, e->b, f->b);
-	int o3 = orient(f->a, f->b, e->a);
-	int o4 = orient(f->a, f->b, e->b);
+	int o3 = 0;
+	int o4 = 0;
 
+	// Of two edges one wholly on one side of the other's line, neither
+	// crosses the other nor has an end on it.
+	if (o1 * o2 > 0) {
+		return;
+	}
+	o3 = orient(f->a, f->b, e->a);
+	o4 = orient(f->a, f->b, e->b);
+	if (o3 * o4 > 0) {
+		return;
+	}
 	if (o1 * o2 < 0 && o3 * o4 < 0) {
 		struct pg_pt d = sub(e->b, e->a);
 		struct pg_pt g = sub(f->b, f->a);
@@ -493,25 +565,31 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 	}
 }
 
-static int64_t y_lo(const struct edge *e)
+static inline int64_t y_lo(const struct edge *e)
 {
 	return e->a.y < e->b.y ? e->a.y : e->b.y;
 }
 
-static int64_t y_hi(const struct edge *e)
+static inline int64_t y_hi(const struct edge *e)
 {
 	return e->a.y < e->b.y ? e->b.y : e->a.y;
 }
 
-static const struct edges *sort_es;
+// An edge as the sweep of find_cuts holds it: its ends in x and y, its
+// index and whether it is fresh.
+struct span {
+	int64_t ax, bx, lo, hi;
+	size_t i;
+	int fresh;
+};
 
-static int by_left(const void *p, const void *q)
+// Whether span p comes before span q: by its left end, then by index.
+static int span_before(const struct span *p, const struct span *q)
 {
-	const struct edge *e = &sort_es->e[*(const size_t *)p];
-	const struct edge *f = &sort_es->e[*(const size_t *)q];
-
-	return (e->a.x > f->a.x) - (e->a.x < f->a.x);
+	return p->ax < q->ax || (p->ax == q->ax && p->i < q->i);
 }
+
+STABLE_SORT(sort_spans, struct span, span_before)
 
 // The cuts of every two edges whose boxes meet, one of them fresh: in
 // bands across y, each swept in x, a pair tried in the band where the
@@ -523,9 +601,9 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	int64_t hi = 0;
 	int64_t tall = 1;
 	size_t *at = NULL;
-	size_t *idx = NULL;
 	size_t *fill = NULL;
-	size_t *live = xmalloc((es->n + 1) * sizeof *live);
+	struct span *sp = NULL;
+	struct span *live = xmalloc((es->n + 1) * sizeof *live);
 
 	nb = nb > MAX_BANDS ? MAX_BANDS : nb;
 	for (size_t i = 0; i < es->n; i++) {
@@ -543,99 +621,123 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	for (size_t b = 0; b < nb; b++) {
 		at[b + 1] += at[b];
 	}
-	idx = xmalloc((at[nb] + 1) * sizeof *idx);
+	sp = xmalloc((at[nb] + 1) * sizeof *sp);
 	fill = xcalloc(nb + 1, sizeof *fill);
 	for (size_t i = 0; i < es->n; i++) {
-		for (int64_t b = (y_lo(&es->e[i]) - lo) / tall;
-		     b <= (y_hi(&es->e[i]) - lo) / tall; b++) {
-			idx[at[b] + fill[b]++] = i;
+		const struct edge *e = &es->e[i];
+		const struct span one = { e->a.x,  e->b.x, y_lo(e),
+					  y_hi(e), i,	   e->fresh };
+
+		for (int64_t b = (one.lo - lo) / tall;
+		     b <= (one.hi - lo) / tall; b++) {
+			sp[at[b] + fill[b]++] = one;
 		}
 	}
 	free(fill);
-	sort_es = es;
 	for (size_t b = 0; b < nb; b++) {
-		size_t *order = &idx[at[b]];
+		struct span *order = &sp[at[b]];
 		size_t n = at[b + 1] - at[b];
 		size_t nlive = 0;
 
-		qsort(order, n, sizeof *order, by_left);
+		sort_spans(order, n);
 		for (size_t k = 0; k < n; k++) {
-			const struct edge *e = &es->e[order[k]];
+			const struct span e = order[k];
 			size_t m = 0;
 
+			// The edges still live kept without a branch, which
+			// the data would mispredict.
 			for (size_t l = 0; l < nlive; l++) {
-				const struct edge *f = &es->e[live[l]];
-				int64_t y0 = y_lo(e) > y_lo(f) ? y_lo(e) :
-								 y_lo(f);
+				const struct span f = live[l];
+				int64_t y0 = e.lo > f.lo ? e.lo : f.lo;
+				int on = f.bx >= e.ax;
 
-				if (f->b.x < e->a.x) {
-					continue;
-				}
-				live[m++] = live[l];
-				if ((e->fresh || f->fresh) && y0 <= y_hi(e) &&
-				    y0 <= y_hi(f) &&
+				live[m] = f;
+				m += (size_t)on;
+				if (on && (e.fresh || f.fresh) && y0 <= e.hi &&
+				    y0 <= f.hi &&
 				    (size_t)((y0 - lo) / tall) == b) {
-					meet(cs, es, live[l], order[k]);
+					meet(cs, es, f.i, e.i);
 				}
 			}
 			nlive = m;
-			live[nlive++] = order[k];
+			live[nlive++] = e;
 		}
 	}
 	free(at);
-	free(idx);
+	free(sp);
 	free(live);
 }
 
-static int by_edge(const void *p, const void *q)
+// The cuts of cs by edge, of the n edges, keeping their order (a
+// counting sort): those of edge i from at[i] to at[i + 1].
+static size_t *cuts_by_edge(struct cuts *cs, size_t n)
 {
-	const struct cut *c = p;
-	const struct cut *d = q;
+	size_t *at = xcalloc(n + 2, sizeof *at);
+	struct cut *c = xmalloc((cs->n + 1) * sizeof *c);
 
-	return (c->e > d->e) - (c->e < d->e);
+	for (size_t k = 0; k < cs->n; k++) {
+		at[cs->c[k].e + 2]++;
+	}
+	for (size_t i = 0; i < n; i++) {
+		at[i + 2] += at[i + 1];
+	}
+	for (size_t k = 0; k < cs->n; k++) {
+		c[at[cs->c[k].e + 1]++] = cs->c[k];
+	}
+	free(cs->c);
+	cs->c = c;
+	return at;
 }
 
-// The cuts of one edge, by how far along it.
-static struct pg_pt along_from;
-static struct pg_pt along_dir;
-
-static int by_along(const void *p, const void *q)
+// Sorts the n cuts c of edge e by how far along it, keeping the order
+// of those as far (by insertion: they are few).
+static void sort_along(struct cut *c, size_t n, const struct edge *e)
 {
-	struct pg_pt u = sub(((const struct cut *)p)->p, along_from);
-	struct pg_pt v = sub(((const struct cut *)q)->p, along_from);
-	int64_t s = (u.x * along_dir.x) + (u.y * along_dir.y);
-	int64_t t = (v.x * along_dir.x) + (v.y * along_dir.y);
+	struct pg_pt d = sub(e->b, e->a);
 
-	return (s > t) - (s < t);
+	for (size_t i = 1; i < n; i++) {
+		struct cut t = c[i];
+		struct pg_pt u = sub(t.p, e->a);
+		int64_t s = (u.x * d.x) + (u.y * d.y);
+		size_t j = i;
+
+		for (; j > 0; j--) {
+			struct pg_pt v = sub(c[j - 1].p, e->a);
+
+			if ((v.x * d.x) + (v.y * d.y) <= s) {
+				break;
+			}
+			c[j] = c[j - 1];
+		}
+		c[j] = t;
+	}
 }
 
-static int by_pt(const void *p, const void *q)
+static int pt_before(const struct pg_pt *p, const struct pg_pt *q)
 {
-	return pt_cmp(*(const struct pg_pt *)p, *(const struct pg_pt *)q);
+	return pt_less(*p, *q);
 }
 
-// Whether edge e passes through the unit square round h, not at an end.
-static int near_pixel(const struct edge *e, struct pg_pt h)
+STABLE_SORT(sort_pts, struct pg_pt, pt_before)
+
+// Whether edge e passes through the unit square round h, not at an end:
+// whether the corners of the square are not all on one side of it,
+// strictly.  Doubled, a corner is 2 h less or more 1 in x and in y, so
+// its turn from e (as orient) is that of 2 h, 4 t, less or more 2 dx
+// and 2 dy of e, t the turn of h: the corners straddle e, or one lies
+// on it, when 4 |t| is no more than 2 |dx| + 2 |dy|.
+static inline int near_pixel(const struct edge *e, struct pg_pt h)
 {
-	struct pg_pt a = { 2 * e->a.x, 2 * e->a.y };
-	struct pg_pt b = { 2 * e->b.x, 2 * e->b.y };
-	int side = 0;
+	int64_t dx = e->b.x - e->a.x;
+	int64_t dy = e->b.y - e->a.y;
+	int64_t t = 0;
 
 	if (pt_eq(h, e->a) || pt_eq(h, e->b) || h.x < e->a.x || h.x > e->b.x ||
 	    h.y < y_lo(e) || h.y > y_hi(e)) {
 		return 0;
 	}
-	for (int k = 0; k < 4; k++) {
-		struct pg_pt c = { (2 * h.x) + (k % 2 ? 1 : -1),
-				   (2 * h.y) + (k / 2 ? 1 : -1) };
-		int o = orient(a, b, c);
-
-		if (o == 0 || (side && o != side)) {
-			return 1;
-		}
-		side = o;
-	}
-	return 0;
+	t = (dx * (h.y - e->a.y)) - (dy * (h.x - e->a.x));
+	return 2 * (t < 0 ? -t : t) <= dx + (dy < 0 ? -dy : dy);
 }
 
 // Snap rounding: cuts each edge through every hot point it passes
@@ -653,7 +755,7 @@ static void snap(const struct edges *es, struct cuts *cs)
 	int64_t wide = 1;
 	int64_t tall = 1;
 	size_t *at = NULL;
-	size_t *idx = NULL;
+	struct pg_pt *cell = NULL;
 	size_t *fill = NULL;
 
 	for (size_t i = 0; i < es->n; i++) {
@@ -663,7 +765,7 @@ static void snap(const struct edges *es, struct cuts *cs)
 	for (size_t i = 0; i < cs->n; i++) {
 		h[n++] = cs->c[i].p;
 	}
-	qsort(h, n, sizeof *h, by_pt);
+	sort_pts(h, n);
 	for (size_t i = 0; i < n; i++) {
 		if (!m || !pt_eq(h[i], h[m - 1])) {
 			h[m++] = h[i];
@@ -691,12 +793,13 @@ static void snap(const struct edges *es, struct cuts *cs)
 	for (int64_t c = 0; c < side * side; c++) {
 		at[c + 1] += at[c];
 	}
-	idx = xmalloc((n + 1) * sizeof *idx);
+	// The points of each cell, in the order of h.
+	cell = xmalloc((n + 1) * sizeof *cell);
 	for (size_t i = 0; i < n; i++) {
 		int64_t c = (((h[i].x - box[0]) / wide) * side) +
 			    ((h[i].y - box[1]) / tall);
 
-		idx[at[c] + fill[c]++] = i;
+		cell[at[c] + fill[c]++] = h[i];
 	}
 	for (size_t i = 0, ne = es->n; i < ne; i++) {
 		const struct edge *e = &es->e[i];
@@ -733,8 +836,8 @@ static void snap(const struct edges *es, struct cuts *cs)
 				int64_t c = (cx * side) + cy;
 
 				for (size_t k = at[c]; k < at[c + 1]; k++) {
-					if (near_pixel(e, h[idx[k]])) {
-						add_cut(cs, i, h[idx[k]]);
+					if (near_pixel(e, cell[k])) {
+						add_cut(cs, i, cell[k]);
 					}
 				}
 			}
@@ -743,7 +846,70 @@ static void snap(const struct edges *es, struct cuts *cs)
 	free(h);
 	free(at);
 	free(fill);
-	free(idx);
+	free(cell);
+}
+
+// A hash of the ends and freshness of edge e.
+static uint64_t twin_hash(const struct edge *e)
+{
+	const uint64_t v[5] = { (uint64_t)e->a.x, (uint64_t)e->a.y,
+				(uint64_t)e->b.x, (uint64_t)e->b.y,
+				(uint64_t)e->fresh };
+	uint64_t h = 0x9e3779b97f4a7c15u;
+
+	for (int k = 0; k < 5; k++) {
+		h = (h ^ v[k]) * 0xff51afd7ed558ccdu;
+		h ^= h >> 32;
+	}
+	return h;
+}
+
+// Takes each edge that runs between the same two points as one before
+// it, as fresh, into that one: the sets that run along it added, kept
+// even when they come to none.  The two would be cut alike, and their
+// pieces joined at the end (join_same), so this changes nothing but
+// the work: overlapping stadiums make many such twins, which else
+// multiply round by round.  The edges left keep their order.  The
+// first of each is found by a table of open addressing.
+static void join_twins(struct edges *es)
+{
+	size_t size = 16;
+	size_t *slot = NULL;
+	size_t m = 0;
+
+	if (es->n < 2) {
+		return;
+	}
+	while (size < 2 * es->n) {
+		size *= 2;
+	}
+	slot = xmalloc(size * sizeof *slot);
+	for (size_t k = 0; k < size; k++) {
+		slot[k] = (size_t)-1;
+	}
+	for (size_t i = 0; i < es->n; i++) {
+		const struct edge e = es->e[i];
+		size_t k = (size_t)twin_hash(&e) & (size - 1);
+
+		for (; slot[k] != (size_t)-1; k = (k + 1) & (size - 1)) {
+			struct edge *f = &es->e[slot[k]];
+
+			if (pt_eq(f->a, e.a) && pt_eq(f->b, e.b) &&
+			    f->fresh == e.fresh) {
+				f->c[0] += e.c[0];
+				f->c[1] += e.c[1];
+				break;
+			}
+		}
+		if (slot[k] == (size_t)-1) {
+			// The first of its kind: it moves down to m, no
+			// further than it stood, so the table still finds it.
+			es->e[m] = e;
+			slot[k] = m++;
+		}
+	}
+	es->n = m;
+	free(slot);
 }
 
 // Cuts the edges of es until no two cross: whether it came to that.
@@ -752,7 +918,7 @@ static int cut_all(struct edges *es)
 	for (int round = 0; round < ROUNDS; round++) {
 		struct cuts cs = { NULL, 0, 0, 0 };
 		struct edges out = { NULL, 0, 0 };
-		size_t k = 0;
+		size_t *at = NULL;
 
 		find_cuts(es, &cs);
 		if (cs.rounded) {
@@ -761,18 +927,14 @@ static int cut_all(struct edges *es)
 		if (!cs.n) {
 			return 1;
 		}
-		qsort(cs.c, cs.n, sizeof *cs.c, by_edge);
+		at = cuts_by_edge(&cs, es->n);
 		for (size_t i = 0; i < es->n; i++) {
 			const struct edge *e = &es->e[i];
 			struct pg_pt from = e->a;
-			size_t k0 = k;
+			size_t k0 = at[i];
+			size_t k = at[i + 1];
 
-			while (k < cs.n && cs.c[k].e == i) {
-				k++;
-			}
-			along_from = e->a;
-			along_dir = sub(e->b, e->a);
-			qsort(&cs.c[k0], k - k0, sizeof *cs.c, by_along);
+			sort_along(&cs.c[k0], k - k0, e);
 			for (size_t j = k0; j < k; j++) {
 				push(&out, from, cs.c[j].p, e->c);
 				from = cs.c[j].p;
@@ -780,21 +942,23 @@ static int cut_all(struct edges *es)
 			push(&out, from, e->b, e->c);
 			out.e[out.n - 1].fresh = k > k0;
 		}
+		free(at);
 		free(cs.c);
 		free(es->e);
 		*es = out;
+		join_twins(es);
 	}
 	return 0;
 }
 
-static int by_ends(const void *p, const void *q)
+static int ends_before(const struct edge *e, const struct edge *f)
 {
-	const struct edge *e = p;
-	const struct edge *f = q;
 	int c = pt_cmp(e->a, f->a);
 
-	return c ? c : pt_cmp(e->b, f->b);
+	return c ? c < 0 : pt_less(e->b, f->b);
 }
+
+STABLE_SORT(sort_ends, struct edge, ends_before)
 
 // Joins the edges that run between the same two points, and drops those
 // no set runs along at all.
@@ -806,7 +970,7 @@ static void join_same(struct edges *es)
 	if (!es->n) {
 		return;
 	}
-	qsort(es->e, es->n, sizeof *es->e, by_ends);
+	sort_ends(es->e, es->n);
 	for (size_t i = 0; i < es->n; i++) {
 		if (m && pt_eq(es->e[m - 1].a, es->e[i].a) &&
 		    pt_eq(es->e[m - 1].b, es->e[i].b)) {
@@ -824,12 +988,24 @@ static void join_same(struct edges *es)
 	}
 }
 
+// An edge as a ray from a point meets it, in units doubled: its ends,
+// the one of less x first, and what it adds to the windings of the sets
+// round a point below it; for the rays right from the middles of the
+// upright edges, the same with x and y swapped (which turns a side
+// left of an edge going up into a side below one going right).
+struct ray_edge {
+	struct pg_pt a, b;
+	int w[2];
+	size_t i;
+};
+
 // The edges in columns along one axis (x for k 0, y for 1): column c
-// holds those that span part of it, from at[c] to at[c + 1] in idx.
+// holds those that span part of it, from at[c] to at[c + 1] in re.
 struct columns {
 	int64_t lo, wide;
 	size_t n;
-	size_t *at, *idx;
+	size_t *at;
+	struct ray_edge *re;
 };
 
 static int64_t lo_of(const struct edge *e, int k)
@@ -849,12 +1025,12 @@ static int64_t hi_of(const struct edge *e, int k)
 }
 
 // Half of v, rounded down.
-static int64_t half_down(int64_t v)
+static inline int64_t half_down(int64_t v)
 {
 	return v >= 0 ? v / 2 : -((1 - v) / 2);
 }
 
-static size_t column(const struct columns *cl, int64_t v)
+static inline size_t column(const struct columns *cl, int64_t v)
 {
 	int64_t c = (v - cl->lo) / cl->wide;
 
@@ -862,6 +1038,39 @@ static size_t column(const struct columns *cl, int64_t v)
 		return 0;
 	}
 	return (size_t)c >= cl->n ? cl->n - 1 : (size_t)c;
+}
+
+// Edge i of es as the rays along axis k meet it.
+static struct ray_edge ray_of(const struct edges *es, size_t i, int k)
+{
+	const struct edge *e = &es->e[i];
+	int up = e->a.y < e->b.y;
+	struct pg_pt lo = up ? e->a : e->b;
+	struct pg_pt hi = up ? e->b : e->a;
+	struct ray_edge r;
+
+	r.i = i;
+	if (k == 0) {
+		r.a = (struct pg_pt){ 2 * e->a.x, 2 * e->a.y };
+		r.b = (struct pg_pt){ 2 * e->b.x, 2 * e->b.y };
+		r.w[0] = -e->c[0];
+		r.w[1] = -e->c[1];
+	} else {
+		r.a = (struct pg_pt){ 2 * lo.y, 2 * lo.x };
+		r.b = (struct pg_pt){ 2 * hi.y, 2 * hi.x };
+		r.w[0] = up ? e->c[0] : -e->c[0];
+		r.w[1] = up ? e->c[1] : -e->c[1];
+	}
+	return r;
+}
+
+// The middle of edge i of es, in units doubled, x and y swapped for k 1.
+static struct pg_pt ray_from(const struct edges *es, size_t i, int k)
+{
+	const struct edge *e = &es->e[i];
+	struct pg_pt m = { e->a.x + e->b.x, e->a.y + e->b.y };
+
+	return k == 0 ? m : (struct pg_pt){ m.y, m.x };
 }
 
 // The columns of the edges that span some of axis k, each the units
@@ -888,15 +1097,17 @@ static struct columns make_columns(const struct edges *es, int k)
 
 		for (size_t i = 0; i < es->n; i++) {
 			const struct edge *e = &es->e[i];
+			struct ray_edge r;
 
 			if (lo_of(e, k) == hi_of(e, k)) {
 				continue;
 			}
+			r = ray_of(es, i, k);
 			for (size_t c = column(&cl, lo_of(e, k)),
 				    c1 = column(&cl, hi_of(e, k) - 1);
 			     c <= c1; c++) {
 				if (pass) {
-					cl.idx[cl.at[c] + fill[c]++] = i;
+					cl.re[cl.at[c] + fill[c]++] = r;
 				} else {
 					cl.at[c + 1]++;
 				}
@@ -907,7 +1118,7 @@ static struct columns make_columns(const struct edges *es, int k)
 				cl.at[c + 1] += cl.at[c];
 			}
 			total = cl.at[cl.n];
-			cl.idx = xmalloc((total + 1) * sizeof *cl.idx);
+			cl.re = xmalloc((total + 1) * sizeof *cl.re);
 		}
 		free(fill);
 	}
@@ -917,60 +1128,68 @@ static struct columns make_columns(const struct edges *es, int k)
 static void free_columns(struct columns *cl)
 {
 	free(cl->at);
-	free(cl->idx);
+	free(cl->re);
 }
 
-// How often each set winds round the side above edge e (its left), of
-// an edge not upright: the edges across the ray up from its middle.
-static void wind_above(const struct edges *es, const struct columns *cl,
-		       size_t i, int w[2])
+// How often each set winds round the side above edge i (its left), of
+// an edge not upright, by the edges across the ray up from its middle;
+// of an upright edge, the side right of it, by the ray right; into
+// w[i], for each edge i of axis k (not upright for k 0, upright for 1),
+// those of a column of cl together.
+static void winds(const struct edges *es, const struct columns *cl, int k,
+		  int (*w)[2])
 {
-	const struct edge *e = &es->e[i];
-	struct pg_pt m = { e->a.x + e->b.x, e->a.y + e->b.y };
-	size_t c = column(cl, half_down(m.x));
+	size_t *at = xcalloc(cl->n + 1, sizeof *at);
+	size_t *fill = xcalloc(cl->n + 1, sizeof *fill);
+	size_t *q = xmalloc((es->n + 1) * sizeof *q);
 
-	w[0] = w[1] = 0;
-	for (size_t k = cl->at[c]; k < cl->at[c + 1]; k++) {
-		const struct edge *f = &es->e[cl->idx[k]];
-		struct pg_pt a = { 2 * f->a.x, 2 * f->a.y };
-		struct pg_pt b = { 2 * f->b.x, 2 * f->b.y };
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = 0; i < es->n; i++) {
+			size_t c = 0;
 
-		if (cl->idx[k] == i || a.x > m.x || b.x <= m.x) {
-			continue;
+			if ((es->e[i].a.x != es->e[i].b.x) != (k == 0)) {
+				continue;
+			}
+			c = column(cl, half_down(ray_from(es, i, k).x));
+			if (pass) {
+				q[at[c] + fill[c]++] = i;
+			} else {
+				at[c + 1]++;
+			}
 		}
-		if (orient(a, b, m) < 0) {
-			w[0] -= f->c[0];
-			w[1] -= f->c[1];
+		for (size_t c = 0; !pass && c < cl->n; c++) {
+			at[c + 1] += at[c];
 		}
 	}
-}
+	for (size_t c = 0; c < cl->n; c++) {
+		const struct ray_edge *re = &cl->re[cl->at[c]];
+		size_t nre = cl->at[c + 1] - cl->at[c];
 
-// How often each set winds round the side right of the upright edge e:
-// the edges across the ray right from its middle.
-static void wind_right(const struct edges *es, const struct columns *cl,
-		       size_t i, int w[2])
-{
-	const struct edge *e = &es->e[i];
-	struct pg_pt m = { e->a.x + e->b.x, e->a.y + e->b.y };
-	size_t c = column(cl, half_down(m.y));
+		for (size_t j = at[c]; j < at[c + 1]; j++) {
+			size_t i = q[j];
+			struct pg_pt m = ray_from(es, i, k);
+			int s[2] = { 0, 0 };
 
-	w[0] = w[1] = 0;
-	for (size_t k = cl->at[c]; k < cl->at[c + 1]; k++) {
-		const struct edge *f = &es->e[cl->idx[k]];
-		int up = f->a.y < f->b.y;
-		struct pg_pt a = { 2 * (up ? f->a.x : f->b.x),
-				   2 * (up ? f->a.y : f->b.y) };
-		struct pg_pt b = { 2 * (up ? f->b.x : f->a.x),
-				   2 * (up ? f->b.y : f->a.y) };
+			// Without branches, which the data would mispredict:
+			// each edge across the ray and above its start.
+			for (size_t l = 0; l < nre; l++) {
+				const struct ray_edge *f = &re[l];
+				int64_t d =
+					((f->b.x - f->a.x) * (m.y - f->a.y)) -
+					((f->b.y - f->a.y) * (m.x - f->a.x));
+				int on = (f->i != i) & (f->a.x <= m.x) &
+					 (m.x < f->b.x) & (d < 0);
 
-		if (cl->idx[k] == i || a.y > m.y || b.y <= m.y) {
-			continue;
-		}
-		if (orient(a, b, m) > 0) {
-			w[0] += up ? f->c[0] : -f->c[0];
-			w[1] += up ? f->c[1] : -f->c[1];
+				s[0] += on * f->w[0];
+				s[1] += on * f->w[1];
+			}
+			w[i][0] = s[0];
+			w[i][1] = s[1];
 		}
 	}
+	free(at);
+	free(fill);
+	free(q);
 }
 
 static int inside(int op, const int w[2])
@@ -989,11 +1208,12 @@ struct arrow {
 	struct pg_pt from, to;
 };
 
-static int by_from(const void *p, const void *q)
+static int arrow_before(const struct arrow *p, const struct arrow *q)
 {
-	return pt_cmp(((const struct arrow *)p)->from,
-		      ((const struct arrow *)q)->from);
+	return pt_less(p->from, q->from);
 }
+
+STABLE_SORT(sort_arrows, struct arrow, arrow_before)
 
 // The edges of es that bound the result of op, the inside on the left.
 static struct arrow *bounds(const struct edges *es, int op, size_t *n)
@@ -1001,7 +1221,10 @@ static struct arrow *bounds(const struct edges *es, int op, size_t *n)
 	struct columns cx = make_columns(es, 0);
 	struct columns cy = make_columns(es, 1);
 	struct arrow *ar = xmalloc((es->n + 1) * sizeof *ar);
+	int(*w)[2] = xmalloc((es->n + 1) * sizeof *w);
 
+	winds(es, &cx, 0, w);
+	winds(es, &cy, 1, w);
 	*n = 0;
 	for (size_t i = 0; i < es->n; i++) {
 		const struct edge *e = &es->e[i];
@@ -1009,11 +1232,13 @@ static struct arrow *bounds(const struct edges *es, int op, size_t *n)
 		int r[2];
 
 		if (e->a.x != e->b.x) {
-			wind_above(es, &cx, i, l);
+			l[0] = w[i][0];
+			l[1] = w[i][1];
 			r[0] = l[0] - e->c[0];
 			r[1] = l[1] - e->c[1];
 		} else {
-			wind_right(es, &cy, i, r);
+			r[0] = w[i][0];
+			r[1] = w[i][1];
 			l[0] = r[0] + e->c[0];
 			l[1] = r[1] + e->c[1];
 		}
@@ -1025,7 +1250,8 @@ static struct arrow *bounds(const struct edges *es, int op, size_t *n)
 	}
 	free_columns(&cx);
 	free_columns(&cy);
-	qsort(ar, *n, sizeof *ar, by_from);
+	free(w);
+	sort_arrows(ar, *n);
 	return ar;
 }
 
