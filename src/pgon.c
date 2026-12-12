@@ -673,6 +673,7 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	int64_t tall = 1;
 	size_t *at = NULL;
 	size_t *fill = NULL;
+	size_t *fresh = NULL;
 	struct span *sp = NULL;
 	struct span *live = xmalloc((es->n + 1) * sizeof *live);
 
@@ -694,6 +695,7 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	}
 	sp = xmalloc((at[nb] + 1) * sizeof *sp);
 	fill = xcalloc(nb + 1, sizeof *fill);
+	fresh = xcalloc(nb + 1, sizeof *fresh);
 	for (size_t i = 0; i < es->n; i++) {
 		const struct edge *e = &es->e[i];
 		const struct span one = { e->a.x,  e->b.x, y_lo(e),
@@ -702,6 +704,7 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 		for (int64_t b = (one.lo - lo) / tall;
 		     b <= (one.hi - lo) / tall; b++) {
 			sp[at[b] + fill[b]++] = one;
+			fresh[b] += (size_t)(one.fresh != 0);
 		}
 	}
 	free(fill);
@@ -710,6 +713,10 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 		size_t n = at[b + 1] - at[b];
 		size_t nlive = 0;
 
+		// A band of no fresh edge tries no pair.
+		if (!fresh[b]) {
+			continue;
+		}
 		sort_spans(order, n);
 		for (size_t k = 0; k < n; k++) {
 			const struct span e = order[k];
@@ -735,6 +742,7 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 		}
 	}
 	free(at);
+	free(fresh);
 	free(sp);
 	free(live);
 }
