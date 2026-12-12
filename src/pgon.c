@@ -462,6 +462,55 @@ struct pg_set pg_thin(const struct pg_set *s, double r)
 	return out;
 }
 
+// Whether each of the points p[i], i from a to b (not b), after a, is
+// within d units of the line through p[a] and p[b] and between them.
+static int all_near(const struct pg_pt *p, size_t n, size_t a, size_t b,
+		    double d)
+{
+	struct pg_pt u = p[a % n];
+	struct pg_pt w = sub(p[b % n], u);
+	long double len = ((long double)w.x * w.x) + ((long double)w.y * w.y);
+
+	for (size_t i = a + 1; i < b; i++) {
+		struct pg_pt e = sub(p[i % n], u);
+		long double t =
+			((long double)e.x * w.x) + ((long double)e.y * w.y);
+		long double h = (long double)cross(w, e);
+
+		if (t < 0 || t > len || h * h > (long double)d * d * len) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+void pg_straighten(struct pg_set *s, double d)
+{
+	for (size_t i = 0; i < s->n; i++) {
+		struct pg_ring *g = &s->r[i];
+		struct pg_pt *q = xmalloc((g->n + 1) * sizeof *q);
+		size_t m = 0;
+
+		// From the first corner on, each next one as far round as
+		// keeps all those it passes within d of the edge.
+		for (size_t a = 0; a < g->n;) {
+			size_t b = a + 1;
+
+			q[m++] = g->p[a];
+			while (b < g->n && all_near(g->p, g->n, a, b + 1, d)) {
+				b++;
+			}
+			a = b;
+		}
+		if (m >= 3) {
+			memcpy(g->p, q, m * sizeof *q);
+			g->n = m;
+			ring_box(g);
+		}
+		free(q);
+	}
+}
+
 static void push(struct edges *es, struct pg_pt p, struct pg_pt q,
 		 const int c[2])
 {

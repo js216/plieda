@@ -186,7 +186,8 @@ struct pcb_region {
 // its gap less the spokes), and less
 // rule zonegap round the copper of each area before it of another net
 // there, then opened by a disk of rule fillwidth (pg_open), so none of
-// it is narrower; a piece of it that holds no pad or hole of its net,
+// it is narrower, and its outlines straightened within a unit
+// (pg_straighten); a piece of it that holds no pad or hole of its net,
 // nor a via of a connection of the round, is dropped.  A region is
 // its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
 // round what is not of its net and round each pad of its net it

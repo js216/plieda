@@ -69,6 +69,12 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 struct pg_set pg_open(const struct pg_set *s, double r);
 // What of the clean set s pg_open takes off: s less the disks.
 struct pg_set pg_thin(const struct pg_set *s, double r);
+// Takes from each ring of s the corners it can do without, so that
+// none it drops is more than d units, in whole units, off the edge that
+// passes it: each kept one the farthest on from the last that does so;
+// a ring that would keep fewer than three keeps all.  The first corner
+// stays first.
+void pg_straighten(struct pg_set *s, double d);
 // The piece of the clean set s that holds the point (x, y), mm, or -1.
 long pg_piece_at(const struct pg_set *s, double x, double y);
 // Whether the disk at (x, y) of radius r lies whole in a piece of the

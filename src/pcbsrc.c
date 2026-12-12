@@ -5591,6 +5591,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 	// of that width inside it covers.
 	if (r->area && b->fillwidth > 0) {
 		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
+		pg_straighten(&wide, 1);
 
 		pg_free(&a.cut);
 		a.cut = wide;
