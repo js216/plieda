@@ -107,6 +107,7 @@
 #define SLIDE_COST 0.4 // and of a point of slide.
 #define OVER_COST 1.0 // A point of a name past the ends of its piece,
 #define UNDER_COST 1e4 // and a name under it, beyond any slide,
+#define CROWD_COST 2e4 // and one within the room of a text,
 #define SPACE_COST 50.0 // and one too near other text (level_near),
 #define OWN_COST 1e4 // and one nearer another body than its own.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
@@ -3804,10 +3805,31 @@ static double dots_under(struct draw *dr, int up, int l, const double b[4])
 	return c;
 }
 
+// Whether the text of a name in the box b, whose box widened a space
+// along its wire is a, stands near the text in the box c: with crowd,
+// level with it nearer than a space, or within the room of text of it
+// any way, as the checks of the page warn of; else less than a space
+// along the wire off it.
+static int name_near(const struct draw *dr, const double a[4],
+		     const double b[4], const double c[4], int crowd)
+{
+	if (crowd) {
+		double gx = fmax(0, fmax(c[0] - b[2], b[0] - c[2]));
+		double gy = fmax(0, fmax(c[1] - b[3], b[1] - c[3]));
+
+		// Level, side by side, nearer than a space: they read as one.
+		return (gy <= 0 &&
+			gx < FLAG_TEXT * STROKE_ADVANCE / STROKE_HEIGHT) ||
+		       box_gap(b, c) < dr->sch.clear_text;
+	}
+	return cover(a, c) > 0;
+}
+
 // Whether the text of a name in the box b, along a wire that runs up
-// or across, stands less than a space (the height of the text) along
-// the wire off the text of a flag, a label or another name n.
-static int text_near(const struct draw *dr, int up, const double b[4], long n)
+// or across, stands near (name_near) the text of a flag, a label or
+// another name n.
+static int text_near(const struct draw *dr, int up, const double b[4], long n,
+		     int crowd)
 {
 	double a[4] = { b[0], b[1], b[2], b[3] };
 	double c[4];
@@ -3816,7 +3838,8 @@ static int text_near(const struct draw *dr, int up, const double b[4], long n)
 	a[up] -= FLAG_TEXT;
 	a[up + 2] += FLAG_TEXT;
 	for (size_t k = 0; k < dr->sch.nnetname; k++) {
-		if ((long)k != n && name_box(dr, k, c) && cover(a, c) > 0) {
+		if ((long)k != n && name_box(dr, k, c) &&
+		    name_near(dr, a, b, c, crowd)) {
 			return 1;
 		}
 	}
@@ -3825,7 +3848,8 @@ static int text_near(const struct draw *dr, int up, const double b[4], long n)
 		const struct label *l = &dr->labels[i];
 
 		if (q->dev->shape->flag) {
-			if (flag_box(dr, q, c, &ta) && cover(a, c) > 0) {
+			if (flag_box(dr, q, c, &ta) &&
+			    name_near(dr, a, b, c, crowd)) {
 				return 1;
 			}
 			continue;
@@ -3835,7 +3859,7 @@ static int text_near(const struct draw *dr, int up, const double b[4], long n)
 			c[1] = l->y;
 			c[2] = l->x + l->w;
 			c[3] = l->y + l->h;
-			if (cover(a, c) > 0) {
+			if (name_near(dr, a, b, c, crowd)) {
 				return 1;
 			}
 		}
@@ -3887,7 +3911,8 @@ static void name_piece(struct draw *dr, size_t n, const int *a, const int *b,
 			c = clash_but(dr, box, (size_t)-1, (long)n) +
 			    dots_under(dr, up, a[!up], box);
 			c = (c > 0 ? CLASH_RULE + c : 0) + s * UNDER_COST +
-			    text_near(dr, up, box, (long)n) * SPACE_COST +
+			    text_near(dr, up, box, (long)n, 0) * SPACE_COST +
+			    text_near(dr, up, box, (long)n, 1) * CROWD_COST +
 			    over +
 			    hypot(fmax(0, fmax(box[0] - px, px - box[2])),
 				  fmax(0, fmax(box[1] - py, py - box[3]))) *
