@@ -2254,6 +2254,139 @@ static void pieces(struct pg_set *s)
 	free(area);
 }
 
+// A copy of the set s, its rings and points.
+static struct pg_set copied(const struct pg_set *s)
+{
+	struct pg_set c = { NULL, s->n, s->npiece };
+
+	c.r = xmalloc((s->n + 1) * sizeof *c.r);
+	for (size_t i = 0; i < s->n; i++) {
+		c.r[i] = s->r[i];
+		c.r[i].p = xmalloc((s->r[i].n + 1) * sizeof *c.r[i].p);
+		if (s->r[i].n) {
+			memcpy(c.r[i].p, s->r[i].p,
+			       s->r[i].n * sizeof *c.r[i].p);
+		}
+	}
+	return c;
+}
+
+// A hash of the points of the rings of s, ring by ring, onto h.
+static uint64_t set_hash(uint64_t h, const struct pg_set *s)
+{
+	h = (h ^ s->n) * 0x100000001b3u;
+	for (size_t i = 0; i < s->n; i++) {
+		h = (h ^ s->r[i].n) * 0x100000001b3u;
+		for (size_t k = 0; k < s->r[i].n; k++) {
+			h = (h ^ pt_hash(s->r[i].p[k])) * 0x100000001b3u;
+		}
+	}
+	return h;
+}
+
+// Whether the rings of s and t have the same points, in order.
+static int same_rings(const struct pg_set *s, const struct pg_set *t)
+{
+	if (s->n != t->n) {
+		return 0;
+	}
+	for (size_t i = 0; i < s->n; i++) {
+		if (s->r[i].n != t->r[i].n ||
+		    (s->r[i].n && memcmp(s->r[i].p, t->r[i].p,
+					 s->r[i].n * sizeof *s->r[i].p))) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// An operation done, its sets and what it gave.
+struct done {
+	uint64_t h;
+	int op;
+	struct pg_set a, b, s;
+};
+
+// The operations done so far, up to MEMO_POINTS points in all, found by
+// a table of open addressing on their hash.  The result of an operation
+// is a function of the points of its rings alone (take reads nothing
+// else), so one done again gives what it gave before: the same rings
+// round the same corners of two layers, say.
+#define MEMO_POINTS 4000000
+static struct {
+	struct done *d;
+	size_t n, size, points;
+	size_t *slot;
+} memo;
+
+static struct done *memo_find(uint64_t h, const struct pg_set *a,
+			      const struct pg_set *b, int op)
+{
+	if (!memo.size) {
+		return NULL;
+	}
+	for (size_t k = h & (memo.size - 1); memo.slot[k] != (size_t)-1;
+	     k = (k + 1) & (memo.size - 1)) {
+		struct done *d = &memo.d[memo.slot[k]];
+
+		if (d->h == h && d->op == op && same_rings(&d->a, a) &&
+		    same_rings(&d->b, b)) {
+			return d;
+		}
+	}
+	return NULL;
+}
+
+static size_t set_points(const struct pg_set *s)
+{
+	size_t n = 0;
+
+	for (size_t i = 0; i < s->n; i++) {
+		n += s->r[i].n;
+	}
+	return n;
+}
+
+static void memo_keep(uint64_t h, const struct pg_set *a,
+		      const struct pg_set *b, int op, const struct pg_set *s)
+{
+	size_t points = set_points(a) + set_points(b) + set_points(s);
+
+	if (memo.points + points > MEMO_POINTS) {
+		return;
+	}
+	if (2 * (memo.n + 1) > memo.size) {
+		size_t size = memo.size ? 2 * memo.size : 256;
+
+		free(memo.slot);
+		memo.slot = xmalloc(size * sizeof *memo.slot);
+		for (size_t k = 0; k < size; k++) {
+			memo.slot[k] = (size_t)-1;
+		}
+		memo.size = size;
+		memo.d = xrealloc(memo.d, size * sizeof *memo.d);
+		for (size_t i = 0; i < memo.n; i++) {
+			size_t k = memo.d[i].h & (size - 1);
+
+			while (memo.slot[k] != (size_t)-1) {
+				k = (k + 1) & (size - 1);
+			}
+			memo.slot[k] = i;
+		}
+	}
+	memo.d[memo.n] =
+		(struct done){ h, op, copied(a), copied(b), copied(s) };
+	{
+		size_t k = h & (memo.size - 1);
+
+		while (memo.slot[k] != (size_t)-1) {
+			k = (k + 1) & (memo.size - 1);
+		}
+		memo.slot[k] = memo.n++;
+	}
+	memo.points += points;
+}
+
 struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 {
 	struct edges es = { NULL, 0, 0 };
@@ -2261,7 +2394,13 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	struct arrow *ar = NULL;
 	size_t n = 0;
 	int plain = 0;
+	uint64_t h =
+		set_hash(set_hash(0xcbf29ce484222325u ^ (uint64_t)op, a), b);
+	const struct done *d = memo_find(h, a, b, op);
 
+	if (d) {
+		return copied(&d->s);
+	}
 	take(&es, a, 0);
 	take(&es, b, 1);
 	plain = cut_all(&es);
@@ -2271,6 +2410,7 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	free(ar);
 	free(es.e);
 	pieces(&s);
+	memo_keep(h, a, b, op, &s);
 	return s;
 }
 
