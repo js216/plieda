@@ -327,8 +327,8 @@ void vg_net_box(const struct vg_file *f, int n, double b[4]);
 // aside, touches box b; a width in pixels is px units a pixel.
 void vg_touching(const struct vg_file *f, const double b[4], double px,
 		 unsigned char *hit);
-// What the files read say of the part, the first that says anything:
-// its designator and its fields, "KEY TEXT" lines (NULL for none).
+// What the files read say of the part: the first designator and the
+// first fields, "KEY TEXT" lines, any file gives (NULL for none).
 void vg_about(const struct vg *vg, int part, const char **ref,
 	      const char **fields);
 // Whether the part is selected.

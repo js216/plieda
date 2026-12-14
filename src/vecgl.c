@@ -552,11 +552,14 @@ void vg_about(const struct vg *vg, int part, const char **ref,
 	for (size_t i = 0; part >= 0 && i < vg->nfiles; i++) {
 		const struct vg_file *f = vg->files[i];
 
-		if ((size_t)part < f->nabout &&
-		    (f->ref[part] || f->about[part])) {
+		if ((size_t)part >= f->nabout) {
+			continue;
+		}
+		if (!*ref) {
 			*ref = f->ref[part];
+		}
+		if (!*fields) {
 			*fields = f->about[part];
-			return;
 		}
 	}
 }
