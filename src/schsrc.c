@@ -4252,17 +4252,34 @@ static double flag_reach(struct reader *rd, size_t pid, int w, double l)
 	return r;
 }
 
+// The name a supply flag on pin pid underlines, on a run of the wire
+// out of the pin (a supply on a pin across), or NULL.
+static const char *under_name(const struct reader *rd, size_t pid)
+{
+	long f = rd->pins[pid].flagpart;
+	const struct pinrec *r = &rd->pins[pid];
+	int d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
+
+	if (f < 0 || strcmp(rd->s->part[f].dev->shape->flag, "supply") != 0 ||
+	    (d != SCH_L && d != SCH_R)) {
+		return NULL;
+	}
+	return rd->s->part[f].text;
+}
+
 // How far out its way the pin of part o that stands at b runs before
 // it turns toward a part that stands the way dir of o: a unit
 // past the flags of o's pins beside it on k's side; and, if the pin has
 // a name, past the flag of the next pin over the side the name takes
 // first (above a wire across, left of one up) and a space, by the name
-// and its room at both ends.
+// and its room at both ends; and, if a supply's name lies on its run,
+// a unit past the end of the name's underline, where the run ends.
 static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
 		     int dir)
 {
 	const struct sch_part *p = &rd->s->part[o];
 	const char *name = rd->pins[rd->base[o] + pin].named;
+	const char *under = under_name(rd, rd->base[o] + pin);
 	int ax = b.dir % 2 == 0; // The pin points across x.
 	double l = ax ? b.x : b.y;
 	double run = 1;
@@ -4295,6 +4312,18 @@ static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
 				 SCH_NAME_PAD) /
 					SCH_GRID);
 	}
+	if (under) {
+		const struct sch_part *f =
+			&rd->s->part[rd->pins[rd->base[o] + pin].flagpart];
+		struct sch_at fa = sch_pin_at(f, 0);
+		double ul[4];
+
+		if (sch_underlines(f, ul)) {
+			run = fmax(run, abs(fa.x - b.x) + 1 +
+						ceil(fabs(ul[2] - ul[0]) /
+						     SCH_GRID));
+		}
+	}
 	return (int)ceil(run);
 }
 
@@ -4310,15 +4339,37 @@ static int turns_to(struct reader *rd, size_t k, size_t o, const size_t pr[2])
 	return b.dir % 2 != dir % 2 && a.dir == (dir + 2) % 4;
 }
 
-// Whether the wire from o's pin pr[1], which has a name, to the pin
-// pr[0] of part k, placed of o, turns though k's pin does not face
-// back: o's pin points across the way k stands.
+// Whether a wire is said between pin pr[0] of part k and pin pr[1] of
+// part o.
+static int wire_between(const struct reader *rd, size_t k, size_t o,
+			const size_t pr[2])
+{
+	for (size_t i = 0; i < rd->s->nhint; i++) {
+		const struct sch_hint *h = &rd->s->hint[i];
+
+		for (int a = 0; a < 2; a++) {
+			if (h->part[a] == k && h->pin[a] == pr[0] &&
+			    h->part[1 - a] == o && h->pin[1 - a] == pr[1]) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether the wire from o's pin pr[1], which has a name, or a supply's
+// name on its run and a wire said to k's pin, to the pin pr[0] of part
+// k, placed of o, turns though k's pin does not face back: o's pin
+// points across the way k stands.
 static int name_turns(struct reader *rd, size_t k, size_t o, const size_t pr[2])
 {
 	struct sch_at b = sch_pin_at(&rd->s->part[o], pr[1]);
+	size_t pid = rd->base[o] + pr[1];
 
 	return b.dir % 2 != rd->places[k].dir % 2 &&
-	       rd->pins[rd->base[o] + pr[1]].named && !turns_to(rd, k, o, pr);
+	       (rd->pins[pid].named ||
+		(under_name(rd, pid) && wire_between(rd, k, o, pr))) &&
+	       !turns_to(rd, k, o, pr);
 }
 
 // Moves where part k stands on part o, op, so that its pin pr[0] lines
