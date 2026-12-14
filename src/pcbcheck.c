@@ -1591,10 +1591,37 @@ static int on_in_area(const struct pcb *b, char *const k[2], int ly)
 	return 0;
 }
 
+// Whether an on LAYER PIN PIN statement names the two pads of link l,
+// either way round: its layer, not that of on LAYER NET, holds there.
+static int on_pair(const struct pcb *b, const struct pcb_link *l)
+{
+	int hit = 0;
+
+	for (size_t s = 0; !hit && s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+		struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
+		char *k[2] = { NULL, NULL };
+
+		if (strcmp(st->w[0], "on") != 0 || st->n != 4 ||
+		    !pcb_pin(b, st->w[2], &p[0]) ||
+		    !pcb_pin(b, st->w[3], &p[1])) {
+			continue;
+		}
+		k[0] = pcb_pad_key(b, p[0].part, p[0].pad);
+		k[1] = pcb_pad_key(b, p[1].part, p[1].pad);
+		hit = (!strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) ||
+		      (!strcmp(l->a, k[1]) && !strcmp(l->b, k[0]));
+		free(k[0]);
+		free(k[1]);
+	}
+	return hit;
+}
+
 // The on statements kept: no track of the net of on LAYER NET on
-// another layer, but the neck of a pad's via; and a track on LAYER
-// between the two pins of on LAYER PIN PIN, or none, taken off where
-// it lay whole on an area of its net there.
+// another layer, but the neck of a pad's via and a connection an on
+// LAYER PIN PIN names; and a track on LAYER between the two pins of on
+// LAYER PIN PIN, or none, taken off where it lay whole on an area of
+// its net there.
 static void check_on(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -1631,7 +1658,8 @@ static void check_on(struct check *ck)
 				made = made || t->layer == ly;
 			}
 			if (st->n == 3 && t->layer != ly &&
-			    !strcmp(b->net[t->net].name, st->w[2])) {
+			    !strcmp(b->net[t->net].name, st->w[2]) &&
+			    !on_pair(b, l)) {
 				(void)snprintf(msg, sizeof msg,
 					       "a track of %.200s runs on %s "
 					       "where line %d (%.300s) says %s",

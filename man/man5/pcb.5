@@ -396,6 +396,8 @@ statement), or of a pin an earlier via statement names, is a fault.
 LAYER NET puts all its tracks on that signal layer (not for plane
 nets); LAYER PIN PIN joins two pins there first, a pad off the layer
 getting a via.
+Of a net with both, the connection the pins name runs on the layer of
+LAYER PIN PIN, the rest on that of LAYER NET.
 Of a plane net it lays a track, its first pin then taking no plane via
 (but a pin of a non-capacitor keeps its via, shared with its
 capacitor).
