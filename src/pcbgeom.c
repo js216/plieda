@@ -740,6 +740,7 @@ static int breach(struct pcb_breach *br, const char *rule, double limit,
 	br->rule = rule;
 	br->limit = limit;
 	br->d = fmax(d, 0);
+	br->link = o ? o->link : -1;
 	br->at[0] = s.a.x + (t * (s.b.x - s.a.x));
 	br->at[1] = s.a.y + (t * (s.b.y - s.a.y));
 	return 0;

@@ -69,6 +69,7 @@ struct pcb_breach {
 	char who[1200];
 	char what[1200];
 	double at[2];
+	long link; // The connection of the copper met, -1 none.
 };
 
 // Whether piece p (a track's segment, or a via) keeps every rule of

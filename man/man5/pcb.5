@@ -465,6 +465,10 @@ no track of a net with no pad on the part enters its courtyard on its
 side.
 .PP
 A kept connection a pass, clear or on now forbids is made anew.
+A pass, path or on with which its net finds no way is a hint: a round
+that lays the net without it warns, naming it, and the layout marks it
+(net NAME by ... ; unmet: STATEMENT); while it stands as it is, the
+next rounds lay the net without it, and changing it tries it again.
 .PP
 .nf
 pass ref10m.ocxo.ref up of cutout
@@ -609,6 +613,9 @@ lays anew keeps clear of each connection there with a pad outside the
 block whose parts stand where they stood, so a block laid out again
 leaves the copper round it as it was; a via its statement places
 exactly takes its place all the same, and that copper is laid anew.
+A block's copper that comes on the copper of another block laid
+before it stood there stays, a warning: that block's round lays its
+own copper anew round it.
 A block laid out anew leaves its neighbours unknown until the round
 round runs again.
 Blocks of one depth run in schematic order; a block placed at an offset

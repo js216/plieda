@@ -1683,6 +1683,8 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 	return s;
 }
 
+static int st_pass(struct pcb *b, const struct pcb_stmt *st);
+
 #define UNSETTLED "unsettled" // The mark of a failed round's copper.
 
 char *pcb_net_unsettled(const char *words)
@@ -1766,6 +1768,53 @@ static int anew_of(const struct pcb *b, const struct pcb_stmt *st, size_t k)
 		}
 	}
 	return 0;
+}
+
+#define UNMET "unmet:" // The mark of a hint the router laid without.
+
+char *pcb_net_unmet(char *words, const struct pcb_stmt *st)
+{
+	char *w = pcb_words(st->w, st->n);
+	size_t room = strlen(words) + strlen(w) + strlen(UNMET) + 5;
+	char *s = pcb_alloc(room);
+
+	(void)snprintf(s, room, "%s%s%s %s", words, *words ? " ; " : "", UNMET,
+		       w);
+	free(w);
+	free(words);
+	return s;
+}
+
+long pcb_hint_net(const struct pcb *b, const struct pcb_stmt *st)
+{
+	struct pcb_end at = { 0, 0 };
+	int i = 0;
+
+	if ((!strcmp(st->w[0], "pass") && st->n >= PASS_WORDS) ||
+	    (!strcmp(st->w[0], "path") && st->n >= 4)) {
+		i = 1;
+	} else if (!strcmp(st->w[0], "on") && (st->n == 3 || st->n == 4)) {
+		i = 2;
+	} else {
+		return -1;
+	}
+	if (net_named(b, st->w[i]) >= 0) {
+		return net_named(b, st->w[i]);
+	}
+	return pcb_pin(b, st->w[i], &at) ? pcb_net_of(b, at.part, at.pad) : -1;
+}
+
+int pcb_unmet(const struct pcb *b, const struct pcb_stmt *st)
+{
+	long k = pcb_hint_net(b, st);
+
+	return k >= 0 && b->netby && b->netby[k] &&
+	       marked(b->netby[k], UNMET, st);
+}
+
+int pcb_closed_one(struct pcb *b, const struct pcb_stmt *st)
+{
+	return st_pass(b, st);
 }
 
 int pcb_net_anew(const struct pcb *b, size_t k, const char *by)

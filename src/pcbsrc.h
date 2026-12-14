@@ -799,6 +799,17 @@ char *pcb_net_unsettled(const char *words);
 char *pcb_net_settled(const char *by);
 // Whether by, the words a net's copper was made by, marks it unsettled.
 int pcb_net_is_unsettled(const char *by);
+// The words of a net with hint statement st marked unmet: the router
+// laid the net without it (words, grown; it is freed).
+char *pcb_net_unmet(char *words, const struct pcb_stmt *st);
+// The net of a hint statement (pass, path, on LAYER NET, on LAYER PIN
+// PIN), or -1.
+long pcb_hint_net(const struct pcb *b, const struct pcb_stmt *st);
+// Whether the layout marks hint statement st unmet (pcb_net_unmet).
+int pcb_unmet(const struct pcb *b, const struct pcb_stmt *st);
+// Adds the strip of the statement pass st to the closed boxes; returns
+// as pcb_closed reads it (0 malformed).
+int pcb_closed_one(struct pcb *b, const struct pcb_stmt *st);
 // Whether an anew statement names net k that by, the words its copper
 // was made by, does not mark as acted on: its copper is made anew.
 int pcb_net_anew(const struct pcb *b, size_t k, const char *by);

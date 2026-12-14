@@ -283,6 +283,22 @@ static void fault(struct check *ck, const char *what, double x, double y)
 	fault_hint(ck, what, x, y, "");
 }
 
+// A hint statement st (pass, path, on) its net's copper breaks: a fault,
+// but a note where the layout marks it unmet, the router having laid the
+// net without it (pcb_net_unmet).
+static void hint_fault(struct check *ck, const struct pcb_stmt *st,
+		       const char *what, double x, double y)
+{
+	if (st && pcb_unmet(&ck->b, st)) {
+		tell(ck,
+		     "%s: note: %s at %.3f %.3f, a hint the router found no "
+		     "way with\n",
+		     ck->b.file, what, x, y);
+		return;
+	}
+	fault(ck, what, x, y);
+}
+
 // The parts against each other: no two courtyards on one side overlap
 // (of a pair an overlap statement names, a note), and no courtyard on
 // either side, nor any via, comes into the keep-out of a hole a screw
@@ -1667,7 +1683,7 @@ static void check_on(struct check *ck)
 					       b->layer[t->layer].name,
 					       st->line, "on LAYER NET",
 					       st->w[1]);
-				fault(ck, msg, t->xy[0], t->xy[1]);
+				hint_fault(ck, st, msg, t->xy[0], t->xy[1]);
 				break;
 			}
 		}
@@ -1682,7 +1698,7 @@ static void check_on(struct check *ck)
 				       "line %d: no track on %s joins %.300s "
 				       "to %.300s",
 				       st->line, st->w[1], st->w[2], st->w[3]);
-			fault(ck, msg, sp.x, sp.y);
+			hint_fault(ck, st, msg, sp.x, sp.y);
 		}
 		free(k[0]);
 		free(k[1]);
@@ -2892,7 +2908,7 @@ static void check_paths(struct check *ck)
 				       "%.300s to %.300s",
 				       st->line, st->w[1], st->w[i],
 				       st->w[i + 1]);
-			fault(ck, msg, sp.x, sp.y);
+			hint_fault(ck, st, msg, sp.x, sp.y);
 		}
 	}
 }
@@ -3094,11 +3110,20 @@ static void check_closed(struct check *ck)
 					  &t->xy[(2 * j) - 2], t->w / 2, at);
 		}
 		if (c) {
+			const struct pcb_stmt *st = NULL;
+
+			for (size_t k = 0; !st && k < ck->b.nstmt; k++) {
+				st = ck->b.stmt[k].line == c->line &&
+						     !strcmp(ck->b.stmt[k].w[0],
+							     "pass") ?
+					     &ck->b.stmt[k] :
+					     NULL;
+			}
 			(void)snprintf(msg, sizeof msg,
 				       "a track of %s runs where line %d (%s) "
 				       "lets none",
 				       ck->b.net[t->net].name, c->line, c->by);
-			fault(ck, msg, at[0], at[1]);
+			hint_fault(ck, st, msg, at[0], at[1]);
 		}
 	}
 }

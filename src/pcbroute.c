@@ -144,6 +144,9 @@
 #define ROUND_BUDGET 2.0
 // The tries of a round whose connections find no way (tries).
 #define TRIES 4
+// How far past the box of an on statement's pins its track may run, for
+// a fault naming it (on_across).
+#define SPAN_NEAR 1.0
 // The narrowings a connection of a net with a least width tries.
 #define NECK_TRIES 3
 #define BEND 0.5 // The cost of a turn of 45 degrees, in cells.
@@ -254,6 +257,10 @@ struct across {
 	size_t nfirst;
 	char **anew;
 	size_t nanew;
+	// The nets a try lays without their hints (pass, path, on), from
+	// the second try again on.
+	char **loose;
+	size_t nloose;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -433,6 +440,9 @@ struct router {
 	// Of each net, whether a try again lays it first (tries), 1, and
 	// lays its copper anew, a block's too, 2.
 	unsigned char *first;
+	// Of each statement, a hint the round lays its net without (hints_off):
+	// its first word, else NULL.
+	char **hint_w0;
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
@@ -7700,6 +7710,66 @@ static int block_on_block(struct router *rt, size_t l,
 	return 1;
 }
 
+// Sets the net of the copper of other blocks the round knows the place
+// of (PCB_FOREIGN) to n, or back to its own from was (n -1), so a test
+// of net n's copper passes it by; was is as long as the tracks and vias.
+static void foreign_net(struct router *rt, int n, int *was)
+{
+	size_t m = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++, m++) {
+		if (rt->b.track_[i].link == PCB_FOREIGN) {
+			was[m] = n >= 0 ? rt->b.track_[i].net : was[m];
+			rt->b.track_[i].net = n >= 0 ? n : was[m];
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++, m++) {
+		if (rt->b.via[i].link == PCB_FOREIGN) {
+			was[m] = n >= 0 ? rt->b.via[i].net : was[m];
+			rt->b.via[i].net = n >= 0 ? n : was[m];
+		}
+	}
+}
+
+// Whether the copper of connection l, a block's, not legal as br says,
+// comes on the copper of another block the round knows the place of
+// (PCB_FOREIGN) alone: then it stays, a block's settled copper, and a
+// warning says that copper is to be laid again in its own round.
+static int block_on_foreign(struct router *rt, size_t l,
+			    const struct pcb_breach *br)
+{
+	long own = rt->owner[l - rt->ours];
+	int *was = NULL;
+	int ok = 0;
+	char words[2 * sizeof br->who];
+
+	if (br->link != PCB_FOREIGN || own < 0) {
+		return 0;
+	}
+	was = pcb_alloc((rt->b.ntrack + rt->b.nvia + 1) * sizeof *was);
+	foreign_net(rt, rt->b.link[l].net, was);
+	ok = pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL);
+	foreign_net(rt, -1, was);
+	free(was);
+	if (!ok) {
+		return 0;
+	}
+	if (rt->b.mute) {
+		return 1;
+	}
+	pcb_breach_text(br, words, sizeof words);
+	(void)fprintf(stderr,
+		      "%s:%d: warning: net %s: the connection from %s to %s, "
+		      "laid by the round of block %s, stays, though its "
+		      "copper %s, the copper of another block, laid before "
+		      "this block stood here: lay that block's copper again "
+		      "in its own round\n",
+		      rt->b.file, rt->b.stmt[own].line,
+		      rt->b.net[rt->b.link[l].net].name, rt->b.link[l].a,
+		      rt->b.link[l].b, rt->b.stmt[own].w[1], words);
+	return 1;
+}
+
 // Whose the thing a breach names is (its who, a part or a net), in
 // words, into s, n long: a block's (a part of it, or a net whose pads
 // are all its own), else this round's own; "" for another thing (the
@@ -7725,6 +7795,8 @@ static void breach_whose(const struct router *rt, const struct pcb_breach *br,
 	b = net || part ? top_block_of(rt, who) : -1;
 	if (!net && !part) {
 		s[0] = '\0';
+	} else if (net && br->link == PCB_FOREIGN) {
+		(void)snprintf(s, n, ", the copper of another block");
 	} else if (b >= 0 && blocks_copper(rt, who, rt->b.stmt[b].w[1])) {
 		(void)snprintf(s, n, ", %s of block %s",
 			       net ? "the copper" : "a part",
@@ -7735,20 +7807,117 @@ static void breach_whose(const struct router *rt, const struct pcb_breach *br,
 	}
 }
 
+// The on LAYER PIN PIN statement that names both pins of connection l,
+// or NULL.
+static const struct pcb_stmt *on_of_link(const struct router *rt, long l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+
+	for (size_t s = 0; l >= 0 && s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+		char *a = NULL;
+		char *c = NULL;
+		int hit = 0;
+
+		if (strcmp(st->w[0], "on") != 0 || st->n != 4) {
+			continue;
+		}
+		a = pin_key(rt, st->w[2]);
+		c = pin_key(rt, st->w[3]);
+		hit = a && c &&
+		      ((!strcmp(a, k->a) && !strcmp(c, k->b)) ||
+		       (!strcmp(a, k->b) && !strcmp(c, k->a)));
+		free(a);
+		free(c);
+		if (hit) {
+			return st;
+		}
+	}
+	return NULL;
+}
+
+// Adds to s, n long, the on statements of the net of another block's
+// copper that breach br met (its who), on the layer of on statement s0,
+// whose pins span the place it met: the statements whose tracks cross.
+static void on_across(const struct router *rt, const struct pcb_stmt *s0,
+		      const struct pcb_breach *br, char *s, size_t n)
+{
+	char who[sizeof br->who];
+	int other = -1;
+	int any = 0;
+	size_t len = strlen(s);
+
+	(void)snprintf(who, sizeof who, "%s", br->who);
+	other = net_of_name(rt, who);
+	for (size_t i = 0; other >= 0 && i < rt->b.nstmt; i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		struct pcb_end e[2];
+		struct pcb_spot sp[2];
+
+		if (strcmp(st->w[0], "on") != 0 || st->n != 4 ||
+		    strcmp(st->w[1], s0->w[1]) != 0 ||
+		    !pcb_pin(&rt->b, st->w[2], &e[0]) ||
+		    !pcb_pin(&rt->b, st->w[3], &e[1]) ||
+		    pcb_net_of(&rt->b, e[0].part, e[0].pad) != other ||
+		    !rt->b.part[e[0].part].placed ||
+		    !rt->b.part[e[1].part].placed) {
+			continue;
+		}
+		pcb_spot(&rt->b, &rt->b.part[e[0].part], e[0].pad, &sp[0]);
+		pcb_spot(&rt->b, &rt->b.part[e[1].part], e[1].pad, &sp[1]);
+		if (br->at[0] < fmin(sp[0].x, sp[1].x) - SPAN_NEAR ||
+		    br->at[0] > fmax(sp[0].x, sp[1].x) + SPAN_NEAR ||
+		    br->at[1] < fmin(sp[0].y, sp[1].y) - SPAN_NEAR ||
+		    br->at[1] > fmax(sp[0].y, sp[1].y) + SPAN_NEAR) {
+			continue;
+		}
+		if (!any) {
+			len += (size_t)snprintf(s + len, len < n ? n - len : 0,
+						"; line %d (on %s %s %s) lays "
+						"a track that crosses that of",
+						s0->line, s0->w[1], s0->w[2],
+						s0->w[3]);
+		}
+		len += (size_t)snprintf(s + len, len < n ? n - len : 0,
+					"%s line %d (on %s %s %s)",
+					any ? " or" : "", st->line, st->w[1],
+					st->w[2], st->w[3]);
+		any = 1;
+	}
+}
+
 // Keeps the words of why connection l's copper is dropped in this round:
 // as breach br says, or, br NULL, a tee too wide to heat alike.
 static void drop_why(struct router *rt, size_t l, const struct pcb_breach *br)
 {
 	char words[2 * sizeof br->who];
-	char whose[sizeof br->who + 64];
+	char whose[(2 * sizeof br->who) + 64];
 	size_t len = 0;
 
 	if (l >= rt->nkept || rt->why[l]) {
 		return;
 	}
 	if (br) {
+		const struct pcb_stmt *s0 = on_of_link(rt, (long)l);
+		const struct pcb_stmt *s1 =
+			br->link >= 0 && (size_t)br->link < rt->b.nlink ?
+				on_of_link(rt, br->link) :
+				NULL;
+
 		pcb_breach_text(br, words, sizeof words);
 		breach_whose(rt, br, whose, sizeof whose);
+		if (s0 && s1 && s0 != s1) {
+			// Two on statements whose tracks cross: both named.
+			size_t n = strlen(whose);
+
+			(void)snprintf(whose + n, sizeof whose - n,
+				       "; lines %d (on %s %s %s) and %d (on "
+				       "%s %s %s) lay tracks that cross",
+				       s0->line, s0->w[1], s0->w[2], s0->w[3],
+				       s1->line, s1->w[1], s1->w[2], s1->w[3]);
+		} else if (s0 && br->link == PCB_FOREIGN) {
+			on_across(rt, s0, br, whose, sizeof whose);
+		}
 	} else {
 		(void)snprintf(words, sizeof words,
 			       "is wider than the neck of the pad whose copper "
@@ -9447,7 +9616,8 @@ static int keep_legal(struct router *rt)
 		if (rt->kept[l] && n >= 0 &&
 		    (hot ||
 		     (!pcb_link_legal(&rt->b, (long)l, !alone(rt), &br) &&
-		      !(l >= rt->ours && block_on_block(rt, l, &br))))) {
+		      !(l >= rt->ours && (block_on_block(rt, l, &br) ||
+					  block_on_foreign(rt, l, &br)))))) {
 			if (!hot && !(rt->b.link[l].tee && l < rt->ours) &&
 			    pcb_link_fits(&rt->b, (long)l, !alone(rt), NULL)) {
 				// Not square alone: it stays for now
@@ -10166,6 +10336,141 @@ static int named(char **list, size_t n, const char *name)
 	return 0;
 }
 
+// The first word a hint the round lays its net without is given.
+static char hint_off_word[] = "unmet";
+
+// Takes off the hints (pass, path, on) of each net a try lays without
+// them (tries), and those the layout marks unmet (pcb_net_unmet): the
+// round lays the net as if they were not there.
+static void hints_off(struct router *rt)
+{
+	rt->hint_w0 =
+		(char **)pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->hint_w0);
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		struct pcb_stmt *st = &rt->b.stmt[i];
+		long k = pcb_hint_net(&rt->b, st);
+
+		if (k >= 0 && (named(rt->all->loose, rt->all->nloose,
+				     rt->b.net[k].name) ||
+			       pcb_unmet(&rt->b, st))) {
+			rt->hint_w0[i] = st->w[0];
+			st->w[0] = hint_off_word;
+		}
+	}
+}
+
+// Whether a link of net n joins pins a and c (keys), either way, with a
+// track on layer ly (-1 any) or, ly -1, at all.
+static int pins_joined(const struct router *rt, int n, const char *a,
+		       const char *c, int ly)
+{
+	for (size_t l = 0; a && c && l < rt->b.nlink; l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+
+		if (k->net != n || !((!strcmp(k->a, a) && !strcmp(k->b, c)) ||
+				     (!strcmp(k->a, c) && !strcmp(k->b, a)))) {
+			continue;
+		}
+		if (ly < 0) {
+			return 1;
+		}
+		for (size_t i = 0; i < rt->b.ntrack; i++) {
+			if (rt->b.track_[i].link == (long)l &&
+			    rt->b.track_[i].layer == ly) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether the copper of net n breaks hint st, put back: runs in its
+// pass strip, off its on layer, or leaves two pins of its path in turn
+// unjoined.
+static int hint_broken(struct router *rt, const struct pcb_stmt *st, int n)
+{
+	struct pcb *b = &rt->b;
+	int broken = 0;
+
+	if (!strcmp(st->w[0], "pass")) {
+		struct pcb_closed *keep = b->closed;
+		size_t nkeep = b->nclosed;
+
+		b->closed = NULL;
+		b->nclosed = 0;
+		(void)pcb_closed_one(b, st);
+		for (size_t i = 0; b->nclosed && !broken && i < b->ntrack;
+		     i++) {
+			const struct pcb_track *t = &b->track_[i];
+
+			for (size_t j = 1; t->net == n && !broken && j < t->n;
+			     j++) {
+				broken = pcb_in_closed(b, n, t->layer,
+						       &t->xy[(2 * j) - 2],
+						       t->w / 2, NULL) != NULL;
+			}
+		}
+		for (size_t i = 0; i < b->nclosed; i++) {
+			free(b->closed[i].by);
+		}
+		free(b->closed);
+		b->closed = keep;
+		b->nclosed = nkeep;
+	} else if (!strcmp(st->w[0], "on") && st->n == 3) {
+		int ly = pcb_layer(b, st->w[1]);
+
+		for (size_t i = 0; !broken && i < b->ntrack; i++) {
+			const struct pcb_track *t = &b->track_[i];
+
+			broken = t->net == n && t->layer != ly &&
+				 t->link >= 0 &&
+				 strcmp(b->link[t->link].b, "via") != 0;
+		}
+	} else {
+		int on = !strcmp(st->w[0], "on");
+
+		for (int j = 2; !broken && j + 1 < st->n; j++) {
+			char *a = pin_key(rt, st->w[j]);
+			char *c = pin_key(rt, st->w[j + 1]);
+
+			broken = !pins_joined(rt, n, a, c,
+					      on ? pcb_layer(b, st->w[1]) : -1);
+			free(a);
+			free(c);
+		}
+	}
+	return broken;
+}
+
+// Puts back the hints the round laid without (hints_off), and tells
+// each its net's copper breaks: a warning, and its mark in the words of
+// the net (pcb_net_unmet), so the next round lays the net without it.
+static void hints_told(struct router *rt, char **words)
+{
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		struct pcb_stmt *st = &rt->b.stmt[i];
+		long k = 0;
+		char *w = NULL;
+
+		if (!rt->hint_w0[i]) {
+			continue;
+		}
+		st->w[0] = rt->hint_w0[i];
+		k = pcb_hint_net(&rt->b, st);
+		if (k < 0 || !net_here(rt, (size_t)k) ||
+		    !hint_broken(rt, st, (int)k)) {
+			continue;
+		}
+		w = pcb_words(st->w, st->n);
+		(void)fprintf(stderr,
+			      "%s:%d: warning: %s: net %s finds no way with "
+			      "it, and is laid without it\n",
+			      rt->b.file, st->line, w, rt->b.net[k].name);
+		free(w);
+		words[k] = pcb_net_unmet(words[k], st);
+	}
+}
+
 static int pass(const struct pcb_run *r)
 {
 	struct router *rt = pcb_alloc(sizeof *rt);
@@ -10193,6 +10498,12 @@ static int pass(const struct pcb_run *r)
 		free(rt);
 		return 1;
 	}
+	// The words of each net's statements, before any hint is off.
+	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
+	for (size_t k = 0; k < rt->b.nnet; k++) {
+		words[k] = pcb_net_words(&rt->b, k);
+	}
+	hints_off(rt);
 	no_place(rt);
 	rt->onfrom = pcb_on_table(&rt->b);
 	stmt_lines(rt);
@@ -10228,9 +10539,7 @@ static int pass(const struct pcb_run *r)
 	fresh = pcb_alloc((rt->b.nnet + 1) * sizeof *fresh);
 	rt->first = pcb_alloc(rt->b.nnet + 1);
 	order = pcb_alloc((rt->b.nnet + 1) * sizeof *order);
-	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
 	for (size_t k = 0; k < rt->b.nnet; k++) {
-		words[k] = pcb_net_words(&rt->b, k);
 		char *by = rt->b.netby[k] ? pcb_net_settled(rt->b.netby[k]) :
 					    NULL;
 
@@ -10298,6 +10607,7 @@ static int pass(const struct pcb_run *r)
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}
+	hints_told(rt, words);
 	tell_lock(rt, words);
 	over_budget(rt, left, stage);
 	if (rt->all->verbose) {
@@ -10338,6 +10648,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->done);
 	free(rt->slost);
 	free(rt->first);
+	free((void *)rt->hint_w0);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}
@@ -10378,7 +10689,8 @@ static int add_name(char ***list, size_t *n, const char *w, size_t len)
 // no way or was not laid (net NAME:) to first, and it and what stood in
 // its way (in the way: NAME, a track of NAME) to anew.  Returns the
 // count; *grew 1 if a name was added.
-static size_t try_faults(FILE *err, struct across *all, int *grew)
+static size_t try_faults(FILE *err, struct across *all, int t, int *grew,
+			 int *lgrew)
 {
 	char line[4096];
 	size_t faults = 0;
@@ -10397,6 +10709,10 @@ static size_t try_faults(FILE *err, struct across *all, int *grew)
 			continue;
 		}
 		w += strlen(": net ");
+		if (t >= 1) {
+			*lgrew |= add_name(&all->loose, &all->nloose, w,
+					   strcspn(w, ": "));
+		}
 		*grew |= add_name(&all->first, &all->nfirst, w,
 				  strcspn(w, ": "));
 		*grew |= add_name(&all->anew, &all->nanew, w, strcspn(w, ": "));
@@ -10460,6 +10776,7 @@ static int tries(struct pcb_run *r)
 		FILE *out = tmpfile();
 		FILE *err = tmpfile();
 		int grew = 0;
+		int lgrew = 0;
 		int better = 0;
 		int ws = 0;
 		pid_t pid = 0;
@@ -10493,7 +10810,9 @@ static int tries(struct pcb_run *r)
 			copy_out(err, stderr);
 			return 128 + (WIFSIGNALED(ws) ? WTERMSIG(ws) : 0);
 		}
-		faults = WEXITSTATUS(ws) ? try_faults(err, all, &grew) : 0;
+		faults = WEXITSTATUS(ws) ?
+				 try_faults(err, all, t, &grew, &lgrew) :
+				 0;
 		better = best == (size_t)-1 || faults < best;
 		if (better) {
 			if (best_out) {
@@ -10511,7 +10830,9 @@ static int tries(struct pcb_run *r)
 		}
 		// A try that does better than none before it ends the tries:
 		// each pours the areas anew, the most of a round's time.
-		if (!status || !grew || !better) {
+		// The second try again lays nets without their hints: it is
+		// made though the first did no better.
+		if (!status || !(grew || lgrew) || (!better && !lgrew)) {
 			break;
 		}
 	}
@@ -10572,5 +10893,9 @@ int main(int argc, char **argv)
 		free(all.anew[k]);
 	}
 	free((void *)all.anew);
+	for (size_t k = 0; k < all.nloose; k++) {
+		free(all.loose[k]);
+	}
+	free((void *)all.loose);
 	return failed;
 }

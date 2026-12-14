@@ -103,7 +103,12 @@ again from the same layout, up to four tries in all: the nets of those
 connections are laid first, their statements and then the rest, and
 their copper and that of the nets named in their way, a block's too
 (but the tracks of its path, fork, on and track statements), is laid
-anew after them; a try that does no better than the best before it is the last; the
+anew after them; from the third try, those nets are laid without
+their pass, path and on statements, each so dropped that their copper
+breaks a warning
+.RI ( pcb (5),
+Copper); a try that does no better than the best before it is the
+last, but the second; the
 try with the fewest faults, the first of those, is written, and a note names the nets a winning retry laid
 first.
 Each try has the round's time.
