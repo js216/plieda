@@ -6157,12 +6157,39 @@ static void number_row(struct reader *rd, int *was, int unit)
 	}
 }
 
+static int parts_apart(const struct reader *rd, size_t i, size_t k,
+		       double room);
+static int leads_apart(const struct reader *rd, size_t i, size_t k);
+
+// Whether the parts placed of the unit of the row being laid (placed
+// and not in was) stand clear of those of the row before it (in hid):
+// bodies, labels and leads.
+static int row_clear(const struct reader *rd, const int *was,
+		     const unsigned char *hid)
+{
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (!rd->placed[i] || was[i]) {
+			continue;
+		}
+		for (size_t k = 0; k < rd->s->npart; k++) {
+			if (hid[k] && (!parts_apart(rd, i, k, 0) ||
+				       !parts_apart(rd, k, i, 0) ||
+				       !leads_apart(rd, i, k) ||
+				       !leads_apart(rd, k, i))) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 // Places the parts said to be at the bottom in one row, in the order of
 // the source, from the left of all there is and BOTTOM_GAP under it; the
 // drawer moves the row to the foot of the sheet.  The parts placed from,
 // beside or between the pins of one are placed right after it, as they
-// are in a block, and are of the row with their flags: the next part of
-// the row keeps clear of them.  The row is joined to the drawing by its
+// are in a block, and are of the row with their flags: laid with the
+// row before out of the way, then moved right, all together, until
+// clear of it.  The row is joined to the drawing by its
 // flags alone.  Each part of the row is numbered by the part placed
 // bottom it came with, from 1.
 static void place_bottom(struct reader *rd)
@@ -6171,6 +6198,8 @@ static void place_bottom(struct reader *rd)
 	int *was = sch_alloc((n + 1) * sizeof *was);
 	double c[2];
 	int unit = 0;
+
+	unsigned char *hid = sch_alloc(n + 1);
 
 	memcpy(was, rd->placed, n * sizeof *was);
 	lower_left(rd, c);
@@ -6192,21 +6221,44 @@ static void place_bottom(struct reader *rd)
 			rd->dead[k] = 1;
 			continue;
 		}
+		// The unit is laid with the row before it out of the way,
+		// then moved right, what hangs from it too, until clear of it.
+		for (size_t i = 0; i < n; i++) {
+			hid[i] = rd->placed[i] && rd->s->part[i].bottom;
+			if (hid[i]) {
+				rd->placed[i] = 0;
+				rd->s->part[i].placed = 0;
+			}
+		}
 		q->x = down_int(c[0]);
 		q->y = down_int(c[1]) - BOTTOM_GAP;
 		while (!clear_unit(rd, k)) {
 			q->x++;
 		}
 		commit(rd, k);
-		c[0] = q->x;
 		place_ready(rd, 0);
 		place_flags(rd);
 		place_ready(rd, 1);
+		for (size_t i = 0; i < n; i++) {
+			if (hid[i]) {
+				rd->placed[i] = 1;
+				rd->s->part[i].placed = 1;
+			}
+		}
+		for (int dx = 0; dx < FAR && !row_clear(rd, was, hid); dx++) {
+			for (size_t i = 0; i < n; i++) {
+				if (rd->placed[i] && !was[i]) {
+					rd->s->part[i].x++;
+				}
+			}
+		}
+		c[0] = q->x;
 		number_row(rd, was, ++unit);
 	}
 	place_flags(rd);
 	number_row(rd, was, unit ? unit : 1);
 	free(was);
+	free(hid);
 }
 
 // Whether the box a, room out, meets the box of part o or its label
