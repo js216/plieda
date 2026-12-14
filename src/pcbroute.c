@@ -2319,11 +2319,37 @@ static double apart(const double p[2], const double q[2])
 	return fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1]));
 }
 
+// Whether q lies within w of the copper sn's last section ends on: pad
+// s1, or the pads, vias and runs of its aims.
+static int near_end(const struct sections *sn, const double q[2], double w)
+{
+	const struct aims *am = sn->aims;
+
+	if (sn->s1 && inside_spot(sn->s1, q[0], q[1], w)) {
+		return 1;
+	}
+	for (size_t k = 0; am && k < am->n; k++) {
+		const struct aim *a = &am->a[k];
+		struct pcb_seg st[2] = { a->g,
+					 { { q[0], q[1] }, { q[0], q[1] } } };
+
+		if (a->kind == AIM_SEG ? pcb_seg_seg(st) <= w :
+					 inside_spot(&a->s, q[0], q[1], w)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // The joints of the way round of sn, of the corners p of its search,
 // from pb to pa, in cells of the coarse grid: each corner, and the cells
 // along a run that keep two joints no more than SPAN cells apart, but
-// none within MARGIN cells of an end, which a section reaches.
-static void joints(const struct router *rt, struct sections *sn, struct path p)
+// none within MARGIN cells of an end, which a section reaches.  The
+// first within a track's width w of the copper the way ends on (near_end)
+// ends them, where the last section from the joint before fits: it goes
+// on to that copper, not round it to a joint on it and back.
+static void joints(const struct router *rt, struct sections *sn, struct path p,
+		   double w)
 {
 	const double *last = sn->pa;
 	size_t nj = 0;
@@ -2343,6 +2369,11 @@ static void joints(const struct router *rt, struct sections *sn, struct path p)
 			    apart(q, sn->pb) <= MARGIN * CELL ||
 			    (c == 1 && s == n)) {
 				continue;
+			}
+			if (near_end(sn, q, w) &&
+			    apart(last, sn->pb) < SPAN * CELL) {
+				sn->k = (int)nj + 1;
+				return;
 			}
 			sn->joint = pcb_grow(sn->joint, (2 * nj) + 1,
 					     sizeof *sn->joint);
@@ -2411,7 +2442,7 @@ static int way_round(struct router *rt, const struct conn *cn,
 		sn->near[1] = cy(rt, ca / WIN);
 	} else {
 		trace(rt, goal, &p);
-		joints(rt, sn, p);
+		joints(rt, sn, p, cn->w);
 		free(p.xy);
 	}
 	rt->cell = CELL;
