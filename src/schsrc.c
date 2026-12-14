@@ -3636,6 +3636,37 @@ static int row_spot(struct reader *rd, size_t k, const struct from_try *ft)
 	return off;
 }
 
+// Tells that part k is said to hang way d from a pin pointing the other
+// way, pd, and what turns the pin so: the part it hangs from by it, or
+// its part's own turn.
+static void lead_back(struct reader *rd, size_t k, int d, int pd)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	const struct pinrec *a = &rd->pins[rd->places[k].pid[0]];
+	const struct sch_part *o = &rd->s->part[a->part];
+	const struct place *opl = &rd->places[a->part];
+	const char *pin = o->dev->shape->pin[a->pin].name;
+	char why[LINE];
+
+	if (a->led && opl->kind == FROM) {
+		const struct pinrec *b = &rd->pins[opl->pid[0]];
+
+		(void)snprintf(
+			why, sizeof why, ", as %s hangs from %s.%s by it",
+			o->name, rd->s->part[b->part].name,
+			rd->s->part[b->part].dev->shape->pin[b->pin].name);
+	} else if (a->led) {
+		(void)snprintf(why, sizeof why, ", as %s is placed by it",
+			       o->name);
+	} else {
+		(void)snprintf(why, sizeof why, ", as %s is turned", o->name);
+	}
+	fault(rd->faults,
+	      "%s: %s %s from %s.%s: that pin points %s%s, and a part "
+	      "hangs from a pin only the way it points or across",
+	      rd->where, q->name, way_name[d], o->name, pin, way_name[pd], why);
+}
+
 static int place_from_upto(struct reader *rd, size_t k, int last);
 
 static int place_from(struct reader *rd, size_t k)
@@ -3671,9 +3702,7 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 	// Past the leads of other pins, it keeps out of their loops so.
 	past = ft.dir != ft.pd && any_ahead(rd, pl->pid[0], ft.dir);
 	if (ft.dir == (ft.pd + 2) % 4) {
-		fault(rd->faults,
-		      "%s: a pin can lead only its own way or across",
-		      rd->where);
+		lead_back(rd, k, ft.dir, ft.pd);
 		return 0;
 	}
 	if (ft.dir == ft.pd && a->series) {
