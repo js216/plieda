@@ -9330,7 +9330,8 @@ static void tidy(struct router *rt)
 		size_t had = got[2];
 
 		for (size_t l = 0; l < rt->b.nlink; l++) {
-			if (cpu() - rt->t0 > TIDY_BUDGET * ROUND_BUDGET) {
+			if (cpu() - rt->t0 - rt->poured >
+			    TIDY_BUDGET * ROUND_BUDGET) {
 				break;
 			}
 			if (may_tidy(rt, (long)l)) {
