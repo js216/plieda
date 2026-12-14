@@ -9031,14 +9031,16 @@ static void free_padnet(struct router *rt)
 	rt->spot = NULL;
 }
 
-// Tells the fault of a round past its budget: the copper made so far
-// is kept, the rest left, left nets not tried; and the two connections
-// that took longest.
-static void over_budget(struct router *rt, size_t left)
+// Tells the fault of a round past its budget by the end of its stages
+// (stage, the CPU time each ended at): the copper made so far is kept,
+// the rest left, left nets not tried; the time of each stage; and the
+// two connections that took longest.  What follows the stages, the
+// faults and the areas as laid, is not of the budget.
+static void over_budget(struct router *rt, size_t left, const double *stage)
 {
 	char slow[STUCK_LEN] = "";
 
-	if (!spent(rt)) {
+	if (!rt->over) {
 		return;
 	}
 	for (int k = 0; k < 2 && rt->slow_t[k] > 0; k++) {
@@ -9049,14 +9051,16 @@ static void over_budget(struct router *rt, size_t left)
 			       rt->slow_t[k]);
 	}
 	pcb_error(&rt->b, 0,
-		  "the round of %s took over %.0f s, in its stage %s; %zu "
-		  "connections made of %zu tried in %.2f s, %zu nets not "
-		  "routed: a round is to take milliseconds: lay out smaller "
-		  "blocks, or say the way (path, pass, on) of the connections "
-		  "that search long: %s",
+		  "the round of %s took over %.0f s, in its stage %s (keep "
+		  "%.2f s, vias %.2f s, statement tracks %.2f s, free "
+		  "connections %.2f s); %zu connections made of %zu tried in "
+		  "%.2f s, %zu nets not routed: a round is to take "
+		  "milliseconds: lay out smaller blocks, or say the way (path, "
+		  "pass, on) of the connections that search long: %s",
 		  rt->scope ? rt->scope : "the board", ROUND_BUDGET,
-		  rt->over_in, rt->made, rt->tried, rt->tried_t, left,
-		  *slow ? slow : "none was slow alone");
+		  rt->over_in, stage[0] - rt->t0, stage[1] - stage[0],
+		  stage[2] - stage[1], stage[3] - stage[2], rt->made, rt->tried,
+		  rt->tried_t, left, *slow ? slow : "none was slow alone");
 	// Each pad of a plane's net the stop left with no way to its plane
 	// is a fault of its own: a connection lost is never silent.
 	for (size_t n = 0; n < rt->b.nnet; n++) {
@@ -9229,6 +9233,7 @@ static int pass(const struct pcb_run *r)
 	reshape(rt);
 	tidy(rt);
 	lost_faults(rt);
+	(void)spent(rt);
 	stage[3] = cpu();
 	if (vias_made) {
 		by_faults(rt);
@@ -9239,7 +9244,7 @@ static int pass(const struct pcb_run *r)
 		nfresh += rt->b.link[l].net >= 0;
 	}
 	tell_lock(rt, words);
-	over_budget(rt, left);
+	over_budget(rt, left, stage);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr, "%s: %zu connections made anew\n",
 			      rt->b.file, nfresh);
