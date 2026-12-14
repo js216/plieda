@@ -1308,7 +1308,8 @@ static void jog_straight(double *q, size_t *nq)
 
 // Keeps way w of the track along points xy (n of them), turning as
 // often as c (jog_turns), in way[*got] if it lays each run square and
-// turns no more often (up to max).
+// turns no more often, at right angles and sharp together, nor sharp
+// more often (up to max).
 static void jog_keep(const double *xy, size_t n, const size_t c[2],
 		     struct pcb_jog_way *w, struct pcb_jog_way *way,
 		     size_t *got, size_t max)
@@ -1339,7 +1340,7 @@ static void jog_keep(const double *xy, size_t n, const size_t c[2],
 	}
 	jog_turns(all, m, d);
 	free(all);
-	if (d[0] <= c[0] && d[1] <= c[1]) {
+	if (d[0] + d[1] <= c[0] + c[1] && d[1] <= c[1]) {
 		way[(*got)++] = *w;
 	}
 }
@@ -1453,6 +1454,28 @@ size_t pcb_enclosed(const struct pcb_piece *own, size_t n, const double *xy,
 	return got;
 }
 
+// Where the line from a through b meets the line through e along the
+// run from b to f (that run laid through e), into m:
+// on from a, and the new run from m to e (none where m is e) going the
+// way of the run from b to f; 0 if they do not meet so.
+static int jog_meet(const double a[2], const double b[2], const double e[2],
+		    const double f[2], double m[2])
+{
+	double d1[2] = { b[0] - a[0], b[1] - a[1] };
+	double d2[2] = { f[0] - b[0], f[1] - b[1] };
+	double den = (d1[0] * d2[1]) - (d1[1] * d2[0]);
+	double t = 0;
+
+	if (!(fabs(den) >
+	      PCB_SQUARE * hypot(d1[0], d1[1]) * hypot(d2[0], d2[1]))) {
+		return 0;
+	}
+	t = (((e[0] - a[0]) * d2[1]) - ((e[1] - a[1]) * d2[0])) / den;
+	m[0] = a[0] + (t * d1[0]);
+	m[1] = a[1] + (t * d1[1]);
+	return t > 0 && ((e[0] - m[0]) * d2[0]) + ((e[1] - m[1]) * d2[1]) >= 0;
+}
+
 size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		    struct pcb_jog_way *way, size_t max)
 {
@@ -1500,6 +1523,61 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 					jog_keep(xy, n, c, &w, way, &got, max);
 				}
 			}
+		}
+	}
+	// Where the lines of the runs either side meet: one corner.
+	if (k > 0 && k + 2 < n) {
+		const double *a = xy + (2 * k) - 2;
+		double d1[2] = { a[2] - a[0], a[3] - a[1] };
+		double d2[2] = { a[6] - a[4], a[7] - a[5] };
+		double den = (d1[0] * d2[1]) - (d1[1] * d2[0]);
+		double t = den != 0 ? (((a[4] - a[0]) * d2[1]) -
+				       ((a[5] - a[1]) * d2[0])) /
+					      den :
+				      0;
+		double m[2] = { a[0] + (t * d1[0]), a[1] + (t * d1[1]) };
+		struct pcb_jog_way w = { k - 1, k + 2, 0, 2, { 0 } };
+
+		double was = hypot(d1[0], d1[1]) +
+			     hypot(a[4] - a[2], a[5] - a[3]) +
+			     hypot(d2[0], d2[1]);
+
+		if (fabs(den) > PCB_SQUARE * hypot(d1[0], d1[1]) *
+					hypot(d2[0], d2[1]) &&
+		    t > 0 &&
+		    ((a[6] - m[0]) * d2[0]) + ((a[7] - m[1]) * d2[1]) > 0 &&
+		    hypot(m[0] - a[0], m[1] - a[1]) +
+				    hypot(a[6] - m[0], a[7] - m[1]) <=
+			    was + PCB_SLACK) {
+			jog_put(w.q, &w.nq, a);
+			jog_put(w.q, &w.nq, m);
+			jog_put(w.q, &w.nq, a + 6);
+			jog_keep(xy, n, c, &w, way, &got, max);
+		}
+	}
+	// A short run at an end gone, the run before it laid through the
+	// end and met with the one before that.
+	if (pcb_short_run(v[0], v[1]) && k >= 2 && k + 2 == n) {
+		struct pcb_jog_way w = { k - 2, k + 1, 0, 3, { 0 } };
+		double m[2];
+
+		if (jog_meet(xy + (2 * k) - 4, xy + (2 * k) - 2,
+			     xy + (2 * k) + 2, xy + (2 * k), m)) {
+			jog_put(w.q, &w.nq, xy + (2 * k) - 4);
+			jog_put(w.q, &w.nq, m);
+			jog_put(w.q, &w.nq, xy + (2 * k) + 2);
+			jog_keep(xy, n, c, &w, way, &got, max);
+		}
+	}
+	if (pcb_short_run(v[0], v[1]) && k == 0 && n >= 4) {
+		struct pcb_jog_way w = { 0, 3, 0, 3, { 0 } };
+		double m[2];
+
+		if (jog_meet(xy + 6, xy + 4, xy, xy + 2, m)) {
+			jog_put(w.q, &w.nq, xy);
+			jog_put(w.q, &w.nq, m);
+			jog_put(w.q, &w.nq, xy + 6);
+			jog_keep(xy, n, c, &w, way, &got, max);
 		}
 	}
 	// The jog moved to the end, then to the start.

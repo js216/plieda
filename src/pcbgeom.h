@@ -158,8 +158,10 @@ int pcb_short_run(double dx, double dy);
 // The most runs of a track pcb_jog_ways moves with a jog.
 #define PCB_JOG_REACH 6
 // A way round a jog: points i to j of a track give way to the points q
-// (nq of them, q[0] point i and the last point j); joined, the jog
-// gone (0), or the jog moved to the track's end (1) or start (-1).
+// (nq of them); joined, the jog gone (0), the jog moved to the track's
+// end (1) or start (-1), the runs either side met at one corner (2), or
+// a short run at an end gone, the run before it laid through the end
+// (3).
 struct pcb_jog_way {
 	size_t i, j, nq;
 	int moved;
@@ -169,8 +171,11 @@ struct pcb_jog_way {
 // k (from point k to k + 1) where it is, the rest as it is, each run
 // along x or y or at 45 degrees and none longer: a join of fewer runs
 // from point k or one of the two before it to point k + 1 or one of the
-// two after it, one straight run or two meeting at 45 degrees; else the
-// jog moved to an end of the track, the runs on that side (up to
+// two after it, one straight run or two meeting at 45 degrees; the
+// runs either side met at one corner; a short run (pcb_short_run) at an
+// end of the track gone, the run before it laid through the end to meet
+// the one before that; else the jog moved to
+// an end of the track, the runs on that side (up to
 // PCB_JOG_REACH) moved by it; runs going on one way made one; each with
 // no more turns at right angles or sharp (pcb_sharp_turn) than the
 // track has.  Up to max of them into way, joins first, the fewest runs

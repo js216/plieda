@@ -4807,14 +4807,17 @@ static int pair_net(const struct pcb *b, int n)
 }
 
 // Whether run k of the points xy of track t is a jog: shorter than the
-// track is wide, and not in a pad or via of its net (in_own_pad).
+// track is wide, and short (under PCB_SHORT_RUN) or not in a pad or via
+// of its net (in_own_pad).
 static int is_jog(const struct pcb *b, const struct pcb_track *t,
 		  const double *xy, size_t k)
 {
 	const double *a = xy + (2 * k);
 
-	return hypot(a[2] - a[0], a[3] - a[1]) < t->w - SLACK &&
-	       !in_own_pad(b, t, a, a + 2);
+	double len = hypot(a[2] - a[0], a[3] - a[1]);
+
+	return len < t->w - SLACK &&
+	       (len < PCB_SHORT_RUN || !in_own_pad(b, t, a, a + 2));
 }
 
 // The jogs (is_jog) of the points xy (n of them) of track t.
@@ -4947,8 +4950,9 @@ static int opens_sliver(const struct pcb *b, const struct pcb_track *t,
 // sliver opened (opens_sliver);
 // square (pcb_track_square), no run at 45 degrees in a pad or via of
 // its net, each new run keeping every rule of copper
-// (pcb_piece_legal), and no point that goes joined by other copper of
-// its net (joined_at) but in the pad or via an end of t is in.
+// (pcb_piece_legal), each end still joined and in the pad or via it was
+// in, and no point that goes joined by other copper of its net
+// (joined_at) but in the pad or via an end of t is in.
 static int jog_fits(const struct pcb *b, const struct pcb_track *t,
 		    const struct pcb_jog_way *w)
 {
@@ -4981,6 +4985,14 @@ static int jog_fits(const struct pcb *b, const struct pcb_track *t,
 	u.n = m;
 	ok = m <= t->n && jogs_of(b, t, xy, m) < jogs_of(b, t, t->xy, t->n);
 	ok = ok && pcb_track_square(b, &u, NULL);
+	for (int e = 0; ok && e < 2; e++) {
+		const double *was = t->xy + (e ? (2 * t->n) - 2 : 0);
+		const double *now = xy + (e ? (2 * m) - 2 : 0);
+
+		ok = (!joined_at(b, t, was) || joined_at(b, t, now)) &&
+		     (!in_own_pad(b, t, was, was) ||
+		      in_own_pad(b, t, was, now));
+	}
 	for (size_t k = w->i + 1; ok && k < w->j; k++) {
 		const double *v = t->xy + (2 * k);
 
@@ -5005,9 +5017,33 @@ static int jog_fits(const struct pcb *b, const struct pcb_track *t,
 	return ok;
 }
 
+// How way w removes a jog, for the note (jogs); and the end it moves
+// the jog to, if any.
+static const char *jog_how(const struct pcb_jog_way *w)
+{
+	switch (w->moved) {
+	case 1:
+	case -1:
+		return "moved into the pad or via at its ";
+	case 2:
+		return "the runs either side met at one corner remove it";
+	case 3:
+		return "the run before it laid through the end removes it";
+	default:
+		return w->nq == 2 ? "a straight join removes it" :
+				    "a join at 45 degrees removes it";
+	}
+}
+
+static const char *jog_end(const struct pcb_jog_way *w)
+{
+	return w->moved == 1  ? "end, it is gone" :
+	       w->moved == -1 ? "start, it is gone" :
+				"";
+}
+
 // A note for each jog of a track (is_jog) that a way round it
-// (pcb_jog_ways) fits (jog_fits): a join straight or at 45 degrees, or
-// the jog moved into the pad or via at an end of the track; the track
+// (pcb_jog_ways) fits (jog_fits), told as jog_how has it; the track
 // told by its ends, the jog from its end of the lesser x (of x alike,
 // the lesser y) to the other.
 static void jogs(const struct check *ck)
@@ -5048,14 +5084,7 @@ static void jogs(const struct check *ck)
 			     b->layer[t->layer].name, t->xy[0], t->xy[1], e[0],
 			     e[1], hypot(a[2] - a[0], a[3] - a[1]), t->w,
 			     a[up ? 2 : 0], a[up ? 3 : 1], a[up ? 0 : 2],
-			     a[up ? 1 : 3],
-			     way[w].moved ?
-				     "moved into the pad or via at its " :
-			     way[w].nq == 2 ? "a straight join removes it" :
-					      "a join at 45 degrees removes it",
-			     !way[w].moved    ? "" :
-			     way[w].moved > 0 ? "end, it is gone" :
-						"start, it is gone");
+			     a[up ? 1 : 3], jog_how(&way[w]), jog_end(&way[w]));
 		}
 	}
 }
