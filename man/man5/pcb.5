@@ -295,11 +295,14 @@ slides across up to half the part's width, else moves out.
 .B from
 its pad of the pin's net by the pin; without rot, the turn bringing
 that pad nearest.
-WAY is in board directions, as the pin's part stands: a WAY back
-into that part, against the way a pin of a long pad faces out of it
-(along the pad's length, toward the nearer end of the courtyard's
-box), is a fault, naming the way it faces; a pad as long as wide faces
-no way.
+WAY is in board directions, whichever way the pin's part is turned: a
+WAY back into that part, against the way the pin faces out of it, puts
+the part on that side of it, pushed out past its body, with a note
+naming the way the pin faces.
+A pin faces along its pad's length (of a pad as long as wide, the axis
+it stands farther out on), away from the middle of its part's
+courtyard box, where its center is out from that middle by half its
+length or more along it; else it faces no way.
 .TP
 .B between
 centered in the gap of A's and B's courtyards, turned as A or R.

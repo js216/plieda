@@ -1961,36 +1961,37 @@ static int nearest_turn(struct placer *pl, size_t k, struct pcb_end pin,
 	return br;
 }
 
-// The way pad e, longer one way than the other, faces out of its part:
-// along its length, toward the nearer end of the part's courtyard box
-// (0 right, 1 up, 2 left, 3 down); -1 for a pad as long as wide, which
-// faces no way.
+// The way pad e faces out of its part (0 right, 1 up, 2 left, 3 down):
+// along its length (of a pad as long as wide, the axis its center is
+// farther out on), away from the middle of the part's courtyard box,
+// where its center is out from that middle by half its length or more
+// along it; else -1, a pad that faces no way.
 static int pin_faces(const struct pcb *b, struct pcb_end e)
 {
 	struct pcb_spot s;
 	double c[4];
-	int way = -1;
+	double d[2];
+	int ax = 0;
 
 	pcb_spot(b, &b->part[e.part], e.pad, &s);
 	pcb_court(&b->part[e.part], c);
-	{
-		const double d[4] = { c[2] - s.x, c[3] - s.y, s.x - c[0],
-				      s.y - c[1] };
-
-		for (int i = 0; fabs(s.w - s.h) > PCB_SLACK && i < 4; i++) {
-			if ((s.w > s.h && i % 2) || (s.h > s.w && !(i % 2))) {
-				continue;
-			}
-			way = way < 0 || d[i] < d[way] ? i : way;
-		}
+	d[0] = s.x - ((c[0] + c[2]) / 2);
+	d[1] = s.y - ((c[1] + c[3]) / 2);
+	if (fabs(s.w - s.h) > PCB_SLACK) {
+		ax = s.h > s.w;
+	} else {
+		ax = fabs(d[1]) > fabs(d[0]);
 	}
-	return way;
+	if (fabs(d[ax]) < (ax ? s.h : s.w) / 2) {
+		return -1;
+	}
+	return ax + (d[ax] > 0 ? 0 : 2);
 }
 
 // place PART WAY from PIN: lying along the way, the pad of the net
 // toward the pin, unless turned as said.  A way straight back into the
-// pin's own part, against the way the pin faces, is a fault: the part
-// would stand across the body, not by the pin.
+// pin's own part, against the way the pin faces, is told in a note: the
+// part stands past the body, not by the pin.
 static int place_from_stmt(struct placer *pl, struct placing *pg)
 {
 	static const char *const ways[] = { "right", "up", "left", "down" };
@@ -2011,15 +2012,16 @@ static int place_from_stmt(struct placer *pl, struct placing *pg)
 		const struct pcb_part *o = &pl->b.part[pin.part];
 		int f = pin_faces(&pl->b, pin);
 
-		pcb_error(&pl->b, st->line,
-			  "%s (%s) %s from %s: the pin faces %s, out of %s "
-			  "(%s), turned %d; %s of it is the part itself: say "
-			  "%s from %s, or place it %s of %s",
-			  pl->b.part[pg->k].name, pcb_ref(&pl->b.part[pg->k]),
-			  st->w[2], st->w[4], ways[f], o->name, pcb_ref(o),
-			  o->rot, st->w[2], ways[f], st->w[4], st->w[2],
-			  o->name);
-		return 0;
+		(void)fflush(stdout);
+		(void)fprintf(stderr,
+			      "%s:%d: note: %s (%s) %s from %s: the pin faces "
+			      "%s, out of %s (%s), turned %d, so %s of it is "
+			      "the part itself: it stands %s of the part, past "
+			      "its body; by the pin, say %s from %s\n",
+			      pl->b.file, st->line, pl->b.part[pg->k].name,
+			      pcb_ref(&pl->b.part[pg->k]), st->w[2], st->w[4],
+			      ways[f], o->name, pcb_ref(o), o->rot, st->w[2],
+			      st->w[2], ways[f], st->w[4]);
 	}
 	if (pg->rot < 0) {
 		pg->rot = nearest_turn(pl, pg->k, pin, pg->way);
