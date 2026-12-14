@@ -11,7 +11,10 @@
 // net joins the plane.  Then:
 //   each net must be one piece of copper, and no piece may hold pads of
 //   two nets (a short); the pads of one pin join inside the part only
-//   where its footprint's joined record says so, else by copper;
+//   where its footprint's joined record says so, else by copper; the
+//   pads of a net tie's tie record (pcbfp(5)) join no copper of each
+//   other's nets and keep no clearance from each other, but must each
+//   be on a net of its own and touch, so the tie joins them;
 //   the zones of two nets on one layer, the regions of planes and the
 //   areas as drawn, keep rule zonegap apart; the copper of an area is
 //   no narrower than rule fillwidth; a pad a zone joins by a thermal
@@ -1203,6 +1206,24 @@ static void check_silk(struct check *ck)
 	free(ss.t);
 }
 
+// Whether pads k and m of part q are pads of one net tie (tie,
+// pcbfp(5)), whose own copper may join them across nets.
+static int tied(const struct pcb *b, size_t q, size_t k, size_t m)
+{
+	const struct fp *f = b->part[q].fp;
+
+	return f && k != m && f->pad[k].tie && f->pad[k].tie == f->pad[m].tie;
+}
+
+// Whether pieces a and c of copper are two pads of one net tie.
+static int tie_pieces(const struct check *ck, const struct pcb_piece *a,
+		      const struct pcb_piece *c)
+{
+	return a->part >= 0 && a->part == c->part && a->pad >= 0 &&
+	       c->pad >= 0 && !a->via && !c->via &&
+	       tied(&ck->b, (size_t)a->part, (size_t)a->pad, (size_t)c->pad);
+}
+
 // Whether pieces i and j of copper are two pads of one pin of one part
 // (a tab and a lead of one number) that its footprint says join inside
 // the part (joined, pcbfp(5)).
@@ -1344,7 +1365,8 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 	const struct pcb_piece *b = &ck->items[j];
 	double g = NAN;
 
-	if (!pcb_same_layer(a, b)) {
+	// The pads of a net tie join only as check_ties has it.
+	if (!pcb_same_layer(a, b) || tie_pieces(ck, a, b)) {
 		return;
 	}
 	g = pcb_gap(a, b);
@@ -1884,6 +1906,111 @@ static int regions_meet(const struct check *ck, const struct pcb_region *o,
 	return meet;
 }
 
+// Marks in reach the pads of net tie q that its pad k joins: pads of
+// its tie record touching on a layer, directly or through others.
+static void tie_reach(const struct check *ck, size_t q, size_t k, char *reach)
+{
+	const struct fp *f = ck->b.part[q].fp;
+	int grew = 1;
+
+	reach[k] = 1;
+	while (grew) {
+		grew = 0;
+		for (size_t i = 0; i < f->npad; i++) {
+			struct pcb_piece a;
+
+			if (!reach[i]) {
+				continue;
+			}
+			a = pcb_pad_piece(&ck->b, q, i);
+			for (size_t j = 0; j < f->npad; j++) {
+				struct pcb_piece c;
+
+				if (reach[j] || !tied(&ck->b, q, i, j)) {
+					continue;
+				}
+				c = pcb_pad_piece(&ck->b, q, j);
+				if (pcb_same_layer(&a, &c) &&
+				    pcb_gap(&a, &c) <= TOUCH) {
+					reach[j] = 1;
+					grew = 1;
+				}
+			}
+		}
+	}
+}
+
+// Pad k of net tie q, on net n, against the pads of its tie record
+// after it, of other pins, reach those its pads join (tie_reach): on
+// net n too, or not joined, a fault, the first only.
+static void tie_pad(struct check *ck, size_t q, size_t k, int n,
+		    const char *reach)
+{
+	const struct pcb_part *p = &ck->b.part[q];
+	const struct fp *f = p->fp;
+	char msg[MSG_LEN];
+
+	for (size_t m = k + 1; m < f->npad; m++) {
+		const char *pk = f->pad[k].name;
+		const char *pm = f->pad[m].name;
+
+		if (!tied(&ck->b, q, k, m) || !strcmp(pk, pm)) {
+			continue;
+		}
+		if (pcb_net_of(&ck->b, q, m) == n) {
+			(void)snprintf(msg, sizeof msg,
+				       "pins %s and %s of net tie %s are both "
+				       "on net %s",
+				       pk, pm, label(ck, p), ck->b.net[n].name);
+		} else if (!reach[m]) {
+			(void)snprintf(msg, sizeof msg,
+				       "net tie %s: its pads do not join pins "
+				       "%s and %s",
+				       label(ck, p), pk, pm);
+		} else {
+			continue;
+		}
+		fault(ck, msg, p->x, p->y);
+		return;
+	}
+}
+
+// Each net tie placed: the pins of each tie record each on a net of
+// its own, and its pads, as the footprint draws them, joining them all.
+static void check_ties(struct check *ck)
+{
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+		const struct fp *f = p->fp;
+		char *reach = NULL;
+
+		if (!p->placed || !f || !f->ntie) {
+			continue;
+		}
+		reach = pcb_alloc(f->npad + 1);
+		for (size_t k = 0; k < f->npad; k++) {
+			int n = pcb_net_of(&ck->b, q, k);
+			char msg[MSG_LEN];
+
+			if (!f->pad[k].tie) {
+				continue;
+			}
+			if (n < 0) {
+				(void)snprintf(msg, sizeof msg,
+					       "pin %s of net tie %s is on no "
+					       "net",
+					       f->pad[k].name, label(ck, p));
+				fault(ck, msg, p->x, p->y);
+				continue;
+			}
+			memset(reach, 0, f->npad + 1);
+			tie_reach(ck, q, k, reach);
+			tie_pad(ck, q, k, n, reach);
+		}
+		free(reach);
+	}
+}
+
 static void check_copper(struct check *ck)
 {
 	size_t nplane = ck->b.nregion;
@@ -1930,6 +2057,7 @@ static void check_copper(struct check *ck)
 	check_unjoined(ck);
 	check_pieces(ck);
 	check_shorts(ck);
+	check_ties(ck);
 }
 
 // Why a part's layout is stale, from its words now (by) and the layout's
@@ -2181,7 +2309,8 @@ static void pad_webs(struct check *ck, int side, struct pcb_end at,
 			double g = NAN;
 			int nc = pcb_net_of(&ck->b, r, m);
 
-			if (!pcb_opening(&ck->b, to, side, c)) {
+			if ((r == at.part && tied(&ck->b, r, at.pad, m)) ||
+			    !pcb_opening(&ck->b, to, side, c)) {
 				continue;
 			}
 			g = pcb_box_gap(a, c);
@@ -3392,11 +3521,11 @@ static size_t reach(struct check *ck, int n, struct pcb_end at, double **path)
 	return m;
 }
 
-// The loop through each part of two pins on two nets: from each pad the
-// shortest copper of its net to the nearest pad of another part or via
-// (a decoupling capacitor to its pin and its ground via, a feedback
-// resistor to the amplifier's two pins), closed straight between those
-// ends; its area, by the shoelace.
+// The loop through each part of two pins on two nets, but a net tie:
+// from each pad the shortest copper of its net to the nearest pad of
+// another part or via (a decoupling capacitor to its pin and its ground
+// via, a feedback resistor to the amplifier's two pins), closed
+// straight between those ends; its area, by the shoelace.
 static void loops(struct check *ck)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
@@ -3410,7 +3539,7 @@ static void loops(struct check *ck)
 		size_t nb = 0;
 		size_t m = 0;
 
-		if (!p->placed || !p->fp || p->fp->npad != 2) {
+		if (!p->placed || !p->fp || p->fp->npad != 2 || p->fp->ntie) {
 			continue;
 		}
 		n0 = pcb_net_of(&ck->b, q, 0);

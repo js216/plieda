@@ -32,7 +32,10 @@ zones nearer than rule zonegap; area copper narrower than rule
 fillwidth, longer than the rule's width, with about how wide and how
 long; a pad joined to a zone by fewer spokes than rule spokes (a
 starved thermal); a net in pieces, or a piece of two
-nets; pads of one pin on a net that no joined record of the footprint
+nets (but where only the pads of a net tie's tie record join them,
+.IR pcbfp (5));
+a pin of a net tie on no net, two pins of one tie record on one net,
+or its pads not joining them; pads of one pin on a net that no joined record of the footprint
 .RI ( pcbfp (5))
 names and no copper joins; copper nearer than clearance (rule
 clearance, or a class's

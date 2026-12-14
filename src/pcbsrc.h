@@ -23,9 +23,12 @@ enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // through has a keep-out, a circle of diameter keep round it (0 for
 // none), which keeps the parts of both sides off, and the vias.
 // Joined, its pin's pads are joined inside the part (joined NAME...).
+// Of a net tie (tie NAME NAME...), tie is the number of its tie record,
+// from 1 (0 for none): the footprint's own copper may join the pads of
+// one tie record's pins, of different nets.
 struct fp_pad {
 	char *name;
-	int shape, hole, nopaste, joined;
+	int shape, hole, nopaste, joined, tie;
 	double x, y, w, h, drill, keep;
 };
 
@@ -71,6 +74,7 @@ struct fp {
 	// Left off the bill of materials (bom no) and off the placement
 	// list (cpl no): bare copper, nothing to buy or place.
 	int nobom, nocpl;
+	int ntie; // Its tie records: a net tie of none.
 };
 
 // A part: its name from the schematic (ch1.gain.rf), its designator,
@@ -776,7 +780,8 @@ double pcb_link_width(const struct pcb *b, int n, const char *a,
 // a plane's net to its plane, or its net's copper with a via (no room
 // for its own): the net's, but no wider than the pad (its narrow side),
 // so it clears the pads beside it; of a plane's net on a part of two
-// pins, which takes heat alike at its two pads, no wider than the copper
+// pins (not a net tie), which takes heat alike at its two pads, no
+// wider than the copper
 // that joins its other pad (the widest of its tracks, or its own neck
 // on a plane too).
 double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n);
@@ -887,7 +892,8 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // The web of board between the walls of drills a and c.
 double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c);
 // Whether part q is a small part of two pins (each pad 1 mm2 or less: an
-// 0402, an 0603), whose pads must take heat alike when soldered.
+// 0402, an 0603), whose pads must take heat alike when soldered; a net
+// tie is none.
 int pcb_small_two_pin(const struct pcb_part *q);
 // Whether pad k of part q stands in a region of the plane of its own
 // net, on its layer, but keeps out of its pour, joined by a neck track

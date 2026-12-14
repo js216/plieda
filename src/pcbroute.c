@@ -8787,8 +8787,9 @@ static int push_cut(struct router *rt, struct miter *mt, size_t k, int back,
 	return ok;
 }
 
-// Whether connection l joins a pad of a part of two pads on two nets:
-// its copper is of the current loop through the part (pcbcheck(1) -l).
+// Whether connection l joins a pad of a part of two pads on two nets,
+// not a net tie: its copper is of the current loop through the part
+// (pcbcheck(1) -l).
 static int in_loop(const struct router *rt, long l)
 {
 	int in = 0;
@@ -8798,7 +8799,7 @@ static int in_loop(const struct router *rt, long l)
 		int n0 = 0;
 		int n1 = 0;
 
-		if (!p->placed || !p->fp || p->fp->npad != 2) {
+		if (!p->placed || !p->fp || p->fp->npad != 2 || p->fp->ntie) {
 			continue;
 		}
 		n0 = pcb_net_of(&rt->b, q, 0);

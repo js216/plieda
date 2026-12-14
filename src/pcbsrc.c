@@ -517,6 +517,38 @@ static void joined_record(struct pcb *b, int line, struct fp *f, char **w,
 	}
 }
 
+// Marks the pads of the pins the n words w of a tie record (tie
+// NAME NAME...) of f name with its number: a name of no pin, or of a
+// pin named before in it or in another tie record, is a fault of the
+// line of b.  The pads come before.
+static void tie_record(struct pcb *b, int line, struct fp *f, char **w, int n)
+{
+	if (n < 3) {
+		pcb_error(b, line, "%s: tie NAME NAME...", f->name);
+		return;
+	}
+	f->ntie++;
+	for (int i = 1; i < n; i++) {
+		size_t pads = 0;
+		int twice = 0;
+
+		for (size_t k = 0; k < f->npad; k++) {
+			if (!strcmp(f->pad[k].name, w[i])) {
+				twice |= f->pad[k].tie != 0;
+				f->pad[k].tie = (int)f->ntie;
+				pads++;
+			}
+		}
+		if (twice) {
+			pcb_error(b, line, "%s: tie %s: tied before", f->name,
+				  w[i]);
+		} else if (!pads) {
+			pcb_error(b, line, "%s: tie %s: no pin before it",
+				  f->name, w[i]);
+		}
+	}
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
@@ -556,6 +588,8 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			assembly_record(b, line, f, w, n);
 		} else if (!strcmp(w[0], "joined")) {
 			joined_record(b, line, f, w, n);
+		} else if (!strcmp(w[0], "tie")) {
+			tie_record(b, line, f, w, n);
 		} else if (n == 2 && !strcmp(w[0], "bom") &&
 			   !strcmp(w[1], "no")) {
 			f->nobom = 1;
@@ -1785,7 +1819,7 @@ double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n)
 	}
 	// No wider than the pad it leaves, so it clears the next.
 	w = fmin(w, fmin(p->fp->pad[k].w, p->fp->pad[k].h));
-	if (p->fp->npad != 2 || b->net[n].plane < 0) {
+	if (p->fp->npad != 2 || p->fp->ntie || b->net[n].plane < 0) {
 		return w;
 	}
 	// A part of two pins heats alike at its pads: no wider than the
@@ -2027,7 +2061,7 @@ double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c)
 
 int pcb_small_two_pin(const struct pcb_part *q)
 {
-	if (!q->fp || q->fp->npad != 2) {
+	if (!q->fp || q->fp->npad != 2 || q->fp->ntie) {
 		return 0;
 	}
 	for (size_t k = 0; k < 2; k++) {

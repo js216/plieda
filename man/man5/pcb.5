@@ -17,6 +17,11 @@ A pin of several pads names all of them; PART.PIN/N names its N-th pad
 No track joins the pads of one pin: a footprint's joined record says
 they are joined inside the part
 .RI ( pcbfp (5)).
+A net tie is a part of two pins or more, each on a net of its own in
+the schematic, whose footprint's tie record joins them by its own
+copper
+.RI ( pcbfp (5)):
+the nets stay apart.
 .PP
 A statement a line, words separated by blanks; # starts a comment.
 Lengths are mm; angles degrees, rot R 0, 90, 180 or 270.
