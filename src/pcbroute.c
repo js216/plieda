@@ -9845,9 +9845,31 @@ static void stmt_tracks(struct router *rt)
 // for the nets with a pad here.
 static void tell_lock(struct router *rt, char **words)
 {
+	// A round that failed (not one short of time) settles none of the
+	// copper it made: each net it laid copper of anew, or that lost a
+	// connection, is told unsettled, so the next round lays it anew in
+	// the order of the source, not walled by what this one laid.
+	unsigned char *unsettled = pcb_alloc(rt->b.nnet + 1);
+
+	memset(unsettled, 0, rt->b.nnet + 1);
+	for (size_t l = rt->nkept; rt->b.failed && !rt->over && l < rt->b.nlink;
+	     l++) {
+		if (rt->b.link[l].net >= 0) {
+			unsettled[rt->b.link[l].net] = 1;
+		}
+	}
+	for (size_t k = 0; rt->b.failed && !rt->over && k < rt->b.nnet; k++) {
+		unsettled[k] |= rt->slost[k] > 0 || rt->done[k] == 2;
+	}
 	// The layout tells what the copper is made from now, for the nets
 	// with a pad here.
 	for (size_t k = 0; k < rt->b.nnet; k++) {
+		if (unsettled[k] && net_here(rt, k)) {
+			char *w = pcb_net_unsettled(words[k]);
+
+			free(words[k]);
+			words[k] = w;
+		}
 		for (size_t j = 0; j < rt->b.nnetpad[k]; j++) {
 			free(rt->b.netpad[k][j]);
 		}
@@ -9859,6 +9881,7 @@ static void tell_lock(struct router *rt, char **words)
 		}
 		rt->b.netpad[k] = pcb_net_pads(&rt->b, k, &rt->b.nnetpad[k]);
 	}
+	free(unsettled);
 }
 
 // Frees the net of each pad.

@@ -2128,7 +2128,7 @@ static void check_nets(struct check *ck)
 			continue;
 		}
 		w = pcb_net_words(&ck->b, k);
-		if (strcmp(w, ck->b.netby[k]) != 0) {
+		if (strcmp(w, pcb_net_settled(ck->b.netby[k])) != 0) {
 			tell(ck,
 			     "%s: net %s: its copper was made by statements "
 			     "since changed\n",

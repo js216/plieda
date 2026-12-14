@@ -1688,6 +1688,28 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 	return s;
 }
 
+#define UNSETTLED "unsettled" // The mark of a failed round's copper.
+
+char *pcb_net_unsettled(const char *words)
+{
+	size_t room = strlen(UNSETTLED) + strlen(words) + 4;
+	char *s = pcb_alloc(room);
+
+	(void)snprintf(s, room, "%s%s%s", UNSETTLED, *words ? " ; " : "",
+		       words);
+	return s;
+}
+
+const char *pcb_net_settled(const char *by)
+{
+	size_t n = strlen(UNSETTLED);
+
+	if (strncmp(by, UNSETTLED, n) != 0) {
+		return by;
+	}
+	return by[n] == ' ' && !strncmp(by + n, " ; ", 3) ? by + n + 3 : by + n;
+}
+
 // The key of pad k of part p, as pcb_pad_key gives it.
 static char *pad_key(const struct pcb_part *p, size_t k)
 {

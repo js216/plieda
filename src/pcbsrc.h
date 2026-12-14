@@ -774,6 +774,11 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n);
 // The statements about net k as a whole (path, fork, via, on), joined by " ; ":
 // what its copper is made from.  The widths are each connection's.
 char *pcb_net_words(const struct pcb *b, size_t k);
+// The words of a net whose copper a round that failed made: words
+// marked unsettled, so the next round makes it anew (a new string).
+char *pcb_net_unsettled(const char *words);
+// The words of a net's copper, past the mark of an unsettled one.
+const char *pcb_net_settled(const char *by);
 // The name of pad k of part q as the layout and the links name it:
 // PART.PAD.
 char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);

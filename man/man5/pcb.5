@@ -628,6 +628,9 @@ A link is one connection, its tracks and vias after it; at X Y marks a
 tee ending on other copper; a pin of several pads names each by its
 place (j.2/1).
 Parts and nets are in name order.
+A net whose copper a round that failed made is marked unsettled (net
+NAME by unsettled ; ...): its copper is made anew in the next round,
+and is not stale.
 What still matches is kept; the rest is made anew, and
 .IR pcbcheck (1)
 tells what is stale and why.
