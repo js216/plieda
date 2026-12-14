@@ -836,13 +836,17 @@ struct pcb_text {
 	const char *text;
 	double size, x, y, angle;
 };
-// The strokes of the silkscreen: n of them at s; and the designators,
-// nt of them at t, as texts (freed with s).
+// The strokes of the silkscreen: n of them at s; the designators, nt
+// of them at t, as texts; and the parts, noff of them at off, whose
+// designator, placed by rule, found no room and is left off (each
+// freed by the caller).
 struct pcb_strokes {
 	struct pcb_stroke *s;
 	size_t n;
 	struct pcb_text *t;
 	size_t nt;
+	size_t *off;
+	size_t noff;
 };
 // The silkscreen of the board, in the stroke font (stroke.h): the lines
 // of each placed part's footprint (mirrored and turned as its pads

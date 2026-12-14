@@ -722,6 +722,7 @@ static void silk(const struct plotter *pl, int bottom)
 	free(said);
 	free(ss.s);
 	free(ss.t);
+	free(ss.off);
 	p->end(pl->ctx);
 }
 

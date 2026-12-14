@@ -1186,6 +1186,16 @@ static void check_silk(struct check *ck)
 	struct openings os = make_openings(ck);
 
 	check_room(ck, &ss);
+	for (size_t i = 0; i < ss.noff; i++) {
+		const struct pcb_part *p = &ck->b.part[ss.off[i]];
+
+		tell(ck,
+		     "%s: note: the designator of %s finds no clear place "
+		     "near its part, and is left off the silkscreen; it "
+		     "stays in the placement file and the bill of materials; "
+		     "a ref statement places it, else ref %s off says so\n",
+		     ck->b.file, label(ck, p), p->name);
+	}
 	check_refs(ck, &ss);
 	check_shrunk(ck, &ss);
 	check_ref_edge(ck, &ss);
@@ -1218,6 +1228,7 @@ static void check_silk(struct check *ck)
 	free_openings(&os);
 	free(ss.s);
 	free(ss.t);
+	free(ss.off);
 }
 
 // Whether pads k and m of part q are pads of one net tie (tie,

@@ -7768,6 +7768,7 @@ static int npth_box(const struct pcb_part *q, size_t k, double box[4])
 #define SILK_H SILKTEXT // The height of a text statement's text.
 #define SILK_GAP 0.15 // From the courtyard to the designator.
 #define SILK_STEP 0.1 // The step of the sizes and gaps a designator tries.
+#define WIDE_STEP 0.25 // The step of the rings past those gaps.
 #define NEAR_PADS 1.0 // How near a box of text a part's openings matter.
 
 static int overlap(const double a[4], const double c[4])
@@ -7846,6 +7847,70 @@ static int part_in_way(const struct pcb *b, size_t q, int bottom,
 	return 0;
 }
 
+static struct pcb_pt fp_at(const struct pcb_part *q, struct pcb_pt p);
+
+// Whether the segment from a to e, w wide, meets box t.
+static int seg_meets_box(struct pcb_pt a, struct pcb_pt e, double w,
+			 const double t[4])
+{
+	double lo = 0;
+	double hi = 1;
+	const double d[2] = { e.x - a.x, e.y - a.y };
+	const double o[2] = { a.x, a.y };
+
+	// Clipped to the box grown by half the width (Liang and Barsky).
+	for (int k = 0; k < 2; k++) {
+		double mn = t[k] - (w / 2);
+		double mx = t[k + 2] + (w / 2);
+
+		if (fabs(d[k]) < EPS) {
+			if (o[k] < mn || o[k] > mx) {
+				return 0;
+			}
+			continue;
+		}
+		double u0 = (mn - o[k]) / d[k];
+		double u1 = (mx - o[k]) / d[k];
+
+		lo = fmax(lo, fmin(u0, u1));
+		hi = fmin(hi, fmax(u0, u1));
+	}
+	return lo <= hi;
+}
+
+// The part but q whose footprint's silkscreen lines on a side (bottom
+// or not) meet box t, or -1.
+static long graphics_in_way(const struct pcb *b, size_t q, int bottom,
+			    const double t[4])
+{
+	for (size_t p = 0; p < b->npart; p++) {
+		const struct pcb_part *o = &b->part[p];
+
+		for (size_t i = 0; p != q && o->placed && o->fp &&
+				   o->bottom == bottom && i < o->fp->nsilk;
+		     i++) {
+			const struct fp_line *ln = &o->fp->silk[i];
+
+			for (size_t j = 0; j + 1 < ln->n; j++) {
+				const double *xy = ln->xy + (2 * j);
+				struct pcb_pt a = fp_at(
+					o, (struct pcb_pt){ xy[0], xy[1] });
+				struct pcb_pt e = fp_at(
+					o, (struct pcb_pt){ xy[2], xy[3] });
+
+				a.x += o->x;
+				a.y += o->y;
+				e.x += o->x;
+				e.y += o->y;
+				if (seg_meets_box(a, e, ln->w, t)) {
+					return (long)p;
+				}
+			}
+		}
+	}
+	return -1;
+}
+
 // Whether a box of text on a side (bottom or not) is clear: of the
 // openings, the courtyards of the parts of its side but part q (its
 // own; b->npart for none), the boxes of text of its side placed (done),
@@ -7866,7 +7931,7 @@ static int text_clear(const struct pcb *b, size_t q, int bottom,
 			return 0;
 		}
 	}
-	return 1;
+	return graphics_in_way(b, q, bottom, t) < 0;
 }
 
 // The strokes of a silkscreen under way.
@@ -8014,7 +8079,14 @@ enum {
 	SIZE_PLACES = 8 * RULE_GAPS,
 	RULE_PLACES = SIZE_PLACES * RULE_SIZES,
 	// The places a hint tries on a side: 2 ways, 3 alignments.
-	SIDE_TRIES = 6
+	SIDE_TRIES = 6,
+	// The rings past the gaps whose places run along a side too, each
+	// a quarter mm out, and the places at a size of them: at the gaps,
+	// at the start and end of each side, then on the rings, at the
+	// start, middle and end.
+	WIDE_RINGS = 5,
+	WIDE_SIZE = 8 * ((2 * RULE_GAPS) + (3 * WIDE_RINGS)),
+	WIDE_PLACES = WIDE_SIZE * RULE_SIZES
 };
 
 // The box of the text t at place q, of its capital height, turned or
@@ -8049,13 +8121,17 @@ static void place_dims(struct place *q, const char *t)
 // sides first, then on the short ones; on either of a pair, its text
 // along the courtyard's long side (turned for a part taller than wide),
 // then the other way, and so as near the courtyard as fits, centered on
-// the side.  Returns their number.
+// the side.  With wide, after those, from full size down again, rings
+// widening out: at the gaps at the start and the end of each side, then
+// past them (WIDE_RINGS) at the start, middle and end.  Returns their
+// number.
 static size_t ref_places(const struct pcb_part *p, const char *ref, double top,
-			 double floor, struct place *o)
+			 double floor, struct place *o, int wide)
 {
 	double c[4];
 	int tall = 0;
 	int nz = 1;
+	size_t n = 0;
 
 	pcb_court(p, c);
 	tall = c[3] - c[1] > c[2] - c[0];
@@ -8063,7 +8139,7 @@ static size_t ref_places(const struct pcb_part *p, const char *ref, double top,
 		nz++;
 	}
 	for (int k = 0; k < nz * SIZE_PLACES; k++) {
-		struct place *q = &o[k];
+		struct place *q = &o[n++];
 		int side = k % 2;
 		int r = (k / (2 * RULE_GAPS)) % 2;
 		double gap = SILK_GAP + (SILK_STEP * ((k / 2) % RULE_GAPS));
@@ -8083,7 +8159,49 @@ static size_t ref_places(const struct pcb_part *p, const char *ref, double top,
 			q->x = side ? c[2] + gap : c[0] - gap - q->w;
 		}
 	}
-	return (size_t)nz * SIZE_PLACES;
+	for (int z = 0; wide && z < nz; z++) {
+		for (int g = 0; g < RULE_GAPS + WIDE_RINGS; g++) {
+			int ring = g >= RULE_GAPS;
+			double gap =
+				ring ? SILK_GAP +
+						(SILK_STEP * (RULE_GAPS - 1)) +
+						(WIDE_STEP *
+						 (g - RULE_GAPS + 1)) :
+				       SILK_GAP + (SILK_STEP * g);
+
+			for (int a = ring ? 0 : 1; a < 3; a++) {
+				// The middle (ring only), the start, the end.
+				int al = a == 0 ? 1 : a == 1 ? 0 : 2;
+
+				for (int k = 0; k < 8; k++) {
+					struct place *q = &o[n++];
+					int side = k % 2;
+					int r = (k / 2) % 2;
+					int across = tall == (k / 4);
+					const char *sd =
+						across ? (side ? "below" :
+								 "above") :
+							 (side ? "right" :
+								 "left");
+					double at[2];
+					double cc[4] = { c[0] - gap + SILK_GAP,
+							 c[1] - gap + SILK_GAP,
+							 c[2] + gap - SILK_GAP,
+							 c[3] + gap -
+								 SILK_GAP };
+
+					q->size = top - (SILK_STEP * z);
+					q->rot = tall != r;
+					place_dims(q, ref);
+					ref_at(sd, al, cc,
+					       (struct dims){ q->w, q->h }, at);
+					q->x = at[0];
+					q->y = at[1];
+				}
+			}
+		}
+	}
+	return n;
 }
 
 // The box of a place, its pen round it.
@@ -8248,6 +8366,8 @@ struct silk {
 	struct strokes out;
 	struct pcb_text *ref;
 	size_t nref;
+	size_t *off;
+	size_t noff;
 };
 
 // Takes the place at of a designator, of a side, among those done.
@@ -8337,7 +8457,8 @@ static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
 
 	for (size_t i = 0; i < nrule; i++) {
 		const struct pcb_part *p = &b->part[order[i]];
-		size_t np = ref_places(p, p->ref, b->refsize, b->silktext, o);
+		size_t np =
+			ref_places(p, p->ref, b->refsize, b->silktext, o, 0);
 		int side = ref_side(b, order[i]);
 
 		room[order[i]] = 0;
@@ -8362,11 +8483,13 @@ static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
 }
 
 // Places the designator of part q by rule: the first place clear of
-// those done, or with none the first, which pcbcheck tells.
-static void ref_by_rule(struct silk *sk, size_t q, struct place *o)
+// those done, of the wide places (ref_places) too with wide; with none,
+// 0, else 1.
+static int ref_by_rule(struct silk *sk, size_t q, struct place *o, int wide)
 {
 	const struct pcb_part *p = &sk->b->part[q];
-	size_t np = ref_places(p, p->ref, sk->b->refsize, sk->b->silktext, o);
+	size_t np =
+		ref_places(p, p->ref, sk->b->refsize, sk->b->silktext, o, wide);
 	size_t pick = np;
 	int side = ref_side(sk->b, q);
 
@@ -8379,10 +8502,14 @@ static void ref_by_rule(struct silk *sk, size_t q, struct place *o)
 			break;
 		}
 	}
-	sk->has[q] = pick == np ? 2 : 1;
 	sk->ruled[q] = 1;
-	sk->at[q] = o[pick == np ? 0 : pick];
+	if (pick == np) {
+		return 0;
+	}
+	sk->has[q] = 1;
+	sk->at[q] = o[pick];
 	take_place(sk, &sk->at[q], side);
+	return 1;
 }
 
 // The strokes of the silkscreen lines of the footprint of part q.
@@ -8504,13 +8631,17 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	struct place *at = pcb_alloc((b->npart + 1) * sizeof *at);
 	char *has = pcb_alloc(b->npart + 1);
 	char *ruled = pcb_alloc(b->npart + 1);
-	struct silk sk = {
-		b, { box, side, NULL, 0 }, at, has, ruled, { NULL, 0 }, NULL, 0
-	};
-	struct place *o = pcb_alloc((size_t)RULE_PLACES * sizeof *o);
+	struct silk sk = { b,	  { box, side, NULL, 0 },
+			   at,	  has,
+			   ruled, { NULL, 0 },
+			   NULL,  0,
+			   NULL,  0 };
+	struct place *o =
+		pcb_alloc((size_t)(RULE_PLACES + WIDE_PLACES) * sizeof *o);
 	size_t *order = pcb_alloc((b->npart + 1) * sizeof *order);
 	size_t nrule = 0;
-	struct pcb_strokes out = { NULL, 0, NULL, 0 };
+	size_t nwide = 0;
+	struct pcb_strokes out = { NULL, 0, NULL, 0, NULL, 0 };
 
 	// A ref statement says where; those first take their places.
 	nrule = refs_by_statement(&sk, order);
@@ -8518,7 +8649,17 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	// clear of all but the designators counted, each taking its room.
 	rank_by_room(b, order, nrule, o);
 	for (size_t i = 0; i < nrule; i++) {
-		ref_by_rule(&sk, order[i], o);
+		if (!ref_by_rule(&sk, order[i], o, 0)) {
+			order[nwide++] = order[i];
+		}
+	}
+	// Those with no room by their courtyard, in turn, along the sides
+	// and further out; with none still, left off, which pcbcheck notes.
+	for (size_t i = 0; i < nwide; i++) {
+		if (!ref_by_rule(&sk, order[i], o, 1)) {
+			sk.off = pcb_grow(sk.off, sk.noff, sizeof *sk.off);
+			sk.off[sk.noff++] = order[i];
+		}
 	}
 	for (size_t q = 0; q < b->npart; q++) {
 		fp_strokes(&sk, q);
@@ -8548,6 +8689,8 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	out.n = sk.out.n;
 	out.t = sk.ref;
 	out.nt = sk.nref;
+	out.off = sk.off;
+	out.noff = sk.noff;
 	return out;
 }
 
@@ -8676,6 +8819,14 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 				way_add(&w, "the unplated hole of ", pcb_ref(o),
 					"");
 			}
+		}
+	}
+	{
+		long g = graphics_in_way(b, q, bottom, t);
+
+		if (g >= 0) {
+			way_add(&w, "the silkscreen graphics of ",
+				pcb_ref(&b->part[g]), "");
 		}
 	}
 	return w;
