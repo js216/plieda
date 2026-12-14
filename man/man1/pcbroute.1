@@ -98,6 +98,14 @@ The router never chooses a layer or hops by itself.
 A fault stops nothing: what finds no way is left out, retried once,
 then told; the layout written holds all copper made, and the exit status
 is 1.
+While connections find no way (or are not laid), the round is tried
+again from the same layout, up to four tries in all: the nets of those
+connections are laid first, their statements and then the rest, and
+their copper and that of the nets named in their way, a block's too,
+is laid anew after them; the try with the fewest faults, the first of
+those, is written, and a note names the nets a winning retry laid
+first.
+Each try has the round's time.
 A round that fails (not one short of time) marks each net it laid
 copper of anew, or that lost a connection, unsettled in the layout
 .RI ( pcb (5),

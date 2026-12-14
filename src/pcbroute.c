@@ -132,13 +132,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 #define CELL 0.05 // The grid of the router.
 // The CPU time a round may take, in seconds: a round is to take
 // milliseconds, and one past this stops (pcbroute(1)).  Nothing raises
 // it.
 #define ROUND_BUDGET 2.0
+// The tries of a round whose connections find no way (tries).
+#define TRIES 4
 #define BEND 0.5 // The cost of a turn of 45 degrees, in cells.
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
@@ -241,6 +245,12 @@ struct across {
 	size_t ntold;
 	int *trk; // The lines of the track statements told not laid.
 	size_t ntrk;
+	// Of a try again (tries): the nets laid first, before the rest,
+	// and the nets laid anew, their copper not kept.
+	char **first;
+	size_t nfirst;
+	char **anew;
+	size_t nanew;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -417,6 +427,9 @@ struct router {
 	// Of each net, whether the search passes through its tracks
 	// (hop_net); NULL for none.
 	unsigned char *thru;
+	// Of each net, whether a try again lays it first (tries), 1, and
+	// lays its copper anew, a block's too, 2.
+	unsigned char *first;
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
@@ -7166,7 +7179,8 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		// kept as it laid it, and told (region_faults).
 		rt->kept[l] =
 			!net_waits(rt, (size_t)k) &&
-			(l >= ours ? link_in_region(rt, (long)l) :
+			(l >= ours ? link_in_region(rt, (long)l) &&
+					     !(rt->first[k] & 2) :
 				     !fresh[k] && now &&
 					     keep_link(rt, (long)l, now, np) &&
 					     ours_still(rt, (long)l));
@@ -9648,10 +9662,16 @@ static size_t route_all(struct router *rt, const int *order)
 {
 	size_t left = 0;
 
-	for (size_t o = 0; o < rt->b.nnet; o++) {
-		int k = order[o];
+	// The nets a try again lays first, then the rest.
+	for (int sweep = 0; sweep < 2; sweep++) {
+		for (size_t o = 0; o < rt->b.nnet; o++) {
+			int k = order[o];
 
-		if (!net_waits(rt, (size_t)k) && net_in_scope(rt, (size_t)k)) {
+			if ((rt->first[k] & 1) != (sweep == 0) ||
+			    net_waits(rt, (size_t)k) ||
+			    !net_in_scope(rt, (size_t)k)) {
+				continue;
+			}
 			left += spent(rt) ? 1U : 0U;
 			if (!rt->over) {
 				(void)route_net(rt, k, 0);
@@ -9816,13 +9836,16 @@ static void stmt_tracks(struct router *rt)
 		free(ne.e);
 		free(ne.g);
 	}
-	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
+	// In source order, those of the nets a try again lays first
+	// (tries) before the rest.
+	for (size_t j = 0; j < 2 * rt->b.nstmt && !spent(rt); j++) {
+		size_t i = j % rt->b.nstmt;
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		int n = stmt_net(rt, st);
 		struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
 
-		if (n < 0 || net_waits(rt, (size_t)n) ||
-		    !stmt_here(rt, st, n) ||
+		if (n < 0 || (rt->first[n] & 1) != (j < rt->b.nstmt) ||
+		    net_waits(rt, (size_t)n) || !stmt_here(rt, st, n) ||
 		    (rt->b.net[n].plane >= 0 && strcmp(st->w[0], "on") != 0 &&
 		     strcmp(st->w[0], "path") != 0)) {
 			continue;
@@ -10013,6 +10036,17 @@ static void no_place(struct router *rt)
 	}
 }
 
+// Whether name is one of the n names of list.
+static int named(char **list, size_t n, const char *name)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (!strcmp(list[i], name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static int pass(const struct pcb_run *r)
 {
 	struct router *rt = pcb_alloc(sizeof *rt);
@@ -10073,12 +10107,23 @@ static int pass(const struct pcb_run *r)
 	rt->done = pcb_alloc(rt->b.nnet + 1);
 	rt->slost = pcb_alloc((rt->b.nnet + 1) * sizeof *rt->slost);
 	fresh = pcb_alloc((rt->b.nnet + 1) * sizeof *fresh);
+	rt->first = pcb_alloc(rt->b.nnet + 1);
 	order = pcb_alloc((rt->b.nnet + 1) * sizeof *order);
 	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
 	for (size_t k = 0; k < rt->b.nnet; k++) {
 		words[k] = pcb_net_words(&rt->b, k);
-		fresh[k] = !rt->b.netby[k] ||
-			   strcmp(rt->b.netby[k], words[k]) != 0;
+		fresh[k] =
+			!rt->b.netby[k] ||
+			strcmp(rt->b.netby[k], words[k]) != 0 ||
+			named(rt->all->anew, rt->all->nanew, rt->b.net[k].name);
+		rt->first[k] =
+			(unsigned char)(named(rt->all->first, rt->all->nfirst,
+					      rt->b.net[k].name) |
+					(fresh[k] && named(rt->all->anew,
+							   rt->all->nanew,
+							   rt->b.net[k].name) ?
+						 2 :
+						 0));
 	}
 	doubled_nets(rt, fresh, ours);
 	rt->nkept = rt->b.nlink;
@@ -10168,6 +10213,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->homed);
 	free(rt->done);
 	free(rt->slost);
+	free(rt->first);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}
@@ -10179,6 +10225,183 @@ static int pass(const struct pcb_run *r)
 	pcb_index_free(&rt->b);
 	pcb_free(&rt->b);
 	free(rt);
+	return status;
+}
+
+// Adds the name of n bytes at w to list, if new; returns 1 if added.
+static int add_name(char ***list, size_t *n, const char *w, size_t len)
+{
+	char *name = NULL;
+
+	if (!len) {
+		return 0;
+	}
+	name = pcb_alloc(len + 1);
+	memcpy(name, w, len);
+	for (size_t i = 0; i < *n; i++) {
+		if (!strcmp((*list)[i], name)) {
+			free(name);
+			return 0;
+		}
+	}
+	*list = xrealloc((void *)*list, (*n + 1) * sizeof **list);
+	(*list)[(*n)++] = name;
+	return 1;
+}
+
+// Reads the faults a try told on err (tries): counts its lines that are
+// neither notes nor warnings; adds the net of each connection that found
+// no way or was not laid (net NAME:) to first, and it and what stood in
+// its way (in the way: NAME, a track of NAME) to anew.  Returns the
+// count; *grew 1 if a name was added.
+static size_t try_faults(FILE *err, struct across *all, int *grew)
+{
+	char line[4096];
+	size_t faults = 0;
+
+	rewind(err);
+	while (fgets(line, sizeof line, err)) {
+		const char *w = strstr(line, ": net ");
+		const char *in = strstr(line, "in the way: ");
+		const char *trk = strstr(line, "a track of ");
+
+		if (strstr(line, ": note") || strstr(line, "warning")) {
+			continue;
+		}
+		faults++;
+		if (!w || (!in && !trk && !strstr(line, "not laid"))) {
+			continue;
+		}
+		w += strlen(": net ");
+		*grew |= add_name(&all->first, &all->nfirst, w,
+				  strcspn(w, ": "));
+		*grew |= add_name(&all->anew, &all->nanew, w, strcspn(w, ": "));
+		if (in) {
+			in += strlen("in the way: ");
+			*grew |= add_name(&all->anew, &all->nanew, in,
+					  strcspn(in, ";, \n"));
+		}
+		if (trk) {
+			trk += strlen("a track of ");
+			*grew |= add_name(&all->anew, &all->nanew, trk,
+					  strcspn(trk, ";, \n"));
+		}
+	}
+	return faults;
+}
+
+// Copies f from its start to the stream to.
+static void copy_out(FILE *f, FILE *to)
+{
+	char buf[BUFSIZ];
+	size_t n = 0;
+
+	rewind(f);
+	while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+		if (fwrite(buf, 1, n, to) != n) {
+			pcb_die("cannot write the layout");
+		}
+	}
+	(void)fflush(to);
+}
+
+// Routes the round, and, while connections find no way, tries again,
+// up to TRIES times: the nets that found none laid first (in source
+// order among them, statements and the rest), their copper and the
+// copper of the nets in their way laid anew after them.  Each try runs
+// from the same layout read, in a process of its own; the one with the
+// fewest faults (the first of them) is written, with its faults.
+// Returns its status.
+static int tries(struct pcb_run *r)
+{
+	struct across *all = r->ctx;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *mem = open_memstream(&buf, &len);
+	FILE *best_out = NULL;
+	FILE *best_err = NULL;
+	size_t best = (size_t)-1;
+	int status = 0;
+	int won = 0;
+
+	if (!mem) {
+		pcb_die("cannot hold the layout");
+	}
+	if (r->in) {
+		copy_out(r->in, mem);
+	}
+	(void)fclose(mem);
+	for (int t = 0; t < TRIES; t++) {
+		FILE *out = tmpfile();
+		FILE *err = tmpfile();
+		int grew = 0;
+		int ws = 0;
+		pid_t pid = 0;
+		size_t faults = 0;
+
+		if (!out || !err) {
+			pcb_die("cannot make a file for a try");
+		}
+		(void)fflush(stdout);
+		(void)fflush(stderr);
+		pid = fork();
+		if (pid < 0) {
+			pcb_die("cannot fork a try");
+		}
+		if (pid == 0) {
+			int st = 0;
+
+			(void)dup2(fileno(out), 1);
+			(void)dup2(fileno(err), 2);
+			if (r->in) {
+				r->in = len ? fmemopen(buf, len, "r") :
+					      fopen("/dev/null", "r");
+			}
+			st = pcb_round(r, pass);
+			(void)fflush(stdout);
+			(void)fflush(stderr);
+			_exit(st);
+		}
+		if (waitpid(pid, &ws, 0) < 0 || !WIFEXITED(ws)) {
+			// A try that crashed: its faults, and the signal.
+			copy_out(err, stderr);
+			return 128 + (WIFSIGNALED(ws) ? WTERMSIG(ws) : 0);
+		}
+		faults = WEXITSTATUS(ws) ? try_faults(err, all, &grew) : 0;
+		if (best == (size_t)-1 || faults < best) {
+			if (best_out) {
+				(void)fclose(best_out);
+				(void)fclose(best_err);
+			}
+			best_out = out;
+			best_err = err;
+			best = faults;
+			status = WEXITSTATUS(ws);
+			won = t;
+		} else {
+			(void)fclose(out);
+			(void)fclose(err);
+		}
+		if (!status || !grew) {
+			break;
+		}
+	}
+	copy_out(best_err, stderr);
+	if (won) {
+		(void)fprintf(stderr,
+			      "%s: note: in source order connections found "
+			      "no way; try %d of the round laid their nets "
+			      "first:",
+			      r->file, won + 1);
+		for (size_t i = 0; i < all->nfirst; i++) {
+			(void)fprintf(stderr, " %s", all->first[i]);
+		}
+		(void)fprintf(stderr, "\n");
+	}
+	copy_out(best_out, stdout);
+	(void)fclose(best_out);
+	(void)fclose(best_err);
+	free(buf);
 	return status;
 }
 
@@ -10202,7 +10425,7 @@ int main(int argc, char **argv)
 		}
 	}
 	pcb_round_args(&r, argc, argv, i, usage);
-	failed = pcb_round(&r, pass);
+	failed = tries(&r);
 	if (r.in && r.in != stdin) {
 		(void)fclose(r.in);
 	}
@@ -10212,5 +10435,13 @@ int main(int argc, char **argv)
 	}
 	free((void *)all.told);
 	free(all.trk);
+	for (size_t k = 0; k < all.nfirst; k++) {
+		free(all.first[k]);
+	}
+	free((void *)all.first);
+	for (size_t k = 0; k < all.nanew; k++) {
+		free(all.anew[k]);
+	}
+	free((void *)all.anew);
 	return failed;
 }
