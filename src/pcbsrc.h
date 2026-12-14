@@ -93,6 +93,9 @@ struct fp {
 	int ntie; // Its tie records: a net tie of none.
 	struct fp_keep *keep; // Its rule areas.
 	size_t nkeep;
+	// No courtyard (court none): a part standing over others, of no
+	// court pieces, its court the box of its pads and silk lines.
+	int nocourt;
 };
 
 // A part: its name from the schematic (ch1.gain.rf), its designator,
@@ -595,11 +598,13 @@ char *pcb_section(const struct pcb *b, const char *group);
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
 // The courtyard of a placed part, on the board, mirrored and turned as
-// its pads are (pcb_spot): the box of it.
+// its pads are (pcb_spot): the box of it; of a footprint of court none,
+// the box of its pads and silk lines, its extent.
 void pcb_court(const struct pcb_part *q, double c[4]);
 // The pieces of the courtyard of a placed part, on the board as
 // pcb_court: how many, and piece i (one, the box, for a footprint of no
-// court record).
+// court record; none for one of court none, which so meets no other
+// courtyard, box or point).
 size_t pcb_ncourt(const struct pcb_part *q);
 struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
 // Whether the courtyards of placed parts q and o, whatever their sides,
@@ -612,7 +617,8 @@ int pcb_court_meets_box(const struct pcb_part *q, const double c[4],
 // The distance from (x, y) to the courtyard of q, 0 inside it.
 double pcb_court_dist(const struct pcb_part *q, double x, double y);
 // The least distance from the courtyard of q, shrunk by in, to the
-// edge, as pcb_edge_dist measures it.
+// edge, as pcb_edge_dist measures it; of court none, from its extent
+// (pcb_court).
 double pcb_court_edge(const struct pcb *b, const struct pcb_part *q, double in);
 // The distance from a piece of copper to the edge, the outline and the
 // cutouts with their round corners: from the segment s (x0 y0 x1 y1)

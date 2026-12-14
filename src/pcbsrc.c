@@ -636,6 +636,48 @@ static int keep_record(struct fp *f, char **w, int n, int at)
 	return 1;
 }
 
+// Grows the box c (x0 y0 x1 y1, or c[0] > c[2] for none yet) by the
+// box x0 y0 x1 y1.
+static void box_grow(double c[4], double x0, double y0, double x1, double y1)
+{
+	int none = c[0] > c[2];
+
+	c[0] = none ? x0 : fmin(c[0], x0);
+	c[1] = none ? y0 : fmin(c[1], y0);
+	c[2] = none ? x1 : fmax(c[2], x1);
+	c[3] = none ? y1 : fmax(c[3], y1);
+}
+
+// The box of a footprint of no courtyard (court none) into its court:
+// of its pads and its silk lines, the origin's point for none.
+static void extent(struct fp *f)
+{
+	double c[4] = { 1, 0, 0, 0 };
+
+	for (size_t k = 0; k < f->npad; k++) {
+		const struct fp_pad *p = &f->pad[k];
+		double w = fmax(p->w, p->drill) / 2;
+		double h = fmax(p->h, p->drill) / 2;
+
+		box_grow(c, p->x - w, p->y - h, p->x + w, p->y + h);
+	}
+	for (size_t i = 0; i < f->nsilk; i++) {
+		const struct fp_line *l = &f->silk[i];
+		double h = l->w / 2;
+
+		for (size_t k = 0; k < l->n; k++) {
+			double x = l->xy[2 * k];
+			double y = l->xy[(2 * k) + 1];
+
+			box_grow(c, x - h, y - h, x + h, y + h);
+		}
+	}
+	if (c[0] > c[2]) {
+		memset(c, 0, sizeof c);
+	}
+	memcpy(f->court, c, sizeof c);
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
@@ -668,6 +710,9 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 				pcb_error(b, line, "%s: a bad drill line",
 					  f->name);
 			}
+		} else if (n == 2 && !strcmp(w[0], "court") &&
+			   !strcmp(w[1], "none")) {
+			f->nocourt = 1;
 		} else if (!strcmp(w[0], "court")) {
 			if (!court_record(f, w, n)) {
 				pcb_error(b, line, "%s: a bad courtyard",
@@ -701,6 +746,13 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 	}
 	free(buf);
 	free((void *)w);
+	if (f->nocourt && f->ncourt) {
+		pcb_error(b, line, "%s: court none and a court record",
+			  f->name);
+	}
+	if (f->nocourt) {
+		extent(f);
+	}
 }
 
 static struct fp *footprint(struct pcb *b, const struct fp_search *fs,
@@ -1599,6 +1651,9 @@ void pcb_court(const struct pcb_part *q, double c[4])
 
 size_t pcb_ncourt(const struct pcb_part *q)
 {
+	if (q->fp->nocourt) {
+		return 0;
+	}
 	return q->fp->ncourt ? q->fp->ncourt : 1;
 }
 
@@ -1708,6 +1763,17 @@ double pcb_court_dist(const struct pcb_part *q, double x, double y)
 double pcb_court_edge(const struct pcb *b, const struct pcb_part *q, double in)
 {
 	double d = HUGE_VAL;
+
+	if (q->fp->nocourt) {
+		double c[4];
+
+		pcb_court(q, c);
+		c[0] += in;
+		c[1] += in;
+		c[2] -= in;
+		c[3] -= in;
+		return pcb_edge_dist(b, 1, c, 0, NULL);
+	}
 
 	for (size_t i = 0; i < pcb_ncourt(q); i++) {
 		struct fp_court a = pcb_court_piece(q, i);

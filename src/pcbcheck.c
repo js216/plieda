@@ -4234,7 +4234,7 @@ static void part_rooms(const struct pcb *b, const struct pcb_part *op,
 	double oc[4];
 
 	pcb_court(op, oc);
-	if (op->bottom == bottom) {
+	if (op->bottom == bottom && !op->fp->nocourt) {
 		rooms_to(c, oc, r);
 	}
 	for (size_t k = 0; k < op->fp->npad; k++) {
