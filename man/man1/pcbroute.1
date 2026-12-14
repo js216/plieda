@@ -153,7 +153,10 @@ answers, plainest first: no way (move, pass, hop, last on LAYER PIN
 PIN), no room for a via, copper not laid, a track statement not laid,
 a via in no region, a connection lost to a block, a pair with no room,
 a part with no place, a round over 2 s.
-A pass of a net that found no way is named only if the net, laid alone
-anew on trial, routes whole without it.
+A pass of a net that found no way is named only if the net, its
+copper laid so far kept, joins whole without it on trial.
+A net in the way that was laid before in the round, or by a block's
+round, is told as walling the connection in, with the path statement
+that lays it first.
 .SH SEE ALSO
 pcb(5), pcbplace(1), pcbcheck(1), pcbgerber(1)

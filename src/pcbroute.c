@@ -2518,6 +2518,29 @@ static const char *way_part(const struct router *rt, const char *who)
 
 static int net_of_name(const struct router *rt, const char *name);
 
+// Whether net n has copper this round laid, not kept.
+static int laid_here(const struct router *rt, int n)
+{
+	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
+		if (rt->b.link[l].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The block statement whose round laid copper of net n kept here, or
+// -1.
+static long laid_by_block(const struct router *rt, int n)
+{
+	for (size_t l = rt->ours; n >= 0 && l < rt->nkept; l++) {
+		if (rt->b.link[l].net == n && rt->owner[l - rt->ours] >= 0) {
+			return rt->owner[l - rt->ours];
+		}
+	}
+	return -1;
+}
+
 // Tells in stuck where the connection cn from pad a to pad b (to, the
 // words between them) found no way: the point near, what is in the way
 // there, and the answers, the plainest first: move what is in the way
@@ -2553,6 +2576,28 @@ static void tell_stuck(struct router *rt, const struct conn *cn,
 				       "; or hop %s under %s crosses its track "
 				       "by a via each side of it",
 				       pin_a, what);
+		if (laid_here(rt, net_of_name(rt, what))) {
+			// Laid before it in this round: the order walls it.
+			len += (size_t)snprintf(
+				on + len, sizeof on - len,
+				"; %s, laid before %s in this round, walls "
+				"it in: statements lay their tracks first, in "
+				"source order, so a path of %s before any of "
+				"%s lays it first",
+				what, rt->b.net[cn->net].name,
+				rt->b.net[cn->net].name, what);
+		} else if (laid_by_block(rt, net_of_name(rt, what)) >= 0) {
+			long g = laid_by_block(rt, net_of_name(rt, what));
+
+			len += (size_t)snprintf(
+				on + len, sizeof on - len,
+				"; %s, laid by the round of block %s before "
+				"this round, walls it in: a path of %s between "
+				"pins of that block lays it in that round, in "
+				"source order with its statements",
+				what, rt->b.stmt[g].w[1],
+				rt->b.net[cn->net].name);
+		}
 	}
 	for (size_t l = 0; l < rt->b.nlayer && len + 1 < sizeof on; l++) {
 		if (rt->b.layer[l].kind == LAYER_SIGNAL &&
@@ -5235,8 +5280,8 @@ static void free_pairs(struct router *rt, struct net_ends *ne,
 static int route_net(struct router *rt, int n, int stmts);
 
 // Whether pass strip i of net n is in the way of what it found no way
-// for: the net, its copper all taken up, routes whole without it, tried
-// in a process of its own, on trial, so the round's copper stays.
+// for: the net, its copper laid so far kept, joins whole without it,
+// tried in a process of its own, on trial, so the round's copper stays.
 static int pass_blocks(struct router *rt, int n, size_t i)
 {
 	pid_t pid = 0;
@@ -5252,11 +5297,6 @@ static int pass_blocks(struct router *rt, int n, size_t i)
 		rt->b.mute = 1;
 		// On no layer: the strip is gone.
 		rt->b.closed[i].layer = (int)rt->b.nlayer;
-		for (size_t l = 0; l < rt->b.nlink; l++) {
-			if (rt->b.link[l].net == n) {
-				rip(rt, n, (long)l);
-			}
-		}
 		rt->done[n] = 0;
 		rt->trial = 1;
 		_exit(route_net(rt, n, 1) ? 0 : 1);
