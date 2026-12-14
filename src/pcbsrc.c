@@ -5303,7 +5303,7 @@ int pcb_is_via_by(const struct pcb_stmt *st)
 int pcb_is_via(const struct pcb_stmt *st)
 {
 	return !strcmp(st->w[0], "via") && !pcb_is_via_by(st) &&
-	       (st->n == 3 || st->n == 4 ||
+	       (st->n == 2 || st->n == 3 || st->n == 4 ||
 		(st->n == VIA_AT_WORDS && !strcmp(st->w[2], "at") &&
 		 !strcmp(st->w[5], "of")));
 }
@@ -5504,8 +5504,17 @@ static void read_vias(struct pcb *b)
 			read_via_by(b, st);
 		} else if (!pcb_is_via(st)) {
 			pcb_error(b, st->line,
-				  "via PIN WAY, via PIN WAY DIST, via PIN at "
-				  "DX DY of PART, or via PIN by PIN2");
+				  "via PIN, via PIN WAY, via PIN WAY DIST, via "
+				  "PIN at DX DY of PART, or via PIN by PIN2");
+		} else if (st->n == 3 && strcmp(st->w[2], "right") != 0 &&
+			   strcmp(st->w[2], "up") != 0 &&
+			   strcmp(st->w[2], "left") != 0 &&
+			   strcmp(st->w[2], "down") != 0) {
+			pcb_error(b, st->line,
+				  "via PIN WAY: WAY right, up, left or down, "
+				  "not %s; via PIN with no way takes the "
+				  "shortest that fits",
+				  st->w[2]);
 		} else if (st->n == VIA_AT_WORDS &&
 			   (!pcb_pin(b, st->w[1], &p) ||
 			    !number(st->w[3], &d[0]) ||

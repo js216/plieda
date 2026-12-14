@@ -65,7 +65,7 @@ path NET PIN PIN...
 fork NET PIN to PIN PIN
 pair NET NET [GAP]
 pass NET WAY of THING [to THING]
-via PIN WAY [DIST]
+via PIN [WAY [DIST]]
 via PIN at DX DY of PART
 via PIN by PIN2
 on LAYER NET
@@ -364,7 +364,12 @@ own copper at its own pad never closes its pass.
 In a block's round it holds only where the round knows THING.
 .TP
 .B via
-WAY: nearest clear place straight out that way only; WAY DIST: exactly DIST
+No WAY: the way of the shortest neck that fits (of a tie, the way out of
+the part, else the first of right, up, left, down), told in a note.
+WAY: nearest clear place straight out that way only, its fault of no
+room naming each way that fits and its via's distance from the pad's
+center.
+WAY DIST: exactly DIST
 (0 to 10) from the pad's center; at DX DY of PART: exactly there.
 An exact place not clear is the fault no room for the via.
 by PIN2: no via, joining the plane through PIN2's via by copper a
