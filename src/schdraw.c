@@ -229,6 +229,10 @@ struct draw {
 	// stands at the end of (bus_row, INT_MIN for none), and why it was
 	// not wired straight, if it was not (bus_why, "" if it was).
 	int *bus_row;
+	// The lines of the buses the drawing aside (seek_near) found, which
+	// the drawing anew keeps, nbus_kept of them.
+	int *bus_kept;
+	size_t nbus_kept;
 	char (*bus_why)[BUS_WHY];
 	int verbose; // Whether -v tells the routes too.
 	// The labels a wire ran too near, of a drawing of the page tried
@@ -1975,11 +1979,21 @@ static int bus_flags(struct draw *dr)
 			int y = up ? y0 + r : y0 - r;
 			struct sch_at at = { 0, 0, 0 };
 
+			if (!dr->seek_near && b < dr->nbus_kept) {
+				// The line the drawing aside found.
+				y = dr->bus_kept[b];
+				r = y == INT_MIN ? BUS_FAR : r;
+			}
+			if (y == INT_MIN) {
+				break;
+			}
+
 			q->x = q->y = 0;
 			at = sch_pin_at(q, 0);
 			q->x = xf - at.x;
 			q->y = y - at.y;
-			if (bus_flag_clear(dr, (size_t)f, (int)k,
+			if ((!dr->seek_near && b < dr->nbus_kept) ||
+			    bus_flag_clear(dr, (size_t)f, (int)k,
 					   left ? hi : lo, y)) {
 				dr->bus_row[b] = y;
 				break;
@@ -1992,10 +2006,20 @@ static int bus_flags(struct draw *dr)
 		}
 		moved = 1;
 	}
+	if (dr->seek_near) {
+		free(dr->bus_kept);
+		dr->bus_kept =
+			sch_alloc((dr->sch.nbus + 1) * sizeof *dr->bus_kept);
+		dr->nbus_kept = dr->sch.nbus;
+		for (size_t b = 0; b < dr->sch.nbus; b++) {
+			dr->bus_kept[b] = dr->bus_row[b];
+		}
+	}
 	return moved;
 }
 
-// Joins each pin of group g to its bus on line y, the nearest first;
+// Joins each pin of group g to its bus on line y, the nearest first, one
+// that points to it straight there if it can;
 // returns 0 if one finds no way, and names it into why.
 static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y,
 		     char *why)
@@ -2025,6 +2049,13 @@ static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y,
 			continue;
 		}
 		lg.s = gp->p[best];
+		if (gp->p[best].dir % 2 &&
+		    (gp->p[best].dir == SCH_U) == (y > gp->p[best].y) &&
+		    lay_line(dr, g, gp->p[best],
+			     (struct sch_at){ gp->p[best].x, y, SCH_R })) {
+			// Straight to it.
+			continue;
+		}
 		if (!route(dr, &lg)) {
 			const struct sch_end *e =
 				&t->end[dr->groups[g].end[best]];
@@ -2095,7 +2126,8 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 		}
 		if (bus_drops(dr, g, gp, y, why)) {
 			trim_ends(dr, g);
-			dr->bus_why[b][0] = 0;
+			dr->bus_why[b][0] =
+				strcmp(dr->bus_why[b], "flag") ? 0 : 'f';
 			return 1;
 		}
 		if (k == 1 || dr->bus_row[b] != INT_MIN) {
@@ -10485,6 +10517,9 @@ int main(int argc, char **argv)
 			ctx.near_box = NULL;
 			ctx.nnear = 0;
 		}
+		free(ctx.bus_kept);
+		ctx.bus_kept = NULL;
+		ctx.nbus_kept = 0;
 		faults += pf;
 		fault_records(from);
 		note_bodies(&bodies, &ctx.sch);
