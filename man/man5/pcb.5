@@ -211,8 +211,16 @@ the planes, the regions and the areas keep rule clearance alone;
 .IR pcbcheck (1)
 faults what is nearer than a class's clearance.
 .PP
-decap CAP.PIN PIN L allows L for that one join where no place is
-nearer:
+decap CAP.PIN PIN L pairs a decoupling capacitor with the pin it
+decouples, whichever load is nearer, and allows L for that one join
+where no place is nearer; CAP.PIN is its supply pin, on PIN's net,
+else a fault.
+A load on a supply is a part of three pins or more with a pin on a
+ground (a net whose name holds GND), or with one pin alone on the
+supply: a part of two pins on one supply and none on a ground (a
+trimmer as a rheostat) is no load.
+Without a decap statement a capacitor decouples the pin of a load on
+its supply nearest its center:
 .PP
 .nf
 decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
@@ -235,8 +243,8 @@ It narrows for every via placed exactly, whichever is laid first; for
 a via placed otherwise, only one laid before it.
 A decoupling capacitor (symbol capacitor, two pins, one on a net whose
 name holds GND, one on a power-class plane net) whose center is within
-its own length of a pad of that net on a part of three pins or more is
-joined to that pad by a track of its own, as wide as its neck.
+its own length of the pad of the pin it decouples (Rules) is joined
+to that pad by a track of its own, as wide as its neck.
 .SS Planes
 At least one layer is a signal layer; layers stack in the order of
 their first statements.

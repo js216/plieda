@@ -2133,9 +2133,82 @@ static int is_supply(const struct pcb *b, int n)
 	       !pcb_ground(b, n);
 }
 
+// Whether part q is a load on supply net n: of SUPPLY_PINS pads or
+// more, and with a pad on a ground or but one pin on n; a part of two
+// pins or more on n and none on a ground (a trimmer as a rheostat) is
+// no load.
+static int load_on(const struct pcb *b, size_t q, int n)
+{
+	const struct pcb_part *p = &b->part[q];
+	const char *on = NULL;
+	int two = 0;
+
+	if (!p->placed || !p->fp || p->fp->npad < SUPPLY_PINS) {
+		return 0;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		int m = pcb_net_of(b, q, k);
+
+		if (pcb_ground(b, m)) {
+			return 1;
+		}
+		if (m == n) {
+			two = two || (on && strcmp(on, p->fp->pad[k].name));
+			on = p->fp->pad[k].name;
+		}
+	}
+	return !two;
+}
+
+// The pin a decap statement, decap CAP.PIN PIN L, names for the
+// capacitor of dc (CAP.PIN its pad on its supply), PIN on its supply,
+// into dc with how far its nearest pad is from (x, y); 0 if none does.
+static int stated_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		      double y)
+{
+	const struct fp *cf = b->part[dc->part].fp;
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		struct pcb_end c = { 0, 0 };
+		struct pcb_end e = { 0, 0 };
+		const struct fp *f = NULL;
+		int found = 0;
+
+		if (strcmp(st->w[0], "decap") != 0 || st->n != 4 ||
+		    !pcb_pin(b, st->w[1], &c) || c.part != dc->part ||
+		    strcmp(cf->pad[c.pad].name, cf->pad[dc->pad].name) != 0 ||
+		    !pcb_pin(b, st->w[2], &e) || e.part == dc->part ||
+		    !b->part[e.part].placed || !b->part[e.part].fp ||
+		    pcb_net_of(b, e.part, e.pad) != dc->net) {
+			continue;
+		}
+		f = b->part[e.part].fp;
+		dc->far = FAR;
+		for (size_t k = 0; k < f->npad; k++) {
+			struct pcb_spot s;
+			double d = 0;
+
+			if (strcmp(f->pad[k].name, f->pad[e.pad].name) != 0) {
+				continue;
+			}
+			pcb_spot(b, &b->part[e.part], k, &s);
+			d = pcb_spot_dist(&s, x, y);
+			if (d < dc->far) {
+				dc->far = d;
+				dc->pin = (struct pcb_end){ e.part, k };
+				found = 1;
+			}
+		}
+		if (found) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // The supply pin of the net of dc nearest the center (x, y) of its
-// capacitor: a pad of a placed part of SUPPLY_PINS pads or more; 0 if
-// there is none.
+// capacitor: a pad of a load on it (load_on); 0 if there is none.
 static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 		      double y)
 {
@@ -2148,8 +2221,8 @@ static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 		struct pcb_spot s;
 		double d = 0;
 
-		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
-		    p->fp->npad < SUPPLY_PINS) {
+		if (nt->end[i].part == dc->part ||
+		    !load_on(b, nt->end[i].part, dc->net)) {
 			continue;
 		}
 		pcb_spot(b, p, nt->end[i].pad, &s);
@@ -2201,7 +2274,8 @@ static int decap_of(const struct pcb *b, size_t q, struct pcb_decap *dc,
 	pcb_spot(b, p, 1, &s1);
 	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
 		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
-	return supply_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
+	return stated_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2) ||
+	       supply_pin(b, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
 }
 
 int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc)

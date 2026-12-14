@@ -3842,6 +3842,7 @@ static void decap_stmts(struct check *ck)
 	for (size_t i = 0; i < ck->b.nown; i++) {
 		const struct pcb_stmt *st = &ck->b.stmt[i];
 		struct pcb_end e;
+		struct pcb_end o;
 		char *end = NULL;
 		double l = 0;
 
@@ -3852,11 +3853,18 @@ static void decap_stmts(struct check *ck)
 			l = strtod(st->w[3], &end);
 		}
 		if (st->n != 4 || !pcb_pin(&ck->b, st->w[1], &e) ||
-		    !pcb_pin(&ck->b, st->w[2], &e) || !end || *end || l <= 0) {
+		    !pcb_pin(&ck->b, st->w[2], &o) || !end || *end || l <= 0) {
 			pcb_error(&ck->b, st->line,
 				  "decap CAP.PIN PIN L: a pin of a capacitor, "
 				  "the pin it decouples and the most copper "
 				  "between, in mm");
+		} else if (pcb_net_of(&ck->b, e.part, e.pad) < 0 ||
+			   pcb_net_of(&ck->b, e.part, e.pad) !=
+				   pcb_net_of(&ck->b, o.part, o.pad)) {
+			pcb_error(&ck->b, st->line,
+				  "decap %s %s: the capacitor's supply pin "
+				  "and the pin it decouples, on one net",
+				  st->w[1], st->w[2]);
 		}
 	}
 }
