@@ -6213,15 +6213,18 @@ static int place_seed(struct reader *rd, size_t k)
 }
 
 // Places the parts that are ready, the best ranked first, but not
-// those placed between pins unless between is set.
-static void place_ready(struct reader *rd, int between)
+// those placed between pins unless between is set.  Returns whether it
+// placed any.
+static int place_ready(struct reader *rd, int between)
 {
+	int any = 0;
+
 	for (;;) {
 		long best = best_ready(rd, between);
 		int ok = 1;
 
 		if (best < 0) {
-			return;
+			return any;
 		}
 		// A part placed next to others, or across two lines, keeps
 		// off their flags: those stand first, all their branches
@@ -6262,11 +6265,23 @@ static void place_ready(struct reader *rd, int between)
 
 			commit(rd, (size_t)best);
 			rd->seed[u] = rd->seed[u] < 0 ? best : rd->seed[u];
+			any = 1;
 		} else {
 			rd->dead[best] =
 				1; // Told, and left out of the drawing.
 		}
 	}
+}
+
+// Places the parts that are ready, those placed between pins once the
+// rest and their flags stand; then, round after round, what hangs from
+// a part placed between, till none is left ready.
+static void place_rounds(struct reader *rd)
+{
+	do {
+		place_ready(rd, 0);
+		place_flags(rd);
+	} while (place_ready(rd, 1));
 }
 
 // How far the wire out of pin i runs straight on its line to the pin
@@ -6773,9 +6788,7 @@ static void place_bottom(struct reader *rd)
 			q->x++;
 		}
 		commit(rd, k);
-		place_ready(rd, 0);
-		place_flags(rd);
-		place_ready(rd, 1);
+		place_rounds(rd);
 		for (size_t i = 0; i < n; i++) {
 			if (hid[i]) {
 				rd->placed[i] = 1;
@@ -7476,9 +7489,7 @@ static void lay_blocks(struct reader *rd)
 			continue;
 		}
 		rd->block = (long)u;
-		place_ready(rd, 0);
-		place_flags(rd);
-		place_ready(rd, 1);
+		place_rounds(rd);
 		place_flags(rd);
 		center_besides(rd);
 		for (size_t i = 0; i < rd->s->npart; i++) {
