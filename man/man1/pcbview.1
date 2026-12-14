@@ -102,14 +102,26 @@ in the corner, till the next key or click.
 .PP
 The o key opens a box at the pointer for a note: a remark on what is
 there, kept in the file of the notes (below) for whoever reads it.
-The box takes printable characters and BackSpace; Enter or its OK
-button keeps the note, Esc closes the box, its Delete button deletes
-the note.
-While it is open, the keys go to it, and the left button to its
-buttons alone.
+The text wraps at spaces to lines of 40 characters at most (fewer in
+a narrow window), the box growing down.
+Typing goes in at the cursor, over the text selected: Left, Right,
+Home and End move the cursor (with Shift, selecting), BackSpace and
+Delete take out the text selected or the character before or after
+the cursor; a click in the text puts the cursor there (with Shift,
+selecting to it), a drag selects, Ctrl-A selects all.
+Ctrl-C copies the text selected to the clipboard (CLIPBOARD), Ctrl-X
+cuts it, Ctrl-V pastes the clipboard; the text selected is the
+PRIMARY selection, which the middle button pastes where it is
+clicked in the box.
+A pasted line's end becomes a space, a character not ASCII a ?.
+Enter or the box's OK button keeps the note, Esc closes the box, its
+Delete button deletes the note.
+While the box is open, the keys go to it, and the left button to it
+alone.
 A note shows as a marker, its number in a box over a tail down to its
 point, on its side, in either view, alone.
-The pointer over a marker shows the note's text; a click on the
+The pointer over a marker shows the note's text, wrapped as in its
+box; a click on the
 marker, or o over it, opens its box again: OK keeps the text as
 edited, a text emptied or Delete deletes the note.
 Notes print nothing on stdout.

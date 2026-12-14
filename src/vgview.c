@@ -850,11 +850,12 @@ enum {
 	NOTE_OP = 8, // and for add, edit or delete.
 	NOTE_PAD = 4, // The margin of the number of a marker,
 	NOTE_TAIL = 7, // and its tail, from its point up.
-	NOTE_FIELD = 360, // The least width of the field of the box,
-	NOTE_GAP = 6, // the gap between its parts,
-	NOTE_WRAP = 480, // and the widest line of a note shown.
-	NOTE_ROWS = 64, // The lines of a note shown, the most,
-	NOTE_CHARS = 64, // and the characters of one, past NOTE_WRAP.
+	NOTE_GAP = 6, // The gap between the parts of the box.
+	NOTE_COLS = 40, // The characters of a line of a note, the most,
+	NOTE_LEAST = 8, // and the least, whatever the window,
+	NOTE_ROWS = (VG_NOTE_LEN / NOTE_LEAST) + 1, // and its lines.
+	DEL = 0x7F, // The character of no print past the printable ones.
+	CHAR_BITS = 8, // The format of a property of characters.
 	NOTE_MODE = 0644 // The mode of the file of the notes, made.
 };
 
@@ -862,6 +863,8 @@ enum {
 // overlay is not in linear light).
 static const double note_ink[3] = { 1, 0.75, 0.1 };
 static const double note_lit[3] = { 1, 0.95, 0.5 };
+static const double note_sel_ink[3] = { 0.2, 0.35, 0.7 }; // Text selected.
+#define NOTE_SHARE 0.6 // The share of the window a note's line takes, the most.
 
 // The index of the note of id, -1 for none.
 static long note_index(const struct vg *vg, long id)
@@ -1277,12 +1280,14 @@ static void note_open(struct vg *vg)
 		vg->note_y = nt->y;
 		(void)snprintf(vg->note_text, sizeof vg->note_text, "%s",
 			       nt->text);
+		vg->note_cur = vg->note_mark = strlen(vg->note_text);
 		pixel_of(vg, nt->x, nt->y, &px, &py);
 	} else {
 		where_now(vg, vg->note_where);
 		vg->note_x = w.x;
 		vg->note_y = w.y;
 		*vg->note_text = 0;
+		vg->note_cur = vg->note_mark = 0;
 	}
 	free(vg->note_sel);
 	vg->note_sel = note_sel(vg, (int)lround(px), (int)lround(py));
@@ -1291,6 +1296,7 @@ static void note_open(struct vg *vg)
 static void note_close(struct vg *vg)
 {
 	vg->noting = 0;
+	vg->note_drag = 0;
 	free(vg->note_sel);
 	vg->note_sel = NULL;
 }
@@ -1373,30 +1379,316 @@ static void note_ok(struct vg *vg)
 	note_close(vg);
 }
 
-// A key while the box is open: Enter OK, Esc closes it, BackSpace takes
-// back a character, a printable one is typed.
-static void note_key(struct vg *vg, KeySym k)
-{
-	size_t n = strlen(vg->note_text);
+// The X selections: PRIMARY (what is selected, pasted by the middle
+// button) and CLIPBOARD (Ctrl-C, Ctrl-V), each with the text the
+// viewer holds while it owns it (clip), answered to any client that
+// asks, as UTF8_STRING or STRING; and what is pasted, asked for into
+// a property of the window and read when it comes.
 
+static Atom a_clipboard, a_utf8, a_targets, a_paste, a_incr;
+
+// The atoms, once the display is open.
+static void clip_atoms(Display *d)
+{
+	a_clipboard = XInternAtom(d, "CLIPBOARD", False);
+	a_utf8 = XInternAtom(d, "UTF8_STRING", False);
+	a_targets = XInternAtom(d, "TARGETS", False);
+	a_paste = XInternAtom(d, "VG_PASTE", False);
+	a_incr = XInternAtom(d, "INCR", False);
+}
+
+// The index of the text kept for selection sel (0 PRIMARY, 1
+// CLIPBOARD).
+static int clip_of(Atom sel)
+{
+	return sel == a_clipboard;
+}
+
+// Makes the n bytes of s the text of selection sel, the window its
+// owner.
+static void clip_own(struct vg *vg, Atom sel, const char *s, size_t n)
+{
+	int i = clip_of(sel);
+
+	free(vg->clip[i]);
+	vg->clip[i] = xmalloc(n + 1);
+	memcpy(vg->clip[i], s, n);
+	vg->clip[i][n] = 0;
+	XSetSelectionOwner(vg->dpy, sel, vg->win, vg->xtime);
+}
+
+// Another client asks for a selection the window owns: its text, or
+// the targets it is given as; else none.
+static void clip_request(struct vg *vg, const XSelectionRequestEvent *r)
+{
+	XEvent re;
+	Atom prop = r->property != None ? r->property : r->target;
+	const char *t = r->selection == XA_PRIMARY ||
+					r->selection == a_clipboard ?
+				vg->clip[clip_of(r->selection)] :
+				NULL;
+
+	memset(&re, 0, sizeof re);
+	re.xselection.type = SelectionNotify;
+	re.xselection.requestor = r->requestor;
+	re.xselection.selection = r->selection;
+	re.xselection.target = r->target;
+	re.xselection.time = r->time;
+	re.xselection.property = None;
+	if (t && r->target == a_targets) {
+		Atom list[3] = { a_targets, a_utf8, XA_STRING };
+
+		XChangeProperty(vg->dpy, r->requestor, prop, XA_ATOM,
+				PROP_LONGS, PropModeReplace,
+				(const unsigned char *)list, 3);
+		re.xselection.property = prop;
+	} else if (t && (r->target == a_utf8 || r->target == XA_STRING)) {
+		XChangeProperty(vg->dpy, r->requestor, prop, r->target,
+				CHAR_BITS, PropModeReplace,
+				(const unsigned char *)t, (int)strlen(t));
+		re.xselection.property = prop;
+	}
+	(void)XSendEvent(vg->dpy, r->requestor, False, 0, &re);
+}
+
+// A selection the window owned taken by another: its text dropped.
+static void clip_clear(struct vg *vg, Atom sel)
+{
+	int i = clip_of(sel);
+
+	free(vg->clip[i]);
+	vg->clip[i] = NULL;
+}
+
+// Asks for selection sel as text (UTF8_STRING, then STRING if that
+// fails), to paste into the box once it comes.
+static void clip_ask(struct vg *vg, Atom sel, Atom as)
+{
+	XConvertSelection(vg->dpy, sel, as, a_paste, vg->win, vg->xtime);
+}
+
+static void note_insert(struct vg *vg, const char *s, size_t n);
+
+// What was asked for has come (or not): pasted into the box, if open.
+static void clip_came(struct vg *vg, const XSelectionEvent *e)
+{
+	Atom type = None;
+	int format = 0;
+	unsigned long n = 0;
+	unsigned long left = 0;
+	unsigned char *data = NULL;
+
+	if (e->property == None) {
+		if (e->target == a_utf8) {
+			clip_ask(vg, e->selection, XA_STRING);
+		}
+		return;
+	}
+	if (XGetWindowProperty(vg->dpy, vg->win, a_paste, 0,
+			       VG_NOTE_LEN / 4 + 1, True, AnyPropertyType,
+			       &type, &format, &n, &left, &data) != Success) {
+		return;
+	}
+	if (vg->noting && type != a_incr && format == CHAR_BITS && data) {
+		note_insert(vg, (const char *)data, (size_t)n);
+	}
+	if (data) {
+		XFree(data);
+	}
+}
+
+// The editing of a note's text in its box: a cursor (note_cur) and a
+// mark, the text between them selected; the text wrapped to lines of
+// at most NOTE_COLS characters, or fewer as the window is narrow, at a
+// space where one is.
+
+// The advance of a character of the stroke font, in pixels.
+static double advance(void)
+{
+	return stroke_width("xx", VG_CAP) - stroke_width("x", VG_CAP);
+}
+
+// The characters of a line of a note, as the window allows.
+static size_t note_cols(const struct vg *vg)
+{
+	size_t n = (size_t)fmax(0, floor(vg->w * NOTE_SHARE / advance()));
+
+	return n > NOTE_COLS ? NOTE_COLS : n < NOTE_LEAST ? NOTE_LEAST : n;
+}
+
+// The lines of text t, at most n characters each: line k from at[k] to
+// end[k], the space it breaks at not in it; their number, at least
+// one, at most NOTE_ROWS (the last then as long as is left).
+static int wrap_text(const char *t, size_t n, size_t *at, size_t *end)
+{
+	size_t len = strlen(t);
+	size_t s = 0;
+
+	for (int k = 0;; k++) {
+		size_t sp = s + n;
+
+		at[k] = s;
+		if (len - s <= n || k == NOTE_ROWS - 1) {
+			end[k] = len;
+			return k + 1;
+		}
+		while (sp > s && t[sp] != ' ') {
+			sp--;
+		}
+		end[k] = sp > s ? sp : s + n;
+		s = sp > s ? sp + 1 : s + n;
+	}
+}
+
+// The line of index c of the lines wrapped (nl of them).
+static int line_of(const size_t *at, int nl, size_t c)
+{
+	int k = 0;
+
+	while (k + 1 < nl && at[k + 1] <= c) {
+		k++;
+	}
+	return k;
+}
+
+// The text selected, from *a to *b (empty if they meet).
+static void note_range(const struct vg *vg, size_t *a, size_t *b)
+{
+	*a = vg->note_cur < vg->note_mark ? vg->note_cur : vg->note_mark;
+	*b = vg->note_cur < vg->note_mark ? vg->note_mark : vg->note_cur;
+}
+
+// The text selected taken out, the cursor where it was.
+static void note_erase(struct vg *vg)
+{
+	size_t a = 0;
+	size_t b = 0;
+
+	note_range(vg, &a, &b);
+	memmove(vg->note_text + a, vg->note_text + b,
+		strlen(vg->note_text + b) + 1);
+	vg->note_cur = vg->note_mark = a;
+}
+
+// The n bytes of s typed or pasted at the cursor over the text
+// selected: a line's end, a tab or any control as a space, a character
+// not ASCII as ?, as much as there is room for.
+static void note_insert(struct vg *vg, const char *s, size_t n)
+{
+	size_t len = 0;
+	size_t room = 0;
+	size_t k = 0;
+	char *in = xmalloc(n + 1);
+
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (c >= UTF8_ON && c < UTF8_TOP) {
+			continue; // A byte going on a character.
+		}
+		in[k++] = c >= UTF8_TOP	      ? '?' :
+			  c < ' ' || c == DEL ? ' ' :
+						(char)c;
+	}
+	note_erase(vg);
+	len = strlen(vg->note_text);
+	room = sizeof vg->note_text - 1 - len;
+	k = k < room ? k : room;
+	memmove(vg->note_text + vg->note_cur + k, vg->note_text + vg->note_cur,
+		len - vg->note_cur + 1);
+	memcpy(vg->note_text + vg->note_cur, in, k);
+	vg->note_cur += k;
+	vg->note_mark = vg->note_cur;
+	free(in);
+}
+
+// The text selected owned as PRIMARY, if any.
+static void note_primary(struct vg *vg)
+{
+	size_t a = 0;
+	size_t b = 0;
+
+	note_range(vg, &a, &b);
+	if (b > a) {
+		clip_own(vg, XA_PRIMARY, vg->note_text + a, b - a);
+	}
+}
+
+// A key while the box is open, with the modifiers of state: Enter OK,
+// Esc closes it; Left, Right, Home, End move the cursor (with Shift,
+// selecting); BackSpace and Delete take out the text selected, or the
+// character before or after the cursor; Ctrl-A selects all, Ctrl-C
+// copies, Ctrl-X cuts, Ctrl-V pastes; a printable character is typed
+// over the text selected.
+static void note_key(struct vg *vg, KeySym k, unsigned state)
+{
+	size_t len = strlen(vg->note_text);
+	size_t a = 0;
+	size_t b = 0;
+	int shift = (state & (unsigned)ShiftMask) != 0;
+	int ctrl = (state & (unsigned)ControlMask) != 0;
+	size_t to = vg->note_cur;
+
+	note_range(vg, &a, &b);
+	k = k == XK_KP_Left   ? XK_Left :
+	    k == XK_KP_Right  ? XK_Right :
+	    k == XK_KP_Home   ? XK_Home :
+	    k == XK_KP_End    ? XK_End :
+	    k == XK_KP_Delete ? XK_Delete :
+				k;
 	if (k == XK_Escape) {
 		note_close(vg);
 	} else if (k == XK_Return || k == XK_KP_Enter) {
 		note_ok(vg);
-	} else if (k == XK_BackSpace && n) {
-		vg->note_text[n - 1] = 0;
-	} else if (k >= XK_space && k <= XK_asciitilde &&
-		   n + 1 < sizeof vg->note_text) {
-		vg->note_text[n] = (char)k;
-		vg->note_text[n + 1] = 0;
+	} else if (ctrl && (k == XK_a || k == XK_A)) {
+		vg->note_mark = 0;
+		vg->note_cur = len;
+		note_primary(vg);
+	} else if (ctrl && (k == XK_c || k == XK_C || k == XK_x || k == XK_X)) {
+		if (b > a) {
+			clip_own(vg, a_clipboard, vg->note_text + a, b - a);
+		}
+		if (b > a && (k == XK_x || k == XK_X)) {
+			note_erase(vg);
+		}
+	} else if (ctrl && (k == XK_v || k == XK_V)) {
+		clip_ask(vg, a_clipboard, a_utf8);
+	} else if (k == XK_Left || k == XK_Right || k == XK_Home ||
+		   k == XK_End) {
+		to = k == XK_Home    ? 0 :
+		     k == XK_End     ? len :
+		     !shift && b > a ? (k == XK_Left ? a : b) :
+		     k == XK_Left    ? (to ? to - 1 : 0) :
+				       (to < len ? to + 1 : len);
+		vg->note_cur = to;
+		if (!shift) {
+			vg->note_mark = to;
+		}
+		note_primary(vg);
+	} else if ((k == XK_BackSpace || k == XK_Delete) && b > a) {
+		note_erase(vg);
+	} else if (k == XK_BackSpace && a) {
+		vg->note_mark = a - 1;
+		note_erase(vg);
+	} else if (k == XK_Delete && a < len) {
+		vg->note_mark = a + 1;
+		note_erase(vg);
+	} else if (!ctrl && k >= XK_space && k <= XK_asciitilde) {
+		char c = (char)k;
+
+		note_insert(vg, &c, 1);
 	}
 }
 
 // The box open, in pixels of the frame (y up): b its whole, the field
-// of the text, and the buttons OK and Delete (left, bottom, right, top
-// each); below and right of its point, within the window.
+// of the text (its lines as wrap makes them, nl of them, from at and
+// end), and the buttons OK and Delete (left, bottom, right, top each);
+// below and right of its point, within the window, growing down with
+// the lines.
 struct note_box {
 	double b[4], field[4], ok[4], del[4];
+	size_t at[NOTE_ROWS], end[NOTE_ROWS];
+	int nl;
 };
 
 static double row_h(void)
@@ -1404,41 +1696,61 @@ static double row_h(void)
 	return VG_CAP * 4 / 3 + (2 * PAD_Y);
 }
 
-static struct note_box note_box(const struct vg *vg)
+static void note_box(const struct vg *vg, struct note_box *nb)
 {
-	struct note_box nb;
 	double px = 0;
 	double py = 0;
 	double h = row_h();
-	double w = fmax(NOTE_FIELD, stroke_width(vg->note_text, VG_CAP) +
-					    (2 * PAD_X) + VG_CAP);
 	double ok = stroke_width("OK", VG_CAP) + (2 * PAD_X);
 	double del = stroke_width("Delete", VG_CAP) + (2 * PAD_X);
+	double w = 0;
+	double fh = 0;
 	double left = 0;
 	double top = 0;
+	size_t cols = note_cols(vg);
 
-	w = fmin(w, vg->w - (4 * NOTE_GAP));
+	nb->nl = wrap_text(vg->note_text, cols, nb->at, nb->end);
+	w = fmax(ok + del + NOTE_GAP,
+		 ((double)cols * advance()) + (2 * PAD_X) + VG_CAP);
+	fh = (nb->nl * HELP_LEAD) + (2 * PAD_Y);
 	pixel_of(vg, vg->note_x, vg->note_y, &px, &py);
 	left = fmax(0, fmin(px + NOTE_GAP, vg->w - w - (2 * NOTE_GAP)));
 	top = vg->h - py - NOTE_GAP;
-	top = fmin(vg->h - vg->top, fmax(top, (3 * h) + (4 * NOTE_GAP)));
-	nb.b[0] = left;
-	nb.b[2] = left + w + (2 * NOTE_GAP);
-	nb.b[3] = top;
-	nb.b[1] = top - (3 * h) - (4 * NOTE_GAP);
-	nb.field[0] = left + NOTE_GAP;
-	nb.field[2] = nb.b[2] - NOTE_GAP;
-	nb.field[3] = top - NOTE_GAP - h;
-	nb.field[1] = nb.field[3] - h - NOTE_GAP;
-	nb.del[2] = nb.field[2];
-	nb.del[0] = nb.del[2] - del;
-	nb.del[3] = nb.field[1] - NOTE_GAP;
-	nb.del[1] = nb.b[1] + NOTE_GAP;
-	nb.ok[2] = nb.del[0] - NOTE_GAP;
-	nb.ok[0] = nb.ok[2] - ok;
-	nb.ok[1] = nb.del[1];
-	nb.ok[3] = nb.del[3];
-	return nb;
+	top = fmin(vg->h - vg->top, fmax(top, (2 * h) + fh + (4 * NOTE_GAP)));
+	nb->b[0] = left;
+	nb->b[2] = left + w + (2 * NOTE_GAP);
+	nb->b[3] = top;
+	nb->b[1] = top - (2 * h) - fh - (4 * NOTE_GAP);
+	nb->field[0] = left + NOTE_GAP;
+	nb->field[2] = nb->b[2] - NOTE_GAP;
+	nb->field[3] = top - NOTE_GAP - h;
+	nb->field[1] = nb->field[3] - fh - NOTE_GAP;
+	nb->del[2] = nb->field[2];
+	nb->del[0] = nb->del[2] - del;
+	nb->del[3] = nb->field[1] - NOTE_GAP;
+	nb->del[1] = nb->b[1] + NOTE_GAP;
+	nb->ok[2] = nb->del[0] - NOTE_GAP;
+	nb->ok[0] = nb->ok[2] - ok;
+	nb->ok[1] = nb->del[1];
+	nb->ok[3] = nb->del[3];
+}
+
+// The baseline of line k of the field.
+static double line_y(const struct note_box *nb, int k)
+{
+	return nb->field[3] - PAD_Y - VG_CAP - (k * HELP_LEAD);
+}
+
+// The index of the text nearest pixel (x, y) of the frame in the field.
+static size_t note_index_at(const struct note_box *nb, double x, double y)
+{
+	int k = (int)floor((nb->field[3] - PAD_Y - y) / HELP_LEAD);
+	double c = 0;
+
+	k = k < 0 ? 0 : k >= nb->nl ? nb->nl - 1 : k;
+	c = floor(((x - nb->field[0] - PAD_X) / advance()) + PIXEL_MIDDLE);
+	c = fmax(0, fmin(c, (double)(nb->end[k] - nb->at[k])));
+	return nb->at[k] + (size_t)c;
 }
 
 // Whether pixel (x, y) of the frame is in box b.
@@ -1458,35 +1770,85 @@ static void outline(const double b[4])
 	glEnd();
 }
 
-// A press of the left button at pixel (px, py) of the window while the
-// box is open: OK or Delete if on one; elsewhere nothing.
-static void note_press(struct vg *vg, int px, int py)
+// A mouse event while the box is open; whether it was the box's.  The
+// left button: on OK or Delete, that; in the field, the cursor there
+// (with Shift, the selection grown to it), and a drag selects; else
+// nothing.  The middle button in the box pastes PRIMARY there.
+static int note_mouse(struct vg *vg, const XEvent *e)
 {
-	struct note_box nb = note_box(vg);
+	struct note_box nb;
+	double x = e->xbutton.x;
+	double y = vg->h - e->xbutton.y;
+	unsigned b = e->xbutton.button;
 
-	if (in_box(nb.ok, px, vg->h - py)) {
-		note_ok(vg);
-	} else if (in_box(nb.del, px, vg->h - py)) {
-		note_delete(vg);
+	note_box(vg, &nb);
+	if (e->type == ButtonPress && b == BUTTON_SELECT) {
+		if (in_box(nb.ok, x, y)) {
+			note_ok(vg);
+		} else if (in_box(nb.del, x, y)) {
+			note_delete(vg);
+		} else if (in_box(nb.field, x, y)) {
+			vg->note_cur = note_index_at(&nb, x, y);
+			if (!(e->xbutton.state & (unsigned)ShiftMask)) {
+				vg->note_mark = vg->note_cur;
+			}
+			vg->note_drag = 1;
+		}
+		return 1;
+	}
+	if (e->type == ButtonPress && b == BUTTON_RULER && in_box(nb.b, x, y)) {
+		vg->note_cur = vg->note_mark =
+			in_box(nb.field, x, y) ? note_index_at(&nb, x, y) :
+						 vg->note_cur;
+		clip_ask(vg, XA_PRIMARY, a_utf8);
+		return 1;
+	}
+	if (e->type == MotionNotify && vg->note_drag) {
+		x = e->xmotion.x;
+		y = vg->h - e->xmotion.y;
+		vg->note_cur = note_index_at(&nb, x, y);
+		return 1;
+	}
+	if (e->type == ButtonRelease && b == BUTTON_SELECT && vg->note_drag) {
+		vg->note_drag = 0;
+		note_primary(vg);
+		return 1;
+	}
+	return 0;
+}
+
+// The lines of text t, wrapped as nb's are, from pixel (x, y) of the
+// frame down, a line HELP_LEAD below the last.
+static void wrapped(struct vg *vg, const char *t, const size_t *at,
+		    const size_t *end, int nl, double x, double y)
+{
+	char line[VG_NOTE_LEN];
+
+	for (int k = 0; k < nl; k++) {
+		(void)snprintf(line, sizeof line, "%.*s", (int)(end[k] - at[k]),
+			       t + at[k]);
+		vg_stroke(vg, x, y - (k * HELP_LEAD), line);
 	}
 }
 
-// The box open: its title, the field with the text typed (its end, if
-// too long) and a caret, and the buttons.
+// The box open: its title, the field with the text, wrapped, the text
+// selected lit and the cursor, and the buttons.
 static void note_box_draw(struct vg *vg)
 {
-	struct note_box nb = note_box(vg);
+	struct note_box nb;
 	char title[COUNT_LEN];
-	const char *t = vg->note_text;
-	double room = nb.field[2] - nb.field[0] - (2 * PAD_X) - VG_CAP;
+	double adv = advance();
+	double x0 = 0;
+	size_t a = 0;
+	size_t b = 0;
+	int k = 0;
 
+	note_box(vg, &nb);
+	x0 = nb.field[0] + PAD_X;
 	if (vg->note_edit) {
 		(void)snprintf(title, sizeof title, "note %ld", vg->note_edit);
 	} else {
 		(void)snprintf(title, sizeof title, "new note");
-	}
-	while (*t && stroke_width(t, VG_CAP) > room) {
-		t++;
 	}
 	vg_box_ground(vg, 1);
 	glRectd(nb.b[0], nb.b[1], nb.b[2], nb.b[3]);
@@ -1494,64 +1856,58 @@ static void note_box_draw(struct vg *vg)
 	outline(nb.b);
 	vg_stroke(vg, nb.b[0] + NOTE_GAP + PAD_X,
 		  nb.b[3] - NOTE_GAP - PAD_Y - VG_CAP, title);
+	// The text selected, on each line it is on.
+	note_range(vg, &a, &b);
+	glColor3dv(note_sel_ink);
+	for (k = 0; b > a && k < nb.nl; k++) {
+		size_t s = a > nb.at[k] ? a : nb.at[k];
+		size_t t = b < nb.end[k] ? b : nb.end[k];
+
+		if (t > s) {
+			glRectd(x0 + ((double)(s - nb.at[k]) * adv) - 1,
+				line_y(&nb, k) - (VG_CAP / 3),
+				x0 + ((double)(t - nb.at[k]) * adv) - 1,
+				line_y(&nb, k) + VG_CAP + 2);
+		}
+	}
 	vg_box_text(vg);
 	outline(nb.field);
 	outline(nb.ok);
 	outline(nb.del);
-	vg_stroke(vg, nb.field[0] + PAD_X, nb.field[1] + PAD_Y + (VG_CAP / 3),
-		  t);
+	wrapped(vg, vg->note_text, nb.at, nb.end, nb.nl, x0, line_y(&nb, 0));
 	vg_stroke(vg, nb.ok[0] + PAD_X, nb.ok[1] + PAD_Y + (VG_CAP / 3), "OK");
 	vg_stroke(vg, nb.del[0] + PAD_X, nb.del[1] + PAD_Y + (VG_CAP / 3),
 		  "Delete");
-	// The caret, after the text.
+	// The cursor, before the character it is at.
+	k = line_of(nb.at, nb.nl, vg->note_cur);
 	glBegin(GL_LINES);
-	glVertex2d(nb.field[0] + PAD_X + stroke_width(t, VG_CAP) + 2,
-		   nb.field[1] + PAD_Y);
-	glVertex2d(nb.field[0] + PAD_X + stroke_width(t, VG_CAP) + 2,
-		   nb.field[3] - PAD_Y);
+	glVertex2d(x0 + ((double)(vg->note_cur - nb.at[k]) * adv) - 1,
+		   line_y(&nb, k) - (VG_CAP / 3));
+	glVertex2d(x0 + ((double)(vg->note_cur - nb.at[k]) * adv) - 1,
+		   line_y(&nb, k) + VG_CAP + 2);
 	glEnd();
 }
 
-// The text of note i, over its marker in a box, in lines no wider than
-// NOTE_WRAP pixels, broken at spaces where it can be.
+// The text of note i, over its marker in a box, wrapped as in its box.
 static void note_show(struct vg *vg, size_t i, const double mb[4])
 {
-	char line[NOTE_ROWS][VG_NOTE_LEN];
+	size_t at[NOTE_ROWS];
+	size_t end[NOTE_ROWS];
 	char head[COUNT_LEN];
 	const char *t = vg->notes[i].text;
+	int nl = wrap_text(t, note_cols(vg), at, end);
 	double w = 0;
-	double lh = HELP_LEAD;
 	double left = 0;
 	double bottom = 0;
 	double h = 0;
-	int n = 0;
 
 	(void)snprintf(head, sizeof head, "note %ld", vg->notes[i].id);
-	(void)snprintf(line[n++], sizeof line[0], "%s", head);
-	while (*t && n < NOTE_ROWS) {
-		size_t k = strlen(t);
-		char *sp = NULL;
-
-		// No wider than the most characters of NOTE_WRAP and some.
-		k = k < NOTE_CHARS ? k : NOTE_CHARS;
-		(void)snprintf(line[n], sizeof line[n], "%.*s", (int)k, t);
-		while (k > 1 && stroke_width(line[n], VG_CAP) > NOTE_WRAP) {
-			line[n][--k] = 0;
-		}
-		sp = strrchr(line[n], ' ');
-		if (t[k] && sp && sp > line[n]) {
-			k = (size_t)(sp - line[n]);
-			*sp = 0;
-		}
-		t += k;
-		t += strspn(t, " ");
-		n++;
-	}
-	for (int k = 0; k < n; k++) {
-		w = fmax(w, stroke_width(line[k], VG_CAP));
+	w = stroke_width(head, VG_CAP);
+	for (int k = 0; k < nl; k++) {
+		w = fmax(w, (double)(end[k] - at[k]) * advance());
 	}
 	w += 2 * PAD_X;
-	h = (n * lh) + (2 * PAD_Y);
+	h = ((nl + 1) * HELP_LEAD) + (2 * PAD_Y);
 	left = fmax(0, fmin(mb[0], vg->w - w));
 	bottom = mb[3] + NOTE_GAP;
 	if (bottom + h > vg->h - vg->top) {
@@ -1561,12 +1917,10 @@ static void note_show(struct vg *vg, size_t i, const double mb[4])
 	glRectd(left, bottom, left + w, bottom + h);
 	glColor3dv(note_ink);
 	outline((const double[4]){ left, bottom, left + w, bottom + h });
-	vg_stroke(vg, left + PAD_X, bottom + h - PAD_Y - VG_CAP, line[0]);
+	vg_stroke(vg, left + PAD_X, bottom + h - PAD_Y - VG_CAP, head);
 	vg_box_text(vg);
-	for (int k = 1; k < n; k++) {
-		vg_stroke(vg, left + PAD_X,
-			  bottom + h - PAD_Y - VG_CAP - (k * lh), line[k]);
-	}
+	wrapped(vg, t, at, end, nl, left + PAD_X,
+		bottom + h - PAD_Y - VG_CAP - HELP_LEAD);
 }
 
 // The markers of the notes of the page or side shown, each a box with
@@ -1949,6 +2303,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 			PROP_LONGS, PropModeReplace,
 			(const unsigned char *)&pid, 1);
 	wm_delete = XInternAtom(vg->dpy, "WM_DELETE_WINDOW", False);
+	clip_atoms(vg->dpy);
 	(void)XSetWMProtocols(vg->dpy, vg->win, &wm_delete, 1);
 	ctx = glXCreateNewContext(vg->dpy, fc[0], GLX_RGBA_TYPE, NULL, True);
 	if (!ctx || !glXMakeCurrent(vg->dpy, vg->win, ctx)) {
@@ -3096,8 +3451,8 @@ static int mouse(struct vg *vg, XEvent *e, int asked)
 {
 	unsigned b = e->xbutton.button;
 
-	if (e->type == ButtonPress && vg->noting && b == BUTTON_SELECT) {
-		note_press(vg, e->xbutton.x, e->xbutton.y);
+	if (vg->noting && note_mouse(vg, e)) {
+		vg->redraw = 1;
 	} else if (e->type == ButtonPress &&
 		   (b == BUTTON_WHEEL_UP || b == BUTTON_WHEEL_DOWN)) {
 		wheel(vg, from_middle(vg, e->xbutton.x, e->xbutton.y),
@@ -3146,8 +3501,7 @@ static void common_key(struct vg *vg, KeySym k)
 		return;
 	}
 	if (vg->noting) {
-		note_key(vg, k);
-		return;
+		return; // The box's keys are its own (event).
 	}
 	if (k == XK_q) {
 		(void)fprintf(stderr, "%s: quit (q)\n", who);
@@ -3193,6 +3547,11 @@ static void event(struct vg *vg, XEvent *e)
 		*vg->said = 0;
 	}
 
+	if (e->type == KeyPress || e->type == ButtonPress ||
+	    e->type == ButtonRelease) {
+		vg->xtime = e->type == KeyPress ? e->xkey.time :
+						  e->xbutton.time;
+	}
 	vg->redraw = 1;
 	// But the motion of a drag, any event may change the drawing.
 	if (e->type != MotionNotify || !vg->down) {
@@ -3203,7 +3562,15 @@ static void event(struct vg *vg, XEvent *e)
 		(void)fprintf(stderr, "%s: window closed\n", who);
 		exit(0);
 	}
-	if (e->type == ConfigureNotify) {
+	if (e->type == SelectionRequest) {
+		clip_request(vg, &e->xselectionrequest);
+	} else if (e->type == SelectionClear) {
+		clip_clear(vg, e->xselectionclear.selection);
+	} else if (e->type == SelectionNotify) {
+		clip_came(vg, &e->xselection);
+	} else if (e->type == KeyPress && vg->noting && !vg->searching) {
+		note_key(vg, k, e->xkey.state);
+	} else if (e->type == ConfigureNotify) {
 		vg->w = e->xconfigure.width;
 		vg->h = e->xconfigure.height;
 		if (vg->fresh) {

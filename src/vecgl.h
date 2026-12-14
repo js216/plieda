@@ -318,6 +318,14 @@ struct vg {
 	double note_x, note_y;
 	char *note_sel;
 	char note_text[VG_NOTE_LEN];
+	// In the box, the cursor and the mark (its text between them
+	// selected), and whether a drag of the left button selects; the
+	// time of the last key or click, for the X selections, and the text
+	// of PRIMARY and of CLIPBOARD while the window owns them (NULL).
+	size_t note_cur, note_mark;
+	int note_drag;
+	Time xtime;
+	char *clip[2];
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
