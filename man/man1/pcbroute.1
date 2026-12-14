@@ -58,6 +58,10 @@ yet are poured round the copper laid so far, and pads an area joins
 area) are joined: no connection is routed between them.
 Where the copper laid after may cut such an area, it is poured again,
 and pads it no longer joins are joined by connections.
+A pad of an area's net that found no way in a try, where an area of
+its net on another layer spans it, has a via of its own in the next
+try, where there is room, as if a via statement asked it, and a note
+says so; the layout keeps it as other copper.
 Nothing laid moves for what comes later, so the order of the
 statement lines is the order their tracks wall each other in.
 .PP

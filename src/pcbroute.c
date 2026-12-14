@@ -266,6 +266,10 @@ struct across {
 	// Where a try writes the lines of the hints in the way of what
 	// found no way (hinted); NULL, none.
 	FILE *hinted;
+	// The pads (PART.PAD) a connection found no way from in a try
+	// before: of an area's net, given a via of their own (area_vias).
+	char **stitch;
+	size_t nstitch;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -409,6 +413,9 @@ struct router {
 	// into pend, of npend: the places of those vias, before any is
 	// laid, so a neck laid first keeps clear of a via laid after it.
 	int exact_only;
+	// Giving a pad a stitch via (area_vias): none in the pour of its own
+	// layer, and no fault for want of room.
+	int stitching;
 	int collect;
 	struct pcb_via *pend;
 	size_t npend;
@@ -6447,12 +6454,18 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
 	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
+	// A stitch via is the round's own, at a block's pad too: the round
+	// joins the pad to its area.
 	if ((area ? has_via_link(rt, n, key) : has_link(rt, n, key, 0)) ||
-	    blocks_pad(rt, n, key, vp.q)) {
+	    (!rt->stitching && blocks_pad(rt, n, key, vp.q))) {
 		free(key);
 		return 1; // Kept, or a block's.
 	}
-	if (pcb_region_at(&rt->b, n, vp.s.layer, vp.s.x, vp.s.y, 0)) {
+	if (rt->stitching) {
+		join = 0;
+	}
+	if (!rt->stitching &&
+	    pcb_region_at(&rt->b, n, vp.s.layer, vp.s.x, vp.s.y, 0)) {
 		if (pcb_relieved(&rt->b, e->part, e->pad)) {
 			struct pcb_track t = { 0 };
 
@@ -6540,6 +6553,38 @@ static int via_stated(const struct router *rt, const struct pcb_end *e)
 	return 0;
 }
 
+static int named(char **list, size_t n, const char *name);
+
+// Whether pad e of area net n found no way in a try before (across)
+// and the box of an area of its net on another layer holds it (its pour
+// tells whether the via joins it): it is given a via
+// of its own (area_vias).
+static int stitched(const struct router *rt, int n, const struct pcb_end *e)
+{
+	const struct pcb_part *q = &rt->b.part[e->part];
+	char name[PAD_LABEL_LEN];
+	struct pcb_spot sp;
+	int found = 0;
+
+	if (!q->fp || q->outside) {
+		return 0;
+	}
+	(void)snprintf(name, sizeof name, "%s.%s", q->name,
+		       q->fp->pad[e->pad].name);
+	if (!named(rt->all->stitch, rt->all->nstitch, name)) {
+		return 0;
+	}
+	pcb_spot(&rt->b, q, e->pad, &sp);
+	for (size_t l = 0; !found && sp.layer >= 0 && l < rt->b.nregion; l++) {
+		const struct pcb_region *r = &rt->b.region[l];
+
+		found = r->area && r->net == n && r->layer != sp.layer &&
+			sp.x >= r->box[0] && sp.x <= r->box[2] &&
+			sp.y >= r->box[1] && sp.y <= r->box[3];
+	}
+	return found;
+}
+
 // Gives each pad of net n, of no plane but of an area, that a via
 // statement names its via, on a neck, as pad_via gives a plane pad's:
 // the via joins the net's areas on the other layers.
@@ -6548,8 +6593,28 @@ static void area_vias(struct router *rt, int n, int join)
 	for (size_t j = 0; j < rt->b.net[n].nend && !spent(rt); j++) {
 		const struct pcb_end *e = &rt->b.net[n].end[j];
 
-		if (rt->b.part[e->part].placed && via_stated(rt, e)) {
+		if (!rt->b.part[e->part].placed) {
+			continue;
+		}
+		if (via_stated(rt, e)) {
 			pad_via(rt, n, e, join);
+		} else if (!rt->collect && stitched(rt, n, e)) {
+			char *key = pcb_pad_key(&rt->b, e->part, e->pad);
+			int had = has_via_link(rt, n, key);
+
+			rt->stitching = 1;
+			(void)pad_via(rt, n, e, 0);
+			rt->stitching = 0;
+			if (!had && has_via_link(rt, n, key) && !rt->b.mute) {
+				(void)fprintf(stderr,
+					      "%s: note: net %s: %s found no "
+					      "way on its own layer, and a via "
+					      "of its own joins it to its area "
+					      "on another\n",
+					      rt->b.file, rt->b.net[n].name,
+					      pad_label(rt, e));
+			}
+			free(key);
 		}
 	}
 }
@@ -11137,6 +11202,13 @@ static size_t try_faults(FILE *err, struct across *all, int t, int *grew,
 			continue;
 		}
 		faults++;
+		if (w && strstr(line, ": no way from ")) {
+			const char *p = strstr(line, ": no way from ") +
+					strlen(": no way from ");
+
+			*grew |= add_name(&all->stitch, &all->nstitch, p,
+					  strcspn(p, " ;\n"));
+		}
 		if (!w || (!in && !trk && !strstr(line, "not laid"))) {
 			continue;
 		}
@@ -11336,5 +11408,9 @@ int main(int argc, char **argv)
 		free(all.loose[k]);
 	}
 	free((void *)all.loose);
+	for (size_t k = 0; k < all.nstitch; k++) {
+		free(all.stitch[k]);
+	}
+	free((void *)all.stitch);
 	return failed;
 }
