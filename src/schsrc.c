@@ -3084,6 +3084,8 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 	int col = column(rd, k, at.dir);
 	int off = rd->pins[pid].reach ? rd->pins[pid].reach + STEP : HANG;
 	int on = 0;
+	struct sch_part *f = NULL;
+	struct sch_part was;
 
 	for (size_t i = rd->base[k]; i < rd->base[k] + q->dev->shape->npin;
 	     i++) {
@@ -3099,12 +3101,24 @@ static int beyond(struct reader *rd, size_t pid, int dir)
 		if (rd->pins[i].flagpart < 0 || taken(rd, i)) {
 			continue;
 		}
-		put_flag(rd, i, col);
-		if (label_box(rd->s, &rd->s->part[rd->pins[i].flagpart], b)) {
+		// Where the flag would stand, which it is put back from.
+		f = &rd->s->part[rd->pins[i].flagpart];
+		was = *f;
+		if (grounds(rd, i) &&
+		    sch_pin_at(q, rd->pins[i].pin).dir == SCH_U) {
+			continue; // It is a fault of its own.
+		}
+		if (grounds(rd, i)) {
+			ground_spot(rd, i, &f->x, &f->y);
+		} else {
+			put_flag(rd, i, col);
+		}
+		if (label_box(rd->s, f, b)) {
 			double far = out_past(at, b) + 1;
 
 			off = far > off ? up_int(far) : off;
 		}
+		*f = was;
 	}
 	return off + on;
 }
