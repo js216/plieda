@@ -113,8 +113,9 @@ struct sch_part {
 	// keeps it with; -1 for none.
 	long tie;
 	// The part an align statement lines it up with, kept with it so;
-	// -1 for none.
-	long aligned;
+	// -1 for none.  And on each axis (0 an upright line, x; 1 a level
+	// one, y), the part it is lined up with so; -1 for none.
+	long aligned, align_to[2];
 	char *text; // The text of a flag: the name of its net.
 	// Whether the text of a label reads upward along its lead, as in a
 	// row of labels on pins side by side that point up or down.

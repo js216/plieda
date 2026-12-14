@@ -1449,6 +1449,7 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 	rd->s->part[rd->s->npart++] = *q;
 	rd->s->part[k].tie = -1;
 	rd->s->part[k].aligned = -1;
+	rd->s->part[k].align_to[0] = rd->s->part[k].align_to[1] = -1;
 	rd->base = grow(rd->base, k, sizeof *rd->base);
 	rd->placed = grow(rd->placed, k, sizeof *rd->placed);
 	rd->dead = grow(rd->dead, k, sizeof *rd->dead);
@@ -6119,6 +6120,7 @@ static void pair_line(struct reader *rd, size_t u, const struct align_st *a,
 	}
 	held[ax] = 1;
 	rd->s->part[m].aligned = r;
+	rd->s->part[m].align_to[ax] = r;
 }
 
 // Whether pin pid, as align statement a names it, points along the

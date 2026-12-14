@@ -6771,9 +6771,42 @@ static void spread(struct draw *dr, size_t a)
 	free(bl.end);
 }
 
+// Whether a part marked in in is lined up with part i on axis a by an
+// align statement.
+static int lined_by(const struct draw *dr, int a, const char *in, size_t i)
+{
+	for (size_t k = 0; a >= 0 && k < dr->sch.npart; k++) {
+		if (in[k] && dr->sch.part[k].align_to[a] == (long)i) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Marks in in the parts of the group of part i but flags and the row at
+// the bottom, those not marked yet with 1.
+static void group_in(const struct draw *dr, size_t i, char *in)
+{
+	const char *name = dr->sch.part[i].name;
+	const char *dot = strrchr(name, '.');
+	size_t len = dot ? (size_t)(dot - name) + 1 : 0;
+
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		const struct sch_part *q = &dr->sch.part[k];
+
+		if (!in[k] && !in_row(dr, 0, k) && !q->dev->shape->flag &&
+		    !strncmp(q->name, name, len) &&
+		    !strchr(q->name + len, '.')) {
+			in[k] = 1;
+		}
+	}
+	in[i] = (char)(in[i] ? in[i] : 1);
+}
+
 // Marks in in the parts of the block of the group of centre statement
-// c: the group's parts (2), and the parts tied to one of them (1); no
-// flags.
+// c: the group's parts (2), and the parts tied to one of them (1), with
+// the parts of the group of a part an align statement lines up with one
+// of them on the axis of c, so the line holds; no flags.
 static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 			 char *in)
 {
@@ -6794,10 +6827,20 @@ static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 		more = 0;
 		for (size_t i = 0; i < dr->sch.npart; i++) {
 			long t = dr->sch.part[i].tie;
+			long l = c->axis >= 0 ?
+					 dr->sch.part[i].align_to[c->axis] :
+					 -1;
 
-			if (!in[i] && !in_row(dr, 0, i) && t >= 0 && in[t] &&
-			    !dr->sch.part[i].dev->shape->flag) {
+			if (in[i] || in_row(dr, 0, i) ||
+			    dr->sch.part[i].dev->shape->flag) {
+				continue;
+			}
+			if (t >= 0 && in[t]) {
 				in[i] = 1;
+				more = 1;
+			}
+			if ((l >= 0 && in[l]) || lined_by(dr, c->axis, in, i)) {
+				group_in(dr, i, in);
 				more = 1;
 			}
 		}
@@ -7317,7 +7360,7 @@ static int centre_step(struct draw *dr, const struct sch_centre *ce,
 	size_t a = (size_t)ce->axis;
 	int lo = -(int)floor((r[0] / u) - CENTRE_GAP);
 	int hi = (int)floor((r[1] / u) - CENTRE_GAP);
-	struct sch_centre tc = { ce->over, NULL, ce->axis, ce->line, 0 };
+	struct sch_centre tc = { ce->over, NULL, -1, ce->line, 0 };
 	double want = NAN;
 	int d = 0;
 
@@ -7347,6 +7390,21 @@ static int centre_step(struct draw *dr, const struct sch_centre *ce,
 	return d;
 }
 
+// A part an align statement lines up on axis a with a part marked in
+// in, not marked itself, so that moving the marked parts would break
+// the line; -1 if none.
+static long off_line(const struct draw *dr, int a, const char *in)
+{
+	for (size_t i = 0; a >= 0 && i < dr->sch.npart; i++) {
+		long l = dr->sch.part[i].align_to[a];
+
+		if (l >= 0 && !in[i] != !in[l]) {
+			return in[i] ? l : (long)i;
+		}
+	}
+	return -1;
+}
+
 // Stands the block of the group of centre statement ce in the free room
 // beside it on its axis (free_room), as centre_blocks has it.
 static void centre_block(struct draw *dr, const struct sch_centre *ce,
@@ -7357,6 +7415,7 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	double r[2];
 	long who[2] = { WHO_ROOM, WHO_ROOM };
 	long out = -1;
+	long line = -1;
 	int moved = 0;
 	int short_by = -1;
 	int ok = 1;
@@ -7368,7 +7427,9 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	out = wired_out(dr, in);
 	centre_flags(dr, in);
 	block_wires(dr, in, win);
-	ok = out < 0 && free_room(dr, a, room, in, win, r, who, way);
+	line = out < 0 ? off_line(dr, ce->axis, in) : -1;
+	ok = out < 0 && line < 0 &&
+	     free_room(dr, a, room, in, win, r, who, way);
 	for (int k = 0; ok && k < CENTRE_TRIES; k++) {
 		int d = centre_step(dr, ce, r, in, win, tin, &short_by);
 
@@ -7387,6 +7448,14 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	}
 	if (ok && ce->over) {
 		(void)centre_step(dr, ce, r, in, win, tin, &short_by);
+	}
+	if (line >= 0) {
+		(void)fprintf(stderr,
+			      "%s:%d: warning: group %s stays: it is lined up "
+			      "with %s (line %d), which cannot move with it\n",
+			      dr->sch.file, ce->line, ce->group,
+			      dr->sch.part[line].name, dr->sch.part[line].line);
+		return;
 	}
 	if (!ok) {
 		const char *how = ce->low  ? "low" :
@@ -7508,9 +7577,7 @@ static void island(struct draw *dr, size_t k, char *in, char *win)
 			       island_root(set, i) == island_root(set, k));
 	}
 	centre_flags(dr, in);
-	for (size_t i = 0; i < dr->npolys; i++) {
-		win[i] = (char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
-	}
+	block_wires(dr, in, win);
 	free(set);
 }
 
@@ -7594,7 +7661,7 @@ static int lift_island(struct draw *dr, const double room[4], long *who,
 			int can = 0;
 			long o = -1;
 
-			if (!free_room(dr, 1, room, in, win, r, by)) {
+			if (!free_room(dr, 1, room, in, win, r, by, NULL)) {
 				*lack = d;
 				*who = WHO_ROOM;
 				break;
@@ -7993,6 +8060,14 @@ static void drop_unplaced(struct draw *dr)
 		dr->sch.part[i].aligned = al >= 0 ? (long)to[al] : -1;
 		if (dr->sch.part[i].aligned == (long)(size_t)-1) {
 			dr->sch.part[i].aligned = -1;
+		}
+		for (int a = 0; a < 2; a++) {
+			long *at = &dr->sch.part[i].align_to[a];
+
+			*at = *at >= 0 ? (long)to[*at] : -1;
+			if (*at == (long)(size_t)-1) {
+				*at = -1;
+			}
 		}
 	}
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
