@@ -4408,6 +4408,32 @@ static void title_line(struct draw *dr, const char *s)
 	}
 }
 
+// Whether the sheet record buf is drawn on this schematic: a record
+// with the word one before it only on a schematic of one page, with
+// many only on one of more; the word is taken off buf.  Only a drawn
+// record takes the word.
+static int drawn_here(const struct draw *dr, char *buf, const char *path)
+{
+	size_t one = strncmp(buf, "one ", strlen("one ")) ? 0 : strlen("one ");
+	size_t many = strncmp(buf, "many ", strlen("many ")) ? 0 :
+							       strlen("many ");
+	size_t n = one + many;
+	static const char *const kept[] = { "paper", "room", "foot", "clear" };
+
+	if (!n) {
+		return 1;
+	}
+	memmove(buf, buf + n, strlen(buf + n) + 1);
+	for (size_t i = 0; i < sizeof kept / sizeof *kept; i++) {
+		if (!strncmp(buf, kept[i], strlen(kept[i]))) {
+			sch_die("%s: a %s record is not drawn, so takes "
+				"no one or many",
+				path, kept[i]);
+		}
+	}
+	return (dr->sch.npages == 1) == (one > 0);
+}
+
 // Reads the sheet TEMPLATE.sheet and, if print is set, writes it, its
 // fields filled in: the paper and the room for the drawing come back.
 static void sheet(struct draw *dr, double room[4], double paper[2], int print)
@@ -4436,6 +4462,9 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 		const char *end = NULL;
 
 		buf[strcspn(buf, "\n")] = 0;
+		if (!drawn_here(dr, buf, path)) {
+			continue;
+		}
 		if (!strncmp(buf, "line ", strlen("line "))) {
 			(void)tip_box(dr->frame, buf + strlen("line"), 0);
 			any = tip_box(closed, buf + strlen("line"), 1) || any;
@@ -4473,7 +4502,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 	}
 	rewind(f);
 	while (get_line(&buf, &cap, f) > 0) {
-		if (!strncmp(buf, "line ", strlen("line "))) {
+		if (drawn_here(dr, buf, path) &&
+		    !strncmp(buf, "line ", strlen("line "))) {
 			title_line(dr, buf + strlen("line"));
 		}
 	}
@@ -10562,9 +10592,13 @@ struct held {
 	int fd[2];
 };
 
+// What is held now, if anything: written on if schdraw dies holding.
+static struct held *holding;
+
 // Holds what stdout and stderr write, aside, until let go.
 static void hold(struct held *h)
 {
+	holding = h;
 	(void)fflush(stdout);
 	(void)fflush(stderr);
 	for (int k = 0; k < 2; k++) {
@@ -10582,6 +10616,7 @@ static void let_go(struct held *h, int keep)
 {
 	char buf[BUFSIZ];
 
+	holding = NULL;
 	(void)fflush(stdout);
 	(void)fflush(stderr);
 	for (int k = 0; k < 2; k++) {
@@ -10601,6 +10636,15 @@ static void let_go(struct held *h, int keep)
 	(void)fflush(stderr);
 }
 
+// Writes on what is held when schdraw dies holding it, so that its
+// fault is told.
+static void let_go_at_exit(void)
+{
+	if (holding) {
+		let_go(holding, 1);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	struct bodies bodies = { NULL, NULL, 0 };
@@ -10613,6 +10657,9 @@ int main(int argc, char **argv)
 	int faults = 0;
 
 	memset(&ctx, 0, sizeof ctx);
+	if (atexit(let_go_at_exit) != 0) {
+		sch_die("schdraw: cannot register its exit");
+	}
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (strcmp(argv[i], "-v") == 0) {
 			ctx.verbose = 1;
