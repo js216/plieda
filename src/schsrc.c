@@ -415,6 +415,14 @@ struct sym_read {
 	double width;
 	size_t *pin_ln;
 	size_t *draw_ln;
+	// The units said (unit NAME), their names, boxes and sides (the
+	// shape's if they say none), and the unit of each pin and drawing
+	// record, -1 for those common to all; the unit open, or -1.
+	char **uname;
+	double (*ubox)[4];
+	int *uside, *ubox_said;
+	size_t nu;
+	long *pin_unit, *draw_unit, cur;
 };
 
 // The electrical type of a pin, the word s, as kept (NULL for passive);
@@ -476,7 +484,9 @@ static void sym_pin(struct sym_read *sr, char **w, int n)
 	}
 	s->pin = grow(s->pin, s->npin, sizeof *s->pin);
 	sr->pin_ln = grow(sr->pin_ln, s->npin, sizeof *sr->pin_ln);
+	sr->pin_unit = grow(sr->pin_unit, s->npin, sizeof *sr->pin_unit);
 	sr->pin_ln[s->npin] = sr->ln;
+	sr->pin_unit[s->npin] = sr->cur;
 	s->pin[s->npin++] = p;
 }
 
@@ -522,8 +532,30 @@ static void sym_draw(struct sym_read *sr, char **w, int n, const int kw[2])
 	}
 	s->draw = grow(s->draw, s->ndraw, sizeof *s->draw);
 	sr->draw_ln = grow(sr->draw_ln, s->ndraw, sizeof *sr->draw_ln);
+	sr->draw_unit = grow(sr->draw_unit, s->ndraw, sizeof *sr->draw_unit);
 	sr->draw_ln[s->ndraw] = sr->ln;
+	sr->draw_unit[s->ndraw] = sr->cur;
 	s->draw[s->ndraw++] = d;
+}
+
+// The record unit NAME of a symbol: the records after it, to the next,
+// draw that unit alone.
+static void sym_unit(struct sym_read *sr, const char *name)
+{
+	for (size_t u = 0; u < sr->nu; u++) {
+		if (!strcmp(sr->uname[u], name)) {
+			sch_die("%s:%zu: unit %s again", sr->path, sr->ln,
+				name);
+		}
+	}
+	sr->uname = (char **)grow((void *)sr->uname, sr->nu, sizeof *sr->uname);
+	sr->ubox = grow(sr->ubox, sr->nu, sizeof *sr->ubox);
+	sr->uside = grow(sr->uside, sr->nu, sizeof *sr->uside);
+	sr->ubox_said = grow(sr->ubox_said, sr->nu, sizeof *sr->ubox_said);
+	sr->uname[sr->nu] = sch_strdup(name);
+	sr->uside[sr->nu] = -1;
+	sr->ubox_said[sr->nu] = 0;
+	sr->cur = (long)sr->nu++;
 }
 
 // A record of a symbol of n words w.
@@ -541,16 +573,25 @@ static void sym_record(struct sym_read *sr, char **w, int n)
 	}
 	if (strcmp(w[0], "pin") == 0 && n >= PIN_WORDS) {
 		sym_pin(sr, w, n);
+	} else if (strcmp(w[0], "unit") == 0 && n == 2) {
+		sym_unit(sr, w[1]);
 	} else if (strcmp(w[0], "box") == 0 && n == PIN_WORDS) {
+		double *b = sr->cur < 0 ? s->box : sr->ubox[sr->cur];
+
 		for (int i = 0; i < 4; i++) {
-			s->box[i] = strtod(w[i + 1], NULL);
+			b[i] = strtod(w[i + 1], NULL);
+		}
+		if (sr->cur >= 0) {
+			sr->ubox_said[sr->cur] = 1;
 		}
 	} else if (strcmp(w[0], "prefix") == 0 && n == 2) {
 		free(s->prefix);
 		s->prefix = sch_strdup(w[1]);
 	} else if (strcmp(w[0], "side") == 0 && n == 2) {
-		s->side = side_of(w[1]);
-		if (s->side < 0) {
+		int *side = sr->cur < 0 ? &s->side : &sr->uside[sr->cur];
+
+		*side = side_of(w[1]);
+		if (*side < 0) {
 			sch_die("%s:%zu: bad side", sr->path, sr->ln);
 		}
 	} else if (strcmp(w[0], "swap") == 0 && n >= 3) {
@@ -738,6 +779,68 @@ static int sym_leads(const struct sym_read *sr)
 	return faults;
 }
 
+// Makes the units of the shape sr read, which says units: each a shape
+// of the pins and drawing records common to all and its own, its box
+// and side its own if it says them, else the shape's; and checks the
+// leads of each.
+static void make_units(struct reader *rd, struct sym_read *sr)
+{
+	struct sch_shape *s = sr->s;
+
+	s->unit = (struct sch_shape **)sch_alloc(sr->nu * sizeof *s->unit);
+	s->nunit = sr->nu;
+	for (size_t u = 0; u < sr->nu; u++) {
+		struct sch_shape *t = sch_alloc(sizeof *t);
+		struct sym_read ur = *sr;
+		long un = (long)u;
+
+		*t = *s;
+		t->unit = NULL;
+		t->nunit = 0;
+		t->whole = s;
+		t->unitname = sr->uname[u];
+		t->pin = sch_alloc((s->npin + 1) * sizeof *t->pin);
+		t->common = sch_alloc(s->npin + 1);
+		t->draw = sch_alloc((s->ndraw + 1) * sizeof *t->draw);
+		t->npin = t->ndraw = 0;
+		t->flip[0] = t->flip[1] = -1;
+		ur.s = t;
+		ur.pin_ln = sch_alloc((s->npin + 1) * sizeof *ur.pin_ln);
+		ur.draw_ln = sch_alloc((s->ndraw + 1) * sizeof *ur.draw_ln);
+		for (size_t i = 0; i < s->npin; i++) {
+			if (sr->pin_unit[i] < 0 || sr->pin_unit[i] == un) {
+				for (int m = 0; m < 2; m++) {
+					if (s->flip[m] == (int)i) {
+						t->flip[m] = (int)t->npin;
+					}
+				}
+				ur.pin_ln[t->npin] = sr->pin_ln[i];
+				t->common[t->npin] = sr->pin_unit[i] < 0;
+				t->pin[t->npin++] = s->pin[i];
+			}
+		}
+		if (t->flip[0] < 0 || t->flip[1] < 0) {
+			t->flip[0] = t->flip[1] = -1;
+		}
+		for (size_t i = 0; i < s->ndraw; i++) {
+			if (sr->draw_unit[i] < 0 || sr->draw_unit[i] == un) {
+				ur.draw_ln[t->ndraw] = sr->draw_ln[i];
+				t->draw[t->ndraw++] = s->draw[i];
+			}
+		}
+		if (sr->ubox_said[u]) {
+			memcpy(t->box, sr->ubox[u], sizeof t->box);
+		}
+		if (sr->uside[u] >= 0) {
+			t->side = sr->uside[u];
+		}
+		rd->faults += sym_leads(&ur);
+		free(ur.pin_ln);
+		free(ur.draw_ln);
+		s->unit[u] = t;
+	}
+}
+
 static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 			       const char *name, const char *where)
 {
@@ -746,7 +849,8 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 	char *path = NULL;
 	char *file = NULL;
 	size_t room = strlen(name) + sizeof(".sym");
-	struct sym_read sr = { NULL, NULL, 0, SCH_LW, NULL, NULL };
+	struct sym_read sr = { NULL, NULL, 0,	 SCH_LW, NULL, NULL, NULL,
+			       NULL, NULL, NULL, 0,	 NULL, NULL, -1 };
 	FILE *f = NULL;
 
 	for (size_t i = 0; i < rd->lib->nshape; i++) {
@@ -781,9 +885,22 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 	if (sr.s->flag ? sr.s->npin != 1 : sr.s->drawing && sr.s->npin != 1) {
 		sch_die("%s: a flag or a drawing has one pin", path);
 	}
-	rd->faults += sym_leads(&sr);
+	if (sr.nu && (sr.s->flag || sr.s->drawing)) {
+		sch_die("%s: a flag or a drawing has no units", path);
+	}
+	if (sr.nu) {
+		make_units(rd, &sr);
+	} else {
+		rd->faults += sym_leads(&sr);
+	}
 	free(sr.pin_ln);
 	free(sr.draw_ln);
+	free(sr.pin_unit);
+	free(sr.draw_unit);
+	free(sr.ubox);
+	free(sr.uside);
+	free(sr.ubox_said);
+	free((void *)sr.uname);
 	free(path);
 	free(file);
 	rd->lib->shape = (struct sch_shape **)grow((void *)rd->lib->shape,
@@ -865,6 +982,36 @@ static void read_table(struct reader *rd, struct sch_device *d,
 	}
 }
 
+// Makes the device of each unit of the shape of device d, if it has
+// units: each pin numbered as d numbers the pin of its name.
+static void unit_devices(struct sch_device *d)
+{
+	const struct sch_shape *s = d->shape;
+
+	if (!s->nunit) {
+		return;
+	}
+	d->unit = (struct sch_device **)sch_alloc(s->nunit * sizeof *d->unit);
+	for (size_t u = 0; u < s->nunit; u++) {
+		struct sch_device *e = sch_alloc(sizeof *e);
+		const struct sch_shape *t = s->unit[u];
+
+		*e = *d;
+		e->unit = NULL;
+		e->whole = d;
+		e->shape = s->unit[u];
+		e->pnum = (char **)sch_alloc((t->npin + 1) * sizeof *e->pnum);
+		for (size_t p = 0; p < t->npin; p++) {
+			for (size_t i = 0; i < s->npin; i++) {
+				if (!strcmp(s->pin[i].name, t->pin[p].name)) {
+					e->pnum[p] = d->pnum[i];
+				}
+			}
+		}
+		d->unit[u] = e;
+	}
+}
+
 static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 				 const char *name, const char *where)
 {
@@ -899,6 +1046,7 @@ static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 		read_table(rd, d, path);
 		free(path);
 	}
+	unit_devices(d);
 	rd->lib->dev = (struct sch_device **)grow(
 		(void *)rd->lib->dev, rd->lib->ndev, sizeof *rd->lib->dev);
 	rd->lib->dev[rd->lib->ndev++] = d;
@@ -1030,15 +1178,33 @@ size_t sch_value_lines(const struct sch_part *q, char **line)
 	return k;
 }
 
+char *sch_designator(const struct sch_part *q)
+{
+	const char *u = q->dev->shape->unitname ? q->dev->shape->unitname : "";
+	size_t n = strlen(q->dev->prefix) + strlen(u) + REF_NUMBER_LEN + 4;
+	char *d = sch_alloc(n);
+
+	if (q->ref) {
+		(void)snprintf(d, n, "%s%s", q->ref, u);
+	} else {
+		(void)snprintf(d, n, "%s400%s", q->dev->prefix, u);
+	}
+	return d;
+}
+
 struct sch_dims sch_label_size(const struct sch_part *q)
 {
 	char *line[SCH_LINES - 1];
 	size_t n = sch_value_lines(q, line);
 	struct sch_dims d = { 0, 0 };
 
-	d.w = sch_text_width(q->dev->prefix, SCH_TEXT) +
-	      sch_text_width(q->ref ? q->ref + strlen(q->dev->prefix) : "400",
-			     SCH_TEXT);
+	{
+		char *ref = sch_designator(q);
+
+		d.w = sch_text_width(q->dev->prefix, SCH_TEXT) +
+		      sch_text_width(ref + strlen(q->dev->prefix), SCH_TEXT);
+		free(ref);
+	}
 	for (size_t i = 0; i < n; i++) {
 		d.w = fmax(d.w, sch_text_width(line[i], SCH_TEXT));
 		free(line[i]);
@@ -1293,13 +1459,20 @@ static long pin_named(struct reader *rd, const char *full)
 	if (q < 0) {
 		return NOT_HERE;
 	}
-	{
-		const struct sch_part *r = &rd->s->part[q];
+	// The part's own pin, else, of a part of units, the pin of the
+	// unit that has it.
+	for (size_t m = 0; m <= rd->s->npart; m++) {
+		size_t j = m ? m - 1 : (size_t)q;
+		const struct sch_part *r = &rd->s->part[j];
+		long f = rd->s->part[q].first_unit;
 
+		if (m && (j == (size_t)q || f < 0 || r->first_unit != f)) {
+			continue;
+		}
 		for (size_t p = 0; p < r->dev->shape->npin; p++) {
 			if (!strcmp(r->dev->shape->pin[p].name, dot) ||
 			    !strcmp(r->dev->pnum[p], dot)) {
-				return (long)(rd->base[q] + p);
+				return (long)(rd->base[j] + p);
 			}
 		}
 	}
@@ -1453,6 +1626,7 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 	rd->s->part[k].tie = -1;
 	rd->s->part[k].aligned = -1;
 	rd->s->part[k].align_to[0] = rd->s->part[k].align_to[1] = -1;
+	rd->s->part[k].first_unit = -1;
 	rd->base = grow(rd->base, k, sizeof *rd->base);
 	rd->placed = grow(rd->placed, k, sizeof *rd->placed);
 	rd->dead = grow(rd->dead, k, sizeof *rd->dead);
@@ -2209,7 +2383,7 @@ static int label_lines(const struct sch *s, const struct sch_part *q, int side,
 	if (side < 0) {
 		side = q->side >= 0 ? q->side : sch_own_side(q);
 	}
-	line[0] = q->ref;
+	line[0] = sch_designator(q);
 	n += (int)sch_value_lines(q, line + 1);
 	for (int l = 0; l < n; l++) {
 		wl[l] = sch_text_width(line[l], SCH_TEXT);
@@ -2230,9 +2404,7 @@ static int label_lines(const struct sch *s, const struct sch_part *q, int side,
 		t[l][1] = y - SCH_DESCENT;
 		t[l][2] = x + wl[l];
 		t[l][3] = y + SCH_TEXT;
-		if (l) {
-			free(line[l]);
-		}
+		free(line[l]);
 	}
 	return n;
 }
@@ -7714,6 +7886,152 @@ static int by_pin(struct reader *rd, const struct sch_part *q, struct place *pl)
 	return 0;
 }
 
+// Adds a part of a shape in units, q of the device of its first unit,
+// placed as pl says:
+// its first unit, of q's name, placed so, and each other, named
+// PART:UNIT, placed by its unit statement, or not at all.
+static void add_units(struct reader *rd, struct sch_part *q,
+		      const struct place *pl)
+{
+	const struct sch_device *dev = q->dev->whole;
+	size_t k = add_part(rd, q, pl);
+
+	rd->s->part[k].first_unit = (long)k;
+	for (size_t u = 1; u < dev->shape->nunit; u++) {
+		struct sch_part r = *q;
+		struct place up;
+		size_t n = strlen(q->name) +
+			   strlen(dev->unit[u]->shape->unitname) + 2;
+		size_t j = 0;
+
+		memset(&up, 0, sizeof up);
+		up.kind = ROOT;
+		up.dir = -1;
+		up.line = q->line;
+		up.scope = sch_strdup(pl->scope);
+		r.name = sch_alloc(n);
+		(void)snprintf(r.name, n, "%s:%s", q->name,
+			       dev->unit[u]->shape->unitname);
+		r.dev = dev->unit[u];
+		r.nc = NULL;
+		r.flip = r.mirror = 0;
+		r.side = -1;
+		r.said_side = 0;
+		j = add_part(rd, &r, &up);
+		rd->s->part[j].first_unit = (long)k;
+		rd->dead[j] = 1; // Until its unit statement places it.
+	}
+}
+
+// A unit statement: unit PART NAME [words of a part statement but its
+// value and fields], placing that unit of the part, not its first.
+static void read_unit(struct reader *rd, char **w, int n)
+{
+	struct scoped sn = { n >= 3 ? w[1] : "", rd->group_path };
+	long k0 = n >= 3 ? seek(rd, sn, 0) : NOT_HERE;
+	const struct sch_part *f = k0 >= 0 ? &rd->s->part[k0] : NULL;
+	const struct sch_device *whole = f && f->dev->whole ? f->dev->whole :
+							      NULL;
+	struct sch_part t;
+	struct place pl;
+	const char *value = NULL;
+	signed char *say = NULL;
+	char **v = NULL;
+	long k = -1;
+	int ok = 0;
+
+	if (n < 3) {
+		fault(rd->faults, "%s: unit PART NAME ...", rd->where);
+		return;
+	}
+	if (!f || f->first_unit != k0 || !whole) {
+		fault(rd->faults, "%s: %s is no part of units here", rd->where,
+		      w[1]);
+		return;
+	}
+	for (size_t u = 1; u < whole->shape->nunit; u++) {
+		if (!strcmp(whole->shape->unit[u]->unitname, w[2])) {
+			k = k0 + (long)u;
+		}
+	}
+	if (k < 0) {
+		fault(rd->faults, "%s: %s has no unit %s but its first",
+		      rd->where, w[1], w[2]);
+		return;
+	}
+	if (!rd->dead[k]) {
+		fault(rd->faults, "%s: unit %s of %s again", rd->where, w[2],
+		      w[1]);
+		return;
+	}
+	memset(&t, 0, sizeof t);
+	memset(&pl, 0, sizeof pl);
+	t.side = -1;
+	pl.kind = ROOT;
+	pl.dir = -1;
+	pl.line = rd->line_no;
+	pl.scope = sch_strdup(rd->group_path);
+	// The words after the unit's name, as those after a part's name.
+	v = (char **)sch_alloc((size_t)n * sizeof *v);
+	v[0] = w[0];
+	v[1] = w[1];
+	for (int i = 3; i < n; i++) {
+		v[i - 1] = w[i];
+	}
+	say = sch_alloc((size_t)n);
+	ok = read_part_words(rd, v, n - 1, &t, &pl, &value, say);
+	free(say);
+	free((void *)v);
+	if (ok && (value || t.nfield || t.dnp || t.nobom)) {
+		fault(rd->faults,
+		      "%s: a unit's value, fields, dnp and bom are its "
+		      "part's",
+		      rd->where);
+		ok = 0;
+	}
+	if (ok && pl.near && pl.kind != FROM) {
+		fault(rd->faults, "%s: near goes with from", rd->where);
+		ok = 0;
+	}
+	if (ok && pl.lie) {
+		fault(rd->faults,
+		      "%s: flat and upright go with a part of two pins",
+		      rd->where);
+		ok = 0;
+	}
+	if (ok && pl.by && !by_pin(rd, &rd->s->part[k], &pl)) {
+		ok = 0;
+	}
+	if (!ok) {
+		free_draft(&t, &pl);
+		return;
+	}
+	{
+		struct sch_part *q = &rd->s->part[k];
+
+		q->line = rd->line_no;
+		q->side = t.side;
+		q->said_side = t.said_side;
+		q->flip = t.flip;
+		if (q->flip && q->dev->shape->flip[0] < 0) {
+			q->mirror = 1;
+			q->flip = 0;
+		}
+		free(rd->places[k].scope);
+		rd->places[k] = pl;
+		rd->dead[k] = 0;
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			rd->pins[rd->base[k] + p].line = rd->line_no;
+		}
+	}
+	{
+		struct place none;
+
+		memset(&none, 0, sizeof none);
+		free_draft(&t, &none);
+	}
+}
+
 static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 {
 	struct sch_part q;
@@ -7763,7 +8081,10 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 		free_draft(&q, &pl);
 		return;
 	}
-	if (q.flip && sh->flip[0] < 0) {
+	if (q.dev->unit) {
+		q.dev = q.dev->unit[0]; // The statement places the first unit.
+	}
+	if (q.flip && q.dev->shape->flip[0] < 0) {
 		q.mirror = 1; // A shape without a flip pair is mirrored.
 		q.flip = 0;
 	}
@@ -7781,6 +8102,10 @@ static void read_part(struct reader *rd, struct sch_shape *sh, char **w, int n)
 	if (pl.near && pl.kind != FROM) {
 		fault(rd->faults, "%s: near goes with from", rd->where);
 		free_draft(&q, &pl);
+		return;
+	}
+	if (q.dev->whole) {
+		add_units(rd, &q, &pl);
 		return;
 	}
 	add_part(rd, &q, &pl);
@@ -8219,6 +8544,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_centre(rd, w, n);
 	} else if (!strcmp(w[0], "bus")) {
 		read_bus(rd, w, n);
+	} else if (!strcmp(w[0], "unit")) {
+		read_unit(rd, w, n);
 	} else if (!strcmp(w[0], "align")) {
 		read_align(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
@@ -8655,6 +8982,68 @@ static void resolve_later(struct reader *rd, size_t i)
 	}
 }
 
+// Gives each copy of a pin common to all units of a part, on a unit
+// placed after the first, what no statement says of it itself, as the
+// first unit's copy has it: nc, a flag of its own, or the wires of its
+// set; and warns of a unit no unit statement places.
+static void unit_copies(struct reader *rd)
+{
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		struct sch_part *q = &rd->s->part[j];
+		long f = q->first_unit;
+		const struct sch_part *o = f >= 0 ? &rd->s->part[f] : NULL;
+
+		if (f < 0 || f == (long)j) {
+			continue;
+		}
+		at_line(rd, q->line);
+		rd->line_no = q->line;
+		if (rd->dead[j]) {
+			if (q->dev->shape->npin) {
+				sch_warn("%s:%d: warning: unit %s of %s is "
+					 "not placed",
+					 rd->s->file, o->line,
+					 q->dev->shape->unitname, o->name);
+			}
+			continue;
+		}
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			size_t c = rd->base[j] + p;
+			size_t e = 0;
+			size_t op = 0;
+
+			if (!q->dev->shape->common[p] || rd->pins[c].used ||
+			    (q->nc && q->nc[p])) {
+				continue;
+			}
+			while (strcmp(o->dev->shape->pin[e].name,
+				      q->dev->shape->pin[p].name)) {
+				e++;
+			}
+			op = rd->base[f] + e;
+			if (o->nc && o->nc[e]) {
+				if (!q->nc) {
+					q->nc = sch_alloc(q->dev->shape->npin +
+							  1);
+				}
+				q->nc[p] = 1;
+			} else if (rd->pins[op].flagpart >= 0) {
+				const struct sch_part *fl =
+					&rd->s->part[rd->pins[op].flagpart];
+
+				flag_pin(rd, c,
+					 (struct flag_of){ fl->dev->shape->name,
+							   fl->text });
+				q = &rd->s->part[j];
+				o = &rd->s->part[f];
+			} else if (rd->pins[op].used) {
+				join_nets(rd, c, op);
+				rd->pins[set_of(rd, c)].set = set_of(rd, op);
+			}
+		}
+	}
+}
+
 // Looks up every name, now that all are known: the ports (which may
 // stand for one another), the anchors of the parts, the wires and the
 // flags.
@@ -8673,6 +9062,7 @@ static void resolve_all(struct reader *rd)
 		}
 	}
 	resolve_centres(rd);
+	unit_copies(rd);
 	// The ports of the sheet are drawn, as flags.
 	for (size_t i = 0; i < rd->naliases; i++) {
 		if (!rd->aliases[i].depth && rd->aliases[i].pid >= 0) {
@@ -9019,10 +9409,16 @@ static void designate(struct reader *rd, struct sch *s)
 		if (q->dev->shape->flag || q->dev->shape->drawing) {
 			continue; // No part: no designator.
 		}
+		if (q->first_unit >= 0 && q->first_unit != (long)i) {
+			q->ref = sch_strdup(s->part[q->first_unit].ref);
+			continue; // A unit: its part's designator.
+		}
 		for (size_t j = 0; j < i; j++) {
 			const struct sch_shape *o = s->part[j].dev->shape;
+			long f = s->part[j].first_unit;
 
 			k += !o->flag && !o->drawing &&
+			     (f < 0 || f == (long)j) &&
 			     !strcmp(s->part[j].dev->prefix, q->dev->prefix);
 		}
 		if (k > refs - 1) {
@@ -9146,7 +9542,7 @@ static void count_part(struct reader *rd, char **w, int n)
 	static const char *const said[] = {
 		"group", "end",	   "note",   "port",  "nc",    "class",
 		"about", "wire",   "field",  "title", "sheet", "scale",
-		"badge", "layout", "centre", "bus"
+		"badge", "layout", "centre", "bus",   "unit"
 	};
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;

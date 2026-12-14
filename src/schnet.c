@@ -133,26 +133,33 @@ static void write_lists(const struct sch_part *q)
 
 // Writes the key types of a part with a pin not passive: each such
 // pin's number and its type, NUMBER:TYPE, in the order of the pins.
-static void write_types(const struct sch_part *q)
+static void write_types(const struct sch_device *d)
 {
-	const struct sch_shape *sh = q->dev->shape;
+	const struct sch_shape *sh = d->shape;
 	int first = 1;
 
 	for (size_t p = 0; p < sh->npin; p++) {
 		if (sh->pin[p].type) {
 			printf("%s%s:%s", first ? " types " : ",",
-			       sch_pnum(q->dev, p), sh->pin[p].type);
+			       sch_pnum(d, p), sh->pin[p].type);
 			first = 0;
 		}
 	}
 }
 
+// The device of the whole of part q: of all its units, if it has them.
+static const struct sch_device *whole(const struct sch_part *q)
+{
+	return q->dev->whole ? q->dev->whole : q->dev;
+}
+
 // Writes the part record of a part.
 static void write_part(const struct sch_part *q)
 {
-	const char *swap = q->dev->shape->swap;
+	const struct sch_device *d = whole(q);
+	const char *swap = d->shape->swap;
 
-	printf("part %s %s", q->ref, q->dev->name);
+	printf("part %s %s", q->ref, d->name);
 	if (q->value) {
 		printf(" value %s", q->value);
 	}
@@ -170,10 +177,10 @@ static void write_part(const struct sch_part *q)
 
 		printf(" swap ");
 		for (w = strtok(buf, " "); w; w = strtok(NULL, " ")) {
-			for (size_t p = 0; p < q->dev->shape->npin; p++) {
-				if (!strcmp(q->dev->shape->pin[p].name, w)) {
+			for (size_t p = 0; p < d->shape->npin; p++) {
+				if (!strcmp(d->shape->pin[p].name, w)) {
 					printf("%s%s", first ? "" : ",",
-					       sch_pnum(q->dev, p));
+					       sch_pnum(d, p));
 					first = 0;
 				}
 			}
@@ -181,15 +188,14 @@ static void write_part(const struct sch_part *q)
 		free(buf);
 	}
 	// The names of the pins of a part with a pin table.
-	if (q->dev->shape->npin &&
-	    q->dev->pnum[0] != q->dev->shape->pin[0].name) {
+	if (d->shape->npin && d->pnum[0] != d->shape->pin[0].name) {
 		printf(" pins ");
-		for (size_t p = 0; p < q->dev->shape->npin; p++) {
-			printf("%s%s:%s", p ? "," : "",
-			       q->dev->shape->pin[p].name, sch_pnum(q->dev, p));
+		for (size_t p = 0; p < d->shape->npin; p++) {
+			printf("%s%s:%s", p ? "," : "", d->shape->pin[p].name,
+			       sch_pnum(d, p));
 		}
 	}
-	write_types(q);
+	write_types(d);
 	write_lists(q);
 	printf(" name %s\n", q->name);
 }
@@ -256,6 +262,10 @@ static void write_net(const struct net_at *n, size_t m)
 		for (size_t j = 0; j < k; j++) {
 			const struct sch_part *q = &pin[j].s->part[pin[j].part];
 
+			// A pin common to the units of a part, once.
+			if (j && !by_pin(&pin[j - 1], &pin[j])) {
+				continue;
+			}
 			printf(" %s.%s", q->ref, sch_pnum(q->dev, pin[j].pin));
 		}
 		printf("\n");
@@ -347,6 +357,34 @@ static int on_net(const struct sch *s, size_t j, size_t p)
 	return 0;
 }
 
+// Whether pin p of the whole of part j of page s (whole) is on no net,
+// on any unit of it; *nc is set if an nc statement leaves a copy of it
+// unconnected.
+static int unit_pin_lone(const struct sch *s, size_t j, size_t p, int *nc)
+{
+	const struct sch_part *q = &s->part[j];
+	const char *name = whole(q)->shape->pin[p].name;
+	int lone = 1;
+
+	for (size_t i = 0; i < s->npart; i++) {
+		const struct sch_part *u = &s->part[i];
+		const struct sch_shape *sh = u->dev->shape;
+
+		if (i != j &&
+		    (q->first_unit < 0 || u->first_unit != q->first_unit)) {
+			continue;
+		}
+		for (size_t e = 0; e < sh->npin; e++) {
+			if (strcmp(sh->pin[e].name, name)) {
+				continue;
+			}
+			lone = lone && !on_net(s, i, e);
+			*nc = *nc || (u->nc && u->nc[e]);
+		}
+	}
+	return lone;
+}
+
 // Writes the pin records of the pins on no net: of each part, in the
 // order of its pins, then the numbers its pin table has nc.
 static void write_lone_pins(const struct at *part, size_t npart)
@@ -355,12 +393,14 @@ static void write_lone_pins(const struct at *part, size_t npart)
 		const struct sch *s = part[k].s;
 		const struct sch_part *q = &s->part[part[k].part];
 
-		for (size_t p = 0; p < q->dev->shape->npin; p++) {
-			if (!on_net(s, part[k].part, p)) {
-				printf("pin %s.%s %s\n", q->ref,
-				       sch_pnum(q->dev, p),
-				       q->nc && q->nc[p] ? "nc" : "-");
+		for (size_t p = 0; p < whole(q)->shape->npin; p++) {
+			int nc = 0;
+
+			if (!unit_pin_lone(s, part[k].part, p, &nc)) {
+				continue;
 			}
+			printf("pin %s.%s %s\n", q->ref, sch_pnum(whole(q), p),
+			       nc ? "nc" : "-");
 		}
 		if (q->dev->nc) {
 			// The package's pins on no pin of the shape.
@@ -436,7 +476,10 @@ int main(int argc, char **argv)
 	npart = nnet = 0;
 	for (size_t k = 0; k < npage; k++) {
 		for (size_t j = 0; j < page[k].npart; j++) {
-			if (is_part(&page[k].part[j])) {
+			long f = page[k].part[j].first_unit;
+
+			if (is_part(&page[k].part[j]) &&
+			    (f < 0 || f == (long)j)) {
 				part[npart++] = (struct at){ &page[k], j, 0 };
 			}
 		}

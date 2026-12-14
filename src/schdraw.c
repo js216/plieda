@@ -3064,7 +3064,9 @@ static void make_labels(struct draw *dr)
 		if (q->dev->shape->flag || q->dev->shape->drawing) {
 			continue;
 		}
-		add_run(b, b->nline++, q->ref, TEXT);
+		v[0] = sch_designator(q);
+		add_run(b, b->nline++, v[0], TEXT);
+		free(v[0]);
 		n = sch_value_lines(q, v);
 		for (size_t l = 0; l < n; l++) {
 			add_run(b, b->nline++, v[l], TEXT);
@@ -8246,6 +8248,12 @@ static void drop_unplaced(struct draw *dr)
 		dr->sch.part[i].aligned = al >= 0 ? (long)to[al] : -1;
 		if (dr->sch.part[i].aligned == (long)(size_t)-1) {
 			dr->sch.part[i].aligned = -1;
+		}
+		if (dr->sch.part[i].first_unit >= 0) {
+			long f = (long)to[dr->sch.part[i].first_unit];
+
+			dr->sch.part[i].first_unit =
+				f == (long)(size_t)-1 ? (long)i : f;
 		}
 		for (int a = 0; a < 2; a++) {
 			long *at = &dr->sch.part[i].align_to[a];

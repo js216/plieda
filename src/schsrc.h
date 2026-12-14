@@ -68,6 +68,16 @@ struct sch_shape {
 	// Whether it is only a drawing, hung by its one pin: no part, so
 	// no designator, no label, and not in the netlist.
 	int drawing;
+	// Of a shape drawn in units, as KiCad's units of a symbol: each
+	// unit, a shape of its own of the records common to all units and
+	// its own; none for a shape of one.  Of a unit: the shape it is of,
+	// its name, and of each of its pins whether it is common to every
+	// unit (one pin of the package, drawn on each); NULL for others.
+	struct sch_shape **unit;
+	size_t nunit;
+	struct sch_shape *whole;
+	char *unitname;
+	unsigned char *common;
 };
 
 // A device: a shape with a table of pin numbers, or a generic shape whose
@@ -77,6 +87,9 @@ struct sch_device {
 	struct sch_shape *shape;
 	char **pnum; // The pin number of each pin of the shape.
 	char *nc; // Pins of the package on no pin of the shape.
+	// Of a device of a shape in units, the device of each unit, its
+	// pins numbered alike; of a unit's device, the device it is of.
+	struct sch_device **unit, *whole;
 };
 
 // A placed symbol: a part, or a flag.  Its place is computed from the
@@ -123,6 +136,11 @@ struct sch_part {
 	// Of each pin, whether an nc statement leaves it unconnected on
 	// purpose; NULL for none.
 	unsigned char *nc;
+	// Of a part of a shape in units, one unit of it (its device the
+	// unit's): the part of its first unit, itself for the first; -1
+	// for a part of one.  All its units are one part of the package,
+	// of one designator.
+	long first_unit;
 };
 
 // A pin of a net: a part and the index of its pin, and the flag it has,
@@ -341,6 +359,9 @@ struct sch_dims {
 	double w, h;
 };
 struct sch_dims sch_label_size(const struct sch_part *q);
+// The designator of part q as drawn, a new string: its designator, its
+// prefix and three digits until it is known, and the name of its unit.
+char *sch_designator(const struct sch_part *q);
 #define SCH_LINES 8 // The most lines of a label, its designator's with them.
 // The lines of the label of part q under its designator, new strings,
 // into line: its value, DNP after it if it is not fitted, then each of

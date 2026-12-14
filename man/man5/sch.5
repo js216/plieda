@@ -35,6 +35,7 @@ KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
                         [hide NAME]... [dnp] [bom no] [side WAY]
                         [flip]
                         [flat | upright] [PLACE]
+unit PART UNIT [side WAY] [flip] [PLACE]
 align PART|PIN PART... horizontal|vertical|top|bottom|left|right
 align PART... WAY of PART
 wire PIN to PIN [WAY] [straight]
@@ -196,6 +197,24 @@ the side of its text (a warning if there is no room for it there),
 .B flip
 swaps the flip pair (op amp inputs) or mirrors.
 A pin is PART.PIN by name or number.
+.PP
+A part whose symbol has units is one part of the package, of one
+designator, in units placed and drawn apart: its statement places its
+first unit, and
+.B unit
+PART UNIT places unit UNIT of it, as a part statement places a part
+(no value, field, dnp nor bom of its own), as
+.B unit m B down of m
+does.
+Each unit is drawn with the designator and its unit's name, U108A,
+U108B.
+PART:UNIT names unit UNIT of PART.
+PART.PIN is the pin on the unit that has it, a pin common to all units
+the one on PART or PART:UNIT as named; on each unit it stands for one pin
+of the package: what no statement says of it there, its wires, its
+flag or nc, it takes from the first unit's, and it is wired with them.
+A unit of pins no unit statement places is not drawn, with a warning;
+its pins are still the part's.
 .TP
 .B from
 against the pin, its own pin (by PIN: that one) facing back; along the
