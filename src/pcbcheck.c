@@ -3141,6 +3141,49 @@ static void check_closed(struct check *ck)
 	}
 }
 
+// Faults each track that runs, and each via that stands, in a rule area
+// forbidding it to its net (pcb_in_rulearea; a track of its net's way
+// in to its own pad is in none), once, at its point nearest the area,
+// naming the area.  After check_closed, which makes the areas.
+static void check_ruleareas(struct check *ck)
+{
+	char name[MSG_LEN / 2];
+	char msg[MSG_LEN];
+
+	for (size_t i = 0; ck->b.nrulearea && i < ck->b.ntrack; i++) {
+		const struct pcb_track *t = &ck->b.track_[i];
+		const struct pcb_rulearea *a = NULL;
+		double at[2];
+
+		for (size_t j = 1; !a && j < t->n; j++) {
+			a = pcb_in_rulearea(&ck->b, t->net, t->layer,
+					    &t->xy[(2 * j) - 2], t->w / 2, at);
+		}
+		if (a) {
+			pcb_rulearea_name(&ck->b, a, name, sizeof name);
+			(void)snprintf(msg, sizeof msg,
+				       "a track of %s runs in %s",
+				       ck->b.net[t->net].name, name);
+			fault(ck, msg, at[0], at[1]);
+		}
+	}
+	for (size_t i = 0; ck->b.nrulearea && i < ck->b.nvia; i++) {
+		const struct pcb_via *v = &ck->b.via[i];
+		const double s[4] = { v->x, v->y, v->x, v->y };
+		double at[2];
+		const struct pcb_rulearea *a =
+			pcb_in_rulearea(&ck->b, v->net, -1, s, v->dia / 2, at);
+
+		if (a) {
+			pcb_rulearea_name(&ck->b, a, name, sizeof name);
+			(void)snprintf(msg, sizeof msg,
+				       "a via of %s stands in %s",
+				       ck->b.net[v->net].name, name);
+			fault(ck, msg, v->x, v->y);
+		}
+	}
+}
+
 // The width of each connection as stated: between the two pins of each
 // width PIN PIN W, the copper from one to the other (the fewest pieces
 // that join them) no narrower than W; and each connection of the layout,
@@ -6280,6 +6323,7 @@ int main(int argc, char **argv)
 	check_shapes(&ctx);
 	check_widths(&ctx);
 	check_closed(&ctx);
+	check_ruleareas(&ctx);
 	check_on(&ctx);
 	check_paths(&ctx);
 	check_tracks(&ctx);

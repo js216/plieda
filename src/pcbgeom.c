@@ -1146,6 +1146,7 @@ int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 {
 	const double s[4] = { p->ax, p->ay, p->bx, p->by };
 	const struct pcb_closed *c = NULL;
+	const struct pcb_rulearea *ra = NULL;
 	double at[2] = { p->ax, p->ay };
 	double d = NAN;
 
@@ -1162,6 +1163,19 @@ int pcb_piece_legal(const struct pcb *b, const struct pcb_piece *p, int edge,
 		if (br) {
 			(void)snprintf(br->who, sizeof br->who, "the edge");
 			(void)snprintf(br->what, sizeof br->what, "the edge");
+			memcpy(br->at, at, sizeof br->at);
+		}
+		return 0;
+	}
+	// A pad is no track or via: a part may stand in a rule area.
+	ra = p->part >= 0 ? NULL :
+			    pcb_in_rulearea(b, p->net, p->via ? -1 : p->layer,
+					    s, p->r, at);
+	if (ra) {
+		breach(br, "keepout", 0, 0, p, NULL);
+		if (br) {
+			pcb_rulearea_name(b, ra, br->what, sizeof br->what);
+			(void)snprintf(br->who, sizeof br->who, "%s", br->what);
 			memcpy(br->at, at, sizeof br->at);
 		}
 		return 0;

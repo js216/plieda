@@ -577,17 +577,78 @@ static void tie_record(struct pcb *b, int line, struct fp *f, char **w, int n)
 	}
 }
 
+static int poly_crosses(const double *p, size_t n);
+
+// Reads a keepout record (keepout [tracks] [vias] [pours] [top|bottom]
+// rect X0 Y0 X1 Y1, or poly X Y X Y X Y...), of the n words w, line at
+// of the file, into f; returns 0 if it is not one.
+static int keep_record(struct fp *f, char **w, int n, int at)
+{
+	static const char *const what[] = { "tracks", "vias", "pours" };
+	struct fp_keep k = { NULL, 0, 0, 0, at };
+	int i = 1;
+	int m = 0;
+
+	for (int j = 0; i < n && j < 3; j++) {
+		if (!strcmp(w[i], what[j])) {
+			k.forbid |= 1 << j;
+			i++;
+		}
+	}
+	if (!k.forbid) {
+		k.forbid = PCB_KEEP_TRACKS | PCB_KEEP_VIAS | PCB_KEEP_POURS;
+	}
+	if (i < n && (!strcmp(w[i], "top") || !strcmp(w[i], "bottom"))) {
+		k.side = !strcmp(w[i++], "top") ? 1 : 2;
+	}
+	m = n - i - 1;
+	if (i >= n || (strcmp(w[i], "rect") != 0 && strcmp(w[i], "poly")) ||
+	    (!strcmp(w[i], "rect") && m != 4) ||
+	    (!strcmp(w[i], "poly") && (m < 2 * POLY_LEAST || m % 2))) {
+		return 0;
+	}
+	k.xy = pcb_alloc(((size_t)m + 4) * sizeof *k.xy);
+	if (!numbers(&w[i + 1], m, k.xy)) {
+		free(k.xy);
+		return 0;
+	}
+	k.n = (size_t)m / 2;
+	if (!strcmp(w[i], "rect")) {
+		const double c[4] = { fmin(k.xy[0], k.xy[2]),
+				      fmin(k.xy[1], k.xy[3]),
+				      fmax(k.xy[0], k.xy[2]),
+				      fmax(k.xy[1], k.xy[3]) };
+		const double xy[8] = { c[0], c[1], c[2], c[1],
+				       c[2], c[3], c[0], c[3] };
+
+		if (!(c[2] > c[0]) || !(c[3] > c[1])) {
+			free(k.xy);
+			return 0;
+		}
+		memcpy(k.xy, xy, sizeof xy);
+		k.n = 4;
+	} else if (poly_crosses(k.xy, k.n)) {
+		free(k.xy);
+		return 0;
+	}
+	f->keep = pcb_grow(f->keep, f->nkeep, sizeof *f->keep);
+	f->keep[f->nkeep++] = k;
+	return 1;
+}
+
 // Reads the footprint of the name from in into f, the faults told at
 // the line of b.
 static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 {
 	char *buf = pcb_alloc(LINE);
 	char **w = (char **)pcb_alloc(WORDS * sizeof *w);
+	int at = 0;
 
 	while (fgets(buf, LINE, in)) {
 		int n = split(buf, w);
 		struct fp_pad p;
 
+		at++;
 		if (!n) {
 			continue;
 		}
@@ -611,6 +672,15 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			if (!court_record(f, w, n)) {
 				pcb_error(b, line, "%s: a bad courtyard",
 					  f->name);
+			}
+		} else if (!strcmp(w[0], "keepout")) {
+			if (!keep_record(f, w, n, at)) {
+				pcb_error(b, line,
+					  "%s: a bad keepout line %d (keepout "
+					  "[tracks] [vias] [pours] "
+					  "[top|bottom] rect X0 Y0 X1 Y1, or "
+					  "poly X Y X Y X Y..., not crossing)",
+					  f->name, at);
 			}
 		} else if (!strcmp(w[0], "assembly")) {
 			assembly_record(b, line, f, w, n);
@@ -4164,8 +4234,302 @@ static void pass_wrong(struct pcb *b, const struct pcb_stmt *st)
 	free(two);
 }
 
+// Adds r to the n rule areas *a, of the polygon xy of m corners.
+static void add_rulearea(struct pcb_rulearea **a, size_t *n,
+			 struct pcb_rulearea r, const double *xy, size_t m)
+{
+	r.xy = pcb_alloc(2 * m * sizeof *r.xy);
+	memcpy(r.xy, xy, 2 * m * sizeof *r.xy);
+	r.n = m;
+	r.box[0] = r.box[1] = FAR;
+	r.box[2] = r.box[3] = -FAR;
+	for (size_t k = 0; k < m; k++) {
+		r.box[0] = fmin(r.box[0], xy[2 * k]);
+		r.box[1] = fmin(r.box[1], xy[(2 * k) + 1]);
+		r.box[2] = fmax(r.box[2], xy[2 * k]);
+		r.box[3] = fmax(r.box[3], xy[(2 * k) + 1]);
+	}
+	*a = pcb_grow(*a, *n, sizeof **a);
+	(*a)[(*n)++] = r;
+}
+
+// Adds to the n rule areas *a those of the keepout records of the
+// footprints of the parts placed.
+static void fp_ruleareas(const struct pcb *b, struct pcb_rulearea **a,
+			 size_t *n)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->nkeep;
+		     k++) {
+			const struct fp_keep *fk = &p->fp->keep[k];
+			struct pcb_rulearea r;
+			int own = p->bottom ? (int)b->nlayer - 1 : 0;
+			double *xy = pcb_alloc(2 * fk->n * sizeof *xy);
+
+			memset(&r, 0, sizeof r);
+			r.forbid = fk->forbid;
+			r.layer = fk->side == 0 ? -1 :
+				  fk->side == 1 ? own :
+						  (int)b->nlayer - 1 - own;
+			r.part = q;
+			r.fp = p->fp;
+			r.line = fk->line;
+			for (size_t j = 0; j < fk->n; j++) {
+				struct pcb_pt at =
+					fp_at(p, (struct pcb_pt){
+							 fk->xy[2 * j],
+							 fk->xy[(2 * j) + 1] });
+
+				xy[2 * j] = p->x + at.x;
+				xy[(2 * j) + 1] = p->y + at.y;
+			}
+			add_rulearea(a, n, r, xy, fk->n);
+			free(xy);
+		}
+	}
+}
+
+// Frees the n rule areas a.
+static void free_ruleareas(struct pcb_rulearea *a, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(a[i].xy);
+	}
+	free(a);
+}
+
+// The rule areas of b, as pcb_closed makes them, into *a; returns how
+// many.
+static size_t make_ruleareas(const struct pcb *b, struct pcb_rulearea **a)
+{
+	size_t n = 0;
+
+	*a = NULL;
+	fp_ruleareas(b, a, &n);
+	return n;
+}
+
+// Whether (x, y) lies inside the polygon xy of n corners.
+static int in_poly(const double *xy, size_t n, double x, double y)
+{
+	int in = 0;
+
+	for (size_t i = 0, j = n - 1; i < n; j = i++) {
+		const double *u = &xy[2 * i];
+		const double *v = &xy[2 * j];
+
+		if ((u[1] > y) != (v[1] > y) &&
+		    x < ((v[0] - u[0]) * (y - u[1]) / (v[1] - u[1])) + u[0]) {
+			in = !in;
+		}
+	}
+	return in;
+}
+
+// The distance from the segment s (x0 y0 x1 y1) to the polygon xy of n
+// corners, 0 where it is inside or crosses it; its point nearest goes
+// to at.
+static double poly_seg_dist(const double *xy, size_t n, const double s[4],
+			    double at[2])
+{
+	double best = HUGE_VAL;
+	double p[2];
+
+	for (int e = 0; e < 2; e++) {
+		if (in_poly(xy, n, s[2 * e], s[(2 * e) + 1])) {
+			at[0] = s[2 * e];
+			at[1] = s[(2 * e) + 1];
+			return 0;
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		const double *u = &xy[2 * i];
+		const double *v = &xy[2 * ((i + 1) % n)];
+		double d = seg_near(u[0], u[1], s, s + 2, p);
+
+		if (crosses(s, s + 2, u, v)) {
+			(void)seg_near((u[0] + v[0]) / 2, (u[1] + v[1]) / 2, s,
+				       s + 2, at);
+			return 0;
+		}
+		if (d < best) {
+			best = d;
+			memcpy(at, p, sizeof p);
+		}
+		for (int e = 0; e < 2; e++) {
+			d = seg_near(s[2 * e], s[(2 * e) + 1], u, v, p);
+			if (d < best) {
+				best = d;
+				at[0] = s[2 * e];
+				at[1] = s[(2 * e) + 1];
+			}
+		}
+	}
+	return best;
+}
+
+// Clips the segment s (x0 y0 x1 y1) to the box c, into t; returns 0 if
+// none of it lies in it.
+static int clip_seg(const double s[4], const double c[4], double t[4])
+{
+	double lo = 0;
+	double hi = 1;
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+
+	for (int k = 0; k < 2; k++) {
+		if (fabs(d[k]) < EPS) {
+			if (s[k] < c[k] || s[k] > c[k + 2]) {
+				return 0;
+			}
+			continue;
+		}
+		double a = (c[k] - s[k]) / d[k];
+		double z = (c[k + 2] - s[k]) / d[k];
+
+		lo = fmax(lo, fmin(a, z));
+		hi = fmin(hi, fmax(a, z));
+	}
+	if (lo > hi) {
+		return 0;
+	}
+	t[0] = s[0] + (lo * d[0]);
+	t[1] = s[1] + (lo * d[1]);
+	t[2] = s[0] + (hi * d[0]);
+	t[3] = s[1] + (hi * d[1]);
+	return 1;
+}
+
+// The way in to pad e of a track on layer l, r from its middle to its
+// edge, through rule area a, into c: the strip, as wide as the pad,
+// from the pad's far side straight out of a by the side of a's box
+// nearest the pad's center (of sides as near, the first of right, up,
+// left, down).  Returns 0 if the pad is not on l, or a's box grown by
+// r holds none of it.
+static int way_box(const struct pcb *b, const struct pcb_rulearea *a,
+		   struct pcb_end e, int l, double r, double c[4])
+{
+	struct pcb_spot sp;
+	double d[4];
+	int way = 0;
+
+	if (!b->part[e.part].placed || !b->part[e.part].fp) {
+		return 0;
+	}
+	pcb_spot(b, &b->part[e.part], e.pad, &sp);
+	c[0] = sp.x - (sp.w / 2);
+	c[1] = sp.y - (sp.h / 2);
+	c[2] = sp.x + (sp.w / 2);
+	c[3] = sp.y + (sp.h / 2);
+	if ((sp.layer >= 0 && sp.layer != l) || c[0] > a->box[2] + r ||
+	    c[2] < a->box[0] - r || c[1] > a->box[3] + r ||
+	    c[3] < a->box[1] - r) {
+		return 0;
+	}
+	d[0] = a->box[2] - sp.x;
+	d[1] = a->box[3] - sp.y;
+	d[2] = sp.x - a->box[0];
+	d[3] = sp.y - a->box[1];
+	for (int k = 1; k < 4; k++) {
+		way = d[k] < d[way] ? k : way;
+	}
+	c[way < 2 ? way + 2 : way - 2] = way < 2 ? OUT : -OUT;
+	return 1;
+}
+
+size_t pcb_rulearea_ways(const struct pcb *b, const struct pcb_rulearea *a,
+			 int n, int l, double r, double **c)
+{
+	size_t m = 0;
+
+	*c = NULL;
+	for (size_t j = 0; n >= 0 && j < b->net[n].nend; j++) {
+		double w[4];
+
+		if (way_box(b, a, b->net[n].end[j], l, r, w)) {
+			*c = pcb_grow(*c, m, 4 * sizeof **c);
+			memcpy(*c + (4 * m++), w, sizeof w);
+		}
+	}
+	return m;
+}
+
+double pcb_rulearea_dist(const struct pcb_rulearea *a, const double s[4],
+			 double at[2])
+{
+	return poly_seg_dist(a->xy, a->n, s, at);
+}
+
+// Whether the segment s of a track of net n on layer l, r from its
+// middle to its edge, is the net's way into rule area a to its own pad
+// (way_box): the part of it within r of a's box lies in that way.
+static int way_in(const struct pcb *b, const struct pcb_rulearea *a, int n,
+		  int l, const double s[4], double r)
+{
+	const double g[4] = { a->box[0] - r, a->box[1] - r, a->box[2] + r,
+			      a->box[3] + r };
+	double t[4];
+
+	if (n < 0 || !clip_seg(s, g, t)) {
+		return 0;
+	}
+	for (size_t j = 0; j < b->net[n].nend; j++) {
+		double c[4];
+
+		if (way_box(b, a, b->net[n].end[j], l, r, c) &&
+		    t[0] >= c[0] - EPS && t[0] <= c[2] + EPS &&
+		    t[1] >= c[1] - EPS && t[1] <= c[3] + EPS &&
+		    t[2] >= c[0] - EPS && t[2] <= c[2] + EPS &&
+		    t[3] >= c[1] - EPS && t[3] <= c[3] + EPS) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+const struct pcb_rulearea *pcb_in_rulearea(const struct pcb *b, int n, int l,
+					   const double s[4], double r,
+					   double at[2])
+{
+	double here[2];
+
+	for (size_t i = 0; i < b->nrulearea; i++) {
+		const struct pcb_rulearea *a = &b->rulearea[i];
+		const double v[4] = { s[0], s[1], l < 0 ? s[0] : s[2],
+				      l < 0 ? s[1] : s[3] };
+
+		if (!(a->forbid & (l < 0 ? PCB_KEEP_VIAS : PCB_KEEP_TRACKS)) ||
+		    (l >= 0 && a->layer >= 0 && a->layer != l) ||
+		    fmin(v[0], v[2]) > a->box[2] + r ||
+		    fmax(v[0], v[2]) < a->box[0] - r ||
+		    fmin(v[1], v[3]) > a->box[3] + r ||
+		    fmax(v[1], v[3]) < a->box[1] - r) {
+			continue;
+		}
+		if (poly_seg_dist(a->xy, a->n, v, at ? at : here) < r - EPS &&
+		    (l < 0 || !way_in(b, a, n, l, v, r))) {
+			return a;
+		}
+	}
+	return NULL;
+}
+
+void pcb_rulearea_name(const struct pcb *b, const struct pcb_rulearea *a,
+		       char *buf, size_t m)
+{
+	const struct pcb_part *p = &b->part[a->part];
+
+	(void)snprintf(buf, m,
+		       "the keepout of line %d of footprint %s, of %s (%s)",
+		       a->line, a->fp->name, p->name, pcb_ref(p));
+}
+
 void pcb_closed(struct pcb *b)
 {
+	free_ruleareas(b->rulearea, b->nrulearea);
+	b->rulearea = NULL;
+	b->nrulearea = 0;
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		int tell = !b->group && i < b->nown;
@@ -4199,6 +4563,7 @@ void pcb_closed(struct pcb *b)
 				  "clear PART|GROUP: a part or a group");
 		}
 	}
+	fp_ruleareas(b, &b->rulearea, &b->nrulearea);
 }
 
 int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n)
@@ -6156,6 +6521,23 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	pg_free(&core);
 }
 
+// Adds to less the rule areas forbidding pours of the net of region r
+// on its layer.
+static void pour_kept_out(const struct pcb *b, const struct pcb_region *r,
+			  struct pg_set *less)
+{
+	struct pcb_rulearea *a = NULL;
+	size_t n = make_ruleareas(b, &a);
+
+	for (size_t i = 0; i < n; i++) {
+		if ((a[i].forbid & PCB_KEEP_POURS) &&
+		    (a[i].layer < 0 || a[i].layer == r->layer)) {
+			pg_poly(less, a[i].xy, a[i].n);
+		}
+	}
+	free_ruleareas(a, n);
+}
+
 // The copper of region r as laid, done[i] that of each region i before
 // it (no rings for none).
 static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
@@ -6194,6 +6576,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 			kept_grown(d, pcb_zonegap(b, r->layer), c, &less);
 		}
 	}
+	pour_kept_out(b, r, &less);
 	a.cut = pg_op(&on, &less, PG_DIFF);
 	// An area keeps no copper narrower than rule fillwidth: what a disk
 	// of that width inside it covers.
@@ -7899,6 +8282,7 @@ void pcb_free(struct pcb *b)
 		free(b->closed[i].by);
 	}
 	free(b->closed);
+	free_ruleareas(b->rulearea, b->nrulearea);
 	free(b->overlap);
 	free(b->solid);
 	for (size_t i = 0; i < b->nsec; i++) {

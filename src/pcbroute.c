@@ -952,6 +952,53 @@ static void window_closed(struct router *rt, const struct conn *cn,
 	}
 }
 
+// Marks the rule areas forbidding the track of cn (pcb_in_rulearea),
+// but the ways in through them to the pads of its net.
+static void window_ruleareas(struct router *rt, const struct conn *cn,
+			     const struct win_of *wo)
+{
+	double d = hypot(cn->w / 2, wo->h) + SNAP;
+
+	for (size_t i = 0; i < rt->b.nrulearea; i++) {
+		const struct pcb_rulearea *a = &rt->b.rulearea[i];
+		const double *b = a->box;
+		double *way = NULL;
+		size_t nway = 0;
+		int i0 = down_int((b[0] - d - rt->ox) / rt->cell) - rt->x0;
+		int i1 = up_int((b[2] + d - rt->ox) / rt->cell) - rt->x0;
+		int j0 = down_int((b[1] - d - rt->oy) / rt->cell) - rt->y0;
+		int j1 = up_int((b[3] + d - rt->oy) / rt->cell) - rt->y0;
+
+		if (!(a->forbid & PCB_KEEP_TRACKS) ||
+		    (a->layer >= 0 && a->layer != cn->layer) || i1 < 0 ||
+		    j1 < 0 || i0 >= WIN || j0 >= WIN) {
+			continue;
+		}
+		nway = pcb_rulearea_ways(&rt->b, a, cn->net, cn->layer,
+					 cn->w / 2, &way);
+		for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
+			for (int k = i0 < 0 ? 0 : i0; k <= i1 && k < WIN; k++) {
+				double x = cx(rt, k);
+				double y = cy(rt, j);
+				const double at[4] = { x, y, x, y };
+				double near[2];
+				int in = 0;
+
+				for (size_t w = 0; !in && w < nway; w++) {
+					const double *c = &way[4 * w];
+
+					in = x >= c[0] && x <= c[2] &&
+					     y >= c[1] && y <= c[3];
+				}
+				if (!in && pcb_rulearea_dist(a, at, near) < d) {
+					rt->bad[(j * WIN) + k] = 1;
+				}
+			}
+		}
+		free(way);
+	}
+}
+
 // Marks the edge, cell by cell, where the window comes near it, for a
 // track of width w.
 static void window_edge(struct router *rt, double w)
@@ -1014,6 +1061,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	window_npth(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
 	window_closed(rt, cn, &wo);
+	window_ruleareas(rt, cn, &wo);
 	window_edge(rt, cn->w);
 }
 

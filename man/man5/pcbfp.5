@@ -19,6 +19,8 @@ drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
 court circle X Y R
 silk W X Y X Y ...
+keepout [tracks] [vias] [pours] [top|bottom] rect X0 Y0 X1 Y1
+keepout [tracks] [vias] [pours] [top|bottom] poly X Y X Y X Y ...
 joined NAME...
 tie NAME NAME...
 assembly at DX DY rot R
@@ -65,6 +67,25 @@ Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault
 .RI ( pcb (5)).
+A keepout record is a rule area, as KiCad's: a box, or a polygon of
+three points or more whose edges do not cross, where no track, via or
+pour (area or region of a plane) of any net may come, of those it
+names (all three if it names none), on the part's side (top), the
+other side (bottom) or every copper layer (neither); turned and
+mirrored with the part as its pads are.
+Its copper may not reach into the area at all; parts and pads may
+stand in it.
+A track of a net to its own pad that the area holds some of (that
+the track's width from the area reaches) enters by the way in: the
+strip as wide as the pad, from it straight out of the area by the
+side of the area's box nearest the pad's center (of sides as near,
+the first of right, up, left, down).
+.IR pcbroute (1)
+routes no track or via there,
+.IR pcbcheck (1)
+faults one, naming the record's line and the part, and pours leave the
+area bare.
+A bad keepout record is a fault.
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
 The assembly record gives the body for pick and place: its centre
@@ -124,6 +145,13 @@ tie 1 2
 court -1.25 -0.75 1.25 0.75
 bom no
 cpl no
+.fi
+.PP
+A heat sink's screw foot, kept clear of tracks and vias on every
+layer:
+.PP
+.nf
+keepout tracks vias rect -6.6 -19.1 6.7 6.4
 .fi
 .PP
 A body outline with a mark at pin 1:

@@ -49,6 +49,20 @@ struct fp_line {
 	size_t n;
 };
 
+// What a rule area forbids: tracks, vias, the copper of pours.
+enum { PCB_KEEP_TRACKS = 1, PCB_KEEP_VIAS = 2, PCB_KEEP_POURS = 4 };
+
+// A rule area of a footprint (keepout [tracks] [vias] [pours]
+// [top|bottom] rect|poly ...): its outline from the origin of the
+// footprint, as seen from the top, what it forbids (PCB_KEEP_*), its
+// side (0 every layer, 1 the part's, 2 the other) and the line of its
+// record in the footprint file.
+struct fp_keep {
+	double *xy;
+	size_t n;
+	int forbid, side, line;
+};
+
 // A piece of a courtyard: a box, x0 y0 x1 y1, or, round, a circle,
 // x y r.
 struct fp_court {
@@ -77,6 +91,8 @@ struct fp {
 	// list (cpl no): bare copper, nothing to buy or place.
 	int nobom, nocpl;
 	int ntie; // Its tie records: a net tie of none.
+	struct fp_keep *keep; // Its rule areas.
+	size_t nkeep;
 };
 
 // A part: its name from the schematic (ch1.gain.rf), its designator,
@@ -276,6 +292,20 @@ struct pcb_closed {
 	double mid;
 };
 
+// A rule area of the board, of the keepout record of line line of the
+// footprint fp of part part: it keeps what forbid says (PCB_KEEP_*)
+// of every net out of the polygon xy (n corners, box its box), on
+// layer (-1 every one).
+struct pcb_rulearea {
+	double *xy;
+	size_t n;
+	double box[4];
+	int forbid, layer;
+	size_t part;
+	const struct fp *fp;
+	int line;
+};
+
 // A statement overlap A B: parts a and o, by index, and its line.
 struct pcb_overlap {
 	size_t a, o;
@@ -377,6 +407,9 @@ struct pcb {
 	// The boxes closed to tracks, once pcb_closed has made them.
 	struct pcb_closed *closed;
 	size_t nclosed;
+	// The rule areas, once pcb_closed has made them.
+	struct pcb_rulearea *rulearea;
+	size_t nrulearea;
 	// The pairs of parts whose courtyards may overlap (overlap A B).
 	struct pcb_overlap *overlap;
 	size_t noverlap;
@@ -597,7 +630,8 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 // each part of the group, on the layer of its side.  A statement that names no
 // net, way, thing or part is a fault, told for the board; one of a
 // thing not placed here, or of a cutout for a group alone, closes
-// nothing.
+// nothing.  Makes the rule areas too, anew: of the keepout records of
+// the footprints of the parts placed.
 void pcb_closed(struct pcb *b);
 // Makes the boxes of the regions of the planes, of the parts as they
 // stand: a whole layer's past any board; of over THING..., the box of
@@ -657,6 +691,28 @@ void pcb_closed_box(const struct pcb_closed *c, double r, double box[4]);
 const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 				       const double s[4], double r,
 				       double at[2]);
+// The rule area that the segment s (x0 y0 x1 y1) of a track of net n
+// on layer l, r from its middle to its edge, comes into, of those
+// forbidding tracks there; of a via (l < 0), a disk of radius r at
+// (x0, y0), of those forbidding vias, on any layer.  A track of the
+// net's way in to its own pad is in none (pcbfp(5)).  NULL for none;
+// the point of the segment nearest the area goes to at, unless NULL.
+const struct pcb_rulearea *pcb_in_rulearea(const struct pcb *b, int n, int l,
+					   const double s[4], double r,
+					   double at[2]);
+// The ways in through rule area a to the pads of net n on layer l of
+// a track r from its middle to its edge (pcbfp(5) keepout), each a box,
+// into *c, four numbers each (freed by the caller); returns how many.
+size_t pcb_rulearea_ways(const struct pcb *b, const struct pcb_rulearea *a,
+			 int n, int l, double r, double **c);
+// The distance from the segment s (x0 y0 x1 y1) to rule area a, 0 in
+// it; its point nearest goes to at.
+double pcb_rulearea_dist(const struct pcb_rulearea *a, const double s[4],
+			 double at[2]);
+// Rule area a for a message, into buf of size m: the keepout of line
+// N of footprint FP, of PART (REF).
+void pcb_rulearea_name(const struct pcb *b, const struct pcb_rulearea *a,
+		       char *buf, size_t m);
 // The layer the copper between pads a and c of net n runs on: of a
 // statement on LAYER PIN PIN naming their pins, either first; else of on
 // LAYER NET; else the layer of pad a, or, a a hole, of pad c, or, both
