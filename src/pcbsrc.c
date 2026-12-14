@@ -2791,8 +2791,69 @@ static void st_netlist(struct pcb *b, const struct pcb_stmt *st,
 	free(path);
 }
 
-// The statement footprint TYPE|MPN NAME: the footprint of the parts of
-// the type or part number.
+// How closely the key of a footprint statement names part q: by its
+// name (FP_BY_NAME), a group holding it (FP_BY_GROUP and the group's
+// depth, the deeper the closer), its part number (FP_BY_MPN) or, with
+// none, its type (FP_BY_TYPE); 0 if not at all.
+enum { FP_BY_TYPE = 1, FP_BY_MPN, FP_BY_GROUP, FP_BY_NAME = 1 << 20 };
+static size_t depth(const char *g);
+static int of_group(const char *name, const char *group);
+static int fp_rank(const struct pcb_part *q, const char *key)
+{
+	if (!strcmp(q->name, key)) {
+		return FP_BY_NAME;
+	}
+	if (of_group(q->name, key)) {
+		return FP_BY_GROUP + (int)depth(key);
+	}
+	if (q->mpn) {
+		return strcmp(q->mpn, key) ? 0 : FP_BY_MPN;
+	}
+	return strcmp(q->type, key) ? 0 : FP_BY_TYPE;
+}
+
+// Whether two words are one but for case.
+static int same_word(const char *a, const char *c)
+{
+	for (; *a && tolower((unsigned char)*a) == tolower((unsigned char)*c);
+	     a++, c++) {
+	}
+	return !*a && !*c;
+}
+
+// Tells that no part is named by the key of a footprint statement,
+// with what the key may be and, if it is the value of a part, or the
+// type of one after its maker, that part's names for it.
+static void fp_unknown(struct pcb *b, const struct pcb_stmt *st)
+{
+	const char *key = st->w[1];
+
+	for (size_t i = 0; i < b->npart; i++) {
+		const struct pcb_part *q = &b->part[i];
+		const char *slash = strrchr(q->type, '/');
+
+		if ((q->value && !strcmp(q->value, key)) ||
+		    (slash && same_word(slash + 1, key))) {
+			pcb_error(b, st->line,
+				  "footprint %s: no part, group, mpn or type "
+				  "of that name; %s (%s) is %s, of %s %s: "
+				  "name it, its group or that",
+				  key, q->name, pcb_ref(q),
+				  q->value ? q->value : "of no value",
+				  q->mpn ? "mpn" : "type",
+				  q->mpn ? q->mpn : q->type);
+			return;
+		}
+	}
+	pcb_error(b, st->line,
+		  "footprint %s: no part, group, mpn or (of a part with "
+		  "no mpn) type of that name",
+		  key);
+}
+
+// The statement footprint KEY NAME: the footprint of the part KEY
+// names (fp_rank), unless a closer key names it too; of two as close,
+// the later.
 static void st_footprint(struct pcb *b, const struct pcb_stmt *st,
 			 const struct fp_search *fs)
 {
@@ -2802,24 +2863,28 @@ static void st_footprint(struct pcb *b, const struct pcb_stmt *st,
 
 	for (size_t i = 0; i < b->npart; i++) {
 		struct pcb_part *q = &b->part[i];
+		int r = fp_rank(q, w[1]);
 
-		if ((q->mpn && !strcmp(q->mpn, w[1])) ||
-		    (!q->mpn && !strcmp(q->type, w[1]))) {
+		if (r) {
+			used = 1;
+		}
+		if (r && r >= q->fprank) {
 			q->fp = f;
 			q->given = f;
-			used = 1;
+			q->fprank = r;
 		}
 	}
 	for (size_t i = 0; i < b->noff; i++) {
 		struct pcb_part *q = &b->off[i];
+		int r = fp_rank(q, w[1]);
 
-		if ((q->mpn && !strcmp(q->mpn, w[1])) ||
-		    (!q->mpn && !strcmp(q->type, w[1]))) {
+		if (r && r >= q->fprank) {
 			q->given = f;
+			q->fprank = r;
 		}
 	}
 	if (!used) {
-		pcb_error(b, st->line, "no part is a %s", w[1]);
+		fp_unknown(b, st);
 	}
 }
 

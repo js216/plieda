@@ -39,7 +39,7 @@ rule silkwidth W | silktext H | silkgap D
 rule zonegap D [on LAYER]
 rule fillwidth W
 rule thermalgap D | spokewidth W | spokes N
-footprint MPN FP                     footprint of a part number or type
+footprint KEY FP                     the footprint of the parts KEY names
 block GROUP                          a group laid out alone
 block GROUP as GROUP                 a copy of the second block
 fix PART at X Y [rot R] [bottom]     where the mechanics put it
@@ -94,6 +94,22 @@ part not placed yet, or malformed words is a fault.
 A pin of the netlist, on a net or in a pin record, that its part's
 footprint has no pad of, and a pad of a footprint that names no pin of
 its part, is a fault; a part of no pins may have any pads.
+.SS Footprints
+A footprint statement's KEY names a part, every part of a group, every
+part whose field mpn is KEY, or every part with no mpn whose type (the
+symbol or pin table, as resistor or ti/lm393) is KEY; a value is no
+key.
+Of the statements naming a part, the closest holds: its name, then
+its group (the deeper the closer), then its mpn, then its type; of two
+as close, the later.
+A part on the board no statement names, and a KEY naming no part, are
+faults.
+.PP
+.nf
+footprint capacitor c100
+footprint outputs.ch1.big c200
+footprint outputs.loads to220_2
+.fi
 .SS Turns and sides
 Rot R turns a part counterclockwise about its origin: footprint (x, y)
 stands at (x cos R \- y sin R, x sin R + y cos R).

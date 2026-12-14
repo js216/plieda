@@ -101,6 +101,7 @@ struct pcb_part {
 	// The footprint the footprint statements give it, even if it is
 	// left off the board.
 	const struct fp *given;
+	int fprank; // How closely the statement giving it names it.
 };
 
 // A pad of a part on a net: the part and the index of its pad.
