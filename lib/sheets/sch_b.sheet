@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# sch_b.sheet -- A plain B sheet, 17 x 11 in, landscape, for schdraw
+# Copyright (c) 2026 Jakob Kastelic
+
+# In points from the lower left corner.  The drawing is centered in the
+# room; the title block stands in the lower right corner, under it.
+paper 1224 792
+room 36 104 1188 756
+# The room of the row of parts at the bottom, left of the title block.
+foot 36 22 908 86
+# The room the drawing keeps, in points at scale 1: a wire from a body
+# of another net and a body from a body; text from anything else; a
+# body from its own label; round a flag, for the labels.
+clear body 3.6
+clear text 1.5
+clear label 2.5
+clear flag 2
+line 18 18 1206 18 1206 774 18 774 18 18
+line 918 18 918 90
+line 918 90 1206 90
+line 918 48 1206 48
+line 1020 18 1020 48
+line 1062 18 1062 48
+line 1098 18 1098 48
+line 1152 18 1152 48
+line 1170 48 1170 90
+text 3.24 0 0 922 83 TITLE
+text 7.128 0 0 930 64 $Title
+text 3.24 0 0 1174 83 SIZE
+text 7.128 0 1 1188 62 B
+text 3.24 0 0 922 41 FILE
+text 4.536 0 0 922 30 $File
+text 3.24 0 0 1024 41 PAGE
+text 4.536 0 1 1041 30 $Page
+text 3.24 0 0 1066 41 REV
+text 4.536 0 1 1080 30 $Rev
+text 3.24 0 0 1102 41 DATE
+text 4.536 0 1 1125 30 $Date
+text 3.24 0 0 1156 41 DRAWN
+text 4.536 0 1 1179 30 $Drawn
