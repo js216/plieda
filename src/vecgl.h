@@ -296,7 +296,10 @@ struct vg {
 	char *told, *told_key, *kept;
 	// The notes (o): their file, "" none; whether it could not be
 	// written, told once; the notes as it last said them; the next id.
-	// The box open (noting): the index of the note it edits (-1 a new
+	// How much of the file is read, and the file as it was then (its
+	// device, inode and change time), if it was there; when it was last
+	// looked at (ms).
+	// The box open (noting): the id of the note it edits (0 a new
 	// one), its place (the viewer's where and the point), what it says
 	// of the selection, and its text as typed.  A box asked at a pixel
 	// (want), opened once the selection is said; the note under the
@@ -306,6 +309,9 @@ struct vg {
 	struct vg_note *notes;
 	size_t nnotes;
 	long note_next;
+	long long note_off, note_mtime[2], note_watched;
+	unsigned long long note_dev, note_ino;
+	int note_seen;
 	int noting, note_want, want_x, want_y, ptr_x, ptr_y;
 	long note_edit, note_hover;
 	char note_where[VG_FIND_LEN];

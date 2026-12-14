@@ -204,6 +204,14 @@ deleted, each line written whole at once, and never rewrites it, so
 a reader following it (as
 .BR "tail \-f" )
 sees whole lines.
+Other programs may append lines to it too, each whole in one write
+to the file opened with O_APPEND.
+The viewer follows the file: each second it reads the lines added
+since, and shows what they say, the view and the selection left as
+they are; F5 and every reload read it again from the start, and a
+file cut short or replaced is read anew whole.
+A note's box open when such a line deletes its note closes, writing
+nothing.
 Readers pass over lines they do not know.
 A line:
 .PP
@@ -247,7 +255,14 @@ as
 .BR \e\e .
 A
 .B delete
-line ends after the point.
+line ends after the point; a reader takes one of the id alone,
+.PP
+.nf
+\fBnote\fP \fIID\fP \fBdelete\fP
+.fi
+.PP
+the rest passed over, as the way for another program to resolve a
+note: its marker goes.
 For example:
 .PP
 .nf

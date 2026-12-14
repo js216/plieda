@@ -110,7 +110,6 @@ void vg_setup(struct vg *vg, void *user)
 	vg->redraw = 1;
 	vg->user = user;
 	vg->note_next = 1;
-	vg->note_edit = -1;
 	vg->note_hover = -1;
 	vg->ptr_x = vg->ptr_y = -1;
 }
@@ -897,8 +896,10 @@ static char *unquote(const char *q)
 }
 
 // A record of the file of the notes into nt and its op (add, edit or
-// delete); whether it is one.  The text is the last text field: a
-// quote within it is escaped, so none inside looks like its start.
+// delete); whether it is one.  A delete needs its id alone ("note ID
+// delete", as another program may write it), the rest of it passed
+// over.  The text is the last text field: a quote within it is
+// escaped, so none inside looks like its start.
 static int note_parse(const char *line, struct vg_note *nt, char op[NOTE_OP])
 {
 	const char *w = NULL;
@@ -909,8 +910,16 @@ static int note_parse(const char *line, struct vg_note *nt, char op[NOTE_OP])
 	int n = 0;
 
 	memset(nt, 0, sizeof *nt);
-	if (sscanf(line, "note %ld %7s %*s%n", &nt->id, op, &n) < 2 || !n ||
-	    (strcmp(op, "add") && strcmp(op, "edit") && strcmp(op, "delete"))) {
+	if (sscanf(line, "note %ld %7s%n", &nt->id, op, &n) < 2 || !n ||
+	    (strcmp(op, "add") && strcmp(op, "edit") && strcmp(op, "delete")) ||
+	    !isspace((unsigned char)line[n])) {
+		return 0;
+	}
+	if (!strcmp(op, "delete")) {
+		return 1;
+	}
+	n = 0;
+	if (sscanf(line, "note %*s %*s %*s%n", &n) != 0 || !n) {
 		return 0;
 	}
 	w = line + n;
@@ -930,13 +939,8 @@ static int note_parse(const char *line, struct vg_note *nt, char op[NOTE_OP])
 	     s = strstr(s + 1, " text \"")) {
 		t = s;
 	}
-	if (strcmp(op, "delete") != 0) {
-		nt->text = t ? unquote(t + strlen(" text \"")) : NULL;
-		if (!nt->text) {
-			return 0;
-		}
-	}
-	return 1;
+	nt->text = t ? unquote(t + strlen(" text \"")) : NULL;
+	return nt->text != NULL;
 }
 
 // A record read applied to the notes: a note added or edited (nt's
@@ -965,35 +969,87 @@ static void note_apply(struct vg *vg, struct vg_note *nt, const char *op)
 	}
 }
 
-// Reads the file of the notes, the notes made anew from it with
-// rebuild; the next id past every id it holds.  Lines not records are
-// passed over.
-static void notes_read(struct vg *vg, int rebuild)
+// The notes all forgotten.
+static void notes_clear(struct vg *vg)
 {
-	FILE *f = *vg->note_path ? fopen(vg->note_path, "r") : NULL;
+	for (size_t i = 0; i < vg->nnotes; i++) {
+		free(vg->notes[i].text);
+	}
+	vg->nnotes = 0;
+}
+
+// Follows the file of the notes: the lines added to it since it was
+// last read applied, whole lines alone; with scratch, or the file
+// another (replaced), shorter (cut) or changed but not longer, the
+// notes made anew from it all; the file gone that was there, none.  A
+// file never there leaves the notes as they are (kept in the window
+// alone).  The next id goes past every id read.  Lines not records are
+// passed over.  Whether the notes may have changed.
+static int notes_follow(struct vg *vg, int scratch)
+{
+	struct stat st;
+	FILE *f = NULL;
 	char *line = NULL;
 	size_t cap = 0;
+	long n = 0;
+	int changed = 0;
 
-	while (f && get_line(&line, &cap, f) > 0) {
+	if (!*vg->note_path) {
+		return 0;
+	}
+	f = fopen(vg->note_path, "r");
+	if (!f || fstat(fileno(f), &st) != 0) {
+		changed = vg->note_seen;
+		if (changed) {
+			notes_clear(vg);
+		}
+		vg->note_seen = 0;
+		vg->note_off = 0;
+		if (f) {
+			(void)fclose(f);
+		}
+		return changed;
+	}
+	if (scratch || !vg->note_seen ||
+	    (unsigned long long)st.st_dev != vg->note_dev ||
+	    (unsigned long long)st.st_ino != vg->note_ino ||
+	    (long long)st.st_size < vg->note_off ||
+	    ((long long)st.st_size == vg->note_off &&
+	     ((long long)st.st_mtim.tv_sec != vg->note_mtime[0] ||
+	      (long long)st.st_mtim.tv_nsec != vg->note_mtime[1]))) {
+		notes_clear(vg);
+		vg->note_off = 0;
+		changed = 1;
+	} else if ((long long)st.st_size == vg->note_off ||
+		   fseeko(f, (off_t)vg->note_off, SEEK_SET) != 0) {
+		(void)fclose(f);
+		return 0;
+	}
+	while ((n = get_line(&line, &cap, f)) > 0 && line[n - 1] == '\n') {
 		struct vg_note nt;
 		char op[NOTE_OP];
 
+		vg->note_off += n;
 		if (!note_parse(line, &nt, op)) {
 			continue;
 		}
 		if (nt.id >= vg->note_next) {
 			vg->note_next = nt.id + 1;
 		}
-		if (rebuild) {
-			note_apply(vg, &nt, op);
-		} else {
-			free(nt.text);
-		}
+		note_apply(vg, &nt, op);
+		changed = 1;
 	}
 	free(line);
-	if (f) {
-		(void)fclose(f);
+	// As it is once read: a line added since is read next time.
+	if (fstat(fileno(f), &st) == 0) {
+		vg->note_seen = 1;
+		vg->note_dev = (unsigned long long)st.st_dev;
+		vg->note_ino = (unsigned long long)st.st_ino;
+		vg->note_mtime[0] = (long long)st.st_mtim.tv_sec;
+		vg->note_mtime[1] = (long long)st.st_mtim.tv_nsec;
 	}
+	(void)fclose(f);
+	return changed;
 }
 
 // A line being made: its text, length and room.
@@ -1211,7 +1267,7 @@ static void note_open(struct vg *vg)
 
 	vg->note_want = 0;
 	vg->noting = 1;
-	vg->note_edit = i;
+	vg->note_edit = i >= 0 ? vg->notes[i].id : 0;
 	if (i >= 0) {
 		const struct vg_note *nt = &vg->notes[i];
 
@@ -1239,11 +1295,41 @@ static void note_close(struct vg *vg)
 	vg->note_sel = NULL;
 }
 
+// The file of the notes followed (notes_follow): a frame due if they
+// changed; the box of a note deleted meanwhile closed, unwritten.
+static void notes_replay(struct vg *vg, int scratch)
+{
+	if (!notes_follow(vg, scratch)) {
+		return;
+	}
+	vg->redraw = 1;
+	if (vg->noting && vg->note_edit && note_index(vg, vg->note_edit) < 0) {
+		note_close(vg);
+	}
+}
+
+// The file of the notes looked at each WATCH_MS, for what others
+// write to it.
+static void notes_watch(struct vg *vg)
+{
+	struct timespec t;
+	long long now = 0;
+
+	if (!*vg->note_path || clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+		return;
+	}
+	now = ((long long)t.tv_sec * 1000) + (t.tv_nsec / 1000000);
+	if (now - vg->note_watched >= WATCH_MS) {
+		vg->note_watched = now;
+		notes_replay(vg, 0);
+	}
+}
+
 // The box's Delete: its note deleted and its record written; of a new
 // one, the box closed.
 static void note_delete(struct vg *vg)
 {
-	long i = vg->note_edit;
+	long i = vg->note_edit ? note_index(vg, vg->note_edit) : -1;
 
 	if (i >= 0) {
 		note_write(vg, &vg->notes[i], "delete", NULL);
@@ -1260,7 +1346,7 @@ static void note_delete(struct vg *vg)
 // unchanged, nothing.
 static void note_ok(struct vg *vg)
 {
-	long i = vg->note_edit;
+	long i = vg->note_edit ? note_index(vg, vg->note_edit) : -1;
 	struct vg_note nt;
 
 	if (!*vg->note_text) {
@@ -1272,7 +1358,7 @@ static void note_ok(struct vg *vg)
 		vg->notes[i].text = xstrdup(vg->note_text);
 		note_write(vg, &vg->notes[i], "edit", vg->note_sel);
 	} else if (i < 0) {
-		notes_read(vg, 0); // Past the ids written by any other.
+		notes_replay(vg, 0); // Past the ids written by any other.
 		memset(&nt, 0, sizeof nt);
 		nt.id = vg->note_next++;
 		memcpy(nt.where, vg->note_where, sizeof nt.where);
@@ -1394,9 +1480,8 @@ static void note_box_draw(struct vg *vg)
 	const char *t = vg->note_text;
 	double room = nb.field[2] - nb.field[0] - (2 * PAD_X) - VG_CAP;
 
-	if (vg->note_edit >= 0) {
-		(void)snprintf(title, sizeof title, "note %ld",
-			       vg->notes[vg->note_edit].id);
+	if (vg->note_edit) {
+		(void)snprintf(title, sizeof title, "note %ld", vg->note_edit);
 	} else {
 		(void)snprintf(title, sizeof title, "new note");
 	}
@@ -1818,7 +1903,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 		(void)fprintf(stderr, "%s: too long a path\n", v->name);
 		exit(2);
 	}
-	notes_read(vg, 1);
+	(void)notes_follow(vg, 1);
 	vg->dpy = XOpenDisplay(NULL);
 	if (!vg->dpy) {
 		(void)fprintf(stderr, "%s: no display\n", v->name);
@@ -2876,6 +2961,7 @@ static void reload(struct vg *vg)
 
 	vg_select(vg, -1);
 	vg->viewer->reload(vg);
+	notes_replay(vg, 1);
 	if (was && !*vg->trouble) {
 		(void)fprintf(stderr, "%s: read\n", vg->trouble_path);
 	}
@@ -3331,9 +3417,9 @@ void vg_loop(struct vg *vg, const double box[4])
 		}
 		moving = picture_moved(vg);
 		r = poll(fd, 2,
-			 moving	      ? PAUSE_MS :
-			 *vg->trouble ? WATCH_MS :
-					-1);
+			 moving				? PAUSE_MS :
+			 *vg->trouble || *vg->note_path ? WATCH_MS :
+							  -1);
 		if (r < 0 && errno == EINTR) {
 			continue;
 		}
@@ -3343,6 +3429,7 @@ void vg_loop(struct vg *vg, const double box[4])
 			exit(2);
 		}
 		watch(vg);
+		notes_watch(vg);
 		if (!r) {
 			if (moving) {
 				// A drag paused: the drawing anew.
