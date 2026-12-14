@@ -8648,6 +8648,53 @@ static void label_nets(struct reader *rd)
 	}
 }
 
+// Warns of each part of two pins hung from a pin whose joining pin has
+// a flag of a net (ground, chassis, supply, global) and whose other pin
+// is on nothing, not nc: the flag was meant for the other pin, or the
+// part hangs by the wrong one.
+static void tell_misjoined(struct reader *rd)
+{
+	const struct sch *s = rd->s;
+
+	for (size_t k = 0; k < s->npart; k++) {
+		const struct sch_part *q = &s->part[k];
+		const struct place *pl = &rd->places[k];
+		const struct pinrec *e = NULL;
+		const struct pinrec *o = NULL;
+		const struct pinrec *at = NULL;
+		const char *kind = NULL;
+
+		if (pl->kind != FROM || rd->dead[k] ||
+		    q->dev->shape->npin != 2) {
+			continue;
+		}
+		e = &rd->pins[rd->base[k]];
+		o = e + 1;
+		if (!e->led) {
+			const struct pinrec *t = e;
+
+			e = o;
+			o = t;
+		}
+		kind = e->flag ? e->flag->flag : NULL;
+		if (!e->led || o->used || (q->nc && q->nc[o->pin]) || !kind ||
+		    !strcmp(kind, "label") || !strcmp(kind, "port") ||
+		    e->flagpart < 0) {
+			continue;
+		}
+		at = &rd->pins[pl->pid[0]];
+		sch_warn("%s:%d: warning: %s hangs from %s.%s by its pin %s, "
+			 "which has the %s flag %s, and its pin %s is on "
+			 "nothing: hang it by %s, or flag that pin",
+			 s->file, q->line, q->name, s->part[at->part].name,
+			 s->part[at->part].dev->shape->pin[at->pin].name,
+			 q->dev->shape->pin[e->pin].name, kind,
+			 s->part[e->flagpart].text,
+			 q->dev->shape->pin[o->pin].name,
+			 q->dev->shape->pin[o->pin].name);
+	}
+}
+
 // Gives each part its designator: its prefix and the page number times
 // 100 plus its count among the parts of that prefix; times 1000 on
 // every page of a file with a page that holds over 99 parts of one
@@ -9282,6 +9329,7 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	place_all(rd);
 	make_nets(rd);
 	label_nets(rd);
+	tell_misjoined(rd);
 	tell_traces(rd);
 	forget(rd);
 	faults = rd->faults;
