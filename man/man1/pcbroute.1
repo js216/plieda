@@ -103,12 +103,13 @@ again from the same layout, up to four tries in all: the nets of those
 connections are laid first, their statements and then the rest, and
 their copper and that of the nets named in their way, a block's too
 (but the tracks of its path, fork, on and track statements), is laid
-anew after them; from the third try, those nets are laid without
-their pass, path and on statements, each so dropped that their copper
-breaks a warning
+anew after them; a third try is made only if hints stand in the way
+of what the second found no way for (a pass or on LAYER NET of its
+net, a path or on LAYER PIN PIN naming a pad of it), and leaves those
+out, each so dropped that its copper breaks a warning
 .RI ( pcb (5),
-Copper); a try that does no better than the best before it is the
-last, but the second; the
+Copper); else a try that does no better than the best before it is
+the last; the
 try with the fewest faults, the first of those, is written, and a note names the nets a winning retry laid
 first.
 Each try has the round's time.

@@ -257,10 +257,13 @@ struct across {
 	size_t nfirst;
 	char **anew;
 	size_t nanew;
-	// The nets a try lays without their hints (pass, path, on), from
-	// the second try again on.
+	// The lines of the hints (pass, path, on) a try lays without, in
+	// the way of a connection with no way in a try before.
 	char **loose;
 	size_t nloose;
+	// Where a try writes the lines of the hints in the way of what
+	// found no way (hinted); NULL, none.
+	FILE *hinted;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
@@ -443,6 +446,12 @@ struct router {
 	// Of each statement, a hint the round lays its net without (hints_off):
 	// its first word, else NULL.
 	char **hint_w0;
+	// The pads of the connection tried last (connect, connect_to), and
+	// those of each connection told lost or with no way (told_way,
+	// lost_faults), two by two: the hints in their way (hinted).
+	struct pcb_end last[2];
+	struct pcb_end *failed_at;
+	size_t nfailed_at;
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
@@ -2929,6 +2938,8 @@ static int connect(struct router *rt, const struct conn *cn,
 	double nw[NECK_TRIES];
 	int nn = 0;
 
+	rt->last[0] = *a;
+	rt->last[1] = *b;
 	if (spent(rt)) {
 		return 0;
 	}
@@ -3114,6 +3125,8 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	double nw[NECK_TRIES];
 	int nn = 0;
 
+	rt->last[0] = *a;
+	rt->last[1] = am->to ? *am->to : *a;
 	if (spent(rt)) {
 		return 0;
 	}
@@ -3176,6 +3189,17 @@ struct net_ends {
 	int zoned;
 };
 
+// Keeps pads a and b of a connection told lost or with no way.
+static void failed_at(struct router *rt, struct pcb_end a, struct pcb_end b)
+{
+	rt->failed_at =
+		pcb_grow(rt->failed_at, rt->nfailed_at, sizeof *rt->failed_at);
+	rt->failed_at[rt->nfailed_at++] = a;
+	rt->failed_at =
+		pcb_grow(rt->failed_at, rt->nfailed_at, sizeof *rt->failed_at);
+	rt->failed_at[rt->nfailed_at++] = b;
+}
+
 // Tells the fault of a connection of the net of ne that found no way
 // (ok 0): its pads, where it got stuck (stuck) and, routed in sections,
 // the cells its way was looked for in; counts it.  A fault held is kept
@@ -3191,6 +3215,7 @@ static int told_way(struct router *rt, struct net_ends *ne, int ok)
 		ne->lost++;
 		return 0;
 	}
+	failed_at(rt, rt->last[0], rt->last[1]);
 	if (rt->stuck_cell > 0) {
 		(void)snprintf(cells, sizeof cells,
 			       "; its way was looked for in cells of %.2f mm, "
@@ -8035,6 +8060,22 @@ static void lost_faults(struct router *rt)
 				      "goes with copper it is kept with that "
 				      "did not stay";
 		}
+		{
+			struct pcb_end ea = { 0, 0 };
+			struct pcb_end eb = { 0, 0 };
+			size_t pa = 0;
+			size_t pb = 0;
+			long qa = part_of_key(rt, n, rt->b.link[l].a, &pa);
+			long qb = part_of_key(rt, n, rt->b.link[l].b, &pb);
+
+			ea.part = qa >= 0 ? (size_t)qa : 0;
+			ea.pad = pa;
+			eb.part = qb >= 0 ? (size_t)qb : ea.part;
+			eb.pad = qb >= 0 ? pb : pa;
+			if (qa >= 0) {
+				failed_at(rt, ea, eb);
+			}
+		}
 		pcb_error(&rt->b, own >= 0 ? rt->b.stmt[own].line : 0,
 			  "net %s: the connection from %s to %s%s is lost in "
 			  "%s: its copper %s, and the round does not make it "
@@ -10349,9 +10390,10 @@ static void hints_off(struct router *rt)
 	for (size_t i = 0; i < rt->b.nstmt; i++) {
 		struct pcb_stmt *st = &rt->b.stmt[i];
 		long k = pcb_hint_net(&rt->b, st);
+		char line[24];
 
-		if (k >= 0 && (named(rt->all->loose, rt->all->nloose,
-				     rt->b.net[k].name) ||
+		(void)snprintf(line, sizeof line, "%d", st->line);
+		if (k >= 0 && (named(rt->all->loose, rt->all->nloose, line) ||
 			       pcb_unmet(&rt->b, st))) {
 			rt->hint_w0[i] = st->w[0];
 			st->w[0] = hint_off_word;
@@ -10440,6 +10482,64 @@ static int hint_broken(struct router *rt, const struct pcb_stmt *st, int n)
 		}
 	}
 	return broken;
+}
+
+// Whether pin w names pad e: a pad of its pin.
+static int pin_is(const struct router *rt, const char *w,
+		  const struct pcb_end *e)
+{
+	struct pcb_end at = { 0, 0 };
+	const struct fp *f = rt->b.part[e->part].fp;
+
+	return f && pcb_pin(&rt->b, w, &at) && at.part == e->part &&
+	       !strcmp(f->pad[at.pad].name, f->pad[e->pad].name);
+}
+
+// Whether hint st of net k is in the way of a connection told lost or
+// with no way: a pass or an on LAYER NET of its net; a path or an on
+// LAYER PIN PIN naming a pad of it.
+static int hint_in_way(const struct router *rt, const struct pcb_stmt *st,
+		       long k)
+{
+	int pins = !strcmp(st->w[0], "path") ||
+		   (!strcmp(st->w[0], "on") && st->n == 4);
+
+	for (size_t f = 0; f < rt->nfailed_at; f++) {
+		const struct pcb_end *e = &rt->failed_at[f];
+
+		if (pcb_net_of(&rt->b, e->part, e->pad) != k) {
+			continue;
+		}
+		if (!pins) {
+			return 1;
+		}
+		for (int j = 2; j < st->n; j++) {
+			if (pin_is(rt, st->w[j], e)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Writes to the file of the tries (across) the line of each hint in
+// force in the way of a connection told lost or with no way
+// (hint_in_way): the hints a try may lay without.
+static void hinted(struct router *rt)
+{
+	if (!rt->all->hinted || !rt->b.failed) {
+		return;
+	}
+	for (size_t i = 0; i < rt->b.nstmt; i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		long k = rt->hint_w0[i] ? -1 : pcb_hint_net(&rt->b, st);
+
+		if (k >= 0 && net_here(rt, (size_t)k) &&
+		    hint_in_way(rt, st, k)) {
+			(void)fprintf(rt->all->hinted, "%d\n", st->line);
+		}
+	}
+	(void)fflush(rt->all->hinted);
 }
 
 // Puts back the hints the round laid without (hints_off), and tells
@@ -10607,6 +10707,7 @@ static int pass(const struct pcb_run *r)
 	for (size_t l = rt->nkept; l < rt->b.nlink; l++) {
 		nfresh += rt->b.link[l].net >= 0;
 	}
+	hinted(rt);
 	hints_told(rt, words);
 	tell_lock(rt, words);
 	over_budget(rt, left, stage);
@@ -10649,6 +10750,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->slost);
 	free(rt->first);
 	free((void *)rt->hint_w0);
+	free(rt->failed_at);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}
@@ -10709,10 +10811,6 @@ static size_t try_faults(FILE *err, struct across *all, int t, int *grew,
 			continue;
 		}
 		w += strlen(": net ");
-		if (t >= 1) {
-			*lgrew |= add_name(&all->loose, &all->nloose, w,
-					   strcspn(w, ": "));
-		}
 		*grew |= add_name(&all->first, &all->nfirst, w,
 				  strcspn(w, ": "));
 		*grew |= add_name(&all->anew, &all->nanew, w, strcspn(w, ": "));
@@ -10726,6 +10824,13 @@ static size_t try_faults(FILE *err, struct across *all, int t, int *grew,
 			*grew |= add_name(&all->anew, &all->nanew, trk,
 					  strcspn(trk, ";, \n"));
 		}
+	}
+	// The hints in the way of what found no way, from the second try
+	// on, are left out in the next.
+	rewind(all->hinted);
+	while (t >= 1 && fgets(line, sizeof line, all->hinted)) {
+		*lgrew |= add_name(&all->loose, &all->nloose, line,
+				   strcspn(line, "\n"));
 	}
 	return faults;
 }
@@ -10782,7 +10887,8 @@ static int tries(struct pcb_run *r)
 		pid_t pid = 0;
 		size_t faults = 0;
 
-		if (!out || !err) {
+		all->hinted = tmpfile();
+		if (!out || !err || !all->hinted) {
 			pcb_die("cannot make a file for a try");
 		}
 		(void)fflush(stdout);
@@ -10814,6 +10920,8 @@ static int tries(struct pcb_run *r)
 				 try_faults(err, all, t, &grew, &lgrew) :
 				 0;
 		better = best == (size_t)-1 || faults < best;
+		(void)fclose(all->hinted);
+		all->hinted = NULL;
 		if (better) {
 			if (best_out) {
 				(void)fclose(best_out);
@@ -10830,9 +10938,10 @@ static int tries(struct pcb_run *r)
 		}
 		// A try that does better than none before it ends the tries:
 		// each pours the areas anew, the most of a round's time.
-		// The second try again lays nets without their hints: it is
-		// made though the first did no better.
-		if (!status || !(grew || lgrew) || (!better && !lgrew)) {
+		// A try that did no better ends the tries, but that one laid in
+		// a new order (the second) whose hints in the way of what found
+		// no way it leaves out in the next.
+		if (!status || (!(grew && better) && !lgrew)) {
 			break;
 		}
 	}
