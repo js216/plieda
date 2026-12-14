@@ -658,6 +658,68 @@ static int ix_near(const struct pcb_index *ix, const double e[4])
 	return !(e[0] > c[2] || c[0] > e[2] || e[1] > c[3] || c[1] > e[3]);
 }
 
+// The parameter along segment s, 0 to 1, of its point nearest q.
+static double seg_param(struct pcb_seg s, double qx, double qy)
+{
+	double dx = s.b.x - s.a.x;
+	double dy = s.b.y - s.a.y;
+	double len = (dx * dx) + (dy * dy);
+
+	if (len <= 0) {
+		return 0;
+	}
+	return fmin(fmax((((qx - s.a.x) * dx) + ((qy - s.a.y) * dy)) / len, 0),
+		    1);
+}
+
+// The parameter along segment s of its point nearest segment o: where
+// they cross, else of the nearest pair of points of the two.
+static double seg_near(struct pcb_seg s, struct pcb_seg o)
+{
+	double rx = s.b.x - s.a.x;
+	double ry = s.b.y - s.a.y;
+	double ux = o.b.x - o.a.x;
+	double uy = o.b.y - o.a.y;
+	double den = (rx * uy) - (ry * ux);
+	double best = INFINITY;
+	double t = 0;
+	const double ts[2] = { 0, 1 };
+
+	if (den != 0) {
+		double wx = o.a.x - s.a.x;
+		double wy = o.a.y - s.a.y;
+		double a = ((wx * uy) - (wy * ux)) / den;
+		double c = ((wx * ry) - (wy * rx)) / den;
+
+		if (a >= 0 && a <= 1 && c >= 0 && c <= 1) {
+			return a;
+		}
+	}
+	// Each end of o to s, and each end of s to o.
+	for (int i = 0; i < 2; i++) {
+		struct pcb_pt q = i ? o.b : o.a;
+		double k = seg_param(s, q.x, q.y);
+		double d =
+			hypot(s.a.x + (k * rx) - q.x, s.a.y + (k * ry) - q.y);
+
+		if (d < best) {
+			best = d;
+			t = k;
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		struct pcb_pt q = { s.a.x + (ts[i] * rx),
+				    s.a.y + (ts[i] * ry) };
+		double d = pcb_seg_dist(q, o);
+
+		if (d < best) {
+			best = d;
+			t = ts[i];
+		}
+	}
+	return t;
+}
+
 // Tells br the rule broken at the point of p nearest the piece o (NULL:
 // p's first end); returns 0.
 static int breach(struct pcb_breach *br, const char *rule, double limit,
@@ -665,25 +727,21 @@ static int breach(struct pcb_breach *br, const char *rule, double limit,
 		  const struct pcb_piece *o)
 {
 	struct pcb_seg s = { { p->ax, p->ay }, { p->bx, p->by } };
-	double dx = s.b.x - s.a.x;
-	double dy = s.b.y - s.a.y;
-	double len = (dx * dx) + (dy * dy);
 	double t = 0;
 
 	if (!br) {
 		return 0;
 	}
-	if (o && len > 0) {
-		t = ((((o->ax + o->bx) / 2) - s.a.x) * dx +
-		     (((o->ay + o->by) / 2) - s.a.y) * dy) /
-		    len;
-		t = fmin(fmax(t, 0), 1);
+	if (o) {
+		struct pcb_seg os = { { o->ax, o->ay }, { o->bx, o->by } };
+
+		t = seg_near(s, os);
 	}
 	br->rule = rule;
 	br->limit = limit;
 	br->d = fmax(d, 0);
-	br->at[0] = s.a.x + (t * dx);
-	br->at[1] = s.a.y + (t * dy);
+	br->at[0] = s.a.x + (t * (s.b.x - s.a.x));
+	br->at[1] = s.a.y + (t * (s.b.y - s.a.y));
 	return 0;
 }
 
