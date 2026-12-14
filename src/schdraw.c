@@ -162,8 +162,8 @@ struct run {
 // A block of text: lines of runs, placed by its box in points, and the
 // side of its part it stands on (its lines align to the part).
 struct label {
-	struct run run[3][4];
-	int nrun[3], nline, side;
+	struct run run[SCH_LINES][4];
+	int nrun[SCH_LINES], nline, side;
 	double w, h;
 	double x, y; // The lower left corner of the box.
 };
@@ -2739,17 +2739,18 @@ static void make_labels(struct draw *dr)
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
 		struct label *b = &dr->labels[i];
-		char *v = NULL;
+		char *v[SCH_LINES - 1];
+		size_t n = 0;
 
 		b->side = -1;
 		if (q->dev->shape->flag || q->dev->shape->drawing) {
 			continue;
 		}
 		add_run(b, b->nline++, q->ref, TEXT);
-		v = sch_value_line(q);
-		if (v) {
-			add_run(b, b->nline++, v, TEXT);
-			free(v);
+		n = sch_value_lines(q, v);
+		for (size_t l = 0; l < n; l++) {
+			add_run(b, b->nline++, v[l], TEXT);
+			free(v[l]);
 		}
 		measure(b);
 	}
@@ -7785,17 +7786,18 @@ static void look_name(struct draw *dr, const struct look_text *t, char *s,
 		&dr->sch.part[t->kind == LOOK_NAME ? 0 : t->i];
 	size_t on = 0;
 	size_t pin = 0;
-	char *v = NULL;
 
 	switch (t->kind) {
 	case LOOK_REF:
 		(void)snprintf(s, n, "the designator of %s", ref_of(dr, t->i));
 		break;
 	case LOOK_VALUE:
-		v = sch_value_line(q);
-		(void)snprintf(s, n, "the value of %s (%s)", ref_of(dr, t->i),
-			       v ? v : "");
-		free(v);
+		(void)snprintf(
+			s, n, "the %s of %s (%s)",
+			t->pin > 1 || (!q->dnp && (!q->value || q->novalue)) ?
+				"field" :
+				"value",
+			ref_of(dr, t->i), dr->labels[t->i].run[t->pin][0].s);
 		break;
 	case LOOK_PINNUM:
 	case LOOK_PINNAME:

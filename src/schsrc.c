@@ -980,9 +980,9 @@ double sch_text_width(const char *s, double size)
 	return stroke_width(s, size);
 }
 
-// The words of the value line of q (sch_value_line) into word, room for
-// its fields and two more; returns their number, and sets *first to
-// whether the first is its value.
+// The words of the value line of q: its value and DNP if it is not
+// fitted, into word, room for two; returns their number, and sets
+// *first to whether the first is its value.
 static size_t value_words(const struct sch_part *q, const char **word,
 			  int *first)
 {
@@ -995,62 +995,53 @@ static size_t value_words(const struct sch_part *q, const char **word,
 	if (q->dnp) {
 		word[n++] = "DNP";
 	}
-	for (size_t i = 0; i < q->nfield && !q->novalue; i++) {
-		if (q->shown[i]) {
-			word[n++] = q->field[(2 * i) + 1];
+	return n;
+}
+
+size_t sch_value_lines(const struct sch_part *q, char **line)
+{
+	const char *word[2];
+	int first = 0;
+	size_t n = value_words(q, word, &first);
+	size_t k = 0;
+
+	if (n) {
+		size_t a = strlen(word[0]);
+		size_t b = n > 1 ? strlen(word[1]) : 0;
+		char *v = sch_alloc(a + b + 2);
+
+		memcpy(v, word[0], a);
+		if (n > 1) {
+			v[a] = ' ';
+			memcpy(v + a + 1, word[1], b);
+			a += b + 1;
+		}
+		v[a] = 0;
+		line[k++] = v;
+	}
+	for (size_t i = 0, f = 0; i < q->nfield && !q->novalue; i++) {
+		if (q->shown[i] && f++ < SCH_LINES - 2) {
+			line[k++] = sch_strdup(q->field[(2 * i) + 1]);
 		}
 	}
-	return n;
+	return k;
 }
 
 struct sch_dims sch_label_size(const struct sch_part *q)
 {
-	const char **word =
-		(const char **)sch_alloc((q->nfield + 2) * sizeof *word);
-	int first = 0;
-	size_t n = value_words(q, word, &first);
-	double v = 0;
+	char *line[SCH_LINES - 1];
+	size_t n = sch_value_lines(q, line);
 	struct sch_dims d = { 0, 0 };
-	double *w = &d.w;
 
-	*w = sch_text_width(q->dev->prefix, SCH_TEXT) +
-	     sch_text_width(q->ref ? q->ref + strlen(q->dev->prefix) : "400",
-			    SCH_TEXT);
-	// A blank of 2 points before each word but the value.
+	d.w = sch_text_width(q->dev->prefix, SCH_TEXT) +
+	      sch_text_width(q->ref ? q->ref + strlen(q->dev->prefix) : "400",
+			     SCH_TEXT);
 	for (size_t i = 0; i < n; i++) {
-		v += sch_text_width(word[i], SCH_TEXT) + (i || !first ? 2 : 0);
+		d.w = fmax(d.w, sch_text_width(line[i], SCH_TEXT));
+		free(line[i]);
 	}
-	free((void *)word);
-	*w = *w > v ? *w : v;
-	d.h = SCH_DESCENT + SCH_TEXT + (n ? SCH_LEAD : 0);
+	d.h = SCH_DESCENT + SCH_TEXT + ((double)n * SCH_LEAD);
 	return d;
-}
-
-char *sch_value_line(const struct sch_part *q)
-{
-	const char **word =
-		(const char **)sch_alloc((q->nfield + 2) * sizeof *word);
-	int first = 0;
-	size_t n = value_words(q, word, &first);
-	size_t len = 1;
-	char *v = NULL;
-
-	for (size_t i = 0; i < n; i++) {
-		len += strlen(word[i]) + 1;
-	}
-	v = n ? sch_alloc(len) : NULL;
-	len = 0;
-	for (size_t i = 0; i < n; i++) {
-		size_t k = strlen(word[i]);
-
-		if (i) {
-			v[len++] = ' ';
-		}
-		memcpy(v + len, word[i], k);
-		len += k;
-	}
-	free((void *)word);
-	return v;
 }
 
 // The statements are read first and carried out after: names are
@@ -2199,12 +2190,11 @@ static int clear_unit(struct reader *rd, size_t k)
 // side if side is -1, in points, into t; returns their number, 0 for a
 // part without a label.
 static int label_lines(const struct sch *s, const struct sch_part *q, int side,
-		       double t[2][4])
+		       double t[SCH_LINES][4])
 {
-	const char *line[2] = { q->ref, NULL };
-	char *v = NULL;
+	char *line[SCH_LINES];
 	int n = 1;
-	double wl[2] = { 0, 0 };
+	double wl[SCH_LINES];
 	double w = 0;
 	double h = 0;
 	double xy[2];
@@ -2215,10 +2205,8 @@ static int label_lines(const struct sch *s, const struct sch_part *q, int side,
 	if (side < 0) {
 		side = q->side >= 0 ? q->side : sch_own_side(q);
 	}
-	v = sch_value_line(q);
-	if (v) {
-		line[n++] = v;
-	}
+	line[0] = q->ref;
+	n += (int)sch_value_lines(q, line + 1);
 	for (int l = 0; l < n; l++) {
 		wl[l] = sch_text_width(line[l], SCH_TEXT);
 		w = fmax(w, wl[l]);
@@ -2238,8 +2226,10 @@ static int label_lines(const struct sch *s, const struct sch_part *q, int side,
 		t[l][1] = y - SCH_DESCENT;
 		t[l][2] = x + wl[l];
 		t[l][3] = y + SCH_TEXT;
+		if (l) {
+			free(line[l]);
+		}
 	}
-	free(v);
 	return n;
 }
 
@@ -2249,7 +2239,7 @@ static int label_lines(const struct sch *s, const struct sch_part *q, int side,
 // placed that is not placed yet where it would stand at its pin.
 static int crowds_on(struct reader *rd, size_t k, int side)
 {
-	double t[2][4];
+	double t[SCH_LINES][4];
 	int n = label_lines(rd->s, &rd->s->part[k], side, t);
 
 	for (size_t i = 0; n && i < rd->s->npart; i++) {
@@ -2288,7 +2278,7 @@ static int crowds_on(struct reader *rd, size_t k, int side)
 			}
 		}
 		{
-			double c[2][4];
+			double c[SCH_LINES][4];
 			int m = label_lines(rd->s, o, -1, c);
 
 			for (int l = 0; l < n; l++) {
@@ -3375,7 +3365,7 @@ static void row_marks(struct reader *rd, size_t k, struct row_marks *rm)
 	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
 	struct sch_at from = sch_pin_at(&rd->s->part[a->part], a->pin);
 	struct sch_at to = sch_pin_at(q, e);
-	double t[2][4];
+	double t[SCH_LINES][4];
 	int n = label_lines(rd->s, q, -1, t);
 
 	rm->nbody = rm->nwire = rm->ntext = 0;
@@ -5412,7 +5402,7 @@ static int flag_crowds(const struct reader *rd, const struct sch_part *f)
 		return 0;
 	}
 	for (size_t i = 0; i < rd->s->npart; i++) {
-		double t[2][4];
+		double t[SCH_LINES][4];
 		int n = rd->placed[i] ?
 				label_lines(rd->s, &rd->s->part[i], -1, t) :
 				0;

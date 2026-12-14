@@ -145,7 +145,8 @@ word, as a part number with a pin table.
 gives the part a field, any name and value (mpn, rating, jlc), carried
 to the netlist as it is; a name or value holding blanks is quoted, "50 V",
 a quote in it doubled.
-A field is drawn after the value only if a
+A field's value is drawn, on a line of its own under the value line,
+in the order of the part's fields (six lines at most), only if a
 .B show
 statement before the first page names it, for every page, or the part
 says

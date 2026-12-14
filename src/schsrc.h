@@ -320,17 +320,20 @@ void sch_box(const struct sch_part *q, double b[4]);
 const char *sch_pnum(const struct sch_device *d, size_t p);
 // The width in points of a text in the stroke font of the size.
 double sch_text_width(const char *s, double size);
-// The size in points of the label of a part: its designator over its
-// value line (sch_value_line).  The designator is taken as its prefix and
+// The size in points of the label of a part: its designator over the
+// lines of sch_value_lines.  The designator is taken as its prefix and
 // three digits until it is known.
 struct sch_dims {
 	double w, h;
 };
 struct sch_dims sch_label_size(const struct sch_part *q);
-// The second line of the label of part q, its value, DNP if it is not
-// fitted, and its shown fields, with a blank between each two, a new
-// string; NULL if it has none.
-char *sch_value_line(const struct sch_part *q);
+#define SCH_LINES 8 // The most lines of a label, its designator's with them.
+// The lines of the label of part q under its designator, new strings,
+// into line: its value, DNP after it if it is not fitted, then each of
+// its shown fields on a line of its own, as KiCad draws them, in the
+// order of its statement, SCH_LINES - 2 of them at most.  Returns
+// their number.
+size_t sch_value_lines(const struct sch_part *q, char **line);
 // The side the label of part q takes when its statement says none: of a
 // part of two pins lying flat, above; standing, on its right; of any
 // other, its shape's side, turned with it.
