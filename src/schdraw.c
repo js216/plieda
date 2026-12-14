@@ -115,6 +115,9 @@
 	1 // Between the rows the row at the bottom wraps into, in units.
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
+// The room, in grid units, a block standing low or over a group keeps
+// from what ends its free room: the margin of the drawing.
+#define CENTRE_GAP 2
 enum {
 	MARGIN = 8, // Grid units round everything, for the router.
 	LABEL_OUTS = 4, // The steps a label moves out.
@@ -6791,15 +6794,32 @@ static void any_box(struct draw *dr, size_t i, double b[4])
 	}
 }
 
+// What ends the free room of a block (free_room) on a side: a thing,
+// as any_box numbers them, or the edge of the room, the title block or
+// the foot.
+enum { WHO_ROOM = -1, WHO_TITLE = -2, WHO_FOOT = -3 };
+
+// Takes v as the free room on side s, ended by w, if it is less.
+static void room_end(double r[2], long who[2], int s, double v, long w)
+{
+	if (v < r[s]) {
+		r[s] = v;
+		who[s] = w;
+	}
+}
+
 // The free room on axis a, in points of the page, before (r[0]) and
 // past (r[1]) the block of the parts marked in in and the wires marked
 // in win: the least, over the things of the block, between each and
 // the nearest thing outside it level with it on the other axis, or
-// the edge of the room of the sheet, or of the title block level with
-// it.  Returns 0 if a thing outside stands on one of the block's.
+// the edge of the room of the sheet, or of the title block or the foot
+// level with it; what ends it on each side into who_out, if not NULL.
+// Returns 0 if a thing outside stands on one of the block's.
 static int free_room(struct draw *dr, size_t a, const double room[4],
-		     const char *in, const char *win, double r[2])
+		     const char *in, const char *win, double r[2],
+		     long who_out[2])
 {
+	long who[2] = { WHO_ROOM, WHO_ROOM };
 	size_t o = 1 - a;
 	size_t np = dr->sch.npart;
 	size_t n = (2 * np) + dr->npolys;
@@ -6827,14 +6847,20 @@ static int free_room(struct draw *dr, size_t a, const double room[4],
 		if (!mine[i] || m[2] < m[0]) {
 			continue;
 		}
-		r[0] = fmin(r[0], m[a] - room[a]);
-		r[1] = fmin(r[1], room[a + 2] - m[a + 2]);
-		if (dr->title[2] > dr->title[0] && dr->title[o] < m[o + 2] &&
-		    dr->title[o + 2] > m[o]) {
-			if (dr->title[a] >= m[a + 2]) {
-				r[1] = fmin(r[1], dr->title[a] - m[a + 2]);
-			} else if (dr->title[a + 2] <= m[a]) {
-				r[0] = fmin(r[0], m[a] - dr->title[a + 2]);
+		room_end(r, who, 0, m[a] - room[a], WHO_ROOM);
+		room_end(r, who, 1, room[a + 2] - m[a + 2], WHO_ROOM);
+		for (int f = 0; f < 2; f++) {
+			const double *t = f ? dr->foot : dr->title;
+			long w = f ? WHO_FOOT : WHO_TITLE;
+
+			if (t[2] <= t[0] || t[o] >= m[o + 2] ||
+			    t[o + 2] <= m[o]) {
+				continue;
+			}
+			if (t[a] >= m[a + 2]) {
+				room_end(r, who, 1, t[a] - m[a + 2], w);
+			} else if (t[a + 2] <= m[a]) {
+				room_end(r, who, 0, m[a] - t[a + 2], w);
 			}
 		}
 		for (size_t j = 0; ok && j < n; j++) {
@@ -6847,9 +6873,9 @@ static int free_room(struct draw *dr, size_t a, const double room[4],
 				continue;
 			}
 			if (c[a + 2] <= m[a]) {
-				r[0] = fmin(r[0], m[a] - c[a + 2]);
+				room_end(r, who, 0, m[a] - c[a + 2], (long)j);
 			} else if (c[a] >= m[a + 2]) {
-				r[1] = fmin(r[1], c[a] - m[a + 2]);
+				room_end(r, who, 1, c[a] - m[a + 2], (long)j);
 			} else {
 				ok = 0;
 			}
@@ -6857,6 +6883,10 @@ static int free_room(struct draw *dr, size_t a, const double room[4],
 	}
 	free(bx);
 	free(mine);
+	if (who_out) {
+		who_out[0] = who[0];
+		who_out[1] = who[1];
+	}
 	return ok;
 }
 
@@ -6891,63 +6921,203 @@ static void stand_in_room(struct draw *dr, const double room[4], double e[4])
 	clear_title(dr, room, e);
 }
 
-// Stands the block of the group of each centre statement midway in the
-// free room beside it on its axis (free_room), as the drawing stands in
-// the room, its wires with it, the drawing standing in the room again
-// each time it moves.  Parts tied to the group whose wires join parts
-// outside stay.  A group wired to a part outside it, or with something
-// standing across it, is a fault and stays.
+// The middle on axis a, in points of the page, of the things marked in
+// in (parts, with their labels) and win (wires; NULL for none); NAN if
+// there are none.
+static double marked_middle(struct draw *dr, size_t a, const char *in,
+			    const char *win)
+{
+	size_t np = dr->sch.npart;
+	double org = a ? dr->oy : dr->ox;
+	double lo = FAR_PT;
+	double hi = -FAR_PT;
+
+	for (size_t i = 0; i < (2 * np) + dr->npolys; i++) {
+		double b[4];
+		int wire = i >= 2 * np;
+
+		if (wire ? !win || !win[i - (2 * np)] : !in[i % np]) {
+			continue;
+		}
+		any_box(dr, i, b);
+		if (b[2] >= b[0]) {
+			lo = fmin(lo, b[a]);
+			hi = fmax(hi, b[a + 2]);
+		}
+	}
+	return hi < lo ? NAN : org + ((lo + hi) / 2 * dr->sc);
+}
+
+// Names thing w of free_room, into t of size n.
+static void room_who(const struct draw *dr, long w, char *t, size_t n)
+{
+	size_t np = dr->sch.npart;
+
+	if (w == WHO_ROOM) {
+		(void)snprintf(t, n, "the edge of the room of the sheet");
+	} else if (w == WHO_TITLE) {
+		(void)snprintf(t, n, "the title block");
+	} else if (w == WHO_FOOT) {
+		(void)snprintf(t, n, "the foot of the sheet");
+	} else if ((size_t)w < 2 * np) {
+		const struct sch_part *q = &dr->sch.part[(size_t)w % np];
+
+		(void)snprintf(t, n, "%s%s (line %d)",
+			       (size_t)w < np ? "" : "the label of ", q->name,
+			       q->line);
+	} else {
+		(void)snprintf(
+			t, n, "a wire of %s",
+			dr->sch.net[dr->polys[(size_t)w - (2 * np)].net].name);
+	}
+}
+
+// How far, in grid units, the block of centre statement ce, marked in
+// in and win, moves on its axis now: to the middle of its free room r;
+// low, to its bottom, CENTRE_GAP short; over a group, to its middle,
+// short of either end of r by CENTRE_GAP at the most, and *short_by
+// set to the side it stops short on (-1 for none).
+static int centre_step(struct draw *dr, const struct sch_centre *ce,
+		       const double r[2], const char *in, const char *win,
+		       char *tin, int *short_by)
+{
+	double u = GRID * dr->sc;
+	size_t a = (size_t)ce->axis;
+	int lo = -(int)floor((r[0] / u) - CENTRE_GAP);
+	int hi = (int)floor((r[1] / u) - CENTRE_GAP);
+	struct sch_centre tc = { ce->over, NULL, ce->axis, ce->line, 0 };
+	double want = NAN;
+	int d = 0;
+
+	*short_by = -1;
+	if (!ce->low && !ce->over) {
+		return (int)lround((r[1] - r[0]) / 2 / u);
+	}
+	if (ce->low) {
+		return lo < 0 ? lo : 0;
+	}
+	centre_parts(dr, &tc, tin);
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		tin[i] = (char)(tin[i] == 2);
+	}
+	want = marked_middle(dr, a, tin, NULL) - marked_middle(dr, a, in, win);
+	if (isnan(want)) {
+		return 0;
+	}
+	d = (int)lround(want / u);
+	if (d < 0 && d < lo) {
+		*short_by = 0;
+		d = lo < 0 ? lo : 0;
+	} else if (d > 0 && d > hi) {
+		*short_by = 1;
+		d = hi > 0 ? hi : 0;
+	}
+	return d;
+}
+
+// Stands the block of the group of centre statement ce in the free room
+// beside it on its axis (free_room), as centre_blocks has it.
+static void centre_block(struct draw *dr, const struct sch_centre *ce,
+			 const double room[4], double e[4], char *in, char *win,
+			 char *tin)
+{
+	size_t a = (size_t)ce->axis;
+	double r[2];
+	long who[2] = { WHO_ROOM, WHO_ROOM };
+	long out = -1;
+	int moved = 0;
+	int short_by = -1;
+	int ok = 1;
+
+	centre_parts(dr, ce, in);
+	out = wired_out(dr, in);
+	centre_flags(dr, in);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		win[i] = (char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
+	}
+	ok = out < 0 && free_room(dr, a, room, in, win, r, who);
+	for (int k = 0; ok && k < CENTRE_TRIES; k++) {
+		int d = centre_step(dr, ce, r, in, win, tin, &short_by);
+
+		if (!d) {
+			break;
+		}
+		move_marked(dr, a, in, win, d);
+		stand_in_room(dr, room, e);
+		if (!free_room(dr, a, room, in, win, r, who)) {
+			move_marked(dr, a, in, win, -d);
+			stand_in_room(dr, room, e);
+			(void)free_room(dr, a, room, in, win, r, who);
+			break;
+		}
+		moved += d;
+	}
+	if (ok && ce->over) {
+		(void)centre_step(dr, ce, r, in, win, tin, &short_by);
+	}
+	if (!ok) {
+		draw_fault(NAN, NAN, "%s:%d: group %s cannot stand %s%s%s",
+			   dr->sch.file, ce->line, ce->group,
+			   ce->low  ? "low" :
+			   ce->over ? "over another" :
+				      "centred",
+			   out >= 0 ? ": wired to " : "",
+			   out >= 0 ? dr->sch.part[out].name : "");
+		dr->failed = 1;
+		return;
+	}
+	if (short_by >= 0) {
+		char t[NAME_LEN];
+
+		room_who(dr, who[short_by], t, sizeof t);
+		(void)fprintf(stderr,
+			      "%s:%d: warning: group %s stands short of the "
+			      "middle of %s, as near it as its free room "
+			      "lets it: %s is in its way\n",
+			      dr->sch.file, ce->line, ce->group, ce->over, t);
+	}
+	if (dr->verbose) {
+		(void)fprintf(stderr, "%s:%d: %s moved %d grid %s\n",
+			      dr->sch.file, ce->line, ce->group, moved,
+			      a ? "up" : "across");
+	}
+}
+
+// Stands the block of the group of each centre statement in the free
+// room beside it on its axis (free_room): midway, low (at the bottom,
+// CENTRE_GAP above what ends it) or over a group (its middle over the
+// group's, as near as its room lets it, CENTRE_GAP short of what is in
+// its way, with a warning), as the drawing stands in the room, its
+// wires with it, the drawing standing in the room again each time it
+// moves.  The statements over a group come after the others, and the
+// other statements of their groups after them, each in source order.  Parts tied to the group whose wires join parts outside stay.
+// A group wired to a part outside it, or with something standing across
+// it, is a fault and stays.
 static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 {
 	char *in = sch_alloc(dr->sch.npart + 1);
+	char *tin = sch_alloc(dr->sch.npart + 1);
 	char *win = sch_alloc(dr->npolys + 1);
 
-	for (size_t c = 0; c < dr->sch.ncentre; c++) {
-		const struct sch_centre *ce = &dr->sch.centre[c];
-		size_t a = (size_t)ce->axis;
-		double r[2];
-		long out = -1;
-		int moved = 0;
-		int ok = 1;
+	for (int pass = 0; pass < 3; pass++) {
+		for (size_t c = 0; c < dr->sch.ncentre; c++) {
+			const struct sch_centre *ce = &dr->sch.centre[c];
+			int over = 0;
 
-		centre_parts(dr, ce, in);
-		out = wired_out(dr, in);
-		centre_flags(dr, in);
-		for (size_t i = 0; i < dr->npolys; i++) {
-			win[i] =
-				(char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
-		}
-		ok = out < 0 && free_room(dr, a, room, in, win, r);
-		for (int k = 0; ok && k < CENTRE_TRIES; k++) {
-			int d = (int)lround((r[1] - r[0]) / 2 /
-					    (GRID * dr->sc));
-
-			if (!d) {
-				break;
+			for (size_t o = 0; o < dr->sch.ncentre; o++) {
+				over = over || (dr->sch.centre[o].over &&
+						!strcmp(dr->sch.centre[o].group,
+							ce->group));
 			}
-			move_marked(dr, a, in, win, d);
-			stand_in_room(dr, room, e);
-			if (!free_room(dr, a, room, in, win, r)) {
-				move_marked(dr, a, in, win, -d);
-				stand_in_room(dr, room, e);
-				break;
+			if (ce->axis >= 0 && (ce->over ? 1 :
+					      over     ? 2 :
+							 0) == pass) {
+				centre_block(dr, ce, room, e, in, win, tin);
 			}
-			moved += d;
-		}
-		if (!ok) {
-			draw_fault(NAN, NAN,
-				   "%s:%d: group %s cannot stand centred%s%s",
-				   dr->sch.file, ce->line, ce->group,
-				   out >= 0 ? ": wired to " : "",
-				   out >= 0 ? dr->sch.part[out].name : "");
-			dr->failed = 1;
-		} else if (dr->verbose) {
-			(void)fprintf(stderr, "%s:%d: %s moved %d grid %s\n",
-				      dr->sch.file, ce->line, ce->group, moved,
-				      a ? "up" : "across");
 		}
 	}
 	free(in);
+	free(tin);
 	free(win);
 }
 

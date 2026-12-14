@@ -206,11 +206,13 @@ struct sch_about {
 };
 
 // A centre statement of a group, by the group's path: the axis its
-// block stands midway on in the free room beside it (0 across, 1 up),
-// and its line.
+// block stands on in the free room beside it (0 across, 1 up), and its
+// line; whether it stands low in that room (at its bottom), not
+// midway; and the path of the group whose middle it stands over, NULL
+// for none.
 struct sch_centre {
-	char *group;
-	int axis, line;
+	char *group, *over;
+	int axis, line, low;
 };
 
 // A badge statement of a group, by the group's path: the side of the

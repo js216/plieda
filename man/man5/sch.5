@@ -28,7 +28,7 @@ note TEXT
 layout TEXT
 about PART...
 badge SIDE [of PART...]
-centre horizontal|vertical
+centre horizontal [over GROUP] | vertical [low]
 show NAME...
 require NAME...
 KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
@@ -121,11 +121,23 @@ parts' box, or of the parts named; one per group, inside a group.
 .B centre
 stands the group's block, once all is drawn, midway across (horizontal)
 or up (vertical) the free room beside it: between what stands level
-with it on each side, or the edge of the room of the sheet or the
-title block; its wires go with it, and parts placed of it but wired
-to parts outside stay.
-One per group, inside a group; a group wired to a part outside it,
-or with something standing on it, is a fault and stays.
+with it on each side, or the edge of the room of the sheet, the title
+block or the foot; its wires go with it, and parts placed of it but
+wired to parts outside stay.
+.B low
+stands it at the bottom of that room instead, two units above what
+ends it (as close above the title block or the foot as the drawing's
+margin).
+.B over
+GROUP stands its middle across over the middle of GROUP's parts, looked
+up from the group outwards, as near as its free room lets it, two units
+short of what ends the room; short of the middle, a warning names what
+is in its way.
+A centre over a group comes after the others, and the group's other
+centre after it.
+One per group on each axis, inside a group; a group wired to a part
+outside it, or with something standing on it, is a fault and stays, and
+so is GROUP being no group, the group itself, or one round it or in it.
 .PP
 .nf
 group first

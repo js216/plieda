@@ -7884,30 +7884,42 @@ static void read_badge(struct reader *rd, char **w, int n)
 
 // A centre statement: centre horizontal|vertical, of the group open,
 // whose block the drawing stands midway across or up the free room
-// beside it.  One to a group.
+// beside it; centre vertical low, at the bottom of that room; centre
+// horizontal over GROUP, its middle over that group's.  One to a group
+// on each axis.
 static void read_centre(struct reader *rd, char **w, int n)
 {
-	struct sch_centre c = { NULL, -1, rd->line_no };
+	struct sch_centre c = { NULL, NULL, -1, rd->line_no, 0 };
 
 	if (!rd->depth) {
 		fault(rd->faults, "%s: centre is said in a group", rd->where);
 		return;
 	}
-	if (n == 2 && !strcmp(w[1], "horizontal")) {
+	if (n >= 2 && !strcmp(w[1], "horizontal")) {
 		c.axis = 0;
-	} else if (n == 2 && !strcmp(w[1], "vertical")) {
+	} else if (n >= 2 && !strcmp(w[1], "vertical")) {
 		c.axis = 1;
-	} else {
-		fault(rd->faults, "%s: centre horizontal or vertical",
+	}
+	if (c.axis == 1 && n == 3 && !strcmp(w[2], "low")) {
+		c.low = 1;
+	} else if (c.axis == 0 && n == 4 && !strcmp(w[2], "over")) {
+		c.over = sch_strdup(w[3]);
+	} else if (c.axis < 0 || n != 2) {
+		fault(rd->faults,
+		      "%s: centre horizontal [over GROUP] or vertical [low]",
 		      rd->where);
 		return;
 	}
 	for (size_t i = 0; i < rd->s->ncentre; i++) {
-		if (!strcmp(rd->s->centre[i].group, rd->group_path)) {
+		if (!strcmp(rd->s->centre[i].group, rd->group_path) &&
+		    rd->s->centre[i].axis == c.axis) {
 			fault(rd->faults,
-			      "%s: group %s has a centre statement already "
+			      "%s: group %s has a centre statement %s already "
 			      "(line %d)",
-			      rd->where, rd->group_path, rd->s->centre[i].line);
+			      rd->where, rd->group_path,
+			      c.axis ? "vertical" : "horizontal",
+			      rd->s->centre[i].line);
+			free(c.over);
 			return;
 		}
 	}
@@ -7915,6 +7927,46 @@ static void read_centre(struct reader *rd, char **w, int n)
 	rd->s->centre =
 		grow(rd->s->centre, rd->s->ncentre, sizeof *rd->s->centre);
 	rd->s->centre[rd->s->ncentre++] = c;
+}
+
+// Looks up the group each centre over statement names, from the group
+// it is said in outwards: a group with a part placed, neither the group
+// itself nor one round it or in it.
+static void resolve_centres(struct reader *rd)
+{
+	for (size_t i = 0; i < rd->s->ncentre; i++) {
+		struct sch_centre *c = &rd->s->centre[i];
+		char *g = NULL;
+		size_t n = 0;
+
+		if (!c->over) {
+			continue;
+		}
+		at_line(rd, c->line);
+		g = group_of(rd, c->over, c->group);
+		n = g ? strlen(g) - 1 : 0;
+		if (!g) {
+			fault(rd->faults, "%s: no group %s has a part",
+			      rd->where, c->over);
+		} else if (!strncmp(c->group, g, n + 1) ||
+			   (!strncmp(c->group, g, n) && !c->group[n]) ||
+			   (!strncmp(g, c->group, strlen(c->group)) &&
+			    g[strlen(c->group)] == '.')) {
+			fault(rd->faults,
+			      "%s: group %s cannot stand over %s, which is "
+			      "itself, round it or in it",
+			      rd->where, c->group, c->over);
+			free(g);
+			g = NULL;
+		} else {
+			g[n] = 0;
+		}
+		free(c->over);
+		c->over = g;
+		if (!g) {
+			c->axis = -1;
+		}
+	}
 }
 
 // An about statement: about PART..., the parts outside the group open
@@ -8450,6 +8502,7 @@ static void resolve_all(struct reader *rd)
 			resolve_badge(rd, &rd->laters[i]);
 		}
 	}
+	resolve_centres(rd);
 	// The ports of the sheet are drawn, as flags.
 	for (size_t i = 0; i < rd->naliases; i++) {
 		if (!rd->aliases[i].depth && rd->aliases[i].pid >= 0) {
