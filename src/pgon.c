@@ -877,17 +877,90 @@ struct span {
 	int fresh;
 };
 
-// Whether span p comes before span q: by its left end, then by index.
-static int span_before(const struct span *p, const struct span *q)
+// The indices of the edges of es by the x of their left ends, then by
+// index: a radix sort of that x less the least, a byte at a time from
+// the lowest, each pass keeping the order of the last.
+static size_t *by_left(const struct edges *es)
 {
-	return p->ax < q->ax || (p->ax == q->ax && p->i < q->i);
+	size_t n = es->n;
+	uint64_t *key = xmalloc((2 * n + 1) * sizeof *key);
+	size_t *o = xmalloc((2 * n + 1) * sizeof *o);
+	uint64_t *k2 = key + n;
+	size_t *o2 = o + n;
+	int64_t lo = n ? es->e[0].a.x : 0;
+	uint64_t most = 0;
+
+	for (size_t i = 1; i < n; i++) {
+		lo = es->e[i].a.x < lo ? es->e[i].a.x : lo;
+	}
+	for (size_t i = 0; i < n; i++) {
+		key[i] = (uint64_t)(es->e[i].a.x - lo);
+		most |= key[i];
+		o[i] = i;
+	}
+	for (unsigned s = 0; s < 64 && most >> s; s += 8) {
+		size_t c[257] = { 0 };
+		uint64_t *kt = NULL;
+		size_t *ot = NULL;
+
+		for (size_t i = 0; i < n; i++) {
+			c[((key[i] >> s) & 255) + 1]++;
+		}
+		for (size_t d = 0; d < 256; d++) {
+			c[d + 1] += c[d];
+		}
+		for (size_t i = 0; i < n; i++) {
+			size_t at = c[(key[i] >> s) & 255]++;
+
+			k2[at] = key[i];
+			o2[at] = o[i];
+		}
+		kt = key;
+		key = k2;
+		k2 = kt;
+		ot = o;
+		o = o2;
+		o2 = ot;
+	}
+	if (o > o2) {
+		memcpy(o2, o, n * sizeof *o);
+		o = o2;
+		key = k2;
+	}
+	free(key);
+	return o;
 }
 
-STABLE_SORT(sort_spans, struct span, span_before)
+// Tries edge e of the sweep with each of the n edges live that it
+// meets, one of the two fresh, in the band of least y base; drops
+// those that end before it starts, keeping the order of the rest, and
+// returns how many are left.
+static size_t sweep(struct cuts *cs, const struct edges *es, struct span *live,
+		    size_t n, struct span e, int64_t base)
+{
+	size_t m = 0;
+
+	// The edges still live kept without a branch, which the data
+	// would mispredict.
+	for (size_t l = 0; l < n; l++) {
+		const struct span f = live[l];
+		int64_t y0 = e.lo > f.lo ? e.lo : f.lo;
+		int on = f.bx >= e.ax;
+
+		live[m] = f;
+		m += (size_t)on;
+		if (on && (e.fresh || f.fresh) && y0 <= e.hi && y0 <= f.hi &&
+		    y0 >= base) {
+			meet(cs, es, f.i, e.i);
+		}
+	}
+	return m;
+}
 
 // The cuts of every two edges whose boxes meet, one of them fresh: in
 // bands across y, each swept in x, a pair tried in the band where the
-// lower of their low ends lies.
+// lower of their low ends lies.  The edges go into the bands in the
+// order of their left ends, then of index, which each band is swept in.
 static void find_cuts(const struct edges *es, struct cuts *cs)
 {
 	size_t nb = (es->n / EDGES_PER_BAND) + 1;
@@ -897,8 +970,11 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	size_t *at = NULL;
 	size_t *fill = NULL;
 	size_t *fresh = NULL;
+	size_t *band = xmalloc((2 * es->n + 1) * sizeof *band);
+	size_t *order = NULL;
 	struct span *sp = NULL;
 	struct span *live = xmalloc((es->n + 1) * sizeof *live);
+	struct span *lfresh = xmalloc((es->n + 1) * sizeof *lfresh);
 
 	nb = nb > MAX_BANDS ? MAX_BANDS : nb;
 	for (size_t i = 0; i < es->n; i++) {
@@ -907,9 +983,11 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	}
 	tall = ((hi - lo) / (int64_t)nb) + 1;
 	at = xcalloc(nb + 1, sizeof *at);
+	// The first and last band of each edge.
 	for (size_t i = 0; i < es->n; i++) {
-		for (int64_t b = (y_lo(&es->e[i]) - lo) / tall;
-		     b <= (y_hi(&es->e[i]) - lo) / tall; b++) {
+		band[2 * i] = (size_t)((y_lo(&es->e[i]) - lo) / tall);
+		band[(2 * i) + 1] = (size_t)((y_hi(&es->e[i]) - lo) / tall);
+		for (size_t b = band[2 * i]; b <= band[(2 * i) + 1]; b++) {
 			at[b + 1]++;
 		}
 	}
@@ -919,55 +997,56 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	sp = xmalloc((at[nb] + 1) * sizeof *sp);
 	fill = xcalloc(nb + 1, sizeof *fill);
 	fresh = xcalloc(nb + 1, sizeof *fresh);
-	for (size_t i = 0; i < es->n; i++) {
+	order = by_left(es);
+	for (size_t k = 0; k < es->n; k++) {
+		size_t i = order[k];
 		const struct edge *e = &es->e[i];
 		const struct span one = { e->a.x,  e->b.x, y_lo(e),
 					  y_hi(e), i,	   e->fresh };
 
-		for (int64_t b = (one.lo - lo) / tall;
-		     b <= (one.hi - lo) / tall; b++) {
+		for (size_t b = band[2 * i]; b <= band[(2 * i) + 1]; b++) {
 			sp[at[b] + fill[b]++] = one;
 			fresh[b] += (size_t)(one.fresh != 0);
 		}
 	}
 	free(fill);
+	free(order);
+	free(band);
 	for (size_t b = 0; b < nb; b++) {
-		struct span *order = &sp[at[b]];
+		const struct span *in = &sp[at[b]];
 		size_t n = at[b + 1] - at[b];
 		size_t nlive = 0;
+		size_t nfresh = 0;
+		// The least y of the band: a pair whose lower low end lies
+		// below it is tried in a band before.
+		int64_t base = lo + ((int64_t)b * tall);
 
 		// A band of no fresh edge tries no pair.
 		if (!fresh[b]) {
 			continue;
 		}
-		sort_spans(order, n);
 		for (size_t k = 0; k < n; k++) {
-			const struct span e = order[k];
-			size_t m = 0;
+			const struct span e = in[k];
 
-			// The edges still live kept without a branch, which
-			// the data would mispredict.
-			for (size_t l = 0; l < nlive; l++) {
-				const struct span f = live[l];
-				int64_t y0 = e.lo > f.lo ? e.lo : f.lo;
-				int on = f.bx >= e.ax;
-
-				live[m] = f;
-				m += (size_t)on;
-				if (on && (e.fresh || f.fresh) && y0 <= e.hi &&
-				    y0 <= f.hi &&
-				    (size_t)((y0 - lo) / tall) == b) {
-					meet(cs, es, f.i, e.i);
-				}
+			// A fresh edge is tried with all the live ones; one not
+			// fresh only with the fresh, kept apart for it where
+			// the band holds edges not fresh.
+			if (e.fresh) {
+				nlive = sweep(cs, es, live, nlive, e, base);
+			} else {
+				nfresh = sweep(cs, es, lfresh, nfresh, e, base);
 			}
-			nlive = m;
 			live[nlive++] = e;
+			if (e.fresh && fresh[b] < n) {
+				lfresh[nfresh++] = e;
+			}
 		}
 	}
 	free(at);
 	free(fresh);
 	free(sp);
 	free(live);
+	free(lfresh);
 }
 
 // The cuts of cs by edge, of the n edges, keeping their order (a
