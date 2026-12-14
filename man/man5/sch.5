@@ -382,6 +382,14 @@ put a flag on a pin, joining the net GND, CHASSIS or NAME by name on any
 page; a global is drawn as a diamond, and a supply on a pin across as
 NAME over its wire, run on to underline it, as a name; a wire said
 from that pin runs on from the underline.
+A supply whose symbol draws (a bar,
+.IR schsym (5))
+stands as a T on any pin instead: at the end of a lead out of the pin,
+its name beyond the bar.
+On a pin with a wire said to another part, the T stands aside, on a
+stub off that wire, unless a pin of its part a unit to either side,
+pointing the same way, is in use; then it stands in line, in the column
+of the flags of those pins, past a junction for each such pin's wire.
 A wire of another net may cross that wire, from the pin to the end of
 the underline, but runs along none of it nor meets its end.
 Where that wire runs straight out from the pin under such a NAME,

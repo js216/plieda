@@ -1663,6 +1663,20 @@ static int overlap(const double a[4], const double b[4])
 	return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 }
 
+// Whether shape sh is a supply that, on a pin across, underlines its
+// name over its wire: one that draws nothing.  One that draws (a bar)
+// stands at the end of a lead out of the pin, as a T, its name beyond.
+static int under_supply(const struct sch_shape *sh)
+{
+	return sh->flag && !strcmp(sh->flag, "supply") && sh->ndraw == 0;
+}
+
+// Whether shape sh is a supply that stands as a T (it draws a bar).
+static int tee(const struct sch_shape *sh)
+{
+	return sh->flag && !strcmp(sh->flag, "supply") && sh->ndraw > 0;
+}
+
 // The box the label of a placed part takes, in grid units, on its own
 // side; empty for a part without one.  A flag's text counts as its
 // label.
@@ -1688,7 +1702,7 @@ static int flag_label_box(const struct sch *s, const struct sch_part *q,
 	}
 	at = sch_pin_at(q, 0);
 	out = (at.dir + 2) % 4;
-	if (!strcmp(flag, "supply") && (out == SCH_L || out == SCH_R)) {
+	if (under_supply(q->dev->shape) && (out == SCH_L || out == SCH_R)) {
 		// Over the line that underlines it, from the end out.
 		w = ((2 * SCH_NAME_PAD) +
 		     sch_text_width(q->text, SCH_FLAG_TEXT)) /
@@ -1763,8 +1777,7 @@ int sch_underlines(const struct sch_part *q, double l[4])
 	int out = (at.dir + 2) % 4;
 	double run = NAN;
 
-	if (strcmp(q->dev->shape->flag, "supply") != 0 ||
-	    (out != SCH_L && out != SCH_R)) {
+	if (!under_supply(q->dev->shape) || (out != SCH_L && out != SCH_R)) {
 		return 0;
 	}
 	run = (2 * SCH_NAME_PAD) + sch_text_width(q->text, SCH_FLAG_TEXT);
@@ -2060,7 +2073,9 @@ static void padded_box(const struct sch_part *q, double pad, double b[4])
 // Whether part q, where it stands, keeps clear of the parts placed, and
 // of skip: no body or label on a body, a pin or a label, and no pin on a
 // pin or on the point just out from one.  A body keeps CLEAR_PAD round
-// it, a flag none, so the flags of two pins side by side stand so.
+// it, a flag none, so the flags of two pins side by side stand so; and
+// a supply that stands as a T keeps none from a flag, so the T's of two
+// pins side by side stand so too.
 // The part placed, but skip, that part q, where it stands, does not
 // keep clear of (as clear has it), or -1 if none; -2 if q's own text
 // finds no clear side.
@@ -2079,7 +2094,11 @@ static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 		    same_row(rd, (size_t)(q - rd->s->part), i)) {
 			continue;
 		}
-		padded_box(o, CLEAR_PAD, cb.b);
+		padded_box(o,
+			   q->dev->shape->flag && tee(o->dev->shape) ?
+				   0 :
+				   CLEAR_PAD,
+			   cb.b);
 		cb.has_lb = label_box(rd->s, o, cb.lb);
 		if (overlap(cb.a, cb.b) ||
 		    (cb.has_lb && overlap(cb.a, cb.lb))) {
@@ -2206,15 +2225,68 @@ static int grounds(struct reader *rd, size_t i)
 	return 1;
 }
 
+// Whether a wire said joins pin p of part k, which stands at at, to a
+// pin of another part that stands out past it, the way it points, or
+// is not placed yet.
+static int wired_beyond(struct reader *rd, size_t k, size_t p, struct sch_at at)
+{
+	for (size_t i = 0; i < rd->s->nhint; i++) {
+		const struct sch_hint *h = &rd->s->hint[i];
+
+		for (int e = 0; e < 2; e++) {
+			size_t o = h->part[1 - e];
+			struct sch_at b;
+
+			if (h->part[e] != k || h->pin[e] != p || o == k) {
+				continue;
+			}
+			if (!rd->placed[o]) {
+				return 1; // It stands later, as likely out there.
+			}
+			b = sch_pin_at(&rd->s->part[o], h->pin[1 - e]);
+			if (((b.x - at.x) * way_dx[at.dir]) +
+				    ((b.y - at.y) * way_dy[at.dir]) >
+			    0) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Whether the way out of pin i is taken, so that its supply, global or
 // port stands aside, on a stub off its wire: a part placed from it goes
 // on in line, or its own part was placed by it, and a wire leaves it
-// for another pin.
+// for another pin; or it has a supply that stands as a T and a wire
+// said to a part out past it (wired_beyond), and no pin of its part a
+// unit to either side, pointing the same way, is in use (where one is,
+// a stub would run into its wire: the T stands in line, in the column,
+// its wire leaving between pin and T).
 static int taken(struct reader *rd, size_t i)
 {
 	const struct pinrec *r = &rd->pins[i];
+	const struct sch_part *q = &rd->s->part[r->part];
+	struct sch_at at;
 
-	return (r->series || r->led) && leads(rd, i);
+	if ((r->series || r->led) && leads(rd, i)) {
+		return 1;
+	}
+	if (r->flagpart < 0 || !tee(r->flag)) {
+		return 0;
+	}
+	at = sch_pin_at(q, r->pin);
+	if (!wired_beyond(rd, r->part, r->pin, at)) {
+		return 0;
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+
+		if (rd->pins[rd->base[r->part] + p].used && o.dir == at.dir &&
+		    abs(o.x - at.x) + abs(o.y - at.y) == 1) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // The pin of part k dx units along the edge from its pin at, pointing
@@ -2304,11 +2376,14 @@ static void put_flag(struct reader *rd, size_t i, int off)
 // How far out from their pins the flags of part k that point the way d
 // stand, grounds aside: as far as the farthest needs, past the branches
 // of its pin, and past the junction of a wire said to the pin, so they
-// stand in one column.
+// stand in one column.  Past the junctions of all the pins of the
+// column with a supply that stands as a T and a wire said, a unit
+// apart, so each wire has a way out between the pins and the T's.
 static int column(struct reader *rd, size_t k, int d)
 {
 	const struct sch_part *q = &rd->s->part[k];
 	int col = 1;
+	int tees = 0;
 
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		const struct pinrec *r = &rd->pins[rd->base[k] + p];
@@ -2325,10 +2400,11 @@ static int column(struct reader *rd, size_t k, int d)
 			need = PORT_OFF;
 		} else if (wired_pin(rd, k, p)) {
 			need = FIRST;
+			tees += tee(r->flag);
 		}
 		col = need > col ? need : col;
 	}
-	return col;
+	return tees > 1 && FIRST + tees - 1 > col ? FIRST + tees - 1 : col;
 }
 
 // Whether part k stands clear where it is, with the flags of its pins
@@ -4458,7 +4534,7 @@ static const char *under_name(const struct reader *rd, size_t pid)
 	const struct pinrec *r = &rd->pins[pid];
 	int d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
 
-	if (f < 0 || strcmp(rd->s->part[f].dev->shape->flag, "supply") != 0 ||
+	if (f < 0 || !under_supply(rd->s->part[f].dev->shape) ||
 	    (d != SCH_L && d != SCH_R)) {
 		return NULL;
 	}
