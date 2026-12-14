@@ -146,7 +146,8 @@ enum {
 	NAME_BEND = 8 * STEP, // A turn short of the run of a name.
 	NEAR = 4,
 	CROWD = 60,
-	SIDE = 40,
+	SIDE = 40, // A point off a side said that no pin points away from,
+	SIDE_KEPT = CROSS, // and one off a side its pins allow.
 	TEXT_STEP = 400, // A step within the room of a text: a long way round.
 	TRIES = 40,
 	PASSES = 2
@@ -710,6 +711,7 @@ static int next_to_pin(const struct draw *dr, int g, struct sch_at s,
 // A side a path keeps to: the way, and the two pins it runs between.
 struct keep {
 	int side, x[2], y[2];
+	int cost; // Of each point off the side.
 };
 
 // The cost of straying off the side: a point past the line of the pins
@@ -741,7 +743,7 @@ static int stray(const struct keep *k, struct gpt p)
 		off = x > (k->x[0] < k->x[1] ? k->x[0] : k->x[1]);
 		break;
 	}
-	return off && !near ? SIDE : 0;
+	return off && !near ? k->cost : 0;
 }
 
 // A path to route: of group g, from the pin s to its tree: a point of
@@ -1210,6 +1212,22 @@ static int lone_lead(const struct draw *dr, const struct group *gr, size_t h)
 	return 1;
 }
 
+// The end (0 or 1) of wire hn, said with a side, whose pin points away
+// from that side, so its wire leaves the pin on the other side and the
+// side cannot be kept; -1 if none.
+static int side_away(const struct draw *dr, const struct sch_hint *hn)
+{
+	for (int i = 0; hn->side >= 0 && i < 2; i++) {
+		struct sch_at a =
+			sch_pin_at(&dr->sch.part[hn->part[i]], hn->pin[i]);
+
+		if (a.dir == (hn->side + 2) % 4) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 // Routes the wires of group g that the source names, with their sides,
 // first, the leads that stand alone before the rest, so each hangs at
 // its pin: the first from pin to pin, each after it from a pin not yet
@@ -1226,7 +1244,7 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		const struct sch_hint *hn = &dr->sch.hint[h];
 		long a = hint_pin(dr, gr, hn, 0);
 		long b = hint_pin(dr, gr, hn, 1);
-		struct keep k = { 0, { 0, 0 }, { 0, 0 } };
+		struct keep k = { 0, { 0, 0 }, { 0, 0 }, 0 };
 		struct leg lg = { (int)g, to_tree,  to_tree,
 				  &k,	  hn->near, hn->straight };
 		int both = 0;
@@ -1237,7 +1255,8 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		}
 		k = (struct keep){ hn->side,
 				   { p[a].x, p[b].x },
-				   { p[a].y, p[b].y } };
+				   { p[a].y, p[b].y },
+				   side_away(dr, hn) < 0 ? SIDE_KEPT : SIDE };
 		lg.s = p[b];
 		if (!*wired) {
 			lg.t = p[a];
@@ -1781,29 +1800,25 @@ static void sort_groups(struct draw *dr, size_t *order)
 	}
 }
 
-// Warns of each wire said with a side that one of its pins points away
-// from: its wire leaves the pin on the other side, so the side cannot
-// be kept.
+// Warns of each wire said with a side it cannot keep (side_away).
 static void warn_sides(const struct draw *dr)
 {
 	static const char *const way[4] = { "right", "up", "left", "down" };
 
 	for (size_t h = 0; h < dr->sch.nhint; h++) {
 		const struct sch_hint *hn = &dr->sch.hint[h];
+		int i = side_away(dr, hn);
+		const struct sch_part *q = NULL;
 
-		for (int i = 0; hn->line && hn->side >= 0 && i < 2; i++) {
-			const struct sch_part *q = &dr->sch.part[hn->part[i]];
-			struct sch_at a = sch_pin_at(q, hn->pin[i]);
-
-			if (a.dir == (hn->side + 2) % 4) {
-				sch_warn("%s:%d: warning: pin %s.%s points %s, "
-					 "so its wire cannot keep %s",
-					 dr->sch.file, hn->line, q->name,
-					 q->dev->shape->pin[hn->pin[i]].name,
-					 way[a.dir], way[hn->side]);
-				break;
-			}
+		if (!hn->line || i < 0) {
+			continue;
 		}
+		q = &dr->sch.part[hn->part[i]];
+		sch_warn("%s:%d: warning: pin %s.%s points %s, so its wire "
+			 "cannot keep %s",
+			 dr->sch.file, hn->line, q->name,
+			 q->dev->shape->pin[hn->pin[i]].name,
+			 way[(hn->side + 2) % 4], way[hn->side]);
 	}
 }
 
