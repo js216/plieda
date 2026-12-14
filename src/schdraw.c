@@ -107,7 +107,8 @@
 #define SLIDE_COST 0.4 // and of a point of slide.
 #define OVER_COST 1.0 // A point of a name past the ends of its piece,
 #define UNDER_COST 1e4 // and a name under it, beyond any slide,
-#define SPACE_COST 50.0 // and one too near other text (level_near).
+#define SPACE_COST 50.0 // and one too near other text (level_near),
+#define OWN_COST 1e4 // and one nearer another body than its own.
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
@@ -3538,6 +3539,49 @@ static struct mark *marks_now(struct draw *dr, const double r[4], size_t *n);
 static int label_fits(const struct draw *dr, size_t i, const double b[4],
 		      const struct mark *m, size_t n);
 
+// The gap between the boxes a and b, in points: 0 if they meet.
+static double box_gap(const double a[4], const double b[4])
+{
+	double dx = fmax(fmax(b[0] - a[2], a[0] - b[2]), 0);
+	double dy = fmax(fmax(b[1] - a[3], a[1] - b[3]), 0);
+
+	return hypot(dx, dy);
+}
+
+// The part, not a flag nor a drawing, whose body stands nearer the
+// box b, in points, than that of part self, the nearest; -1 if none.
+static long nearer_body(const struct draw *dr, const double b[4], size_t self)
+{
+	double c[4];
+	double own = NAN;
+	long by = -1;
+
+	sch_box(&dr->sch.part[self], c);
+	for (int k = 0; k < 4; k++) {
+		c[k] *= GRID;
+	}
+	own = box_gap(b, c);
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		double g = NAN;
+
+		if (i == self || q->dev->shape->flag ||
+		    q->dev->shape->drawing) {
+			continue;
+		}
+		sch_box(q, c);
+		for (int k = 0; k < 4; k++) {
+			c[k] *= GRID;
+		}
+		g = box_gap(b, c);
+		if (g < own) {
+			own = g;
+			by = (long)i;
+		}
+	}
+	return by;
+}
+
 // Places the label of part i: on each side of the part, its own side
 // first, slid along the side and moved out from it, at the place of
 // least clash, near its middle and its own side rather than not; a
@@ -3598,7 +3642,8 @@ static void place_label(struct draw *dr, size_t i)
 				c = (c > 0 ? CLASH_RULE + c : 0) +
 				    r * SIDE_COST + fabs(lt.t) * SLIDE_COST +
 				    lt.out +
-				    label_near(dr, box, s, i) * SPACE_COST;
+				    label_near(dr, box, s, i) * SPACE_COST +
+				    (nearer_body(dr, box, i) >= 0) * OWN_COST;
 				// Only a place that would win is checked.
 				if (c < best && c < CLASH_RULE &&
 				    !label_fits(dr, i, box, m, nm)) {
@@ -3614,6 +3659,19 @@ static void place_label(struct draw *dr, size_t i)
 		}
 	}
 	free(m);
+	{
+		double box[4] = { b->x, b->y, b->x + b->w, b->y + b->h };
+		long o = nearer_body(dr, box, i);
+
+		if (o >= 0) {
+			sch_warn("%s:%d: warning: page %d: the text of %s "
+				 "stands nearer the body of %s (line %d) than "
+				 "its own, so it reads as that part's; move "
+				 "one of them",
+				 dr->sch.file, q->line, dr->sch.page, q->name,
+				 dr->sch.part[o].name, dr->sch.part[o].line);
+		}
+	}
 	// The side said still shaped the drawing: the parts placed kept
 	// clear of the text there, and its place was sought there first.
 	if (q->said_side && b->side != q->side) {
