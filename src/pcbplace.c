@@ -1901,6 +1901,20 @@ static int place_of_stmt(struct placer *pl, struct placing *pg)
 		pcb_error(&pl->b, st->line, "place PART WAY of THING [GAP]");
 		return 0;
 	}
+	{
+		double d[4];
+
+		thing_box(pl, ag.th, d);
+		if (d[2] < d[0]) {
+			// A group none of whose parts has a place (a block
+			// with no room, or one not placed yet).
+			pcb_error(&pl->b, st->line,
+				  "%s (%s) %s of %s: no part of %s has a place",
+				  pl->b.part[k].name, pcb_ref(&pl->b.part[k]),
+				  st->w[2], ag.th, ag.th);
+			return 0;
+		}
+	}
 	if (pg->n == PLACE_GAP_WORDS) {
 		ag.gap = strtod(st->w[PLACE_GAP_WORDS - 1], NULL);
 	}
@@ -2398,6 +2412,36 @@ static int unplace_block(struct placer *pl, size_t b)
 	return 0;
 }
 
+// Whether near statement st, in the round of a block with no fixed part,
+// is near a thing outside it, which the round does not know: the part
+// it places is the round's root, at its origin, and is placed near the
+// thing by the round round it.
+static int near_outside(struct placer *pl, const struct pcb_stmt *st)
+{
+	const char *th = st->w[3];
+	struct pcb_end at = { 0, 0 };
+	long k = part_named(pl, th);
+
+	if (!pl->scope || pl->b.onboard) {
+		return 0;
+	}
+	if (!strcmp(th, "edge") || !strcmp(th, "cutout")) {
+		return 1;
+	}
+	if (k >= 0) {
+		return !in_scope(pl, (size_t)k);
+	}
+	if (pcb_pin(&pl->b, th, &at)) {
+		return !in_scope(pl, at.part);
+	}
+	for (size_t i = 0; i < pl->b.npart; i++) {
+		if (of_group(pl->b.part[i].name, th) && in_scope(pl, i)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Places block b: its root by its statement, turned as its layout has it;
 // its parts as its layout has them, moved with the root, unturned; then
 // pushed out the root's way until it stands clear.  With no room it is
@@ -2457,7 +2501,8 @@ static int place_block(struct placer *pl, size_t b)
 	} else {
 		gap_block(pl, b, r, way);
 	}
-	if (bl->fixed != ROOTED && is_near(&pl->b.stmt[pl->stmt_of[r]])) {
+	if (bl->fixed != ROOTED && is_near(&pl->b.stmt[pl->stmt_of[r]]) &&
+	    !near_outside(pl, &pl->b.stmt[pl->stmt_of[r]])) {
 		const struct pcb_stmt *st = &pl->b.stmt[pl->stmt_of[r]];
 		int n = st->n;
 
@@ -2781,10 +2826,10 @@ static void place_groups(struct placer *pl)
 			continue;
 		}
 		b = block_named(pl, st->w[1]);
+		n = group_root(pl, st->w[1], &root);
 		if (b < 0 && (!pl->scope || strcmp(pl->scope, st->w[1]) != 0)) {
 			continue; // Not laid out in this pass.
 		}
-		n = group_root(pl, st->w[1], &root);
 		if (is_near(st) && n == 1) {
 			pl->stmt_of[root] = (long)s;
 			pl->anchor[root] = near_anchor(pl, st);
@@ -2872,6 +2917,16 @@ static void read_places(struct placer *pl)
 		    (is_near(st) ||
 		     (st->n >= PLACE_OF_WORDS && !strcmp(st->w[3], "from")))) {
 			continue; // A block placed whole: place_groups.
+		}
+		if (k < 0 && is_block(pl, st->w[1])) {
+			pcb_error(
+				&pl->b, st->line,
+				"%s is a block: place GROUP near THING or WAY "
+				"from PIN places a block whole; WAY of THING "
+				"places a part: place its root, its part no "
+				"statement places, WAY of THING",
+				st->w[1]);
+			continue;
 		}
 		if (k < 0 || !pl->b.part[k].fp) {
 			pcb_error(&pl->b, st->line, "no part %s",
