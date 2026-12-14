@@ -8366,6 +8366,7 @@ struct miter {
 	size_t nend;
 	int edge;
 	double slack;
+	int snap;
 };
 
 // The pads of each net, as pcbcheck(1) has them (pcb_net_of), into
@@ -8763,7 +8764,7 @@ static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 	size_t m = 0;
 	double len = 0;
 
-	for (size_t k = i + 1; k < j; k++) {
+	for (size_t k = i + 1; !mt->snap && k < j; k++) {
 		if (!point_free(rt, mt, mt->p + (2 * k), 1)) {
 			return 0;
 		}
@@ -9036,6 +9037,139 @@ static size_t unjog_track(struct router *rt, const struct net_pads *np,
 	}
 	miter_close(&mt);
 	return had > now ? had - now : 0;
+}
+
+// Where the line through a the way d meets the line through b the way
+// e, into x; whether they meet (not parallel).
+static int lines_meet(const double a[2], const double d[2], const double b[2],
+		      const double e[2], double x[2])
+{
+	double c = (d[0] * e[1]) - (d[1] * e[0]);
+	double s = 0;
+
+	if (fabs(c) < SAME * hypot(d[0], d[1]) * hypot(e[0], e[1])) {
+		return 0;
+	}
+	s = (((b[0] - a[0]) * e[1]) - ((b[1] - a[1]) * e[0])) / c;
+	x[0] = a[0] + (s * d[0]);
+	x[1] = a[1] + (s * d[1]);
+	return 1;
+}
+
+// Of run j (from point j - 1 to j) of the track of mt and run o of other
+// copper of its net, parallel, their middle lines nearer than the
+// narrower width but not one, side by side along a stretch: whether
+// the run laid on o's line, its ends where the runs before and after it
+// (their ways kept) meet that line, keeps every rule (span_ok, the
+// points that go on o's copper, still joined there by it, the track no
+// more than the offset longer).
+static int snap_run(struct router *rt, struct miter *mt, size_t j,
+		    const struct pcb_piece *o)
+{
+	const double *a = mt->p + (2 * j) - 2;
+	double d[2] = { a[2] - a[0], a[3] - a[1] };
+	double e[2] = { o->bx - o->ax, o->by - o->ay };
+	double oa[2] = { o->ax, o->ay };
+	double l = hypot(d[0], d[1]);
+	double m = hypot(e[0], e[1]);
+	double off = 0;
+	double r[2];
+	double q[8];
+	double x[2][2];
+	size_t nq = 0;
+	size_t i = j >= 2 ? j - 2 : 0;
+	size_t k = j + 1 < mt->n ? j + 1 : j;
+	int ok = 0;
+
+	if (l < SAME || m < SAME ||
+	    fabs((d[0] * e[1]) - (d[1] * e[0])) > PCB_SQUARE * l * m) {
+		return 0;
+	}
+	off = fabs(((o->ax - a[0]) * d[1]) - ((o->ay - a[1]) * d[0])) / l;
+	r[0] = (((o->ax - a[0]) * d[0]) + ((o->ay - a[1]) * d[1])) / l;
+	r[1] = (((o->bx - a[0]) * d[0]) + ((o->by - a[1]) * d[1])) / l;
+	if (off < PCB_SQUARE || off >= fmin(mt->t->w, 2 * o->r) - SAME ||
+	    fmin(fmax(r[0], r[1]), l) - fmax(fmin(r[0], r[1]), 0) <
+		    PCB_SHORT_RUN) {
+		return 0;
+	}
+	for (int s = 0; s < 2; s++) {
+		size_t at = s ? j : j - 1; // The point moved.
+		size_t by = s ? k : i; // The point of the run kept.
+		const double *pa = mt->p + (2 * at);
+		const double *pb = mt->p + (2 * by);
+		double f[2] = { pa[0] - pb[0], pa[1] - pb[1] };
+
+		if (at == by) {
+			// An end of the track: only where it lies on the line.
+			if (fabs(((pa[0] - oa[0]) * e[1]) -
+				 ((pa[1] - oa[1]) * e[0])) /
+				    m >
+			    SAME) {
+				return 0;
+			}
+			x[s][0] = pa[0];
+			x[s][1] = pa[1];
+			continue;
+		}
+		if (!lines_meet(pb, f, oa, e, x[s]) ||
+		    ((x[s][0] - pb[0]) * f[0]) + ((x[s][1] - pb[1]) * f[1]) <
+			    -SAME) {
+			return 0;
+		}
+	}
+	if (i < j - 1) {
+		put_point(q, &nq, mt->p + (2 * i));
+	}
+	put_point(q, &nq, x[0]);
+	put_point(q, &nq, x[1]);
+	if (k > j) {
+		put_point(q, &nq, mt->p + (2 * k));
+	}
+	mt->snap = 1;
+	mt->slack = off;
+	ok = nq >= 2 && span_ok(rt, mt, i, k, q, nq);
+	mt->snap = 0;
+	mt->slack = 0;
+	return ok;
+}
+
+// Lays each run of track i that lies on other copper of its net, off
+// its line by less than the narrower width, on that line (snap_run):
+// the copper no wider there than a track.  Returns the runs so laid.
+static size_t snap_track(struct router *rt, const struct net_pads *np, size_t i,
+			 int edge)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+	struct miter mt;
+	size_t got = 0;
+	int more = 1;
+
+	if (t->n < 2) {
+		return 0;
+	}
+	miter_open(rt, np, &mt, t, edge);
+	for (size_t tries = 0; more && tries < 2 * t->n; tries++) {
+		more = 0;
+		for (size_t j = 1; !more && j < mt.n; j++) {
+			for (size_t o = 0; !more && o < mt.nown; o++) {
+				// mt.out holds the points once they
+				// change: tried in mt.try.
+				more = mt.kind[o] == OWN_RUN &&
+				       snap_run(rt, &mt, j, &mt.own[o]);
+			}
+		}
+		got += (size_t)more;
+	}
+	if (got) {
+		free(t->xy);
+		t->xy = mt.out;
+		t->n = mt.n;
+		mt.out = NULL;
+		pcb_index_stale(&rt->b);
+	}
+	miter_close(&mt);
+	return got;
 }
 
 // Whether the cut of corner k from a to c keeps every rule: the point
@@ -9574,21 +9708,22 @@ static int tidier(const struct router *rt, size_t l,
 
 // Tidies the copper of connection l: in the first pass each track laid
 // with the fewest runs that keep every rule (straighten_track) and
-// without its jogs (unjog_track), then each corner at right angles cut
-// with a run at 45 degrees where it fits (miter_track), else by moving
-// a run out (push_track), and the corners that leaves cut; in later
-// passes each cut cut anew concentric with the one inside it
+// without its jogs (unjog_track), its runs on other tracks of its net
+// laid on their lines (snap_track), then each corner at right angles
+// cut with a run at 45 degrees where it fits (miter_track), else by
+// moving a run out (push_track), and the corners that leaves cut; in
+// later passes each cut cut anew concentric with the one inside it
 // (recut_track).  The connection is then held to every rule of its
 // copper as a whole (pcb_link_legal), and each track to no more sharp
 // turns or short runs (no_worse), else laid back as it was.  Adds the
-// runs taken off, the corners cut, those cut anew and the jogs gone to
-// got.
+// runs taken off, the corners cut, those cut anew, the jogs gone and
+// the runs laid on others to got.
 static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
-		      int pass, size_t got[4])
+		      int pass, size_t got[5])
 {
 	struct pcb_track *was = NULL;
 	size_t nwas = 0;
-	size_t did[3] = { 0, 0, 0 };
+	size_t did[4] = { 0, 0, 0, 0 };
 
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		struct pcb_track t = rt->b.track_[i];
@@ -9607,13 +9742,14 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 		}
 		did[0] += straighten_track(rt, np, i, !alone(rt));
 		did[2] += unjog_track(rt, np, i, !alone(rt));
+		did[3] += snap_track(rt, np, i, !alone(rt));
 		did[1] += miter_track(rt, np, i, !alone(rt));
 		pushed = push_track(rt, np, i, !alone(rt));
 		if (pushed) {
 			did[1] += pushed + miter_track(rt, np, i, !alone(rt));
 		}
 	}
-	if ((did[0] || did[1] || did[2]) &&
+	if ((did[0] || did[1] || did[2] || did[3]) &&
 	    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
 	     !tidier(rt, l, was))) {
 		size_t k = 0;
@@ -9628,7 +9764,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 			}
 		}
 		pcb_index_stale(&rt->b);
-		did[0] = did[1] = did[2] = 0;
+		did[0] = did[1] = did[2] = did[3] = 0;
 	}
 	for (size_t k = 0; k < nwas; k++) {
 		free(was[k].xy);
@@ -9637,6 +9773,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	got[0] += did[0];
 	got[pass ? 2 : 1] += did[1];
 	got[3] += did[2];
+	got[4] += did[3];
 }
 
 // Tidies the round's copper, kept or laid anew, connection by
@@ -9646,7 +9783,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 static void tidy(struct router *rt)
 {
 	struct net_pads np;
-	size_t got[4] = { 0, 0, 0, 0 };
+	size_t got[5] = { 0, 0, 0, 0, 0 };
 	size_t recut = 1;
 
 	net_pads(&rt->b, &np);
@@ -9672,9 +9809,10 @@ static void tidy(struct router *rt)
 	if (rt->all->verbose) {
 		(void)fprintf(stderr,
 			      "%s: %zu runs taken off tracks, %zu jogs, %zu "
-			      "corners cut at 45 degrees, %zu cut anew "
-			      "concentric\n",
-			      rt->b.file, got[0], got[3], got[1], got[2]);
+			      "runs laid on their net's tracks, %zu corners "
+			      "cut at 45 degrees, %zu cut anew concentric\n",
+			      rt->b.file, got[0], got[3], got[4], got[1],
+			      got[2]);
 	}
 }
 
