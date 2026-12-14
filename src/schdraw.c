@@ -1800,7 +1800,9 @@ static void sort_groups(struct draw *dr, size_t *order)
 	}
 }
 
-// Warns of each wire said with a side it cannot keep (side_away).
+// Warns of each wire said with a side whose pin points away from it
+// (side_away): the wire leaves that pin on the other side, and keeps the
+// side for the rest of its way as it can.
 static void warn_sides(const struct draw *dr)
 {
 	static const char *const way[4] = { "right", "up", "left", "down" };
@@ -1815,10 +1817,11 @@ static void warn_sides(const struct draw *dr)
 		}
 		q = &dr->sch.part[hn->part[i]];
 		sch_warn("%s:%d: warning: pin %s.%s points %s, so its wire "
-			 "cannot keep %s",
+			 "leaves it %s, not %s; the rest keeps %s as it can",
 			 dr->sch.file, hn->line, q->name,
 			 q->dev->shape->pin[hn->pin[i]].name,
-			 way[(hn->side + 2) % 4], way[hn->side]);
+			 way[(hn->side + 2) % 4], way[(hn->side + 2) % 4],
+			 way[hn->side], way[hn->side]);
 	}
 }
 
