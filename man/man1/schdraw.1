@@ -91,7 +91,10 @@ so the viewers and
 .IR vecps (1)
 show the page as faulted.
 A fault leaves out what it touches.
-Faults: statements that cannot be followed, nets that cannot be routed,
+Faults: statements that cannot be followed, nets that cannot be routed
+(one fault for each piece of a net that finds no way, naming its pins
+and, where taking one part or two away would let it through, the
+nearest that would, its pins not told again one by one),
 things nearer than their room, anything out of the frame or over the
 title block, anything but the bottom row over the foot, a bottom row
 too tall or too wide, and any difference between what the
