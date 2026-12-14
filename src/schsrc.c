@@ -6785,6 +6785,18 @@ static int past_pin(const struct reader *rd, size_t u, struct sch_at b, int dir)
 	return 1;
 }
 
+// The part flag part f stands on, or f itself if it is no flag.
+static size_t flag_owner(const struct reader *rd, long f)
+{
+	for (size_t i = 0; i < rd->npins; i++) {
+		if (rd->pins[i].flagpart == f &&
+		    !rd->s->part[rd->pins[i].part].dev->shape->flag) {
+			return rd->pins[i].part;
+		}
+	}
+	return (size_t)f;
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -6813,6 +6825,8 @@ static void place_block(struct reader *rd, size_t k)
 	size_t pr[2] = { 0, 0 };
 	struct sch_at b = { 0, 0, 0 };
 	int turn = 0;
+	long third = -1;
+	int third_at = 0;
 
 	at_line(rd, pl->line);
 	for (size_t i = 0; i < rd->s->npart; i++) {
@@ -6864,8 +6878,23 @@ static void place_block(struct reader *rd, size_t k)
 				   -way_dy[d] * steps);
 			break;
 		}
+		if (of && !pl->group &&
+		    unit_of(rd, met) != unit_of(rd, pl->part) &&
+		    (t < 0 || unit_of(rd, met) != (size_t)t)) {
+			third = (long)met;
+			third_at = steps + 1;
+		}
 		shift_unit(rd, u, way_dx[d], way_dy[d]);
 		steps++;
+	}
+	if (third >= 0 && steps < FAR) {
+		const struct sch_part *w = &rd->s->part[flag_owner(rd, third)];
+
+		sch_warn("%s: warning: the block of %s stands %d units %s "
+			 "of where it says, %d of them past the block of %s "
+			 "(line %d), placed before it, which was in its way",
+			 rd->where, q->name, steps, way_name[d], third_at,
+			 w->name, w->line);
 	}
 	if (rd->lib->verbose) {
 		char text[TRACE_LEN];

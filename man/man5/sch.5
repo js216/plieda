@@ -364,6 +364,8 @@ part.
 Each block is laid out alone, then placed whole against earlier blocks
 and moved its way until clear (within 80 units); an edit moves only its
 own block and those after it.
+A block placed of a part that moves past a block other than that
+part's is told in a warning naming both and how far it moved.
 .SS Wires and flags
 .B wire
 joins two pins, on side WAY if given; within one group it keeps its
