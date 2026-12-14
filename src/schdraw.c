@@ -10240,6 +10240,7 @@ static void regrid(struct draw *dr)
 	free(dr->namerun);
 	free(dr->thru);
 	free(dr->etext);
+	dr->etext = NULL;
 	free(dr->pinnet);
 	free(dr->eown);
 	free(dr->erun);
