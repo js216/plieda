@@ -10423,7 +10423,8 @@ static void copy_out(FILE *f, FILE *to)
 // order among them, statements and the rest), their copper and the
 // copper of the nets in their way laid anew after them.  Each try runs
 // from the same layout read, in a process of its own; the one with the
-// fewest faults (the first of them) is written, with its faults.
+// fewest faults (the first of them) is written, with its faults; a
+// try that does no better than the best before it is the last.
 // Returns its status.
 static int tries(struct pcb_run *r)
 {
@@ -10448,6 +10449,7 @@ static int tries(struct pcb_run *r)
 		FILE *out = tmpfile();
 		FILE *err = tmpfile();
 		int grew = 0;
+		int better = 0;
 		int ws = 0;
 		pid_t pid = 0;
 		size_t faults = 0;
@@ -10481,7 +10483,8 @@ static int tries(struct pcb_run *r)
 			return 128 + (WIFSIGNALED(ws) ? WTERMSIG(ws) : 0);
 		}
 		faults = WEXITSTATUS(ws) ? try_faults(err, all, &grew) : 0;
-		if (best == (size_t)-1 || faults < best) {
+		better = best == (size_t)-1 || faults < best;
+		if (better) {
 			if (best_out) {
 				(void)fclose(best_out);
 				(void)fclose(best_err);
@@ -10495,7 +10498,9 @@ static int tries(struct pcb_run *r)
 			(void)fclose(out);
 			(void)fclose(err);
 		}
-		if (!status || !grew) {
+		// A try that does better than none before it ends the tries:
+		// each pours the areas anew, the most of a round's time.
+		if (!status || !grew || !better) {
 			break;
 		}
 	}
