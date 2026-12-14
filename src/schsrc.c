@@ -2071,6 +2071,91 @@ static void padded_box(const struct sch_part *q, double pad, double b[4])
 	b[3] += pad;
 }
 
+#define TITLE_GAP 0.5 // Between a group's title and its parts, in units.
+
+static int in_units(const struct reader *rd, size_t i);
+
+// Whether part q is of the group of path g, or a group in it.
+static int of_group(const struct sch_part *q, const char *g)
+{
+	size_t len = strlen(g);
+
+	return !strncmp(q->name, g, len) && q->name[len] == '.';
+}
+
+// The box a text statement t of a group keeps for its title, in units:
+// TITLE_GAP out from the box of the bodies and labels of the group's
+// parts placed (in_units), on the side its badge statement says, else
+// above, centred on it; returns 0 if none of its parts is placed yet,
+// and a part of the group into *part.
+static int title_box(const struct reader *rd, const struct sch_text *t,
+		     double b[4], size_t *part)
+{
+	double e[4] = { 1e9, 1e9, -1e9, -1e9 };
+	double w = sch_text_width(t->text, SCH_TEXT) / SCH_GRID;
+	double h = (SCH_TEXT + SCH_DESCENT) / SCH_GRID;
+	int way = SCH_U;
+	int any = 0;
+
+	for (size_t j = 0; j < rd->s->nbadge; j++) {
+		if (!strcmp(rd->s->badge[j].group, t->group)) {
+			way = rd->s->badge[j].way;
+		}
+	}
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		const struct sch_part *q = &rd->s->part[i];
+		double c[4];
+
+		if (!in_units(rd, i) || q->dev->shape->flag ||
+		    !of_group(q, t->group)) {
+			continue;
+		}
+		sch_box(q, c);
+		for (int pass = 0; pass < 2; pass++) {
+			e[0] = fmin(e[0], c[0]);
+			e[1] = fmin(e[1], c[1]);
+			e[2] = fmax(e[2], c[2]);
+			e[3] = fmax(e[3], c[3]);
+			if (!label_box(rd->s, q, c)) {
+				break;
+			}
+		}
+		*part = i;
+		any = 1;
+	}
+	if (!any) {
+		return 0;
+	}
+	if (way == SCH_U || way == SCH_D) {
+		b[0] = ((e[0] + e[2]) / 2) - (w / 2);
+		b[1] = way == SCH_U ? e[3] + TITLE_GAP : e[1] - TITLE_GAP - h;
+	} else {
+		b[0] = way == SCH_R ? e[2] + TITLE_GAP : e[0] - TITLE_GAP - w;
+		b[1] = ((e[1] + e[3]) / 2) - (h / 2);
+	}
+	b[2] = b[0] + w;
+	b[3] = b[1] + h;
+	return 1;
+}
+
+// The part of the group of a title that part i, of no group of the
+// title's, stands on the room of, as box a (in units); -1 if none.
+static long on_title(const struct reader *rd, const struct sch_part *q,
+		     const double a[4])
+{
+	for (size_t k = 0; k < rd->s->ntext; k++) {
+		double tb[4];
+		size_t part = 0;
+
+		if (!of_group(q, rd->s->text[k].group) &&
+		    title_box(rd, &rd->s->text[k], tb, &part) &&
+		    overlap(a, tb)) {
+			return (long)part;
+		}
+	}
+	return -1;
+}
+
 // Whether part q, where it stands, keeps clear of the parts placed, and
 // of skip: no body or label on a body, a pin or a label, and no pin on a
 // pin or on the point just out from one.  A body keeps CLEAR_PAD round
@@ -2111,7 +2196,7 @@ static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 			}
 		}
 	}
-	return -1;
+	return on_title(rd, q, cb.a);
 }
 
 static int clear(struct reader *rd, const struct sch_part *q, long skip)
@@ -6504,6 +6589,23 @@ static int block_clear(const struct reader *rd, size_t u, long t, size_t *met)
 				*met = k;
 				return 0;
 			}
+		}
+	}
+	// The rooms of the titles: the block's parts off those of other
+	// groups, and the parts that stand off those of its own.
+	for (size_t i = 0; i < n; i++) {
+		double b[4];
+		long w = -1;
+
+		if (!in_units(rd, i) || rd->s->part[i].dev->shape->flag) {
+			continue;
+		}
+		sch_box(&rd->s->part[i], b);
+		w = on_title(rd, &rd->s->part[i], b);
+		if (w >= 0 &&
+		    (unit_of(rd, i) == u) != (unit_of(rd, (size_t)w) == u)) {
+			*met = unit_of(rd, i) == u ? (size_t)w : i;
+			return 0;
 		}
 	}
 	return 1;

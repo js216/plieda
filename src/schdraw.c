@@ -121,6 +121,8 @@
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
 #define CENTRE_ROUNDS 12 // How many times the centres stand again at most.
+#define TITLE_GAP 0.5 // Between a group's title and its parts, in units,
+#define TITLE_STEPS 4 // and the most half units further it may stand.
 #define BUS_FAR 20 // How far out from its pins a bus may run, in units.
 #define BUS_WHY 160 // The longest reason a bus was not wired straight.
 // The room, in grid units, a block standing low or over a group keeps
@@ -5275,12 +5277,44 @@ static void write_notes(struct draw *dr, const double room[4])
 	about_records(dr);
 }
 
+// The box of the bodies and labels of the parts of group g, in points
+// of the drawing, into e.
+static void title_group_box(const struct draw *dr, const char *g, double e[4])
+{
+	size_t len = strlen(g);
+
+	e[0] = e[1] = BEST_NONE;
+	e[2] = e[3] = -BEST_NONE;
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		const struct sch_part *q = &dr->sch.part[k];
+		const struct label *l = &dr->labels[k];
+		double c[4];
+
+		if (q->dev->shape->flag || strncmp(q->name, g, len) != 0 ||
+		    q->name[len] != '.' || in_row(dr, 0, k)) {
+			continue;
+		}
+		sch_box(q, c);
+		e[0] = fmin(e[0], c[0] * GRID);
+		e[1] = fmin(e[1], c[1] * GRID);
+		e[2] = fmax(e[2], c[2] * GRID);
+		e[3] = fmax(e[3], c[3] * GRID);
+		if (l->nline) {
+			e[0] = fmin(e[0], l->x);
+			e[1] = fmin(e[1], l->y);
+			e[2] = fmax(e[2], l->x + l->w);
+			e[3] = fmax(e[3], l->y + l->h);
+		}
+	}
+}
+
 // Writes the text of each text statement of a group, its title, by
-// the group's parts as its note badges stand (group_box): on the side
-// its badge statement says, else above, centred on the box, a half unit
-// further out each step till it is clear of all that is drawn, the
-// notes' boxes and the titles before it (note_clear); without room, a
-// warning.
+// the group's parts, where the placing kept it room: TITLE_GAP out from
+// the box of their bodies and labels, on the side its badge statement
+// says, else above, centred on it; or a half unit further out, at most
+// TITLE_STEPS, where it is clear of all that is drawn, the notes' boxes
+// and the titles before it (note_clear); never further, a warning
+// telling it.
 static void write_titles(struct draw *dr, const double room[4])
 {
 	const double r[4] = { (room[0] - dr->ox) / dr->sc,
@@ -5306,10 +5340,10 @@ static void write_titles(struct draw *dr, const double room[4])
 				nr.way = bd->way;
 			}
 		}
-		group_box(dr, t->group, r, nr.e, bd);
+		title_group_box(dr, t->group, nr.e);
 		nr.foot = all_in_row(dr, t->group);
-		for (int step = 0; !ok && step < NOTE_STEPS; step++) {
-			double d = NOTE_WIDE + (step * GRID / 2);
+		for (int step = 0; !ok && step <= TITLE_STEPS; step++) {
+			double d = (TITLE_GAP * GRID) + (step * GRID / 2);
 			double *b = dr->note_box[dr->nnote_box];
 			int flat = nr.way == SCH_U || nr.way == SCH_D;
 			double x = flat ? (nr.e[0] + nr.e[2] - w) / 2 :
@@ -5323,12 +5357,12 @@ static void write_titles(struct draw *dr, const double room[4])
 			b[1] = y;
 			b[2] = x + w;
 			b[3] = y + h;
-			ok = note_clear(dr, b, &nr, NOTE_WIDE);
+			ok = note_clear(dr, b, &nr, NOTE_ROOM);
 		}
 		if (!ok) {
 			(void)fprintf(stderr,
 				      "%s:%d: warning: no room for the text "
-				      "of %s\n",
+				      "of %s by its parts\n",
 				      dr->sch.file, t->line, t->group);
 			continue;
 		}
