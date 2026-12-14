@@ -88,6 +88,12 @@ previous match; Alt+BackSpace back to the view before the last search
 jump; l the layer bar; Space fit; F5 reload; Esc
 deselect; ? help; q quit.
 The search finds nets too, by name.
+Past the designators and names (and nets), it finds a part by its
+value, its symbol or any field but where it is (page, side, rot, at),
+case aside, anywhere in the text; these matches come after all others.
+A search that matches nothing says
+.BI "no part matches " TEXT
+in the corner, till the next key or click.
 .PP
 Commands on stdin, a line each:
 .B select

@@ -862,11 +862,12 @@ static void frame(struct vg *vg)
 		if (vg->found >= 0) {
 			(void)snprintf(t, sizeof t, "/%s  %ld of %zu", vg->find,
 				       vg->found + 1, vg->nmatch);
+			lower_corner(vg, t);
 		} else {
-			(void)snprintf(t, sizeof t, "/%s%s", vg->find,
-				       *vg->find ? "  none" : "");
+			lower_corner(vg, *vg->said ? vg->said : "/");
 		}
-		lower_corner(vg, t);
+	} else if (*vg->said) {
+		lower_corner(vg, vg->said);
 	}
 	for (; vg->help && vg->viewer->help[n]; n++) {
 		w = fmax(w, stroke_width(vg->viewer->help[n], VG_CAP));
@@ -1632,6 +1633,40 @@ static int name_rank(const struct vg *vg, const char *s)
 	return best;
 }
 
+// How well the fields of part p (its value, symbol, footprint and those
+// of the source; not where it is) hold what is typed: 5 if one does
+// anywhere, case aside, else 0; *len the length of that field.
+static int field_rank(const struct vg *vg, int p, size_t *len)
+{
+	static const char *const where[] = { "page", "side", "rot", "at" };
+	const char *ref = NULL;
+	const char *a = NULL;
+
+	vg_about(vg, p, &ref, &a);
+	for (size_t k = 0; a && *a; a += k + (a[k] == '\n')) {
+		size_t w = strcspn(a, " \n");
+		size_t i = 0;
+		char t[VG_FIELD_LEN];
+
+		k = strcspn(a, "\n");
+		while (i < sizeof where / sizeof *where &&
+		       (strlen(where[i]) != w ||
+			strncmp(a, where[i], w) != 0)) {
+			i++;
+		}
+		if (i < sizeof where / sizeof *where || w >= k) {
+			continue;
+		}
+		(void)snprintf(t, sizeof t, "%.*s", (int)(k - w - 1),
+			       a + w + 1);
+		if (find_in(t, vg->find)) {
+			*len = strlen(t);
+			return 5;
+		}
+	}
+	return 0;
+}
+
 // A match of a search: a part or a net (net), its index, its rank and
 // the length of what it matched.
 struct hit {
@@ -1696,8 +1731,9 @@ static void net_hit(const struct vg *vg, int n, struct hit *t)
 // The matches of what is typed, parts and nets, in a fixed order: a
 // part whose designator it is (R107) first, then by how well a name
 // holds it (name_rank), a designator ranked as a name of one component,
-// a net by its name or a text of its; a rank as good a part first, then
-// the shorter of what matched, then the one read first.
+// a net by its name or a text of its, then a part by a field of its
+// (field_rank); a rank as good a part first, then the shorter of what
+// matched, then the one read first.
 static void search_match(struct vg *vg)
 {
 	const struct vg_search *s = vg->search;
@@ -1719,6 +1755,9 @@ static void search_match(struct vg *vg)
 		if (by_ref && (!t.rank || by_ref < t.rank)) {
 			t.rank = by_ref;
 			t.len = strlen(ref);
+		}
+		if (!t.rank) { // After every name: a value, an mpn, ...
+			t.rank = field_rank(vg, (int)p, &t.len);
 		}
 		if (t.rank) {
 			h[n++] = t;
@@ -1912,6 +1951,11 @@ static void search_update(struct vg *vg)
 {
 	search_match(vg);
 	vg->found = -1;
+	*vg->said = 0;
+	if (!vg->nmatch) {
+		(void)snprintf(vg->said, sizeof vg->said, "no part matches %s",
+			       vg->find);
+	}
 	if (vg->nmatch) {
 		pick_match(vg, 0);
 	}
@@ -1934,6 +1978,7 @@ static void search_start(struct vg *vg)
 	vg->was_net = own_net(vg) ? xstrdup(own_net(vg)) : NULL;
 	vg->searching = 1;
 	*vg->find = 0;
+	*vg->said = 0;
 	vg->nmatch = 0;
 	vg->found = -1;
 	search_index(vg);
@@ -1945,6 +1990,7 @@ static void search_start(struct vg *vg)
 static void search_cancel(struct vg *vg)
 {
 	vg->searching = 0;
+	*vg->said = 0;
 	vg_free(vg, &vg->find_file);
 	vg_select(vg, -1);
 	clear_own(vg);
@@ -1984,6 +2030,10 @@ static void search_key(struct vg *vg, KeySym k)
 		vg->searching = 0;
 		vg_free(vg, &vg->find_file);
 		vg_jumped(vg, from);
+		if (!vg->nmatch && n) { // Said till the next key or click.
+			(void)snprintf(vg->said, sizeof vg->said,
+				       "no part matches %s", vg->find);
+		}
 	} else if (k == XK_BackSpace && n) {
 		vg->find[n - 1] = 0;
 		search_update(vg);
@@ -2003,6 +2053,10 @@ static void search_again(struct vg *vg, int on)
 	struct vg_place from = vg_here(vg);
 
 	if (!n) {
+		if (*vg->find) {
+			(void)snprintf(vg->said, sizeof vg->said,
+				       "no part matches %s", vg->find);
+		}
 		return;
 	}
 	if (vg->found < 0) {
@@ -2255,6 +2309,12 @@ static void event(struct vg *vg, XEvent *e)
 	KeySym k = e->type == KeyPress ? key_of(e) : 0;
 	int asked =
 		vg->redraw; // A frame asked by an earlier event of the batch.
+
+	// What a search that found nothing said lasts till the next key
+	// or click.
+	if (e->type == KeyPress || e->type == ButtonPress) {
+		*vg->said = 0;
+	}
 
 	vg->redraw = 1;
 	// But the motion of a drag, any event may change the drawing.

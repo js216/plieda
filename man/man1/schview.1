@@ -75,6 +75,12 @@ light view (the drawing black on white, as printed) on and off, ? help,
 q quit.
 The view starts dark.
 The search finds nets too, by name or by the text of a flag or label.
+Past the designators and names (and nets), it finds a part by its
+value, its symbol or any field but where it is (page, side, rot, at),
+case aside, anywhere in the text; these matches come after all others.
+A search that matches nothing says
+.BI "no part matches " TEXT
+in the corner, till the next key or click.
 Commands on stdin:
 .B select
 [NAME],

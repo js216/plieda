@@ -135,6 +135,7 @@ enum {
 	VG_SHOT_LEN = 4096, // Room for the path of a shot,
 	VG_TROUBLE_LEN = 4096, // and for what a reload could not read.
 	VG_WORD_LEN = 32, // Room for the word of a record not known.
+	VG_FIELD_LEN = 256, // Room for the text of a field searched.
 	VG_FILES = 64 // The files kept for centering a part.
 };
 
@@ -250,6 +251,8 @@ struct vg {
 	// text found, lit.
 	int searching;
 	char find[VG_FIND_LEN];
+	// What a search that found nothing says ("" none).
+	char said[VG_FIND_LEN + VG_WORD_LEN];
 	int *match;
 	size_t nmatch;
 	long found;
