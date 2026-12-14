@@ -2326,53 +2326,87 @@ static void pieces(struct pg_set *s)
 	free(area);
 }
 
-// A copy of the set s, its rings and points.
-static struct pg_set copied(const struct pg_set *s)
+// A copy of the set s, its rings and points, moved by o.
+static struct pg_set copied(const struct pg_set *s, struct pg_pt o)
 {
 	struct pg_set c = { NULL, s->n, s->npiece };
 
 	c.r = xmalloc((s->n + 1) * sizeof *c.r);
 	for (size_t i = 0; i < s->n; i++) {
-		c.r[i] = s->r[i];
-		c.r[i].p = xmalloc((s->r[i].n + 1) * sizeof *c.r[i].p);
-		if (s->r[i].n) {
-			memcpy(c.r[i].p, s->r[i].p,
-			       s->r[i].n * sizeof *c.r[i].p);
+		struct pg_ring *g = &c.r[i];
+
+		*g = s->r[i];
+		g->p = xmalloc((g->n + 1) * sizeof *g->p);
+		for (size_t k = 0; k < g->n; k++) {
+			g->p[k].x = s->r[i].p[k].x + o.x;
+			g->p[k].y = s->r[i].p[k].y + o.y;
 		}
+		g->box[0] += o.x;
+		g->box[1] += o.y;
+		g->box[2] += o.x;
+		g->box[3] += o.y;
 	}
 	return c;
 }
 
-// A hash of the points of the rings of s, ring by ring, onto h.
-static uint64_t set_hash(uint64_t h, const struct pg_set *s)
+// The least x and the least y of the points of a and b.
+static struct pg_pt least_xy(const struct pg_set *a, const struct pg_set *b)
+{
+	struct pg_pt o = { 0, 0 };
+	int first = 1;
+
+	for (int z = 0; z < 2; z++) {
+		const struct pg_set *s = z ? b : a;
+
+		for (size_t i = 0; i < s->n; i++) {
+			for (size_t k = 0; k < s->r[i].n; k++) {
+				struct pg_pt q = s->r[i].p[k];
+
+				o.x = first || q.x < o.x ? q.x : o.x;
+				o.y = first || q.y < o.y ? q.y : o.y;
+				first = 0;
+			}
+		}
+	}
+	return o;
+}
+
+// A hash of the points of the rings of s less o, ring by ring, onto h.
+static uint64_t set_hash(uint64_t h, const struct pg_set *s, struct pg_pt o)
 {
 	h = (h ^ s->n) * 0x100000001b3u;
 	for (size_t i = 0; i < s->n; i++) {
 		h = (h ^ s->r[i].n) * 0x100000001b3u;
 		for (size_t k = 0; k < s->r[i].n; k++) {
-			h = (h ^ pt_hash(s->r[i].p[k])) * 0x100000001b3u;
+			h = (h ^ pt_hash(sub(s->r[i].p[k], o))) *
+			    0x100000001b3u;
 		}
 	}
 	return h;
 }
 
-// Whether the rings of s and t have the same points, in order.
-static int same_rings(const struct pg_set *s, const struct pg_set *t)
+// Whether the rings of s less o have the points of those of t, in order.
+static int same_rings(const struct pg_set *s, struct pg_pt o,
+		      const struct pg_set *t)
 {
 	if (s->n != t->n) {
 		return 0;
 	}
 	for (size_t i = 0; i < s->n; i++) {
-		if (s->r[i].n != t->r[i].n ||
-		    (s->r[i].n && memcmp(s->r[i].p, t->r[i].p,
-					 s->r[i].n * sizeof *s->r[i].p))) {
+		if (s->r[i].n != t->r[i].n) {
 			return 0;
+		}
+		for (size_t k = 0; k < s->r[i].n; k++) {
+			if (!pt_eq(sub(s->r[i].p[k], o), t->r[i].p[k])) {
+				return 0;
+			}
 		}
 	}
 	return 1;
 }
 
-// An operation done, its sets and what it gave.
+// An operation done, its sets and what it gave, moved to put the least
+// x and the least y of the points of the sets at nought.
 struct done {
 	uint64_t h;
 	int op;
@@ -2382,8 +2416,10 @@ struct done {
 // The operations done so far, up to MEMO_POINTS points in all, found by
 // a table of open addressing on their hash.  The result of an operation
 // is a function of the points of its rings alone (take reads nothing
-// else), so one done again gives what it gave before: the same rings
-// round the same corners of two layers, say.
+// else), and moves with them (nothing in it reckons from nought: the
+// crossings are rounded by rounded), so one done again, or the same
+// moved, gives what it gave before, moved alike: the runs of stadiums
+// round the pads of a footprint placed many times, say.
 #define MEMO_POINTS 4000000
 static struct {
 	struct done *d;
@@ -2391,18 +2427,19 @@ static struct {
 	size_t *slot;
 } memo;
 
-static struct done *memo_find(uint64_t h, const struct pg_set *a,
-			      const struct pg_set *b, int op)
+static const struct done *memo_find(uint64_t h, const struct pg_set *a,
+				    const struct pg_set *b, int op,
+				    struct pg_pt o)
 {
 	if (!memo.size) {
 		return NULL;
 	}
 	for (size_t k = h & (memo.size - 1); memo.slot[k] != (size_t)-1;
 	     k = (k + 1) & (memo.size - 1)) {
-		struct done *d = &memo.d[memo.slot[k]];
+		const struct done *d = &memo.d[memo.slot[k]];
 
-		if (d->h == h && d->op == op && same_rings(&d->a, a) &&
-		    same_rings(&d->b, b)) {
+		if (d->h == h && d->op == op && same_rings(a, o, &d->a) &&
+		    same_rings(b, o, &d->b)) {
 			return d;
 		}
 	}
@@ -2420,9 +2457,11 @@ static size_t set_points(const struct pg_set *s)
 }
 
 static void memo_keep(uint64_t h, const struct pg_set *a,
-		      const struct pg_set *b, int op, const struct pg_set *s)
+		      const struct pg_set *b, int op, const struct pg_set *s,
+		      struct pg_pt o)
 {
 	size_t points = set_points(a) + set_points(b) + set_points(s);
+	const struct pg_pt back = { -o.x, -o.y };
 
 	if (memo.points + points > MEMO_POINTS) {
 		return;
@@ -2446,8 +2485,8 @@ static void memo_keep(uint64_t h, const struct pg_set *a,
 			memo.slot[k] = i;
 		}
 	}
-	memo.d[memo.n] =
-		(struct done){ h, op, copied(a), copied(b), copied(s) };
+	memo.d[memo.n] = (struct done){ h, op, copied(a, back), copied(b, back),
+					copied(s, back) };
 	{
 		size_t k = h & (memo.size - 1);
 
@@ -2466,12 +2505,13 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	struct arrow *ar = NULL;
 	size_t n = 0;
 	int plain = 0;
-	uint64_t h =
-		set_hash(set_hash(0xcbf29ce484222325u ^ (uint64_t)op, a), b);
-	const struct done *d = memo_find(h, a, b, op);
+	struct pg_pt o = least_xy(a, b);
+	uint64_t h = set_hash(
+		set_hash(0xcbf29ce484222325u ^ (uint64_t)op, a, o), b, o);
+	const struct done *d = memo_find(h, a, b, op, o);
 
 	if (d) {
-		return copied(&d->s);
+		return copied(&d->s, o);
 	}
 	take(&es, a, 0);
 	take(&es, b, 1);
@@ -2482,7 +2522,7 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	free(ar);
 	free(es.e);
 	pieces(&s);
-	memo_keep(h, a, b, op, &s);
+	memo_keep(h, a, b, op, &s, o);
 	return s;
 }
 
