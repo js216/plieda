@@ -165,6 +165,8 @@ enum {
 	SIDE = 40, // A point off a side said that no pin points away from,
 	SIDE_KEPT = CROSS, // and one off a side its pins allow.
 	TEXT_STEP = 400, // A step within the room of a text: a long way round.
+	END_GAP = 1, // Units between two nets' wires end to end on one line
+	END_ON = CROSS, // that read as one, and what a step so costs.
 	TRIES = 40,
 	PASSES = 2
 };
@@ -922,6 +924,44 @@ static int pin_tee(const struct draw *dr, const struct group *gr, int a, int d)
 	       !next_to_dot(dr, p);
 }
 
+// Whether a wire of another net than group g's runs on along the line
+// from point a the way d, after no more than END_GAP units free of
+// anything (no wire, body or pin): so a wire of g ending at a would lie
+// end to end with it on one line, and read as one with it.
+static int collinear_near(const struct draw *dr, size_t g, int a, int d)
+{
+	int net = (int)dr->groups[g].net;
+	int x = (a % dr->w) + dr->x0;
+	int y = (a / dr->w) + dr->y0;
+
+	for (int j = 1; j <= END_GAP + 1; j++) {
+		int p = idx(dr, x, y);
+		int e = edge(dr, (struct gstep){ p, d });
+		int o = e < 0 ? -1 : dr->eown[e];
+
+		if (e < 0) {
+			return 0;
+		}
+		if (o >= 0) {
+			return j > 1 && (int)dr->groups[o].net != net;
+		}
+		if (j > END_GAP) {
+			return 0;
+		}
+		x += way_dx[d];
+		y += way_dy[d];
+		p = idx(dr, x, y);
+		if (dr->blocked[p] || dr->pinnet[p] != -1 ||
+		    ways(dr, p, NULL)) {
+			e = edge(dr, (struct gstep){ p, d });
+			o = e < 0 ? -1 : dr->eown[e];
+			return !dr->blocked[p] && dr->pinnet[p] == -1 &&
+			       o >= 0 && (int)dr->groups[o].net != net;
+		}
+	}
+	return 0;
+}
+
 // The cost of the step of the leg lg from state s, at the way d, the
 // way nd to the point b at p; or -1 if the step may not be taken.
 static int step_cost(const struct draw *dr, const struct leg *lg, int s,
@@ -962,6 +1002,10 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, lg->g, lg->s, p) ||
 		   dr->pinnet[b] != -1)) {
 		c += CROWD;
+	}
+	if (collinear_near(dr, (size_t)lg->g, b, nd) ||
+	    collinear_near(dr, (size_t)lg->g, s / 4, (nd + 2) % 4)) {
+		c += END_ON;
 	}
 	return c;
 }
@@ -2930,11 +2974,13 @@ static int straight_side(const struct draw *dr, const struct group *gr, int f,
 // the piece taken off, as a T with no junction next to it (on a wire,
 // or at a pin as pin_tee has it), or to that piece's far end f, coming
 // in the way the piece came in (last); 0 if it meets anything else
-// first, or runs through a body, a pin or the room of a text.
+// first, runs through a body, a pin or the room of a text, or would end
+// on the line of a wire of another net (collinear_near).
 static int straight_run(const struct draw *dr, const struct group *gr, int a,
 			int d, int len, int f, int last,
 			const struct straight *st)
 {
+	size_t g = (size_t)(gr - dr->groups);
 	int p = a;
 
 	for (int k = 1; k <= len; k++) {
@@ -2952,6 +2998,10 @@ static int straight_run(const struct draw *dr, const struct group *gr, int a,
 			return last == d ? k : 0;
 		}
 		mine = ways(dr, p, gr);
+		if (k == 1 && dr->pinnet[a] == -1 &&
+		    collinear_near(dr, g, a, (d + 2) % 4)) {
+			return 0;
+		}
 		if (dr->pinnet[p] != -1 && st->side[p]) {
 			return pin_tee(dr, gr, p, d) ? k : 0;
 		}
@@ -2961,7 +3011,8 @@ static int straight_run(const struct draw *dr, const struct group *gr, int a,
 		}
 		if (mine) {
 			int t = st->side[p] && bits(mine) <= 2 &&
-				!next_to_dot(dr, (struct gpt){ x, y });
+				!next_to_dot(dr, (struct gpt){ x, y }) &&
+				!collinear_near(dr, g, p, d);
 
 			return t ? k : 0;
 		}
@@ -10528,6 +10579,79 @@ static int look_pin_tee(struct draw *dr, size_t i, const int *s, int d)
 	return 0;
 }
 
+// Whether polyline o runs through the point q along the line of the way
+// d, and whether q is one of its ends (*end).
+static int look_along(const struct draw *dr, size_t o, const int *q, int d,
+		      int *end)
+{
+	const struct poly *p = &dr->polys[o];
+	int on = 0;
+
+	*end = (p->xy[0] == q[0] && p->xy[1] == q[1]) ||
+	       (p->xy[(2 * p->n) - 2] == q[0] && p->xy[(2 * p->n) - 1] == q[1]);
+	for (size_t j = 1; j < p->n; j++) {
+		const int *a = &p->xy[(2 * j) - 2];
+		const int *b = &p->xy[2 * j];
+		int k = 1 - (d % 2);
+
+		if (a[k] == b[k] && a[k] == q[k] &&
+		    q[1 - k] >= (a[1 - k] < b[1 - k] ? a[1 - k] : b[1 - k]) &&
+		    q[1 - k] <= (a[1 - k] > b[1 - k] ? a[1 - k] : b[1 - k])) {
+			on = 1;
+		}
+	}
+	return on;
+}
+
+// The polyline of another net than net that runs on along the line from
+// the point a the way d, END_GAP units or less on, past no pin and no
+// body, as the wire of net would if it ended at a; -1 for none.  With
+// *end whether it ends where it is met.
+static long look_end_on(struct draw *dr, const struct look_grid *g, size_t net,
+			const int *a, int d, int *end)
+{
+	int q[2] = { a[0], a[1] };
+
+	for (int u = 1; u <= END_GAP; u++) {
+		long k = 0;
+		long o = 0;
+		int xy[4] = { a[0], a[1], 0, 0 };
+		struct poly gp = { xy, 2, net, 0 };
+		double w[4];
+
+		q[0] += way_dx[d];
+		q[1] += way_dy[d];
+		k = look_at(g, q[0], q[1]);
+		if (k < 0 || g->pin[k]) {
+			return -1;
+		}
+		o = g->poly[k];
+		if (o == -1) {
+			continue;
+		}
+		xy[2] = q[0];
+		xy[3] = q[1];
+		seg_box(&gp, 1, w);
+		for (size_t m = 0; m < dr->sch.npart; m++) {
+			double bb[4];
+
+			body(dr, m, bb);
+			grow(bb, -ROOM_SLACK);
+			if (apart(w, bb) <= 0) {
+				return -1;
+			}
+		}
+		for (size_t m = 0; m < dr->npolys; m++) {
+			if (dr->polys[m].net != net &&
+			    look_along(dr, m, q, d, end)) {
+				return (long)m;
+			}
+		}
+		return -1;
+	}
+	return -1;
+}
+
 // Whether a straight wire from the end e of polyline i, the way d, would
 // join its net in place of i: it meets no pin (but one of its net it
 // may end at as a T, look_pin_tee) and no wire of another net on its
@@ -10544,6 +10668,7 @@ static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
 	const int *fn = &p->xy[e ? 2 : (2 * p->n) - 4];
 	int len = look_len(p);
 	int s[2] = { a[0], a[1] };
+	int end = 0;
 
 	for (int n = 1; n <= len; n++) {
 		long k = 0;
@@ -10555,7 +10680,8 @@ static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
 		o = k < 0 ? -1 : g->poly[k];
 		if (s[0] == f[0] && s[1] == f[1]) {
 			return look_way(f, fn) == (d + 2) % 4 &&
-			       look_clear(dr, i, a, s, ms);
+			       look_clear(dr, i, a, s, ms) &&
+			       look_end_on(dr, g, p->net, s, d, &end) < 0;
 		}
 		if (k < 0 || o == -2 ||
 		    (g->pin[k] && !look_pin_tee(dr, i, s, d))) {
@@ -10568,7 +10694,8 @@ static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
 		       arms(dr, s[0], s[1]) <= 2 &&
 		       look_reach(dr, i, (size_t)o, f) &&
 		       !look_reach(dr, i, (size_t)o, a) &&
-		       look_clear(dr, i, a, s, ms);
+		       look_clear(dr, i, a, s, ms) &&
+		       look_end_on(dr, g, p->net, s, d, &end) < 0;
 	}
 	return 0;
 }
@@ -10690,6 +10817,19 @@ static void look_notch_why(struct draw *dr, const struct look_grid *g, size_t i,
 			}
 		}
 	}
+	for (int m = 0; m < 2; m++) {
+		int end = 0;
+		long o = look_end_on(dr, g, net, &xy[2 * (1 - m)],
+				     m ? (k->d + 2) % 4 : k->d, &end);
+
+		if (o >= 0) {
+			(void)snprintf(s, n,
+				       "a wire of %s, on along the line "
+				       "with no gap to tell them apart",
+				       dr->sch.net[dr->polys[o].net].name);
+			return;
+		}
+	}
 	seg_box(&p, 1, w);
 	for (size_t j = 0; j < ms->n; j++) {
 		const struct mark *mk = &ms->m[j];
@@ -10802,6 +10942,66 @@ static void look_notches(struct draw *dr, const struct marks *ms)
 			 dr->sch.file, dr->sch.page,
 			 dr->sch.net[dr->polys[i].net].name, by, k.out,
 			 k.out == 1 ? "" : "s", why);
+	}
+	free(g.poly);
+	free(g.pin);
+}
+
+// Warns of each wire that ends, past no pin and no body, END_GAP units
+// or less short of a wire of another net running on along its line: the
+// two read as one line.
+static void look_ends(struct draw *dr)
+{
+	struct look_grid g = { 0, 0, 0, 0, NULL, NULL };
+	char by[NAME_LEN];
+
+	look_grid(dr, &g);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		for (int e = 0; e < 2 && p->n > 1; e++) {
+			const int *a = e ? &p->xy[(2 * p->n) - 2] : p->xy;
+			const int *b = e ? &p->xy[(2 * p->n) - 4] : &p->xy[2];
+			int d = look_way(b, a);
+			int joint = g.pin[look_at(&g, a[0], a[1])];
+			int end = 0;
+			long o = -1;
+			size_t on = 0;
+			size_t pin = 0;
+			int u = 0;
+
+			// An end at a pin, or where a wire of its net runs on
+			// along its line, is no end of the line.
+			for (size_t m = 0; !joint && m < dr->npolys; m++) {
+				joint = m != i && dr->polys[m].net == p->net &&
+					look_along(dr, m, a, d, &end);
+			}
+			o = joint ? -1 :
+				    look_end_on(dr, &g, p->net, a, d, &end);
+			if (o < 0 || (end && (size_t)o < i)) {
+				continue;
+			}
+			for (int q[2] = { a[0], a[1] };
+			     !look_along(dr, (size_t)o, q, d, &end); u++) {
+				q[0] += way_dx[d];
+				q[1] += way_dy[d];
+			}
+			by[0] = '\0';
+			if (look_near_pin(dr, (int)p->net, a[0], a[1], &on,
+					  &pin)) {
+				(void)snprintf(by, sizeof by, " by %s.%s",
+					       ref_of(dr, on),
+					       sch_pnum(dr->sch.part[on].dev,
+							pin));
+			}
+			sch_warn("%s: warning: page %d: a wire of %s%s ends %d "
+				 "unit%s short of a wire of %s on its line, "
+				 "and reads as one with it",
+				 dr->sch.file, dr->sch.page,
+				 dr->sch.net[p->net].name, by, u,
+				 u == 1 ? "" : "s",
+				 dr->sch.net[dr->polys[o].net].name);
+		}
 	}
 	free(g.poly);
 	free(g.pin);
@@ -11289,6 +11489,7 @@ static void look_over(struct draw *dr)
 	look_crowd(dr, &ts);
 	look_bends(dr, &ms);
 	look_notches(dr, &ms);
+	look_ends(dr);
 	look_obs(dr, &ms, &os);
 	look_groups(dr, &ms, &os);
 	look_pressed(dr, &ms, &os, &ts);
