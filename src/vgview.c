@@ -25,11 +25,14 @@
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/poll.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #define VG_FILL 0.95 // The share of the window fit gives the box.
@@ -78,6 +81,9 @@ enum {
 	BAND_PATTERN = 0x0F0F, // pattern, a dash and a gap.
 	COMMANDS_LEN = 4096, // Room for the commands not yet read.
 	COUNT_LEN = 32, // Room for the count of the parts selected.
+	X_ERRORS = 10, // The X errors told, the most; then one line more.
+	X_ERROR_LEN = 256, // Room for the text of one.
+	ALT_STACK = 65536, // The stack of a signal's handler.
 	TEXT_NUMS = 5, // The numbers of a text record before its text.
 	UTF8_TOP = 0xC0, // The top bits of a byte of UTF-8, and those of
 	UTF8_ON = 0x80, // a byte that goes on a character.
@@ -120,7 +126,8 @@ static void choose(struct vg *vg, int part, int on)
 		unsigned char *c = realloc(vg->chosen, p + 1);
 
 		if (!c) {
-			(void)fprintf(stderr, "out of memory\n");
+			(void)fprintf(stderr, "%s: out of memory\n",
+				      vg->viewer->name);
 			exit(2);
 		}
 		memset(c + vg->nchosen, 0, p + 1 - vg->nchosen);
@@ -324,8 +331,15 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 	}
 	while (f && !why) {
 		if (n + BUFSIZ + 1 > cap) {
+			char *b = NULL;
+
 			cap = 2 * (n + BUFSIZ + 1);
-			*buf = xrealloc(*buf, cap);
+			b = realloc(*buf, cap);
+			if (!b) {
+				why = "out of memory";
+				break;
+			}
+			*buf = b;
 		}
 		got = fread(*buf + n, 1, BUFSIZ, f);
 		n += got;
@@ -340,6 +354,9 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 	if (!why && !n) {
 		why = "empty";
 	}
+	if (!why && (*buf)[n - 1] != '\n') {
+		why = "ends mid-line, being written?";
+	}
 	if (!why) {
 		*in = fmemopen(*buf, n, "r");
 		why = *in ? NULL : strerror(errno);
@@ -348,6 +365,8 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 		(void)snprintf(vg->trouble, sizeof vg->trouble,
 			       "%s: cannot reload (%s); shown as last read",
 			       path, why);
+		(void)fprintf(stderr, "%s\n", vg->trouble);
+		vg->trouble_path = path;
 		free(*buf);
 		*buf = NULL;
 		return 0;
@@ -833,6 +852,123 @@ static void frame(struct vg *vg)
 	glXSwapBuffers(vg->dpy, vg->win);
 }
 
+// The name of the viewer, for what ends it, and the message of the
+// window manager closing the window.
+static const char *who = "vgview";
+static Atom wm_delete;
+
+// Writes s to stderr, as a signal's handler may.
+static void say(const char *s)
+{
+	ssize_t r = write(STDERR_FILENO, s, strlen(s));
+
+	(void)r;
+}
+
+// A signal that would end the viewer with no word: says which, then
+// ends it as the signal does (a core, if it dumps one).
+static void ended(int sig)
+{
+	static const struct {
+		int sig;
+		const char *name;
+	} t[] = {
+		{ SIGHUP, "SIGHUP" },
+		{ SIGINT, "SIGINT" },
+		{ SIGQUIT, "SIGQUIT" },
+		{ SIGILL, "SIGILL, a check of the program failed" },
+		{ SIGTRAP, "SIGTRAP" },
+		{ SIGABRT, "SIGABRT" },
+		{ SIGBUS, "SIGBUS" },
+		{ SIGFPE, "SIGFPE" },
+		{ SIGSEGV, "SIGSEGV" },
+		{ SIGUSR1, "SIGUSR1" },
+		{ SIGUSR2, "SIGUSR2" },
+		{ SIGALRM, "SIGALRM" },
+		{ SIGTERM, "SIGTERM" },
+		{ SIGXCPU, "SIGXCPU" },
+		{ SIGXFSZ, "SIGXFSZ" },
+		{ SIGVTALRM, "SIGVTALRM" },
+		{ SIGPROF, "SIGPROF" },
+		{ SIGSYS, "SIGSYS" },
+		{ SIGPOLL, "SIGPOLL" },
+	};
+	size_t i = 0;
+
+	while (i < sizeof t / sizeof *t - 1 && t[i].sig != sig) {
+		i++;
+	}
+	say(who);
+	say(": ended by ");
+	say(t[i].sig == sig ? t[i].name : "a signal");
+	say("\n");
+	(void)raise(sig); // Its own action again, SA_RESETHAND.
+}
+
+// Every signal whose action ends the viewer says so first; a write to
+// a pipe gone (the other viewer's) fails instead of ending it.
+static void catch_signals(void)
+{
+	static const int sig[] = { SIGHUP,  SIGINT,  SIGQUIT, SIGILL,
+				   SIGTRAP, SIGABRT, SIGBUS,  SIGFPE,
+				   SIGSEGV, SIGUSR1, SIGUSR2, SIGALRM,
+				   SIGTERM, SIGXCPU, SIGXFSZ, SIGVTALRM,
+				   SIGPROF, SIGSYS,  SIGPOLL };
+	static char alt[ALT_STACK];
+	stack_t st;
+	struct sigaction sa;
+
+	memset(&st, 0, sizeof st);
+	st.ss_sp = alt;
+	st.ss_size = sizeof alt;
+	(void)sigaltstack(&st, NULL); // A stack overflow still says so.
+	memset(&sa, 0, sizeof sa);
+	(void)sigemptyset(&sa.sa_mask);
+	sa.sa_handler = ended;
+	sa.sa_flags = (int)(SA_RESETHAND | SA_ONSTACK);
+	for (size_t i = 0; i < sizeof sig / sizeof *sig; i++) {
+		struct sigaction was;
+
+		// One ignored when the viewer started (nohup) stays so.
+		if (!sigaction(sig[i], NULL, &was) &&
+		    was.sa_handler != SIG_IGN) {
+			(void)sigaction(sig[i], &sa, NULL);
+		}
+	}
+	(void)signal(SIGPIPE, SIG_IGN);
+}
+
+// An error of a request to X: told, the first few, and carried on.
+static int x_error(Display *d, XErrorEvent *e)
+{
+	static int told;
+	char t[X_ERROR_LEN];
+
+	if (told < X_ERRORS) {
+		XGetErrorText(d, e->error_code, t, sizeof t);
+		(void)fprintf(stderr,
+			      "%s: X error, carried on: %s (request %d.%d)\n",
+			      who, t, e->request_code, e->minor_code);
+	} else if (told == X_ERRORS) {
+		(void)fprintf(stderr, "%s: more X errors, not told\n", who);
+	}
+	if (told <= X_ERRORS) {
+		told++;
+	}
+	return 0;
+}
+
+// The connection to X lost: nothing more can be shown.
+static int x_lost(Display *d)
+{
+	int e = errno;
+
+	(void)fprintf(stderr, "%s: lost the X display %s (%s)\n", who,
+		      DisplayString(d),
+		      e && e != EAGAIN ? strerror(e) : "connection closed");
+	exit(2);
+}
+
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 {
 	// Four samples and linear light, or none; then without linear light.
@@ -866,10 +1002,15 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	XSetWindowAttributes wa;
 	XVisualInfo *vi = NULL;
 	GLXFBConfig *fc = NULL;
+	GLXContext ctx = NULL;
 	int n = 0;
 	long pid = 0;
 
 	vg->viewer = v;
+	who = v->name;
+	catch_signals();
+	(void)XSetErrorHandler(x_error);
+	(void)XSetIOErrorHandler(x_lost);
 	vg->dpy = XOpenDisplay(NULL);
 	if (argc < 2 || argv[1][0] == '-' || !vg->dpy) {
 		(void)fprintf(stderr,
@@ -917,9 +1058,13 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 			XInternAtom(vg->dpy, "_NET_WM_PID", False), XA_CARDINAL,
 			PROP_LONGS, PropModeReplace,
 			(const unsigned char *)&pid, 1);
-	glXMakeCurrent(vg->dpy, vg->win,
-		       glXCreateNewContext(vg->dpy, fc[0], GLX_RGBA_TYPE, NULL,
-					   True));
+	wm_delete = XInternAtom(vg->dpy, "WM_DELETE_WINDOW", False);
+	(void)XSetWMProtocols(vg->dpy, vg->win, &wm_delete, 1);
+	ctx = glXCreateNewContext(vg->dpy, fc[0], GLX_RGBA_TYPE, NULL, True);
+	if (!ctx || !glXMakeCurrent(vg->dpy, vg->win, ctx)) {
+		(void)fprintf(stderr, "%s: no OpenGL context\n", v->name);
+		exit(2);
+	}
 	XFree(vi);
 	XFree((void *)fc);
 	glEnable(GL_BLEND);
@@ -1119,7 +1264,7 @@ static int box_parts(struct vg *vg, const double b[4], int cross, int first,
 	double(*box)[4] = malloc((vg->nparts + 1) * sizeof *box);
 
 	if (!box) {
-		(void)fprintf(stderr, "out of memory\n");
+		(void)fprintf(stderr, "%s: out of memory\n", vg->viewer->name);
 		exit(2);
 	}
 	for (size_t p = 0; p < vg->nparts; p++) {
@@ -1162,7 +1307,7 @@ static void select_box(struct vg *vg, int px, int py)
 	unsigned char *in = calloc(vg->nparts + 1, 1);
 
 	if (!in) {
-		(void)fprintf(stderr, "out of memory\n");
+		(void)fprintf(stderr, "%s: out of memory\n", vg->viewer->name);
 		exit(2);
 	}
 	// The files the viewer takes first, if any part is there; else all.
@@ -1855,6 +2000,19 @@ static void center(struct vg *vg, int in)
 	vg->fresh = 0;
 }
 
+// Reads the files anew (F5, reload); once one that could not be read
+// is read, says so.
+static void reload(struct vg *vg)
+{
+	int was = *vg->trouble != 0;
+
+	vg_select(vg, -1);
+	vg->viewer->reload(vg);
+	if (was && !*vg->trouble) {
+		(void)fprintf(stderr, "%s: read\n", vg->trouble_path);
+	}
+}
+
 // A command of stdin: of the other viewer, or of a script.  What it
 // selects is not printed, so two viewers do not echo each other.  A
 // part or a net selected clears the viewer's own (a net, a track).
@@ -1895,8 +2053,7 @@ static void command(struct vg *vg, const char *s)
 	} else if (!strcmp(s, "fit")) {
 		fit(vg);
 	} else if (!strcmp(s, "reload") && vg->viewer->reload) {
-		vg_select(vg, -1);
-		vg->viewer->reload(vg);
+		reload(vg);
 	} else if (vg->viewer->command) {
 		vg->viewer->command(vg, s);
 	}
@@ -1993,14 +2150,14 @@ static void common_key(struct vg *vg, KeySym k)
 		return;
 	}
 	if (k == XK_q) {
+		(void)fprintf(stderr, "%s: quit (q)\n", who);
 		exit(0);
 	} else if (k == XK_F5 && vg->viewer->reload) {
 		// Told before the reading, which takes a while.
 		vg->loading = 1;
 		frame(vg);
 		vg->loading = 0;
-		vg_select(vg, -1);
-		vg->viewer->reload(vg);
+		reload(vg);
 	} else if (k == XK_Escape) {
 		vg_select(vg, -1);
 		vg->help = 0;
@@ -2035,6 +2192,11 @@ static void event(struct vg *vg, XEvent *e)
 	if (e->type != MotionNotify || !vg->down) {
 		vg->scene_ok = 0;
 	}
+	if (e->type == ClientMessage &&
+	    (Atom)e->xclient.data.l[0] == wm_delete) {
+		(void)fprintf(stderr, "%s: window closed\n", who);
+		exit(0);
+	}
 	if (e->type == ConfigureNotify) {
 		vg->w = e->xconfigure.width;
 		vg->h = e->xconfigure.height;
@@ -2054,6 +2216,7 @@ void vg_loop(struct vg *vg, const double box[4])
 	char buf[COMMANDS_LEN];
 	size_t have = 0;
 	int in = 0;
+	int out_gone = 0;
 
 	memcpy(vg->fit_box, box, sizeof vg->fit_box);
 	fit(vg);
@@ -2080,8 +2243,19 @@ void vg_loop(struct vg *vg, const double box[4])
 			frame(vg);
 			continue;
 		}
+		if (!out_gone && ferror(stdout)) {
+			(void)fprintf(stderr,
+				      "%s: stdout failed; nothing more to it\n",
+				      who);
+			out_gone = 1;
+		}
 		r = poll(fd, 2, picture_moved(vg) ? PAUSE_MS : -1);
+		if (r < 0 && errno == EINTR) {
+			continue;
+		}
 		if (r < 0) {
+			(void)fprintf(stderr, "%s: poll: %s\n", who,
+				      strerror(errno));
 			exit(2);
 		}
 		if (!r) {
@@ -2098,6 +2272,9 @@ void vg_loop(struct vg *vg, const double box[4])
 		}
 		// The commands: whole lines, read as they come.
 		r = read(in, buf + have, sizeof buf - 1 - have);
+		if (r < 0 && errno == EINTR) {
+			continue;
+		}
 		if (r <= 0) {
 			in = -1;
 			continue;

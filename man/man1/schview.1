@@ -96,12 +96,43 @@ and
 .PP
 A reload (F5 or
 .BR reload )
-that cannot read the file, gone, unreadable or empty, keeps the
-drawing shown and says so, with the reason, in red at the bottom left;
+that cannot read the file, gone, unreadable, empty or ending mid-line
+(being written), keeps the drawing shown and says so, with the reason, in red at the bottom left;
 the next reload that reads it shows it and clears the message.
 Cross-probe with
 .IR pcbview (1)
 through two FIFOs.
+.SH DIAGNOSTICS
+On stderr, one line each:
+.TP
+.IB PATH ": cannot reload (" REASON "); shown as last read"
+a reload that failed, as the window says it;
+.TP
+.IB PATH ": read"
+the next reload, which read it;
+.TP
+.IB PATH ": " N " records not known, passed over (the first: " WORD )
+a file read with records
+.IR vec (5)
+does not name, as a newer writer's;
+.TP
+.IB schview ": X error, carried on: " TEXT
+a request X refused, the first ten;
+.TP
+.IB schview ": stdout failed; nothing more to it"
+the reader of stdout gone; the viewer goes on.
+.PP
+Every exit says why on stderr first:
+.IB schview ": quit (q)" ,
+.IB schview ": window closed" ,
+.IB schview ": lost the X display " DISPLAY ,
+.IB schview ": ended by " SIGNAL
+(any signal but SIGKILL),
+.IB schview ": out of memory"
+and the like, or the usage, no display, or a file that cannot be read
+at the start.
+Exit status 0 for q or the window closed, 2 for the others; a signal
+ends it as that signal does.
 .SH EXAMPLES
 .nf
 schdraw ch1.sch > ch1.vec && schview ch1.vec

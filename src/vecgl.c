@@ -720,6 +720,53 @@ static void keep(struct vg *vg, struct vg_file *f)
 	}
 }
 
+// Counts line, a record, if vec(5) does not know it, keeping the word
+// of the first: a newer writer's, which a reader passes over.
+static void unknown(struct vg *vg, const char *line)
+{
+	static const char *const word[] = {
+		"layer", "dark", "clear", "gray",   "ink",   "disk",
+		"line",	 "poly", "text",  "page",   "name",  "zone",
+		"end",	 "part", "field", "net",    "pin",   "flag",
+		"wire",	 "path", "note",  "layout", "about", "fault"
+	};
+	size_t n = strcspn(line, " ");
+	size_t i = 0;
+
+	if (!n || line[0] == '#') {
+		return;
+	}
+	while (i < sizeof word / sizeof *word &&
+	       (strlen(word[i]) != n || strncmp(line, word[i], n) != 0)) {
+		i++;
+	}
+	if (i < sizeof word / sizeof *word) {
+		return;
+	}
+	if (!vg->unknown++) {
+		n = n < VG_WORD_LEN - 1 ? n : VG_WORD_LEN - 1;
+		for (i = 0; i < n; i++) {
+			unsigned char c = (unsigned char)line[i];
+
+			vg->unknown_word[i] = c > ' ' && c < 0x7f ? (char)c :
+								    '?';
+		}
+		vg->unknown_word[n] = 0;
+	}
+}
+
+void vg_unknown(struct vg *vg, const char *path)
+{
+	if (vg->unknown) {
+		(void)fprintf(stderr,
+			      "%s: %zu record%s not known, passed over "
+			      "(the first: %s)\n",
+			      path, vg->unknown, vg->unknown == 1 ? "" : "s",
+			      vg->unknown_word);
+	}
+	vg->unknown = 0;
+}
+
 void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 {
 	char *line = NULL;
@@ -730,6 +777,7 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	start_file(vg, f);
 	while (get_line(&line, &cap, in) > 0) {
 		line[strcspn(line, "\n")] = 0;
+		unknown(vg, line);
 		state_record(vg, line);
 		if (starts(line, "disk ") || starts(line, "line ") ||
 		    starts(line, "poly ")) {

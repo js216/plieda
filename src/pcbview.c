@@ -64,6 +64,7 @@
 #include <GL/gl.h>
 #include <X11/X.h>
 #include <X11/keysym.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1116,7 +1117,7 @@ struct reader {
 
 static void out_of_memory(void)
 {
-	(void)fprintf(stderr, "out of memory\n");
+	(void)fprintf(stderr, "pcbview: out of memory\n");
 	exit(2);
 }
 
@@ -1405,7 +1406,7 @@ static void load_names(struct pcbv *pv, struct names *nm,
 // Makes the names of a copper layer from its file: its pads (polygons
 // and disks of a part under a net), their numbers (its pin records) and
 // its tracks (the lines of a net out of any part).
-static struct names *make_names(struct pcbv *pv, const char *path, FILE *in)
+static struct names *make_names(struct pcbv *pv, FILE *in)
 {
 	char *line = NULL;
 	size_t cap = 0;
@@ -1413,9 +1414,8 @@ static struct names *make_names(struct pcbv *pv, const char *path, FILE *in)
 
 	memset(&rd, 0, sizeof rd);
 	rd.nm = calloc(1, sizeof *rd.nm);
-	if (!in || !rd.nm) {
-		(void)fprintf(stderr, "%s: cannot read\n", path);
-		exit(2);
+	if (!rd.nm) {
+		out_of_memory();
 	}
 	while (get_line(&line, &cap, in) > 0) {
 		record(&rd, line);
@@ -2227,13 +2227,15 @@ static int stacked(const struct layer *l)
 static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 {
 	pv->vg.hair = pv->ls[i].key == 'e' || pv->ls[i].key == 'y';
+	pv->vg.unknown = 0;
 	vg_load_stream(&pv->vg, &pv->ls[i].f, in,
 		       pv->ls[i].key == 'd' ? VIA_HOLE : -1);
+	vg_unknown(&pv->vg, pv->paths[i]);
 	pv->vg.hair = 0;
 	if (pv->ls[i].key == 't' || pv->ls[i].key == 'b' ||
 	    (pv->ls[i].key >= '1' && pv->ls[i].key <= '9')) {
 		rewind(in);
-		pv->ls[i].names = make_names(pv, pv->paths[i], in);
+		pv->ls[i].names = make_names(pv, in);
 		// A net of zones alone is a net to search too.
 		for (size_t z = 0; z < pv->ls[i].names->nzones; z++) {
 			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
@@ -2347,7 +2349,15 @@ static void reload(struct vg *vg)
 	size_t got = 0;
 
 	if (!in || !buf) {
-		exit(2);
+		// Too little memory to read them: the drawing stays.
+		(void)snprintf(vg->trouble, sizeof vg->trouble,
+			       "cannot reload (out of memory); shown as "
+			       "last read");
+		(void)fprintf(stderr, "pcbview: %s\n", vg->trouble);
+		vg->trouble_path = "pcbview";
+		free((void *)in);
+		free((void *)buf);
+		return;
 	}
 	while (got < pv->nls &&
 	       vg_snapshot(vg, pv->paths[got], &in[got], &buf[got])) {
@@ -2458,8 +2468,8 @@ int main(int argc, char **argv)
 		ctx.ls[i].rank = i;
 		ctx.ls[i].shown = 1;
 		if (!in) {
-			(void)fprintf(stderr, "%s: cannot read\n",
-				      ctx.paths[i]);
+			(void)fprintf(stderr, "%s: cannot read (%s)\n",
+				      ctx.paths[i], strerror(errno));
 			return 2;
 		}
 		load_layer(&ctx, i, in);

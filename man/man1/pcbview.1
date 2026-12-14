@@ -115,10 +115,41 @@ and
 .PP
 A reload (F5 or
 .BR reload )
-that cannot read one of the files, gone, unreadable or empty, keeps
-every layer shown as it was and says so, with the file and the reason,
+that cannot read one of the files, gone, unreadable, empty or ending
+mid-line (being written), keeps every layer shown as it was and says so, with the file and the reason,
 in red at the bottom left; the next reload that reads them all shows
 them and clears the message.
+.SH DIAGNOSTICS
+On stderr, one line each:
+.TP
+.IB PATH ": cannot reload (" REASON "); shown as last read"
+a reload that failed, as the window says it;
+.TP
+.IB PATH ": read"
+the next reload, which read it;
+.TP
+.IB PATH ": " N " records not known, passed over (the first: " WORD )
+a file read with records
+.IR vec (5)
+does not name, as a newer writer's;
+.TP
+.IB pcbview ": X error, carried on: " TEXT
+a request X refused, the first ten;
+.TP
+.IB pcbview ": stdout failed; nothing more to it"
+the reader of stdout gone; the viewer goes on.
+.PP
+Every exit says why on stderr first:
+.IB pcbview ": quit (q)" ,
+.IB pcbview ": window closed" ,
+.IB pcbview ": lost the X display " DISPLAY ,
+.IB pcbview ": ended by " SIGNAL
+(any signal but SIGKILL),
+.IB pcbview ": out of memory"
+and the like, or the usage, no display, or a file that cannot be read
+at the start.
+Exit status 0 for q or the window closed, 2 for the others; a signal
+ends it as that signal does.
 .SH EXAMPLES
 Two viewers cross-probe through two FIFOs:
 .PP

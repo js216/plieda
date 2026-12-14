@@ -49,6 +49,7 @@
 #include <X11/X.h>
 #include <X11/keysym.h>
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -396,12 +397,23 @@ static void open_color(struct vg *vg, const struct vg_run *r)
 
 static void badge(FILE *out, const struct note *nt);
 
+// Says what failed and, if e, the error.
+static void failed(const char *what, int e)
+{
+	(void)fprintf(stderr, "schview: %s%s%s%s\n", what, e ? " (" : "",
+		      e ? strerror(e) : "", e ? ")" : "");
+}
+
+// Ends schview as failed says.  As a macro, the exit is visible in
+// every caller and to the analyzer.
+#define fail(what, e) (failed((what), (e)), exit(2))
+
 // Takes a temporary file written back to its start, or exits if a write
 // failed.
 static void rewind_text(FILE *f)
 {
 	if (!stream_rewind(f)) {
-		exit(2);
+		fail("cannot write a temporary file", errno);
 	}
 }
 
@@ -411,7 +423,7 @@ static void *grow(void *p, size_t n)
 	void *q = realloc(p, n);
 
 	if (!q) {
-		exit(2);
+		fail("out of memory", 0);
 	}
 	return q;
 }
@@ -433,13 +445,13 @@ static void open_badge(struct schv *sv)
 		}
 		out = tmpfile();
 		if (!out) {
-			exit(2);
+			fail("cannot make a temporary file", errno);
 		}
 		badge(out, &sv->notes[sv->hover]);
 		rewind_text(out);
 		f = calloc(1, sizeof *f);
 		if (!f) {
-			exit(2);
+			fail("out of memory", 0);
 		}
 		vg_load_stream(&sv->vg, f, out, 0);
 		(void)fclose(out);
@@ -479,7 +491,7 @@ static void open_wire(struct schv *sv)
 		wr = &sv->wires[sv->sel_wire];
 		out = tmpfile();
 		if (!out) {
-			exit(2);
+			fail("cannot make a temporary file", errno);
 		}
 		// An error of a write shows as the file is read back.
 		(void)fprintf(out, "line %.3f", wr->w);
@@ -491,7 +503,7 @@ static void open_wire(struct schv *sv)
 		rewind_text(out);
 		f = calloc(1, sizeof *f);
 		if (!f) {
-			exit(2);
+			fail("out of memory", 0);
 		}
 		vg_load_stream(&sv->vg, f, out, 0);
 		(void)fclose(out);
@@ -1419,7 +1431,7 @@ static void note_boxes(struct schv *sv, size_t pg)
 	sv->note_files = (struct vg_file **)grow(
 		(void *)sv->note_files, (pg + 1) * sizeof *sv->note_files);
 	if (!out) {
-		exit(2);
+		fail("cannot make a temporary file", errno);
 	}
 	sv->note_files[pg] = NULL;
 	for (size_t i = 0; i < sv->nnotes; i++) {
@@ -1434,7 +1446,7 @@ static void note_boxes(struct schv *sv, size_t pg)
 	if (n) {
 		sv->note_files[pg] = calloc(1, sizeof **sv->note_files);
 		if (!sv->note_files[pg]) {
-			exit(2);
+			fail("out of memory", 0);
 		}
 		vg_load_stream(&sv->vg, sv->note_files[pg], out, 0);
 	}
@@ -1466,11 +1478,11 @@ static void add_page(struct schv *sv, const char *buf, size_t len)
 		(void *)sv->pages, (sv->npages + 1) * sizeof *sv->pages);
 	sv->numbers = grow(sv->numbers, (sv->npages + 1) * sizeof *sv->numbers);
 	if (!m) {
-		exit(2);
+		fail("cannot read a page from memory", errno);
 	}
 	sv->pages[sv->npages] = calloc(1, sizeof **sv->pages);
 	if (!sv->pages[sv->npages]) {
-		exit(2);
+		fail("out of memory", 0);
 	}
 	vg_load_stream(&sv->vg, sv->pages[sv->npages], m, 0);
 	(void)fclose(m);
@@ -1511,6 +1523,7 @@ static void load(struct schv *sv, FILE *in)
 	sv->nabouts = 0;
 	sv->hover = -1;
 	sv->sel_net = -1;
+	sv->vg.unknown = 0;
 	for (int more = 1; more;) {
 		n = get_line(&line, &cap, in);
 		more = n > 0;
@@ -1536,6 +1549,7 @@ static void load(struct schv *sv, FILE *in)
 	}
 	free(line);
 	free(buf);
+	vg_unknown(&sv->vg, sv->path);
 	if (!sv->npages) {
 		(void)fprintf(stderr, "schview: %s has nothing to show\n",
 			      sv->path);

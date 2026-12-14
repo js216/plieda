@@ -134,6 +134,7 @@ enum {
 	VG_BACK = 64, // The jumps Alt+BackSpace goes back over, the most.
 	VG_SHOT_LEN = 4096, // Room for the path of a shot,
 	VG_TROUBLE_LEN = 4096, // and for what a reload could not read.
+	VG_WORD_LEN = 32, // Room for the word of a record not known.
 	VG_FILES = 64 // The files kept for centering a part.
 };
 
@@ -181,8 +182,13 @@ struct vg {
 	int srgb, help, fresh, redraw, loading;
 	char shot[VG_SHOT_LEN];
 	// Why the last reload read nothing, the drawing before it kept; ""
-	// once one reads.
+	// once one reads; and the file it could not read.
 	char trouble[VG_TROUBLE_LEN];
+	const char *trouble_path;
+	// The records of the files read not known (vec(5)), and the word
+	// of the first, for vg_unknown.
+	size_t unknown;
+	char unknown_word[VG_WORD_LEN];
 	double fit_box[4];
 	// The parts selected: a flag a part, for nchosen parts, and how
 	// many are set.
@@ -369,5 +375,8 @@ void vg_title(Display *d, Window w, const char *path, int dir);
 // returns 1, or 0 with why it cannot (missing, unreadable, empty) in
 // vg->trouble.
 int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf);
+// Says on stderr, once for the file at path, how many of its records
+// vg_load_stream did not know and passed over, and forgets them.
+void vg_unknown(struct vg *vg, const char *path);
 
 #endif
