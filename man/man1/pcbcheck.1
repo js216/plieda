@@ -80,7 +80,14 @@ Notes are not faults: a dropped area piece; unplaced groups and their
 nets; the overlapping courtyards of an overlap statement's parts;
 doubled tracks; a track bending at an acute angle (its runs meeting at
 under 90 degrees), and a run of a track under 0.05 mm long but in a pad
-or via of its net; a pair running apart; a loose group of three
+or via of its net; a track turning at a right angle (its runs meeting
+at 80 to 100 degrees, each at least the track's width long, the corner
+in no pad) with no cut at 45 degrees
+.RI ( pcb (5),
+Shape), with where and why: laid as a track statement says, other
+copper of its net joining it there, no room past a pad (the stub a cut
+would shorten) or no room (the copper a cut would come too near), or
+that a cut fits; a pair running apart; a loose group of three
 parts or more in a block; a decoupling capacitor far from its pin, past
 a series part, or with a series part on its ground pad; its join to its
 pin entering a pad at 45 degrees, and a neck to a via at an exact place

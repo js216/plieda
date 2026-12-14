@@ -4262,6 +4262,187 @@ static void sharp(const struct check *ck)
 	}
 }
 
+// The legs of a corner at right angles told (square), at least the
+// track's width; the angles of a turn that is one; and the cut tried of
+// one, its legs this share of the track's width (pcbroute(1) cuts no
+// shorter).
+#define SQUARE_LEG 1.0
+#define SQUARE_LOW 80.0
+#define SQUARE_HIGH 100.0
+#define SQUARE_CUT 0.25
+
+// Whether point v of track t is in a pad on its layer.
+static int in_a_pad(const struct pcb *b, const struct pcb_track *t,
+		    const double v[2])
+{
+	struct pcb_seg sv = { { v[0], v[1] }, { v[0], v[1] } };
+	struct pcb_piece pv = pcb_new_piece(t->net, t->layer, sv, 0);
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		for (size_t k = 0; pt->placed && pt->fp && k < pt->fp->npad;
+		     k++) {
+			struct pcb_piece o = pcb_pad_piece(b, q, k);
+
+			if ((o.layer < 0 || o.layer == t->layer) &&
+			    pcb_gap(&pv, &o) < TOUCH) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether other copper of the net of track t joins it at point v:
+// another of its tracks, a via, or an area or region of its net.
+static int joined_at(const struct pcb *b, const struct pcb_track *t,
+		     const double v[2])
+{
+	struct pcb_seg sv = { { v[0], v[1] }, { v[0], v[1] } };
+	struct pcb_piece pv = pcb_new_piece(t->net, t->layer, sv, 0);
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *u = &b->track_[i];
+
+		for (size_t j = 1; u != t && u->net == t->net &&
+				   u->layer == t->layer && j < u->n;
+		     j++) {
+			struct pcb_piece o = pcb_seg_piece(b, u, j);
+
+			if (pcb_gap(&pv, &o) < PCB_ON) {
+				return 1;
+			}
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		struct pcb_piece o = pcb_via_piece(b, &b->via[i]);
+
+		if (b->via[i].net == t->net && pcb_gap(&pv, &o) < PCB_ON) {
+			return 1;
+		}
+	}
+	for (size_t l = 0; l < b->nregion; l++) {
+		const struct pcb_region *r = &b->region[l];
+
+		if (r->net == t->net && r->layer == t->layer &&
+		    v[0] >= r->box[0] && v[1] >= r->box[1] &&
+		    v[0] <= r->box[2] && v[1] <= r->box[3]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Why corner k of track t, at right angles, has no cut at 45 degrees
+// (pcb(5) Shape), into why of n: a track statement's or a neck's
+// copper; other copper of its net joining it there; else a cut with
+// legs SQUARE_CUT of the track's width, as pcbroute(1) cuts no shorter,
+// tried: leaving the stub out of a pad too short, or nearer other
+// copper than a rule lets (naming it); else it fits.
+static void square_why(const struct pcb *b, const struct pcb_track *t, size_t k,
+		       char *why, size_t n)
+{
+	const double *v = t->xy + (2 * k);
+	const double u[4] = { v[0] - v[-2], v[1] - v[-1], v[2] - v[0],
+			      v[3] - v[1] };
+	double l1 = hypot(u[0], u[1]);
+	double l2 = hypot(u[2], u[3]);
+	double leg = SQUARE_CUT * t->w;
+	double *xy = NULL;
+	double ac[4];
+	struct pcb_track cut = *t;
+	struct pcb_piece pc;
+	struct pcb_breach br;
+	char words[MSG_LEN];
+
+	if (pcb_link_stated(b, t->link)) {
+		(void)snprintf(why, n, "as a track statement lays it");
+		return;
+	}
+	if (pcb_is_neck(b, t->link)) {
+		(void)snprintf(why, n, "a neck (pcb(5) Shape)");
+		return;
+	}
+	if (joined_at(b, t, v)) {
+		(void)snprintf(why, n,
+			       "other copper of its net joins it there");
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		ac[i] = v[i] - (u[i] / l1 * leg);
+		ac[2 + i] = v[i] + (u[2 + i] / l2 * leg);
+	}
+	xy = pcb_alloc(2 * (t->n + 1) * sizeof *xy);
+	memcpy(xy, t->xy, 2 * k * sizeof *xy);
+	memcpy(xy + (2 * k), ac, 4 * sizeof *xy);
+	memcpy(xy + (2 * k) + 4, t->xy + (2 * k) + 2,
+	       2 * (t->n - k - 1) * sizeof *xy);
+	cut.xy = xy;
+	cut.n = t->n + 1;
+	memset(&br, 0, sizeof br);
+	if (!pcb_track_square(b, &cut, &br)) {
+		pcb_breach_text(&br, words, sizeof words);
+		(void)snprintf(why, n, "no room past a pad: a cut %s", words);
+	} else {
+		cut.xy = ac;
+		cut.n = 2;
+		pc = pcb_seg_piece(b, &cut, 1);
+		memset(&br, 0, sizeof br);
+		if (!pcb_piece_legal(b, &pc, 1, &br)) {
+			pcb_breach_text(&br, words, sizeof words);
+			(void)snprintf(why, n, "no room: a cut %s", words);
+		} else {
+			(void)snprintf(why, n,
+				       "a cut fits (pcbroute(1) "
+				       "cuts it in its next round)");
+		}
+	}
+	free(xy);
+}
+
+// A note for each corner of a track at right angles (its runs at
+// SQUARE_LOW to SQUARE_HIGH degrees, each SQUARE_LEG widths long or
+// more, the corner in no pad) that is not cut at 45 degrees, and why
+// (square_why).
+static void square(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const char *net = t->net >= 0 ? b->net[t->net].name : "-";
+
+		for (size_t k = 1; k + 1 < t->n; k++) {
+			const double *a = t->xy + (2 * k) - 2;
+			const double d[4] = { a[2] - a[0], a[3] - a[1],
+					      a[4] - a[2], a[5] - a[3] };
+			double l1 = hypot(d[0], d[1]);
+			double l2 = hypot(d[2], d[3]);
+			double ang = 0;
+			char why[LONG_MSG_LEN];
+
+			if (l1 < SQUARE_LEG * t->w || l2 < SQUARE_LEG * t->w) {
+				continue;
+			}
+			ang = acos(fmax(-1, fmin(1, ((d[0] * d[2]) +
+						     (d[1] * d[3])) /
+							    (l1 * l2)))) *
+			      180 / M_PI;
+			if (ang < SQUARE_LOW || ang > SQUARE_HIGH ||
+			    in_a_pad(b, t, a + 2)) {
+				continue;
+			}
+			square_why(b, t, k, why, sizeof why);
+			tell(ck,
+			     "%s: note: net %s: a track on %s turns at a "
+			     "right angle at %.3f %.3f, uncut: %s\n",
+			     b->file, net, b->layer[t->layer].name, a[2], a[3],
+			     why);
+		}
+	}
+}
+
 // How far point p is from the tracks of net n on the top, less half
 // the width of the nearest: to the edge of its copper.
 static double off_net(const struct pcb *b, int n, struct pcb_pt p)
@@ -5462,6 +5643,7 @@ int main(int argc, char **argv)
 	notes(&ctx);
 	doubled(&ctx);
 	sharp(&ctx);
+	square(&ctx);
 	paired(&ctx);
 	fill_note(&ctx);
 	if (room) {
