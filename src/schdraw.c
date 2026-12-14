@@ -119,6 +119,7 @@
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
 #define BUS_FAR 20 // How far out from its pins a bus may run, in units.
+#define BUS_WHY 160 // The longest reason a bus was not wired straight.
 // The room, in grid units, a block standing low or over a group keeps
 // from what ends its free room: the margin of the drawing.
 #define CENTRE_GAP 2
@@ -223,6 +224,11 @@ struct draw {
 	long *hang;
 	double *descent;
 	int failed;
+	// Of each bus statement of the page: the line a flag of its net
+	// stands at the end of (bus_row, INT_MIN for none), and why it was
+	// not wired straight, if it was not (bus_why, "" if it was).
+	int *bus_row;
+	char (*bus_why)[BUS_WHY];
 	int verbose; // Whether -v tells the routes too.
 	// The labels a wire ran too near, of a drawing of the page tried
 	// before: each its part and its box, in points from the part's
@@ -468,6 +474,16 @@ static void mark_name_runs(struct draw *dr)
 }
 
 static void mark_flag_runs(struct draw *dr);
+// Where a text goes: its point, its alignment, left (0), centered (1)
+// or right (2), and whether it reads upward.
+struct text_at {
+	double x, y;
+	int align, up;
+};
+
+static int flag_box(const struct draw *dr, const struct sch_part *q,
+		    double b[4], struct text_at *ta);
+static void thing_name(const struct draw *dr, size_t i, char *s);
 
 // Whether the edge e is not free for a wire of group g: off the grid,
 // laid, or the run of a flag of another net.
@@ -1703,10 +1719,285 @@ static long bus_of(const struct draw *dr, size_t g)
 	return -1;
 }
 
-// Joins each pin of group g to its bus on line y, the nearest first;
-// returns 0 if one finds no way.
-static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y)
+// Names into why what stands at point x, y of the grid: the body of a
+// part, a pin, or a wire of another group than g.
+static void point_who(const struct draw *dr, size_t g, int x, int y, char *why)
 {
+	int a = idx(dr, x, y);
+
+	(void)snprintf(why, BUS_WHY, "something");
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		double m = q->dev->shape->flag ? 0 : dr->sch.clear_body / GRID;
+		double b[4];
+
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(q, p);
+
+			if (at.x == x && at.y == y) {
+				(void)snprintf(why, BUS_WHY, "pin %s.%s",
+					       q->name,
+					       q->dev->shape->pin[p].name);
+				return;
+			}
+		}
+		sch_box(q, b);
+		if (dr->blocked[a] && x > b[0] - m && x < b[2] + m &&
+		    y > b[1] - m && y < b[3] + m) {
+			char t[NAME_LEN];
+
+			thing_name(dr, i, t);
+			(void)snprintf(why, BUS_WHY, "%.*s", BUS_WHY - 1, t);
+			return;
+		}
+	}
+	for (int d = 0; d < 4; d++) {
+		int e = inside(dr, x + way_dx[d], y + way_dy[d]) ?
+				edge(dr, (struct gstep){ a, d }) :
+				-1;
+
+		if (e >= 0 && dr->eown[e] >= 0 && dr->eown[e] != (int)g) {
+			(void)snprintf(
+				why, BUS_WHY, "a wire of %s",
+				dr->sch.net[dr->groups[dr->eown[e]].net].name);
+			return;
+		}
+	}
+}
+
+// Names into why the text that stands at point x, y (in grid units)
+// of the drawing: the label of a part or the text of a flag.
+static void text_who(const struct draw *dr, double x, double y, char *why)
+{
+	(void)snprintf(why, BUS_WHY, "the number of a pin");
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		const struct label *l = &dr->labels[i];
+		struct text_at ta = { NAN, NAN, 0, 0 };
+		double b[4] = { l->x, l->y, l->x + l->w, l->y + l->h };
+		char t[NAME_LEN];
+
+		if (q->dev->shape->flag && !flag_box(dr, q, b, &ta)) {
+			continue;
+		}
+		if ((q->dev->shape->flag || l->nline) && x * GRID >= b[0] &&
+		    x * GRID <= b[2] && y * GRID >= b[1] && y * GRID <= b[3]) {
+			thing_name(dr,
+				   q->dev->shape->flag ? i : i + dr->sch.npart,
+				   t);
+			(void)snprintf(why, BUS_WHY, "%.*s", BUS_WHY - 1, t);
+			return;
+		}
+	}
+}
+
+// Names into why the first thing in the way of a line of group g from
+// s to t, as lay_line finds it.
+static void bus_block(const struct draw *dr, size_t g, struct sch_at s,
+		      struct sch_at t, char *why)
+{
+	int d = s.dir;
+	int len = abs(t.x - s.x) + abs(t.y - s.y);
+
+	(void)snprintf(why, BUS_WHY, "a wire of its own");
+	for (int n = 1; n <= len; n++) {
+		int x = s.x + (way_dx[d] * n);
+		int y = s.y + (way_dy[d] * n);
+		int a = idx(dr, x, y);
+		int e = edge(dr, (struct gstep){
+					 idx(dr, x - way_dx[d], y - way_dy[d]),
+					 d });
+
+		if (edge_taken(dr, e, (int)g)) {
+			point_who(dr, g, x, y, why);
+			return;
+		}
+		if (dr->etext[e]) {
+			text_who(dr, x - (way_dx[d] / 2.0),
+				 y - (way_dy[d] / 2.0), why);
+			return;
+		}
+		if (n < len &&
+		    (dr->blocked[a] || dr->pinnet[a] != -1 ||
+		     (ways(dr, a, NULL) & ~ways(dr, a, &dr->groups[g])))) {
+			point_who(dr, g, x, y, why);
+			return;
+		}
+	}
+}
+
+// Whether the supply flag f stands clear where it stands, its pin on a
+// line of net k at y from it to x: nothing on the line but pins of
+// the net, no text across it, and nothing in the flag's body or text.
+static int bus_flag_clear(const struct draw *dr, size_t f, int k, int x, int y)
+{
+	const struct sch_part *q = &dr->sch.part[f];
+	struct sch_at at = sch_pin_at(q, 0);
+	struct text_at ta = { NAN, NAN, 0, 0 };
+	int d = x > at.x ? SCH_R : SCH_L;
+	double b[4];
+	double tb[4];
+
+	for (int u = at.x; u != x + way_dx[d]; u += way_dx[d]) {
+		int a = 0;
+
+		if (!inside(dr, u, y) ||
+		    (u != x && !inside(dr, u + way_dx[d], y))) {
+			return 0;
+		}
+		a = idx(dr, u, y);
+		if (dr->blocked[a] ||
+		    (dr->pinnet[a] != -1 && dr->pinnet[a] != k) ||
+		    (u != x && dr->etext[edge(dr, (struct gstep){ a, d })])) {
+			return 0;
+		}
+	}
+	sch_box(q, b);
+	if (flag_box(dr, q, tb, &ta)) {
+		b[0] = fmin(b[0], tb[0] / GRID);
+		b[1] = fmin(b[1], tb[1] / GRID);
+		b[2] = fmax(b[2], tb[2] / GRID);
+		b[3] = fmax(b[3], tb[3] / GRID);
+		for (size_t i = 0; i < dr->sch.npart; i++) {
+			const struct label *l = &dr->labels[i];
+
+			if (i != f && l->nline && l->x < tb[2] &&
+			    l->x + l->w > tb[0] && l->y < tb[3] &&
+			    l->y + l->h > tb[1]) {
+				return 0;
+			}
+		}
+	}
+	for (int v = lo(b[1]) - 1; v <= hi(b[3]) + 1; v++) {
+		for (int u = lo(b[0]) - 1; u <= hi(b[2]) + 1; u++) {
+			if (u > b[0] && u < b[2] && v > b[1] && v < b[3] &&
+			    inside(dr, u, v) &&
+			    (dr->blocked[idx(dr, u, v)] ||
+			     dr->pinnet[idx(dr, u, v)] != -1)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// The supply flag of the net named t nearest pin p: the one a supply
+// statement put on it; -1 for none.
+static long flag_on(const struct draw *dr, struct sch_at p, const char *t)
+{
+	long best = -1;
+	int far = INT_MAX;
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		struct sch_at at = { 0, 0, 0 };
+		int d = 0;
+
+		if (!q->dev->shape->flag || !q->text ||
+		    strcmp(q->dev->shape->flag, "supply") != 0 ||
+		    strcmp(q->text, t) != 0) {
+			continue;
+		}
+		at = sch_pin_at(q, 0);
+		d = abs(at.x - p.x) + abs(at.y - p.y);
+		if (d < far) {
+			far = d;
+			best = (long)i;
+		}
+	}
+	return best;
+}
+
+// Stands the supply flag of the net of each bus statement in its group,
+// if it has one, at the end of the bus nearest the edge of the drawing,
+// a unit out from the pin there, on the first line out from the pins
+// where it and the line stand clear (bus_flag_clear); that line into
+// dr->bus_row.  Returns whether it stood one.
+static int bus_flags(struct draw *dr)
+{
+	int moved = 0;
+	int ext[4];
+
+	parts_extent(dr, ext);
+	dr->bus_row = sch_alloc((dr->sch.nbus + 1) * sizeof *dr->bus_row);
+	dr->bus_why = sch_alloc((dr->sch.nbus + 1) * sizeof *dr->bus_why);
+	for (size_t b = 0; b < dr->sch.nbus; b++) {
+		const struct sch_bus *bs = &dr->sch.bus[b];
+		size_t len = strlen(bs->group);
+		int up = bs->way == SCH_U;
+		int lo = INT_MAX;
+		int hi = INT_MIN;
+		int y0 = up ? INT_MIN : INT_MAX;
+		long f = -1;
+		long k = -1;
+
+		dr->bus_row[b] = INT_MIN;
+		for (size_t n = 0; k < 0 && n < dr->sch.nnet; n++) {
+			k = dr->sch.net[n].name && !strcmp(dr->sch.net[n].name,
+							   bs->net) ?
+				    (long)n :
+				    -1;
+		}
+		for (size_t j = 0; k >= 0 && j < dr->sch.net[k].nend; j++) {
+			const struct sch_end *e = &dr->sch.net[k].end[j];
+			const struct sch_part *q = &dr->sch.part[e->part];
+			struct sch_at p = sch_pin_at(q, e->pin);
+			int x = p.x + (p.dir % 2 ? 0 : way_dx[p.dir]);
+
+			if (q->dev->shape->flag ||
+			    strncmp(q->name, bs->group, len) != 0 ||
+			    q->name[len] != '.') {
+				continue;
+			}
+			if (f < 0 && e->flag &&
+			    !strcmp(e->flag->flag, "supply")) {
+				f = flag_on(dr, p, bs->net);
+			}
+			lo = x < lo ? x : lo;
+			hi = x > hi ? x : hi;
+			y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
+		}
+		if (f < 0 || lo == INT_MAX) {
+			continue;
+		}
+		struct sch_part *q = &dr->sch.part[f];
+		struct sch_part was = *q;
+		int left = lo - ext[0] <= ext[2] - hi;
+		int xf = left ? lo - 1 : hi + 1;
+
+		q->rot = (((bs->way + 2) % 4) - q->dev->shape->pin[0].dir + 4) %
+			 4;
+		for (int r = 1; r <= BUS_FAR; r++) {
+			int y = up ? y0 + r : y0 - r;
+			struct sch_at at = { 0, 0, 0 };
+
+			q->x = q->y = 0;
+			at = sch_pin_at(q, 0);
+			q->x = xf - at.x;
+			q->y = y - at.y;
+			if (bus_flag_clear(dr, (size_t)f, (int)k,
+					   left ? hi : lo, y)) {
+				dr->bus_row[b] = y;
+				break;
+			}
+		}
+		if (dr->bus_row[b] == INT_MIN) {
+			*q = was;
+			(void)snprintf(dr->bus_why[b], BUS_WHY, "flag");
+			continue;
+		}
+		moved = 1;
+	}
+	return moved;
+}
+
+// Joins each pin of group g to its bus on line y, the nearest first;
+// returns 0 if one finds no way, and names it into why.
+static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y,
+		     char *why)
+{
+	const struct sch_net *t = &dr->sch.net[dr->groups[g].net];
+
 	for (size_t j = 0; j < gp->m; j++) {
 		gp->done[j] = 0;
 	}
@@ -1731,6 +2022,12 @@ static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y)
 		}
 		lg.s = gp->p[best];
 		if (!route(dr, &lg)) {
+			const struct sch_end *e =
+				&t->end[dr->groups[g].end[best]];
+			const struct sch_part *q = &dr->sch.part[e->part];
+
+			(void)snprintf(why, BUS_WHY, "pin %s.%s", q->name,
+				       q->dev->shape->pin[e->pin].name);
 			return 0;
 		}
 	}
@@ -1757,11 +2054,15 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 	y0 = up ? INT_MIN : INT_MAX;
 	for (size_t j = 0; j < gp->m; j++) {
 		struct sch_at p = gp->p[j];
-		int x = p.x + (p.dir % 2 ? 0 : way_dx[p.dir]);
+		int x = p.x + (p.dir % 2 || p.y == dr->bus_row[b] ?
+				       0 :
+				       way_dx[p.dir]);
 
 		lo = x < lo ? x : lo;
 		hi = x > hi ? x : hi;
-		y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
+		if (p.y != dr->bus_row[b]) {
+			y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
+		}
 	}
 	if (hi <= lo) {
 		return 0;
@@ -1770,17 +2071,61 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 		int y = up ? y0 + k : y0 - k;
 		struct sch_at s = { lo, y, SCH_R };
 		struct sch_at t = { hi, y, SCH_R };
+		char why[BUS_WHY];
 
+		if (dr->bus_row[b] != INT_MIN) {
+			// Its flag stands at the end of its line.
+			if (k > 1) {
+				break;
+			}
+			y = s.y = t.y = dr->bus_row[b];
+		}
 		if (!lay_line(dr, g, s, t)) {
+			if (k == 1) {
+				bus_block(dr, g, s, t, why);
+				(void)snprintf(dr->bus_why[b], BUS_WHY,
+					       "%.*s stands on its line",
+					       BUS_WHY - 40, why);
+			}
 			continue;
 		}
-		if (bus_drops(dr, g, gp, y)) {
+		if (bus_drops(dr, g, gp, y, why)) {
 			trim_ends(dr, g);
+			dr->bus_why[b][0] = 0;
 			return 1;
+		}
+		if (k == 1 || dr->bus_row[b] != INT_MIN) {
+			(void)snprintf(dr->bus_why[b], BUS_WHY,
+				       "%.*s finds no way up to it",
+				       BUS_WHY - 40, why);
 		}
 		rip(dr, g);
 	}
 	return 0;
+}
+
+// Warns of each bus statement of the page not wired as one straight
+// line, saying why, and of a supply flag of its net that found no room
+// at its end.
+static void warn_buses(const struct draw *dr)
+{
+	for (size_t b = 0; b < dr->sch.nbus; b++) {
+		const struct sch_bus *bs = &dr->sch.bus[b];
+
+		if (!strcmp(dr->bus_why[b], "flag")) {
+			(void)fprintf(stderr,
+				      "%s:%d: warning: bus %s: its supply "
+				      "flag stays on its pin, with no room "
+				      "at the end of the bus\n",
+				      dr->sch.file, bs->line, bs->net);
+		} else if (dr->bus_why[b][0]) {
+			(void)fprintf(stderr,
+				      "%s:%d: warning: bus %s is wired as a "
+				      "tree, not one straight line: %s\n",
+				      dr->sch.file, bs->line, bs->net,
+				      dr->bus_why[b]);
+		}
+	}
 }
 
 // Faults each bus statement no group of the page wires (bus_of): one
@@ -1820,7 +2165,7 @@ static int route_group(struct draw *dr, size_t g)
 	for (size_t j = 0; j < gp.m; j++) {
 		gp.p[j] = end_at(dr, &t->end[gr->end[j]]);
 	}
-	for (size_t j = 0; j < gp.m; j++) {
+	for (size_t j = 0; bus_of(dr, g) < 0 && j < gp.m; j++) {
 		under = lay_under(dr, g, &gp, j) || under;
 	}
 	wired = under;
@@ -2584,13 +2929,6 @@ static void measure(struct label *b)
 	}
 	b->h = DESCENT + TEXT + (b->nline - 1) * LEAD;
 }
-
-// Where a text goes: its point, its alignment, left (0), centered (1)
-// or right (2), and whether it reads upward.
-struct text_at {
-	double x, y;
-	int align, up;
-};
 
 // Whether the flag q is a supply on a pin across, which underlines its
 // name (sch_underlines).
@@ -8400,6 +8738,10 @@ static void clear_page(struct draw *dr)
 	free(dr->pinnet);
 	free(dr->eown);
 	free(dr->erun);
+	free(dr->bus_row);
+	free(dr->bus_why);
+	dr->bus_row = NULL;
+	dr->bus_why = NULL;
 	free(dr->heap);
 	free(dr->cost);
 	free(dr->from);
@@ -9659,6 +10001,31 @@ static void look_over(struct draw *dr)
 	free(ms.m);
 }
 
+// Sets up the grid, the labels and the edges of the texts again, after
+// a flag moved.
+static void regrid(struct draw *dr)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		for (int l = 0; l < SCH_LINES; l++) {
+			for (int r = 0; r < dr->labels[i].nrun[l]; r++) {
+				free(dr->labels[i].run[l][r].s);
+			}
+		}
+	}
+	free(dr->labels);
+	free(dr->blocked);
+	free(dr->lead);
+	free(dr->namerun);
+	free(dr->thru);
+	free(dr->etext);
+	free(dr->pinnet);
+	free(dr->eown);
+	free(dr->erun);
+	grid(dr);
+	make_labels(dr);
+	text_edges(dr);
+}
+
 // Draws page k of the source read into ctx->pages[k].
 static void draw_page(struct draw *ctx, size_t k)
 {
@@ -9668,9 +10035,13 @@ static void draw_page(struct draw *ctx, size_t k)
 	grid(ctx);
 	make_labels(ctx);
 	text_edges(ctx);
+	if (bus_flags(ctx)) {
+		regrid(ctx);
+	}
 	make_groups(ctx);
 	check_buses(ctx);
 	route_all(ctx);
+	warn_buses(ctx);
 	trace(ctx);
 	hang_flags(ctx);
 	names_all(ctx);

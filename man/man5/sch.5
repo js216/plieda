@@ -372,7 +372,14 @@ statement gives it) joined to the parts of the group it is said in by
 one straight line across, above or below them all, at the first line
 out from them where it runs clear, within 20 units; each pin drops to it
 on its own wire, the wire statements of the net saying only what joins.
-Where no such line is clear, the net is wired as if none were said.
+A supply statement of the net in the group stands its flag at the end
+of the line nearest the edge of the drawing, a unit past the last pin,
+the line then running at the first line out where the flag stands
+clear too; with no room for it, the flag stays on its pin, with a
+warning.
+Where no such line is clear, the net is wired as if none were said,
+with a warning naming what stands on the nearest line or the pin that
+finds no way up to it.
 .BR ground ,
 .BR chassis ,
 .B supply
