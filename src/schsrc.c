@@ -363,6 +363,9 @@ struct reader {
 	int line_no;
 	char where[LINE + WHERE_SPARE];
 	int faults;
+	// The part hung across that last found no room in branches_fit, or
+	// -1, and the part its lead runs into, or -1 if it found no place.
+	long hang_part, hang_by;
 	size_t *trace_part;
 	size_t ntraces;
 	char **trace_text;
@@ -4100,9 +4103,10 @@ static int hung_across(struct reader *rd, size_t k, size_t m)
 	       pl->dir != sch_pin_at(&rd->s->part[k], a->pin).dir;
 }
 
-// Whether the lead out from part k to part m, hung across one of its
-// pins, keeps a unit clear of every body placed but theirs.
-static int lead_clear(const struct reader *rd, size_t k, size_t m)
+// The part whose body the lead out from part k to part m, hung across
+// one of its pins, comes within a unit of, of those placed but theirs;
+// -1 if none.
+static long lead_clear(const struct reader *rd, size_t k, size_t m)
 {
 	const struct pinrec *a = &rd->pins[rd->places[m].pid[0]];
 	struct sch_at at = sch_pin_at(&rd->s->part[k], a->pin);
@@ -4121,16 +4125,17 @@ static int lead_clear(const struct reader *rd, size_t k, size_t m)
 		sch_box(&rd->s->part[i], b);
 		if (rd->placed[i] && i != k && i != m &&
 		    !rd->s->part[i].dev->shape->flag && overlap(ld, b)) {
-			return 0;
+			return (long)i;
 		}
 	}
-	return 1;
+	return -1;
 }
 
 // Whether the parts hung across from the pins of part k, where it
 // stands, find room with their leads straight out from the pins, a unit
 // clear of every body: each is placed as it will be, in its order, and
-// all are taken back after.
+// all are taken back after.  What fails is kept in rd->hang_part and
+// rd->hang_by.
 static int branches_fit(struct reader *rd, size_t k)
 {
 	size_t np = rd->s->part[k].dev->shape->npin;
@@ -4148,10 +4153,17 @@ static int branches_fit(struct reader *rd, size_t k)
 			if (!hung_across(rd, k, m)) {
 				continue;
 			}
+			long by = -1;
+
 			ok = place_from(rd, m);
 			mark(rd, m, 1);
 			more = 1;
-			ok = ok && lead_clear(rd, k, m);
+			by = ok ? lead_clear(rd, k, m) : -1;
+			if (!ok || by >= 0) {
+				rd->hang_part = (long)m;
+				rd->hang_by = by;
+				ok = 0;
+			}
 		}
 	}
 	for (size_t m = 0; m < rd->s->npart; m++) {
@@ -4538,6 +4550,36 @@ static int of_fits(struct reader *rd, size_t k, long st)
 	       (pl->group || exits_clear(rd, k, pl->part, pl->dir));
 }
 
+// Faults part q placed of another for want of room, naming the part
+// hung across from its pin that last found none, if one did, and what
+// its lead runs into.
+static void no_room_of(struct reader *rd, const struct sch_part *q)
+{
+	const struct place *hp = NULL;
+	const struct pinrec *a = NULL;
+
+	if (rd->hang_part < 0) {
+		fault(rd->faults, "%s: no room for %s", rd->where, q->name);
+		return;
+	}
+	hp = &rd->places[rd->hang_part];
+	a = &rd->pins[hp->pid[0]];
+	if (rd->hang_by >= 0) {
+		fault(rd->faults,
+		      "%s: no room for %s: the lead of its pin %s out to "
+		      "%s, hung %s from it, runs into %s",
+		      rd->where, q->name, q->dev->shape->pin[a->pin].name,
+		      rd->s->part[rd->hang_part].name, way_name[hp->dir],
+		      rd->s->part[rd->hang_by].name);
+	} else {
+		fault(rd->faults,
+		      "%s: no room for %s: %s, hung %s from its pin %s, "
+		      "finds no place",
+		      rd->where, q->name, rd->s->part[rd->hang_part].name,
+		      way_name[hp->dir], q->dev->shape->pin[a->pin].name);
+	}
+}
+
 static int place_of(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -4554,6 +4596,7 @@ static int place_of(struct reader *rd, size_t k)
 	if (!lie_ok(rd, k)) {
 		return 0;
 	}
+	rd->hang_part = -1;
 	if (pl->group) {
 		o = group_box(rd, pl, q, b);
 		if (b[2] < b[0]) {
@@ -4584,8 +4627,7 @@ static int place_of(struct reader *rd, size_t k)
 	op = st >= 0 ? op : op0;
 	for (int off = OF_GAP;; off++) {
 		if (off > FAR) {
-			fault(rd->faults, "%s: no room for %s", rd->where,
-			      q->name);
+			no_room_of(rd, q);
 			return 0;
 		}
 		// Past the box, by how far the group reaches beyond its part.
@@ -7217,6 +7259,44 @@ static void edge_lines(struct reader *rd)
 	}
 }
 
+// Faults the parts left unplaced, but for flags: each on its own line
+// if nothing faulted since was (rd->faults then), else all at once,
+// as what is left of what faulted.
+static void waits(struct reader *rd, int was)
+{
+	int each = rd->faults == was;
+	const char *first = NULL;
+	size_t more = 0;
+
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		if (rd->placed[k] || rd->dead[k] ||
+		    rd->s->part[k].dev->shape->flag) {
+			continue;
+		}
+		if (each) {
+			at_line(rd, rd->places[k].line);
+			fault(rd->faults,
+			      "%s: %s waits on parts that are never placed",
+			      rd->where, rd->s->part[k].name);
+		} else if (!first) {
+			at_line(rd, rd->places[k].line);
+			first = rd->s->part[k].name;
+		} else {
+			more++;
+		}
+	}
+	if (first && more) {
+		fault(rd->faults,
+		      "%s: %s and %zu more parts wait on the parts above "
+		      "that are never placed",
+		      rd->where, first, more);
+	} else if (first) {
+		fault(rd->faults,
+		      "%s: %s waits on the parts above that are never placed",
+		      rd->where, first);
+	}
+}
+
 // Places all, in this order.  The parts are sorted into units, the
 // blocks.  Each block is laid out alone: its parts against others, the
 // flags at the ends of lines, then the parts between pins, which keep
@@ -7226,6 +7306,7 @@ static void edge_lines(struct reader *rd)
 static void place_all(struct reader *rd)
 {
 	size_t n = rd->s->npart;
+	int was = rd->faults;
 
 	units(rd);
 	rd->laid = sch_alloc((n + 1) * sizeof *rd->laid);
@@ -7247,15 +7328,7 @@ static void place_all(struct reader *rd)
 	pin_lines(rd);
 	edge_lines(rd);
 	near_leads(rd);
-	for (size_t k = 0; k < rd->s->npart; k++) {
-		if (!rd->placed[k] && !rd->dead[k] &&
-		    !rd->s->part[k].dev->shape->flag) {
-			at_line(rd, rd->places[k].line);
-			fault(rd->faults,
-			      "%s: %s waits on parts that are never placed",
-			      rd->where, rd->s->part[k].name);
-		}
-	}
+	waits(rd, was);
 }
 
 // Reads a part statement: KIND NAME [VALUE] [field NAME VALUE]...
