@@ -2,7 +2,7 @@
 // schview.c -- Show a schematic sheet in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: schview [-s FILE] SHEET.vec
+// Usage: schview [-s FILE] [-n FILE] SHEET.vec
 //
 // Shows the pages of a schematic as vec(5), from schdraw, one at a time
 // (each starts at its page record; PgDn and PgUp turn them, g and a page
@@ -41,7 +41,9 @@
 // prev" and "page N".  So two
 // viewers cross-probe through two FIFOs, each one's stdout the other's
 // stdin.  The selection is kept in SHEET.vec.sel, or FILE (- none), as
-// vecgl.h says: "page N" of the page shown, then its lines.
+// vecgl.h says: "page N" of the page shown, then its lines.  The notes
+// (o) are kept in SHEET.vec.notes, or -n FILE (- none), at a point of
+// a page ("page N").
 
 #include "stroke.h"
 #include "util.h"
@@ -130,6 +132,7 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the page and view before the last jump",
 	"/ text Enter    find a part or a net by name or text; Esc: back",
 	"n N             the next, the previous part found",
+	"o               a note here, for the notes file; on a note, it again",
 	"?               this help, on and off",
 	"q               quit",
 	NULL,
@@ -984,28 +987,12 @@ static int group_at(struct vg *vg, int px, int py, unsigned char *in)
 	return i >= 0;
 }
 
-// A click: on a flag, as flag_click; on a part, the part (vgview's); on
-// a wire, a dot, a pin's end or a name of a net out of any part, within
-// 3 pixels, its net and its nearest wire selected and the part cleared;
-// on nothing, all cleared.
-static int click(struct vg *vg, int px, int py)
+// The first hit of a net on the page shown within tol of (x, y): a
+// name's box, or a stroke within its width; nhits for none.
+static size_t hit_at(const struct schv *sv, double x, double y, double tol)
 {
-	struct schv *sv = vg->user;
-
-	struct vg_point w = vg_point_at(&sv->vg, px, py);
-	double x = w.x;
-	double y = w.y;
-	double tol = 3 / sv->vg.zoom;
 	size_t i = 0;
 
-	if (flag_click(sv, x, y, tol)) {
-		return 1;
-	}
-	sv->sel_net = -1;
-	sv->sel_wire = -1;
-	if (pick(&sv->vg, x, y, tol) >= 0) {
-		return 0;
-	}
 	for (i = 0; i < sv->nhits; i++) {
 		const struct hit *h = &sv->hits[i];
 		double dx = h->b[0] - h->a[0];
@@ -1036,6 +1023,32 @@ static int click(struct vg *vg, int px, int py)
 			break;
 		}
 	}
+	return i;
+}
+
+// A click: on a flag, as flag_click; on a part, the part (vgview's); on
+// a wire, a dot, a pin's end or a name of a net out of any part, within
+// 3 pixels, its net and its nearest wire selected and the part cleared;
+// on nothing, all cleared.
+static int click(struct vg *vg, int px, int py)
+{
+	struct schv *sv = vg->user;
+
+	struct vg_point w = vg_point_at(&sv->vg, px, py);
+	double x = w.x;
+	double y = w.y;
+	double tol = 3 / sv->vg.zoom;
+	size_t i = 0;
+
+	if (flag_click(sv, x, y, tol)) {
+		return 1;
+	}
+	sv->sel_net = -1;
+	sv->sel_wire = -1;
+	if (pick(&sv->vg, x, y, tol) >= 0) {
+		return 0;
+	}
+	i = hit_at(sv, x, y, tol);
 	if (i < sv->nhits) {
 		sv->sel_net = sv->hits[i].net;
 		sv->sel_wire = wire_at(sv, sv->sel_net, x, y);
@@ -1044,6 +1057,42 @@ static int click(struct vg *vg, int px, int py)
 		return 1;
 	}
 	return 0;
+}
+
+// What a click at pixel (px, py) would select, said (a note's): on a
+// global's flag or a net, the net and its wire, as click says them; on
+// a part, 0 for vgview's; on a port, nothing.
+static int under(struct vg *vg, int px, int py)
+{
+	struct schv *sv = vg->user;
+
+	struct vg_point w = vg_point_at(vg, px, py);
+	double tol = 3 / vg->zoom;
+	int at = -1;
+	long f = flag_at(sv, w, tol, &at);
+	int net = sv->sel_net;
+	long wire = sv->sel_wire;
+	size_t i = 0;
+
+	if (f >= 0 && sv->flags[f].port) {
+		return 1;
+	}
+	if (f >= 0) {
+		sv->sel_net = vg_net(vg, sv->flags[f].net);
+		sv->sel_wire = wire_at(sv, sv->sel_net, sv->flags[f].x,
+				       sv->flags[f].y);
+	} else if (pick(vg, w.x, w.y, tol) >= 0) {
+		return 0;
+	} else if ((i = hit_at(sv, w.x, w.y, tol)) < sv->nhits) {
+		sv->sel_net = sv->hits[i].net;
+		sv->sel_wire = wire_at(sv, sv->sel_net, w.x, w.y);
+	} else {
+		return 1;
+	}
+	report_net(sv, sv->sel_net);
+	sv->sel_net = net;
+	sv->sel_wire = wire;
+	return 1;
 }
 
 static int key(struct vg *vg, KeySym k)
@@ -1714,6 +1763,8 @@ int main(int argc, char **argv)
 					    .net_of = net_of,
 					    .where = where,
 					    .retell = retell,
+					    .under = under,
+					    .places = 3,
 					    .group_at = group_at,
 					    .shows = shows,
 					    .seek = seek };

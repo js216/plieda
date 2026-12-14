@@ -10,8 +10,8 @@
 // is what schview and pcbview share: the window, the view, the mouse,
 // the common keys and commands, the selection (by a click, or by a box
 // of a left drag: to the right a window, the parts wholly inside, to the
-// left a crossing, the parts it meets; labels aside) and the stdin of
-// cross-probing.
+// left a crossing, the parts it meets; labels aside), the stdin of
+// cross-probing, and the notes the user leaves (o) in a file.
 
 #ifndef VECGL_H
 #define VECGL_H
@@ -134,6 +134,13 @@ struct vg_viewer {
 	// click says it, when it changed unsaid (by a command); NULL: its
 	// net_of, as "net NAME".
 	void (*retell)(struct vg *vg);
+	// What a click at pixel (px, py) would select, said by vg_say as
+	// the click says it but nothing selected (a note's under); returns
+	// 0 for a part of vgview's pick to say, if any; NULL: that alone.
+	int (*under)(struct vg *vg, int px, int py);
+	// The places after the point of a coordinate it prints (3 for a
+	// sheet's, 4 for a board's mm).
+	int places;
 };
 
 enum {
@@ -143,8 +150,11 @@ enum {
 	VG_TROUBLE_LEN = 4096, // and for what a reload could not read.
 	VG_WORD_LEN = 32, // Room for the word of a record not known.
 	VG_FIELD_LEN = 256, // Room for the text of a field searched.
-	VG_FILES = 64 // The files kept for centering a part.
+	VG_FILES = 64, // The files kept for centering a part.
+	VG_NOTE_LEN = 1024 // Room for the text of a note.
 };
+
+struct vg_note;
 
 // A viewer: the view, the window, the files read and the drawing on the
 // GPU, and what the viewer round it keeps (user).
@@ -284,6 +294,24 @@ struct vg {
 	char *saying;
 	size_t nsaying, capsaying;
 	char *told, *told_key, *kept;
+	// The notes (o): their file, "" none; whether it could not be
+	// written, told once; the notes as it last said them; the next id.
+	// The box open (noting): the index of the note it edits (-1 a new
+	// one), its place (the viewer's where and the point), what it says
+	// of the selection, and its text as typed.  A box asked at a pixel
+	// (want), opened once the selection is said; the note under the
+	// pointer (-1 none), and the pointer (-1 out of the window).
+	char note_path[VG_SHOT_LEN];
+	int note_warned;
+	struct vg_note *notes;
+	size_t nnotes;
+	long note_next;
+	int noting, note_want, want_x, want_y, ptr_x, ptr_y;
+	long note_edit, note_hover;
+	char note_where[VG_FIND_LEN];
+	double note_x, note_y;
+	char *note_sel;
+	char note_text[VG_NOTE_LEN];
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
@@ -298,7 +326,8 @@ void vg_jumped(struct vg *vg, struct vg_place from);
 void vg_setup(struct vg *vg, void *user);
 // Opens the display and the window; returns the index of the first
 // file argument.  Before the files, -s FILE names the file of the
-// selection, - none; else it is the first file's path and ".sel".  The
+// selection, - none; else it is the first file's path and ".sel"; -n
+// FILE the file of the notes, the same way, ".notes", read at once.  The
 // loop writes it whenever it would say other than it does: a line
 // "time" (UTC), the viewer's where, then what the selection said on
 // stdout (vg_say), or with that stale the selection said anew (the

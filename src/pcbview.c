@@ -2,7 +2,7 @@
 // pcbview.c -- Show the layers of a board in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbview [-s FILE] LAYER.vec...
+// Usage: pcbview [-s FILE] [-n FILE] LAYER.vec...
 //
 // Shows the vec(5) files in an X11 window by OpenGL (vecgl.h), the
 // first underneath, in the colors of KiCad's default theme; each file's
@@ -55,7 +55,8 @@
 // "zones outline", "bar", "view top" and "view bottom".
 // The selection is kept in LAYER.vec.sel of the first file, or FILE
 // (- none), as vecgl.h says: "view top" or "view bottom", then its
-// lines.
+// lines.  The notes (o) are kept in LAYER.vec.notes, or -n FILE (-
+// none), at a point of the board in mm on a side ("view top").
 //
 // The opaque layers are drawn from the top down at depths, so a pixel is
 // drawn about once; of each, its runs alike in polarity from the last
@@ -108,6 +109,7 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the view before the last search jump",
 	"/ text Enter    find a part or a net by name; Esc: back",
 	"n N             the next, the previous part found",
+	"o               a note here, for the notes file; on a note, it again",
 	"l               the bar of the layers, on and off",
 	"bar             click a key: as the key; the pointer names it",
 	"?               this help, on and off",
@@ -2568,6 +2570,46 @@ static int click(struct vg *vg, int x, int y)
 	return 0;
 }
 
+// What a click at pixel (x, y) would select, said as click says it (a
+// note's), nothing selected: a via's or a track's net and it, a part
+// and its pad, a zone's net; on the bar, nothing.
+static int under(struct vg *vg, int x, int y)
+{
+	struct pcbv *pv = vg->user;
+
+	struct vg_point w = vg_point_at(vg, x, y);
+	double tol = 3 / vg->zoom;
+	size_t l = 0;
+	const struct track *t = NULL;
+	const struct via *v = NULL;
+	const struct pad *p = NULL;
+	int part = -1;
+	int z = -1;
+
+	if (bar_at(pv, x, y)) {
+		return 1;
+	}
+	v = via_at(pv, w.x, w.y, tol);
+	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
+	part = v || t ? -1 : pick(vg, w.x, w.y, tol);
+	if (v) {
+		vg_report_net(vg, v->net);
+		report_via(pv, v);
+	} else if (t) {
+		vg_report_net(vg, t->net);
+		report_track(pv, l, t);
+	} else if (part >= 0) {
+		vg_say(vg, "select %s\n", vg_part_name(vg, part));
+		p = pin_pad_at(pv, w.x, w.y, &l);
+		if (p) {
+			report_pad(pv, l, p);
+		}
+	} else if ((z = zone_under(pv, w.x, w.y, &l)) >= 0) {
+		vg_report_net(vg, pv->ls[l].names->zones[z].net);
+	}
+	return 1;
+}
+
 // The pointer over the bar, or just off it: the name of its key.
 static int move(struct vg *vg, int x, int y)
 {
@@ -2804,6 +2846,8 @@ int main(int argc, char **argv)
 					    .own_box = own_box,
 					    .net_of = net_of,
 					    .where = where,
+					    .under = under,
+					    .places = 4,
 					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,

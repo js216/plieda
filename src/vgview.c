@@ -23,6 +23,7 @@
 #include <X11/keysym.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -108,6 +109,10 @@ void vg_setup(struct vg *vg, void *user)
 	vg->fresh = 1;
 	vg->redraw = 1;
 	vg->user = user;
+	vg->note_next = 1;
+	vg->note_edit = -1;
+	vg->note_hover = -1;
+	vg->ptr_x = vg->ptr_y = -1;
 }
 
 int vg_selected(const struct vg *vg, int part)
@@ -824,6 +829,701 @@ static int picture_moved(const struct vg *vg)
 	return vg->down && vg->scene_ok && (vg->cx != vg->x || vg->cy != vg->y);
 }
 
+// The notes (o): remarks of the user's, each at a point of a page or a
+// side (the viewer's where), kept in the file of the notes by records
+// only ever appended, a line each, read back at the start:
+//
+//	note ID add|edit|delete TIME WHERE at X Y [sel|under ...] [text "..."]
+//
+// a note added, its text edited, or deleted (that with ID, TIME, WHERE
+// and the point alone).  Shown as markers: the pointer over one shows
+// its text, a click on one opens its box again.
+
+struct vg_note {
+	long id;
+	char where[VG_FIND_LEN];
+	double x, y;
+	char *text;
+};
+
+enum {
+	NOTE_STAMP = 32, // Room for a time, as 2026-12-14T22:10:00Z,
+	NOTE_OP = 8, // and for add, edit or delete.
+	NOTE_PAD = 4, // The margin of the number of a marker,
+	NOTE_TAIL = 7, // and its tail, from its point up.
+	NOTE_FIELD = 360, // The least width of the field of the box,
+	NOTE_GAP = 6, // the gap between its parts,
+	NOTE_WRAP = 480, // and the widest line of a note shown.
+	NOTE_ROWS = 64, // The lines of a note shown, the most,
+	NOTE_CHARS = 64, // and the characters of one, past NOTE_WRAP.
+	NOTE_MODE = 0644 // The mode of the file of the notes, made.
+};
+
+// The color of a marker, and of one under the pointer, as shown (the
+// overlay is not in linear light).
+static const double note_ink[3] = { 1, 0.75, 0.1 };
+static const double note_lit[3] = { 1, 0.95, 0.5 };
+
+// The index of the note of id, -1 for none.
+static long note_index(const struct vg *vg, long id)
+{
+	for (size_t i = 0; i < vg->nnotes; i++) {
+		if (vg->notes[i].id == id) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// The text quoted from q (past its opening quote), \" and \\ as " and
+// \, into a new string; NULL if no quote closes it.
+static char *unquote(const char *q)
+{
+	char *t = xmalloc(strlen(q) + 1);
+	size_t n = 0;
+
+	for (; *q && *q != '"'; q++) {
+		if (*q == '\\' && q[1]) {
+			q++;
+		}
+		t[n++] = *q;
+	}
+	if (*q != '"') {
+		free(t);
+		return NULL;
+	}
+	t[n] = 0;
+	return t;
+}
+
+// A record of the file of the notes into nt and its op (add, edit or
+// delete); whether it is one.  The text is the last text field: a
+// quote within it is escaped, so none inside looks like its start.
+static int note_parse(const char *line, struct vg_note *nt, char op[NOTE_OP])
+{
+	const char *w = NULL;
+	const char *at = NULL;
+	const char *t = NULL;
+	char *e = NULL;
+	char *f = NULL;
+	int n = 0;
+
+	memset(nt, 0, sizeof *nt);
+	if (sscanf(line, "note %ld %7s %*s%n", &nt->id, op, &n) < 2 || !n ||
+	    (strcmp(op, "add") && strcmp(op, "edit") && strcmp(op, "delete"))) {
+		return 0;
+	}
+	w = line + n;
+	at = strstr(w, " at ");
+	if (!at || (size_t)(at - w) >= sizeof nt->where) {
+		return 0;
+	}
+	w += *w == ' ' && w < at;
+	memcpy(nt->where, w, (size_t)(at - w));
+	nt->where[at - w] = 0;
+	nt->x = strtod(at + strlen(" at "), &e);
+	nt->y = strtod(e, &f);
+	if (e == at + strlen(" at ") || f == e) {
+		return 0;
+	}
+	for (const char *s = strstr(f, " text \""); s;
+	     s = strstr(s + 1, " text \"")) {
+		t = s;
+	}
+	if (strcmp(op, "delete") != 0) {
+		nt->text = t ? unquote(t + strlen(" text \"")) : NULL;
+		if (!nt->text) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// A record read applied to the notes: a note added or edited (nt's
+// text taken), or deleted.
+static void note_apply(struct vg *vg, struct vg_note *nt, const char *op)
+{
+	long i = note_index(vg, nt->id);
+
+	if (!strcmp(op, "delete")) {
+		if (i >= 0) {
+			free(vg->notes[i].text);
+			vg->nnotes--;
+			memmove(vg->notes + i, vg->notes + i + 1,
+				(vg->nnotes - (size_t)i) * sizeof *vg->notes);
+		}
+		free(nt->text);
+		return;
+	}
+	if (i < 0) {
+		vg->notes = xrealloc(vg->notes,
+				     (vg->nnotes + 1) * sizeof *vg->notes);
+		vg->notes[vg->nnotes++] = *nt;
+	} else {
+		free(vg->notes[i].text);
+		vg->notes[i] = *nt;
+	}
+}
+
+// Reads the file of the notes, the notes made anew from it with
+// rebuild; the next id past every id it holds.  Lines not records are
+// passed over.
+static void notes_read(struct vg *vg, int rebuild)
+{
+	FILE *f = *vg->note_path ? fopen(vg->note_path, "r") : NULL;
+	char *line = NULL;
+	size_t cap = 0;
+
+	while (f && get_line(&line, &cap, f) > 0) {
+		struct vg_note nt;
+		char op[NOTE_OP];
+
+		if (!note_parse(line, &nt, op)) {
+			continue;
+		}
+		if (nt.id >= vg->note_next) {
+			vg->note_next = nt.id + 1;
+		}
+		if (rebuild) {
+			note_apply(vg, &nt, op);
+		} else {
+			free(nt.text);
+		}
+	}
+	free(line);
+	if (f) {
+		(void)fclose(f);
+	}
+}
+
+// A line being made: its text, length and room.
+struct line {
+	char *s;
+	size_t n, cap;
+};
+
+// Adds to l, as printf.
+static void line_put(struct line *l, const char *fmt, ...)
+{
+	va_list ap;
+	int n = 0;
+
+	va_start(ap, fmt);
+	n = vsnprintf(NULL, 0, fmt, ap);
+	va_end(ap);
+	if (n < 0) {
+		return;
+	}
+	if (l->n + (size_t)n + 1 > l->cap) {
+		l->cap = (2 * l->cap) + (size_t)n + 1;
+		l->s = xrealloc(l->s, l->cap);
+	}
+	va_start(ap, fmt);
+	(void)vsnprintf(l->s + l->n, (size_t)n + 1, fmt, ap);
+	va_end(ap);
+	l->n += (size_t)n;
+}
+
+// Appends the record of op (add, edit, delete) of note nt to the file
+// of the notes, with sel (what the note says of the selection) and the
+// text but of a delete: a whole line in one write, so a reader sees
+// the line whole or none of it.  A file that cannot be written is told
+// once; the notes are kept all the same.
+static void note_write(struct vg *vg, const struct vg_note *nt, const char *op,
+		       const char *sel)
+{
+	char stamp[NOTE_STAMP];
+	time_t now = time(NULL);
+	struct tm tm;
+	struct line l = { NULL, 0, 0 };
+	int places = vg->viewer->places;
+	int fd = -1;
+	ssize_t r = -1;
+	int e = 0;
+
+	if (!*vg->note_path) {
+		return;
+	}
+	if (!gmtime_r(&now, &tm) ||
+	    !strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", &tm)) {
+		(void)strcpy(stamp, "?");
+	}
+	line_put(&l, "note %ld %s %s%s%s at %.*f %.*f", nt->id, op, stamp,
+		 *nt->where ? " " : "", nt->where, places, nt->x, places,
+		 nt->y);
+	if (strcmp(op, "delete") != 0) {
+		line_put(&l, " %s text \"", sel);
+		for (const char *c = nt->text; *c; c++) {
+			line_put(&l, "%s%c",
+				 *c == '"' || *c == '\\' ? "\\" : "", *c);
+		}
+		line_put(&l, "\"");
+	}
+	line_put(&l, "\n");
+	fd = open(vg->note_path, O_WRONLY | O_APPEND | O_CREAT, NOTE_MODE);
+	r = fd >= 0 ? write(fd, l.s, l.n) : -1;
+	e = errno;
+	if (fd >= 0 && close(fd) != 0 && r >= 0) {
+		r = -1;
+		e = errno;
+	}
+	if ((r < 0 || (size_t)r != l.n) && !vg->note_warned) {
+		(void)fprintf(stderr,
+			      "%s: cannot write %s (%s); the notes are kept "
+			      "in the window alone\n",
+			      vg->viewer->name, vg->note_path,
+			      r < 0 ? strerror(e) : "a short write");
+		vg->note_warned = 1;
+	}
+	free(l.s);
+}
+
+// What a click at pixel (px, py) would select, as it says it (a group
+// of parts, the viewer's own, a part), said to nothing: a new string,
+// "" for nothing.
+static char *under_text(struct vg *vg, int px, int py)
+{
+	size_t was = vg->nsaying;
+	int quiet = vg->quiet;
+	unsigned char *in = NULL;
+	int group = 0;
+	char *t = NULL;
+
+	vg->quiet = 1;
+	if (vg->viewer->group_at) {
+		in = xcalloc(vg->nparts + 1, 1);
+		group = vg->viewer->group_at(vg, px, py, in);
+	}
+	if (group) {
+		vg_say(vg, "select\n");
+		for (size_t p = 0; p < vg->nparts; p++) {
+			if (in[p]) {
+				vg_say(vg, "add %s\n",
+				       vg_part_name(vg, (int)p));
+			}
+		}
+	} else if (!vg->viewer->under || !vg->viewer->under(vg, px, py)) {
+		struct vg_point w = vg_point_at(vg, px, py);
+		int part =
+			vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+
+		if (part >= 0) {
+			vg_say(vg, "select %s\n", vg_part_name(vg, part));
+		}
+	}
+	free(in);
+	t = xmalloc(vg->nsaying - was + 1);
+	if (vg->nsaying > was) {
+		memcpy(t, vg->saying + was, vg->nsaying - was);
+	}
+	t[vg->nsaying - was] = 0;
+	vg->nsaying = was;
+	vg->quiet = quiet;
+	return t;
+}
+
+// What a note says of the selection: "sel" and the lines of the file
+// of the selection, with any selected; else "under" and what a click
+// at pixel (px, py) would select; the lines joined by " ; ", "none"
+// for none.  A new string.
+static char *note_sel(struct vg *vg, int px, int py)
+{
+	int sel = vg->told && *vg->told;
+	char *t = sel ? xstrdup(vg->told) : under_text(vg, px, py);
+	struct line l = { NULL, 0, 0 };
+	size_t k = 0;
+
+	line_put(&l, "%s", sel ? "sel" : "under");
+	for (const char *s = t; *s; s += k + (s[k] == '\n')) {
+		k = strcspn(s, "\n");
+		line_put(&l, "%s%.*s", s == t ? " " : " ; ", (int)k, s);
+	}
+	if (!*t) {
+		line_put(&l, " none");
+	}
+	free(t);
+	return l.s;
+}
+
+// The pixel of the window (y down) of point (x, y) of the drawing.
+static void pixel_of(const struct vg *vg, double x, double y, double *px,
+		     double *py)
+{
+	*px = (vg->w / 2) + ((x - vg->x) * vg->zoom * across(vg));
+	*py = (vg->h / 2) - ((y - vg->y) * vg->zoom);
+}
+
+// What the viewer shows, as the notes name it (where), into s.
+static void where_now(struct vg *vg, char s[VG_FIND_LEN])
+{
+	*s = 0;
+	if (vg->viewer->where) {
+		vg->viewer->where(vg, s, VG_FIND_LEN);
+	}
+}
+
+// The box of the marker of note i, in pixels of the frame (y up): its
+// left, bottom, right and top, its tail below it to the point.
+static void marker_box(const struct vg *vg, size_t i, double b[4])
+{
+	char id[COUNT_LEN];
+	double px = 0;
+	double py = 0;
+
+	(void)snprintf(id, sizeof id, "%ld", vg->notes[i].id);
+	pixel_of(vg, vg->notes[i].x, vg->notes[i].y, &px, &py);
+	b[0] = px;
+	b[1] = vg->h - py + NOTE_TAIL;
+	b[2] = b[0] + stroke_width(id, VG_CAP) + (2 * NOTE_PAD);
+	b[3] = b[1] + VG_CAP + (2 * NOTE_PAD);
+}
+
+// The note whose marker (its box, not its tail, so its point is still
+// clicked through) is under pixel (px, py) of the window, of
+// those shown, the last; -1 for none.
+static long note_at(struct vg *vg, int px, int py)
+{
+	char where[VG_FIND_LEN];
+	long at = -1;
+	double b[4];
+	double y = vg->h - py;
+
+	where_now(vg, where);
+	for (size_t i = 0; px >= 0 && i < vg->nnotes; i++) {
+		marker_box(vg, i, b);
+		if (!strcmp(vg->notes[i].where, where) && px >= b[0] &&
+		    px <= b[2] && y >= b[1] && y <= b[3]) {
+			at = (long)i;
+		}
+	}
+	return at;
+}
+
+// The box asked at the pixel of want: of the note whose marker is
+// there, else a new note at the point there; what it says of the
+// selection as the selection is now.
+static void note_open(struct vg *vg)
+{
+	long i = note_at(vg, vg->want_x, vg->want_y);
+	struct vg_point w = vg_point_at(vg, vg->want_x, vg->want_y);
+	double px = vg->want_x;
+	double py = vg->want_y;
+
+	vg->note_want = 0;
+	vg->noting = 1;
+	vg->note_edit = i;
+	if (i >= 0) {
+		const struct vg_note *nt = &vg->notes[i];
+
+		(void)snprintf(vg->note_where, sizeof vg->note_where, "%s",
+			       nt->where);
+		vg->note_x = nt->x;
+		vg->note_y = nt->y;
+		(void)snprintf(vg->note_text, sizeof vg->note_text, "%s",
+			       nt->text);
+		pixel_of(vg, nt->x, nt->y, &px, &py);
+	} else {
+		where_now(vg, vg->note_where);
+		vg->note_x = w.x;
+		vg->note_y = w.y;
+		*vg->note_text = 0;
+	}
+	free(vg->note_sel);
+	vg->note_sel = note_sel(vg, (int)lround(px), (int)lround(py));
+}
+
+static void note_close(struct vg *vg)
+{
+	vg->noting = 0;
+	free(vg->note_sel);
+	vg->note_sel = NULL;
+}
+
+// The box's Delete: its note deleted and its record written; of a new
+// one, the box closed.
+static void note_delete(struct vg *vg)
+{
+	long i = vg->note_edit;
+
+	if (i >= 0) {
+		note_write(vg, &vg->notes[i], "delete", NULL);
+		free(vg->notes[i].text);
+		vg->nnotes--;
+		memmove(vg->notes + i, vg->notes + i + 1,
+			(vg->nnotes - (size_t)i) * sizeof *vg->notes);
+	}
+	note_close(vg);
+}
+
+// The box's OK: a new note added, a note's text changed, each with its
+// record written; a note emptied deleted; a new one empty, or a note
+// unchanged, nothing.
+static void note_ok(struct vg *vg)
+{
+	long i = vg->note_edit;
+	struct vg_note nt;
+
+	if (!*vg->note_text) {
+		note_delete(vg);
+		return;
+	}
+	if (i >= 0 && strcmp(vg->notes[i].text, vg->note_text) != 0) {
+		free(vg->notes[i].text);
+		vg->notes[i].text = xstrdup(vg->note_text);
+		note_write(vg, &vg->notes[i], "edit", vg->note_sel);
+	} else if (i < 0) {
+		notes_read(vg, 0); // Past the ids written by any other.
+		memset(&nt, 0, sizeof nt);
+		nt.id = vg->note_next++;
+		memcpy(nt.where, vg->note_where, sizeof nt.where);
+		nt.x = vg->note_x;
+		nt.y = vg->note_y;
+		nt.text = xstrdup(vg->note_text);
+		vg->notes = xrealloc(vg->notes,
+				     (vg->nnotes + 1) * sizeof *vg->notes);
+		vg->notes[vg->nnotes++] = nt;
+		note_write(vg, &nt, "add", vg->note_sel);
+	}
+	note_close(vg);
+}
+
+// A key while the box is open: Enter OK, Esc closes it, BackSpace takes
+// back a character, a printable one is typed.
+static void note_key(struct vg *vg, KeySym k)
+{
+	size_t n = strlen(vg->note_text);
+
+	if (k == XK_Escape) {
+		note_close(vg);
+	} else if (k == XK_Return || k == XK_KP_Enter) {
+		note_ok(vg);
+	} else if (k == XK_BackSpace && n) {
+		vg->note_text[n - 1] = 0;
+	} else if (k >= XK_space && k <= XK_asciitilde &&
+		   n + 1 < sizeof vg->note_text) {
+		vg->note_text[n] = (char)k;
+		vg->note_text[n + 1] = 0;
+	}
+}
+
+// The box open, in pixels of the frame (y up): b its whole, the field
+// of the text, and the buttons OK and Delete (left, bottom, right, top
+// each); below and right of its point, within the window.
+struct note_box {
+	double b[4], field[4], ok[4], del[4];
+};
+
+static double row_h(void)
+{
+	return VG_CAP * 4 / 3 + (2 * PAD_Y);
+}
+
+static struct note_box note_box(const struct vg *vg)
+{
+	struct note_box nb;
+	double px = 0;
+	double py = 0;
+	double h = row_h();
+	double w = fmax(NOTE_FIELD, stroke_width(vg->note_text, VG_CAP) +
+					    (2 * PAD_X) + VG_CAP);
+	double ok = stroke_width("OK", VG_CAP) + (2 * PAD_X);
+	double del = stroke_width("Delete", VG_CAP) + (2 * PAD_X);
+	double left = 0;
+	double top = 0;
+
+	w = fmin(w, vg->w - (4 * NOTE_GAP));
+	pixel_of(vg, vg->note_x, vg->note_y, &px, &py);
+	left = fmax(0, fmin(px + NOTE_GAP, vg->w - w - (2 * NOTE_GAP)));
+	top = vg->h - py - NOTE_GAP;
+	top = fmin(vg->h - vg->top, fmax(top, (3 * h) + (4 * NOTE_GAP)));
+	nb.b[0] = left;
+	nb.b[2] = left + w + (2 * NOTE_GAP);
+	nb.b[3] = top;
+	nb.b[1] = top - (3 * h) - (4 * NOTE_GAP);
+	nb.field[0] = left + NOTE_GAP;
+	nb.field[2] = nb.b[2] - NOTE_GAP;
+	nb.field[3] = top - NOTE_GAP - h;
+	nb.field[1] = nb.field[3] - h - NOTE_GAP;
+	nb.del[2] = nb.field[2];
+	nb.del[0] = nb.del[2] - del;
+	nb.del[3] = nb.field[1] - NOTE_GAP;
+	nb.del[1] = nb.b[1] + NOTE_GAP;
+	nb.ok[2] = nb.del[0] - NOTE_GAP;
+	nb.ok[0] = nb.ok[2] - ok;
+	nb.ok[1] = nb.del[1];
+	nb.ok[3] = nb.del[3];
+	return nb;
+}
+
+// Whether pixel (x, y) of the frame is in box b.
+static int in_box(const double b[4], double x, double y)
+{
+	return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+}
+
+// The outline of box b.
+static void outline(const double b[4])
+{
+	glBegin(GL_LINE_LOOP);
+	glVertex2d(b[0] + PIXEL_MIDDLE, b[1] + PIXEL_MIDDLE);
+	glVertex2d(b[2] - PIXEL_MIDDLE, b[1] + PIXEL_MIDDLE);
+	glVertex2d(b[2] - PIXEL_MIDDLE, b[3] - PIXEL_MIDDLE);
+	glVertex2d(b[0] + PIXEL_MIDDLE, b[3] - PIXEL_MIDDLE);
+	glEnd();
+}
+
+// A press of the left button at pixel (px, py) of the window while the
+// box is open: OK or Delete if on one; elsewhere nothing.
+static void note_press(struct vg *vg, int px, int py)
+{
+	struct note_box nb = note_box(vg);
+
+	if (in_box(nb.ok, px, vg->h - py)) {
+		note_ok(vg);
+	} else if (in_box(nb.del, px, vg->h - py)) {
+		note_delete(vg);
+	}
+}
+
+// The box open: its title, the field with the text typed (its end, if
+// too long) and a caret, and the buttons.
+static void note_box_draw(struct vg *vg)
+{
+	struct note_box nb = note_box(vg);
+	char title[COUNT_LEN];
+	const char *t = vg->note_text;
+	double room = nb.field[2] - nb.field[0] - (2 * PAD_X) - VG_CAP;
+
+	if (vg->note_edit >= 0) {
+		(void)snprintf(title, sizeof title, "note %ld",
+			       vg->notes[vg->note_edit].id);
+	} else {
+		(void)snprintf(title, sizeof title, "new note");
+	}
+	while (*t && stroke_width(t, VG_CAP) > room) {
+		t++;
+	}
+	vg_box_ground(vg, 1);
+	glRectd(nb.b[0], nb.b[1], nb.b[2], nb.b[3]);
+	glColor3dv(note_ink);
+	outline(nb.b);
+	vg_stroke(vg, nb.b[0] + NOTE_GAP + PAD_X,
+		  nb.b[3] - NOTE_GAP - PAD_Y - VG_CAP, title);
+	vg_box_text(vg);
+	outline(nb.field);
+	outline(nb.ok);
+	outline(nb.del);
+	vg_stroke(vg, nb.field[0] + PAD_X, nb.field[1] + PAD_Y + (VG_CAP / 3),
+		  t);
+	vg_stroke(vg, nb.ok[0] + PAD_X, nb.ok[1] + PAD_Y + (VG_CAP / 3), "OK");
+	vg_stroke(vg, nb.del[0] + PAD_X, nb.del[1] + PAD_Y + (VG_CAP / 3),
+		  "Delete");
+	// The caret, after the text.
+	glBegin(GL_LINES);
+	glVertex2d(nb.field[0] + PAD_X + stroke_width(t, VG_CAP) + 2,
+		   nb.field[1] + PAD_Y);
+	glVertex2d(nb.field[0] + PAD_X + stroke_width(t, VG_CAP) + 2,
+		   nb.field[3] - PAD_Y);
+	glEnd();
+}
+
+// The text of note i, over its marker in a box, in lines no wider than
+// NOTE_WRAP pixels, broken at spaces where it can be.
+static void note_show(struct vg *vg, size_t i, const double mb[4])
+{
+	char line[NOTE_ROWS][VG_NOTE_LEN];
+	char head[COUNT_LEN];
+	const char *t = vg->notes[i].text;
+	double w = 0;
+	double lh = HELP_LEAD;
+	double left = 0;
+	double bottom = 0;
+	double h = 0;
+	int n = 0;
+
+	(void)snprintf(head, sizeof head, "note %ld", vg->notes[i].id);
+	(void)snprintf(line[n++], sizeof line[0], "%s", head);
+	while (*t && n < NOTE_ROWS) {
+		size_t k = strlen(t);
+		char *sp = NULL;
+
+		// No wider than the most characters of NOTE_WRAP and some.
+		k = k < NOTE_CHARS ? k : NOTE_CHARS;
+		(void)snprintf(line[n], sizeof line[n], "%.*s", (int)k, t);
+		while (k > 1 && stroke_width(line[n], VG_CAP) > NOTE_WRAP) {
+			line[n][--k] = 0;
+		}
+		sp = strrchr(line[n], ' ');
+		if (t[k] && sp && sp > line[n]) {
+			k = (size_t)(sp - line[n]);
+			*sp = 0;
+		}
+		t += k;
+		t += strspn(t, " ");
+		n++;
+	}
+	for (int k = 0; k < n; k++) {
+		w = fmax(w, stroke_width(line[k], VG_CAP));
+	}
+	w += 2 * PAD_X;
+	h = (n * lh) + (2 * PAD_Y);
+	left = fmax(0, fmin(mb[0], vg->w - w));
+	bottom = mb[3] + NOTE_GAP;
+	if (bottom + h > vg->h - vg->top) {
+		bottom = mb[1] - NOTE_TAIL - NOTE_GAP - h;
+	}
+	vg_box_ground(vg, 1);
+	glRectd(left, bottom, left + w, bottom + h);
+	glColor3dv(note_ink);
+	outline((const double[4]){ left, bottom, left + w, bottom + h });
+	vg_stroke(vg, left + PAD_X, bottom + h - PAD_Y - VG_CAP, line[0]);
+	vg_box_text(vg);
+	for (int k = 1; k < n; k++) {
+		vg_stroke(vg, left + PAD_X,
+			  bottom + h - PAD_Y - VG_CAP - (k * lh), line[k]);
+	}
+}
+
+// The markers of the notes of the page or side shown, each a box with
+// its id over a tail down to its point; the text of the one under the
+// pointer, or the box open.
+static void notes_draw(struct vg *vg)
+{
+	char where[VG_FIND_LEN];
+	long hover = vg->down || vg->noting ? -1 :
+					      note_at(vg, vg->ptr_x, vg->ptr_y);
+	double b[4];
+
+	where_now(vg, where);
+	for (size_t i = 0; i < vg->nnotes; i++) {
+		char id[COUNT_LEN];
+
+		if (strcmp(vg->notes[i].where, where) != 0) {
+			continue;
+		}
+		marker_box(vg, i, b);
+		(void)snprintf(id, sizeof id, "%ld", vg->notes[i].id);
+		glColor3dv((long)i == hover ? note_lit : note_ink);
+		glRectd(b[0], b[1], b[2], b[3]);
+		glBegin(GL_TRIANGLES);
+		glVertex2d(b[0], b[1] - NOTE_TAIL);
+		glVertex2d(b[0], b[1]);
+		glVertex2d(b[0] + NOTE_TAIL, b[1]);
+		glEnd();
+		glColor3d(0, 0, 0);
+		outline(b);
+		vg_stroke(vg, b[0] + NOTE_PAD, b[1] + NOTE_PAD, id);
+	}
+	vg->note_hover = hover;
+	if (hover >= 0) {
+		marker_box(vg, (size_t)hover, b);
+		note_show(vg, (size_t)hover, b);
+	}
+	if (vg->noting) {
+		note_box_draw(vg);
+	}
+}
+
 static void frame(struct vg *vg)
 {
 	// The help's lines, as the note of schview: a capital and two thirds
@@ -912,6 +1612,7 @@ static void frame(struct vg *vg)
 		vg_stroke(vg, PAD_X, top - PAD_Y - VG_CAP - ((double)k * lh),
 			  vg->viewer->help[k]);
 	}
+	notes_draw(vg);
 	if (*vg->shot) {
 		take_shot(vg);
 	}
@@ -1035,6 +1736,19 @@ static int x_lost(Display *d)
 	exit(2);
 }
 
+// The path of a file of the viewer's into p of size n: given, "" for
+// "-"; with none given, path and ext.  Whether it fits.
+static int beside(char *p, size_t n, const char *given, const char *path,
+		  const char *ext)
+{
+	int r = snprintf(p, n, "%s%s", given ? given : path, given ? "" : ext);
+
+	if (given && !strcmp(given, "-")) {
+		*p = 0;
+	}
+	return r >= 0 && (size_t)r < n;
+}
+
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 {
 	// Four samples and linear light, or none; then without linear light.
@@ -1072,31 +1786,39 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	int n = 0;
 	long pid = 0;
 	int a = 1; // The first file argument.
+	const char *sel = NULL;
+	const char *notes = NULL;
 
 	vg->viewer = v;
 	who = v->name;
 	catch_signals();
 	(void)XSetErrorHandler(x_error);
 	(void)XSetIOErrorHandler(x_lost);
-	if (argc > 2 && !strcmp(argv[1], "-s")) {
-		a = 3;
+	// The options before the files: -s FILE, -n FILE.
+	while (a + 1 < argc &&
+	       (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n"))) {
+		if (argv[a][1] == 's') {
+			sel = argv[a + 1];
+		} else {
+			notes = argv[a + 1];
+		}
+		a += 2;
 	}
 	if (argc <= a || argv[a][0] == '-') {
-		(void)fprintf(stderr, "usage: %s [-s FILE] FILE.vec...\n",
+		(void)fprintf(stderr,
+			      "usage: %s [-s FILE] [-n FILE] FILE.vec...\n",
 			      v->name);
 		exit(2);
 	}
-	// The file of the selection: -s FILE, - for none; else beside the
-	// first file.
-	if (snprintf(vg->sel_path, sizeof vg->sel_path, "%s%s",
-		     a == 3 ? argv[2] : argv[a],
-		     a == 3 ? "" : ".sel") >= (int)sizeof vg->sel_path) {
+	// The files of the selection and of the notes: as given, - for
+	// none; else beside the first file.
+	if (!beside(vg->sel_path, sizeof vg->sel_path, sel, argv[a], ".sel") ||
+	    !beside(vg->note_path, sizeof vg->note_path, notes, argv[a],
+		    ".notes")) {
 		(void)fprintf(stderr, "%s: too long a path\n", v->name);
 		exit(2);
 	}
-	if (a == 3 && !strcmp(argv[2], "-")) {
-		*vg->sel_path = 0;
-	}
+	notes_read(vg, 1);
 	vg->dpy = XOpenDisplay(NULL);
 	if (!vg->dpy) {
 		(void)fprintf(stderr, "%s: no display\n", v->name);
@@ -1310,6 +2032,13 @@ static void click(struct vg *vg, int px, int py)
 	struct vg_point w = vg_point_at(vg, px, py);
 	int part = -1;
 
+	// On a note's marker, its box.
+	if (*vg->note_path && note_at(vg, px, py) >= 0) {
+		vg->note_want = 1;
+		vg->want_x = px;
+		vg->want_y = py;
+		return;
+	}
 	if (group_click(vg, px, py)) {
 		return;
 	}
@@ -2278,8 +3007,10 @@ static int mouse(struct vg *vg, XEvent *e, int asked)
 {
 	unsigned b = e->xbutton.button;
 
-	if (e->type == ButtonPress &&
-	    (b == BUTTON_WHEEL_UP || b == BUTTON_WHEEL_DOWN)) {
+	if (e->type == ButtonPress && vg->noting && b == BUTTON_SELECT) {
+		note_press(vg, e->xbutton.x, e->xbutton.y);
+	} else if (e->type == ButtonPress &&
+		   (b == BUTTON_WHEEL_UP || b == BUTTON_WHEEL_DOWN)) {
 		wheel(vg, from_middle(vg, e->xbutton.x, e->xbutton.y),
 		      b == BUTTON_WHEEL_UP ? 1 : -1);
 	} else if (e->type == ButtonPress && !vg->down &&
@@ -2304,6 +3035,13 @@ static int mouse(struct vg *vg, XEvent *e, int asked)
 			      vg->viewer->move(vg, left ? -1 : e->xmotion.x,
 					       left ? -1 : e->xmotion.y)) ||
 			     asked;
+		// A note's marker the pointer comes to or leaves.
+		vg->ptr_x = left ? -1 : e->xmotion.x;
+		vg->ptr_y = left ? -1 : e->xmotion.y;
+		if (!vg->noting &&
+		    note_at(vg, vg->ptr_x, vg->ptr_y) != vg->note_hover) {
+			vg->redraw = 1;
+		}
 	} else {
 		return 0;
 	}
@@ -2316,6 +3054,10 @@ static void common_key(struct vg *vg, KeySym k)
 {
 	if (vg->searching) {
 		search_key(vg, k);
+		return;
+	}
+	if (vg->noting) {
+		note_key(vg, k);
 		return;
 	}
 	if (k == XK_q) {
@@ -2381,6 +3123,16 @@ static void event(struct vg *vg, XEvent *e)
 	} else if (k == XK_BackSpace && !vg->searching &&
 		   (e->xkey.state & (unsigned)Mod1Mask)) {
 		go_back(vg);
+	} else if (k == XK_o && !vg->searching && !vg->noting &&
+		   *vg->note_path) {
+		// A note's box at the pointer, in the window.
+		vg->note_want = 1;
+		vg->want_x = e->xkey.x < 0	? 0 :
+			     e->xkey.x >= vg->w ? vg->w - 1 :
+						  e->xkey.x;
+		vg->want_y = e->xkey.y < 0	? 0 :
+			     e->xkey.y >= vg->h ? vg->h - 1 :
+						  e->xkey.y;
 	} else if (!mouse(vg, e, asked)) {
 		common_key(vg, k);
 	}
@@ -2474,16 +3226,13 @@ static char *sel_key(struct vg *vg)
 // After the events and the commands of a pass of the loop: what they
 // said of the selection, or with nothing said but the selection
 // changed (a command, Esc, a click on nothing), the selection said
-// anew quietly; the file written if it says other than it did.
+// anew quietly (for a note too); the file, if any, written if it says
+// other than it did.
 static void sel_keep(struct vg *vg)
 {
 	char *key = NULL;
 	char *text = NULL;
 
-	if (!*vg->sel_path) {
-		vg->nsaying = 0;
-		return;
-	}
 	key = sel_key(vg);
 	if (!vg->nsaying && (!vg->told_key || strcmp(key, vg->told_key))) {
 		vg->quiet = 1;
@@ -2509,6 +3258,9 @@ static void sel_keep(struct vg *vg)
 		vg->told_key = key;
 	} else {
 		free(key);
+	}
+	if (!*vg->sel_path) {
+		return;
 	}
 	text = sel_text(vg);
 	if (vg->kept && !strcmp(text, vg->kept)) {
@@ -2555,6 +3307,10 @@ void vg_loop(struct vg *vg, const double box[4])
 			event(vg, &e);
 		}
 		sel_keep(vg);
+		if (vg->note_want) {
+			note_open(vg);
+			vg->redraw = 1;
+		}
 		if (vg->redraw) {
 			vg->redraw = 0;
 			frame(vg);

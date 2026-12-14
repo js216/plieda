@@ -8,6 +8,8 @@ schview \- show the pages of a schematic
 .B schview
 .RB [ \-s
 .IR file ]
+.RB [ \-n
+.IR file ]
 .I sheet.vec
 .SH DESCRIPTION
 .I Schview
@@ -73,8 +75,8 @@ best match (Enter keeps
 it, Esc goes back), n and N the next and previous match, Space fit, F5
 reload, Alt+BackSpace back to the page and view before the last jump
 (a port, a search kept, page or net from stdin), Esc deselect, i the
-light view (the drawing black on white, as printed) on and off, ? help,
-q quit.
+light view (the drawing black on white, as printed) on and off, o a
+note (below), ? help, q quit.
 The view starts dark.
 The search finds nets too, by name or by the text of a flag or label.
 Past the designators and names (and nets), it finds a part by its
@@ -102,6 +104,20 @@ and
 .B page
 .IR N .
 .PP
+The o key opens a box at the pointer for a note: a remark on what is
+there, kept in the file of the notes (below) for whoever reads it.
+The box takes printable characters and BackSpace; Enter or its OK
+button keeps the note, Esc closes the box, its Delete button deletes
+the note.
+While it is open, the keys go to it, and the left button to its
+buttons alone.
+A note shows as a marker, its number in a box over a tail down to its
+point, on its page alone.
+The pointer over a marker shows the note's text; a click on the
+marker, or o over it, opens its box again: OK keeps the text as
+edited, a text emptied or Delete deletes the note.
+Notes print nothing on stdout.
+.PP
 A reload (F5 or
 .BR reload )
 that cannot read the file, gone, unreadable, empty or ending mid-line
@@ -126,6 +142,14 @@ rather than in
 .IB sheet.vec .sel\fR;
 .B \-s \-
 keeps it in none.
+.TP
+.BI "\-n " file
+keep the notes in
+.I file
+rather than in
+.IB sheet.vec .notes\fR;
+.B \-n \-
+keeps none, and o does nothing.
 .SH FILES
 .TP
 .IB sheet.vec .sel
@@ -170,6 +194,72 @@ Beside a board's generated files (out/), this file is the viewer's,
 not an output of the build.
 A directory that cannot be written in is told once on stderr; the
 viewer goes on without the file.
+.TP
+.IB sheet.vec .notes
+the notes, beside the first file given, unless
+.B \-n
+says otherwise; read at the start for the notes made before.
+Schview appends a line to it for each note added, edited or
+deleted, each line written whole at once, and never rewrites it, so
+a reader following it (as
+.BR "tail \-f" )
+sees whole lines.
+Readers pass over lines they do not know.
+A line:
+.PP
+.nf
+\fBnote\fP \fIID OP TIME\fP \fBpage\fP \fIN\fP \fBat\fP \fIX Y SEL\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+.fi
+.PP
+.I ID
+is the note's number, ascending through the file, one note's alone;
+.I OP
+.BR add ,
+.B edit
+or
+.BR delete ;
+.I TIME
+UTC, as in the selection file;
+.BI page " N"
+the page the note is on;
+.I X Y
+the note's point, in points of the page, as in a
+.B path
+line.
+.I SEL
+is
+.B sel
+and the lines of the selection file but its first two, as they were
+when the note's box opened, joined by
+.B " ; "
+on the one line; with nothing selected,
+.B under
+and the lines a click at the point would print, or
+.BR "under none" .
+.I TEXT
+is the note's text, in double quotes, a
+.B \(dq
+in it as
+.B \e"
+and a
+.B \e
+as
+.BR \e\e .
+A
+.B delete
+line ends after the point.
+For example:
+.PP
+.nf
+note 1 add 2026-12-14T22:13:43Z page 1 at 307.875 650.249 sel net +5V ; pins C102.1 U101.3 U102.1 ; wire power_test.sch:87 resistor rled 1.00K down from u.OUT ; ends R101.1 U101.3 ; path 319.170 633.700 319.170 648.100 268.770 648.100 text "this wire should be straight"
+note 2 add 2026-12-14T22:13:46Z page 1 at 855.300 91.875 under none text "empty corner: \e"quoted\e" \e\eback"
+note 1 edit 2026-12-14T22:13:53Z page 1 at 307.875 650.249 sel select fixture.power.local.dfeed text "this wire should be level"
+note 2 delete 2026-12-14T22:15:28Z page 1 at 855.300 91.875
+.fi
+.PP
+The notes stay after the viewer ends.
+A file that cannot be written is told once on stderr; the notes are
+kept in the window alone.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
@@ -195,6 +285,10 @@ the reader of stdout gone; the viewer goes on;
 .TP
 .IB schview ": cannot write " FILE " (" REASON "); the selection is not kept"
 the selection file could not be written, told once; the viewer goes on.
+.TP
+.IB schview ": cannot write " FILE " (" REASON "); the notes are kept in the window alone"
+the file of the notes could not be written, told once; the viewer
+goes on.
 .PP
 Every exit says why on stderr first:
 .IB schview ": quit (q)" ,

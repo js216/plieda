@@ -8,6 +8,8 @@ pcbview \- show the layers of a board
 .B pcbview
 .RB [ \-s
 .IR file ]
+.RB [ \-n
+.IR file ]
 .I layer.vec
 \&...
 .SH DESCRIPTION
@@ -89,7 +91,7 @@ or name, each key selecting the best match (Enter keeps it, Esc goes
 back), n and N the next and
 previous match; Alt+BackSpace back to the view before the last search
 jump; l the layer bar; Space fit; F5 reload; Esc
-deselect; ? help; q quit.
+deselect; o a note (below); ? help; q quit.
 The search finds nets too, by name.
 Past the designators and names (and nets), it finds a part by its
 value, its symbol or any field but where it is (page, side, rot, at),
@@ -97,6 +99,20 @@ case aside, anywhere in the text; these matches come after all others.
 A search that matches nothing says
 .BI "no part matches " TEXT
 in the corner, till the next key or click.
+.PP
+The o key opens a box at the pointer for a note: a remark on what is
+there, kept in the file of the notes (below) for whoever reads it.
+The box takes printable characters and BackSpace; Enter or its OK
+button keeps the note, Esc closes the box, its Delete button deletes
+the note.
+While it is open, the keys go to it, and the left button to its
+buttons alone.
+A note shows as a marker, its number in a box over a tail down to its
+point, on its side, in either view, alone.
+The pointer over a marker shows the note's text; a click on the
+marker, or o over it, opens its box again: OK keeps the text as
+edited, a text emptied or Delete deletes the note.
+Notes print nothing on stdout.
 .PP
 The realistic view shows the side seen as the board will be made,
 flat, in the default colors of KiCad's 3D viewer: the ground of the
@@ -172,6 +188,14 @@ rather than in
 .IB layer.vec .sel\fR;
 .B \-s \-
 keeps it in none.
+.TP
+.BI "\-n " file
+keep the notes in
+.I file
+rather than in
+.IB layer.vec .notes\fR;
+.B \-n \-
+keeps none, and o does nothing.
 .SH FILES
 .TP
 .IB layer.vec .sel
@@ -211,6 +235,72 @@ Beside a board's generated files (out/), this file is the viewer's,
 not an output of the build.
 A directory that cannot be written in is told once on stderr; the
 viewer goes on without the file.
+.TP
+.IB layer.vec .notes
+the notes, beside the first file given, unless
+.B \-n
+says otherwise; read at the start for the notes made before.
+Pcbview appends a line to it for each note added, edited or
+deleted, each line written whole at once, and never rewrites it, so
+a reader following it (as
+.BR "tail \-f" )
+sees whole lines.
+Readers pass over lines they do not know.
+A line:
+.PP
+.nf
+\fBnote\fP \fIID OP TIME\fP \fBview top\fP|\fBbottom\fP \fBat\fP \fIX Y SEL\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+.fi
+.PP
+.I ID
+is the note's number, ascending through the file, one note's alone;
+.I OP
+.BR add ,
+.B edit
+or
+.BR delete ;
+.I TIME
+UTC, as in the selection file;
+.B view top
+or
+.B view bottom
+the side the board was seen from, on which alone the note shows;
+.I X Y
+the note's point, in mm of the board, as on stdout.
+.I SEL
+is
+.B sel
+and the lines of the selection file but its first two, as they were
+when the note's box opened, joined by
+.B " ; "
+on the one line; with nothing selected,
+.B under
+and the lines a click at the point would print, or
+.BR "under none" .
+.I TEXT
+is the note's text, in double quotes, a
+.B \(dq
+in it as
+.B \e"
+and a
+.B \e
+as
+.BR \e\e .
+A
+.B delete
+line ends after the point.
+For example:
+.PP
+.nf
+note 1 add 2026-12-14T22:17:37Z view top at 123.8495 162.8902 sel net GND text "trace too close to the pad"
+note 2 add 2026-12-14T22:17:39Z view top at 152.8330 155.4485 under select fixture.mount.hs2 ; pad H108.1 F.Cu 152.5270 154.9400 GND text "hole"
+note 3 add 2026-12-14T22:17:42Z view bottom at 141.0829 94.7398 under net 15V_GND ; track 15V_GND B.Cu 2.5000 132.0800 101.3460 135.6300 101.3460 text "bottom note"
+note 2 delete 2026-12-14T22:18:02Z view top at 152.8330 155.4485
+.fi
+.PP
+The notes stay after the viewer ends.
+A file that cannot be written is told once on stderr; the notes are
+kept in the window alone.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
@@ -236,6 +326,10 @@ the reader of stdout gone; the viewer goes on;
 .TP
 .IB pcbview ": cannot write " FILE " (" REASON "); the selection is not kept"
 the selection file could not be written, told once; the viewer goes on.
+.TP
+.IB pcbview ": cannot write " FILE " (" REASON "); the notes are kept in the window alone"
+the file of the notes could not be written, told once; the viewer
+goes on.
 .PP
 Every exit says why on stderr first:
 .IB pcbview ": quit (q)" ,
