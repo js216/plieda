@@ -367,8 +367,13 @@ An exact place not clear is the fault no room for the via.
 by PIN2: no via, joining the plane through PIN2's via by copper a
 statement (decap, on, path, track, width) lays between them; PIN2 of
 its net, not itself by another; PIN2 ending with no via is a fault.
-A via statement of a pin with no via to turn, or of a pin an earlier
-via statement names, is a fault.
+Of a pin of a net with no plane but an area, a via statement gives
+its pad a via, on a neck, placed as a plane pad's, standing in the
+net's areas on every layer it reaches and joined by them, a stitch to
+the area on the other side; it joins no other copper instead, so no
+room for it is a fault, and the neck is no track doubling the area.
+A via statement of a pin with no via to turn (of no plane, area or on
+statement), or of a pin an earlier via statement names, is a fault.
 .TP
 .B on
 LAYER NET puts all its tracks on that signal layer (not for plane

@@ -46,7 +46,8 @@ the bridge that fits between them, is laid anew square after the
 others, where a way is found that keeps every tee on it; else its
 copper stays.
 .PP
-A round lays, in order: kept copper, decoupling tracks, plane vias,
+A round lays, in order: kept copper, decoupling tracks, plane vias and the vias of
+an area's pads its via statements ask,
 vias for on LAYER PIN PIN, track statements, then the tracks of fork,
 path, width PIN PIN and on LAYER PIN PIN in source order, then the
 other connections net by net; last, pads with no via room join their
@@ -67,7 +68,8 @@ Two pads that a bridge may join are joined by it where it keeps every
 rule.
 A plane pad's via goes on a neck at the nearest clear place straight
 out of the pad, else straight along x or y another way, keeping viagap,
-maskweb, drillgap and clearance; via statements turn it, and vias at
+maskweb, drillgap and clearance; via statements turn it, and give a
+pad of an area's net one (pcb(5), via), and vias at
 an exact place a statement gives are laid before the others, their
 necks narrowed just enough to pass straight by a neighbour's via
 .RI ( pcb (5),

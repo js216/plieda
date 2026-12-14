@@ -6224,6 +6224,18 @@ static int blocks_pad(const struct router *rt, int n, const char *key,
 
 static int pin_on_plane(const struct router *rt, int n, struct pcb_end p);
 
+// Whether pad key of net n has its via: a connection of it to one.
+static int has_via_link(const struct router *rt, int n, const char *key)
+{
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		if (rt->b.link[l].net == n && !strcmp(rt->b.link[l].a, key) &&
+		    !strcmp(rt->b.link[l].b, "via")) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
@@ -6235,6 +6247,9 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	char *key = NULL;
 	double at[2] = { 0, 0 };
 	int ok = 1;
+	// Of an area's net: a via its statement asks for, joining no other
+	// copper in its stead.
+	int area = rt->b.net[n].plane < 0;
 
 	vp.e = e;
 	vp.q = &rt->b.part[e->part];
@@ -6251,7 +6266,8 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	}
 	key = pcb_pad_key(&rt->b, e->part, e->pad);
 	vp.w = pcb_neck_width(&rt->b, e->part, e->pad, n);
-	if (has_link(rt, n, key, 0) || blocks_pad(rt, n, key, vp.q)) {
+	if ((area ? has_via_link(rt, n, key) : has_link(rt, n, key, 0)) ||
+	    blocks_pad(rt, n, key, vp.q)) {
 		free(key);
 		return 1; // Kept, or a block's.
 	}
@@ -6280,6 +6296,8 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 			add_via(rt, &vp, key, at);
 		} else if (exact(&vp)) {
 			ok = 0; // The place its statement says, or none.
+		} else if (area) {
+			ok = 0;
 		} else if (has_link(rt, n, key, 1) ||
 			   (join &&
 			    (decap_way(rt, n, key) || decap_later(rt, n, e)))) {
@@ -6317,6 +6335,40 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	}
 	free(key);
 	return ok;
+}
+
+// Whether a via statement names the pin of pad e (via_way's test).
+static int via_stated(const struct router *rt, const struct pcb_end *e)
+{
+	const struct fp *f = rt->b.part[e->part].fp;
+
+	for (size_t i = 0; f && i < rt->b.nstmt; i++) {
+		const struct pcb_stmt *st = &rt->b.stmt[i];
+		struct pcb_end at = { 0, 0 };
+
+		if (pcb_is_via(st) && pcb_pin(&rt->b, st->w[1], &at) &&
+		    at.part == e->part &&
+		    (pcb_one_pad(st->w[1]) ? at.pad == e->pad :
+					     !strcmp(f->pad[at.pad].name,
+						     f->pad[e->pad].name))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Gives each pad of net n, of no plane but of an area, that a via
+// statement names its via, on a neck, as pad_via gives a plane pad's:
+// the via joins the net's areas on the other layers.
+static void area_vias(struct router *rt, int n, int join)
+{
+	for (size_t j = 0; j < rt->b.net[n].nend && !spent(rt); j++) {
+		const struct pcb_end *e = &rt->b.net[n].end[j];
+
+		if (rt->b.part[e->part].placed && via_stated(rt, e)) {
+			pad_via(rt, n, e, join);
+		}
+	}
 }
 
 // Gives each pad of plane net n a via, on a neck track: the nearest
@@ -9596,6 +9648,8 @@ static void plane_vias(struct router *rt, const int *order, int join)
 			for (size_t o = 0; o < rt->b.nnet; o++) {
 				if (rt->b.net[order[o]].plane >= 0) {
 					vias(rt, order[o], join);
+				} else if (pcb_net_area(&rt->b, order[o])) {
+					area_vias(rt, order[o], join);
 				}
 			}
 		}

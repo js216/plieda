@@ -931,6 +931,8 @@ int pcb_spoked(const struct pcb *b, const struct pcb_region *r, size_t q,
 double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
 		  size_t k, struct pg_set *gap, struct pg_set *spokes,
 		  double in[PCB_SPOKES][2], double out[PCB_SPOKES][2]);
+// Whether net n has an area (area NET on LAYER ...).
+int pcb_net_area(const struct pcb *b, int n);
 // Whether net n is a ground: its name holds GND.
 int pcb_ground(const struct pcb *b, int n);
 // A decoupling capacitor: the part, its pad on the supply net, and the

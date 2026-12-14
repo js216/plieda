@@ -5450,7 +5450,17 @@ static int via_to_turn(const struct pcb *b, struct pcb_end p, int n)
 			return 1;
 		}
 	}
-	return n < 0 || b->net[n].plane >= 0;
+	return n < 0 || b->net[n].plane >= 0 || pcb_net_area(b, n);
+}
+
+int pcb_net_area(const struct pcb *b, int n)
+{
+	for (size_t l = 0; n >= 0 && l < b->nregion; l++) {
+		if (b->region[l].area && b->region[l].net == n) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
 // Faults a via statement of a pin an earlier one names too: the last
@@ -5522,9 +5532,10 @@ static void read_vias(struct pcb *b)
 
 			pcb_error(b, st->line,
 				  "%s: %s has no via to turn: a via statement "
-				  "turns a pad's via to its net's plane, and "
-				  "net %s has none; a via to another layer is "
-				  "made by on LAYER PIN PIN",
+				  "turns a pad's via to its net's plane, or "
+				  "gives it one to its net's areas, and net %s "
+				  "has neither; a via to another layer is made "
+				  "by on LAYER PIN PIN",
 				  all, st->w[1],
 				  b->net[pcb_net_of(b, p.part, p.pad)].name);
 			free(all);
