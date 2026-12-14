@@ -1625,6 +1625,7 @@ static size_t add_part(struct reader *rd, const struct sch_part *q,
 	rd->s->part = grow(rd->s->part, k, sizeof *rd->s->part);
 	rd->s->part[rd->s->npart++] = *q;
 	rd->s->part[k].tie = -1;
+	rd->s->part[k].hung = -1;
 	rd->s->part[k].aligned = -1;
 	rd->s->part[k].align_to[0] = rd->s->part[k].align_to[1] = -1;
 	rd->s->part[k].first_unit = -1;
@@ -2071,21 +2072,28 @@ static void padded_box(const struct sch_part *q, double pad, double b[4])
 	b[3] += pad;
 }
 
-#define TITLE_GAP 0.5 // Between a group's title and its parts, in units.
+#define TITLE_GAP 0.5 // Between a group's title and its parts, in units,
+#define TITLE_LINE 1 // and the room it keeps past that for a line.
 
 static int in_units(const struct reader *rd, size_t i);
 
-// Whether part q is of the group of path g, or a group in it.
-static int of_group(const struct sch_part *q, const char *g)
+// Whether part q of the page s is of the group of path g, or a group in
+// it: a flag as the part it stands on.
+static int of_group(const struct sch *s, const struct sch_part *q,
+		    const char *g)
 {
 	size_t len = strlen(g);
 
+	if (q->dev->shape->flag && q->hung >= 0) {
+		q = &s->part[q->hung];
+	}
 	return !strncmp(q->name, g, len) && q->name[len] == '.';
 }
 
 // The box a text statement t of a group keeps for its title, in units:
 // TITLE_GAP out from the box of the bodies and labels of the group's
-// parts placed (in_units), on the side its badge statement says, else
+// parts placed (in_units), and of the flags they stand on, and
+// TITLE_LINE deeper, for a line between, on the side its badge statement says, else
 // above, centred on it; returns 0 if none of its parts is placed yet,
 // and a part of the group into *part.
 static int title_box(const struct reader *rd, const struct sch_text *t,
@@ -2106,8 +2114,7 @@ static int title_box(const struct reader *rd, const struct sch_text *t,
 		const struct sch_part *q = &rd->s->part[i];
 		double c[4];
 
-		if (!in_units(rd, i) || q->dev->shape->flag ||
-		    !of_group(q, t->group)) {
+		if (!in_units(rd, i) || !of_group(rd->s, q, t->group)) {
 			continue;
 		}
 		sch_box(q, c);
@@ -2120,16 +2127,21 @@ static int title_box(const struct reader *rd, const struct sch_text *t,
 				break;
 			}
 		}
-		*part = i;
-		any = 1;
+		if (!q->dev->shape->flag) {
+			*part = i;
+			any = 1;
+		}
 	}
 	if (!any) {
 		return 0;
 	}
+	// Room for a line between the title and the parts, TITLE_LINE.
 	if (way == SCH_U || way == SCH_D) {
+		h += TITLE_LINE;
 		b[0] = ((e[0] + e[2]) / 2) - (w / 2);
 		b[1] = way == SCH_U ? e[3] + TITLE_GAP : e[1] - TITLE_GAP - h;
 	} else {
+		w += TITLE_LINE;
 		b[0] = way == SCH_R ? e[2] + TITLE_GAP : e[0] - TITLE_GAP - w;
 		b[1] = ((e[1] + e[3]) / 2) - (h / 2);
 	}
@@ -2147,7 +2159,7 @@ static long on_title(const struct reader *rd, const struct sch_part *q,
 		double tb[4];
 		size_t part = 0;
 
-		if (!of_group(q, rd->s->text[k].group) &&
+		if (!of_group(rd->s, q, rd->s->text[k].group) &&
 		    title_box(rd, &rd->s->text[k], tb, &part) &&
 		    overlap(a, tb)) {
 			return (long)part;
@@ -9104,6 +9116,9 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	k = add_part(rd, &f, &pl);
 	r = &rd->pins[pid];
 	r->flagpart = (long)k;
+	if (!rd->s->part[r->part].dev->shape->flag) {
+		rd->s->part[k].hung = (long)r->part;
+	}
 	r->global = label ? NULL : f.name;
 	r->used = 1;
 	rd->pins[rd->base[k]].used = 1;

@@ -125,7 +125,8 @@
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
 #define CENTRE_ROUNDS 12 // How many times the centres stand again at most.
 #define TITLE_GAP 0.5 // Between a group's title and its parts, in units,
-#define TITLE_STEPS 4 // and the most half units further it may stand.
+#define TITLE_STEPS 4 // and the most half units further it may stand;
+#define TITLE_LINE 2 // the half units the router keeps it out, for a line.
 #define BUS_FAR 20 // How far out from its pins a bus may run, in units.
 #define BUS_WHY 160 // The longest reason a bus was not wired straight.
 // The room, in grid units, a block standing low or over a group keeps
@@ -5504,9 +5505,11 @@ static void write_notes(struct draw *dr, const double room[4])
 	about_records(dr);
 }
 
-// The box of the bodies and labels of the parts of group g, in points
-// of the drawing, into e.
-static void title_group_box(const struct draw *dr, const char *g, double e[4])
+// The box of the bodies and labels of the parts of group g, and of the
+// flags they stand on, in points of the drawing, into e: the labels
+// where they stand, or before they are placed (said), on their side.
+static void title_group_box(struct draw *dr, const char *g, int said,
+			    double e[4])
 {
 	size_t len = strlen(g);
 
@@ -5514,11 +5517,18 @@ static void title_group_box(const struct draw *dr, const char *g, double e[4])
 	e[2] = e[3] = -BEST_NONE;
 	for (size_t k = 0; k < dr->sch.npart; k++) {
 		const struct sch_part *q = &dr->sch.part[k];
+		const struct sch_part *o = q->dev->shape->flag && q->hung >= 0 ?
+						   &dr->sch.part[q->hung] :
+						   q;
 		const struct label *l = &dr->labels[k];
+		struct label_try lt = { q->side, 0, 0, 0 };
+		struct text_at ta;
 		double c[4];
+		double xy[2] = { l->x, l->y };
 
-		if (q->dev->shape->flag || strncmp(q->name, g, len) != 0 ||
-		    q->name[len] != '.' || in_row(dr, 0, k)) {
+		if ((q->dev->shape->flag && q->hung < 0) ||
+		    strncmp(o->name, g, len) != 0 || o->name[len] != '.' ||
+		    in_row(dr, 0, (size_t)(o - dr->sch.part))) {
 			continue;
 		}
 		sch_box(q, c);
@@ -5527,18 +5537,86 @@ static void title_group_box(const struct draw *dr, const char *g, double e[4])
 		e[2] = fmax(e[2], c[2] * GRID);
 		e[3] = fmax(e[3], c[3] * GRID);
 		if (l->nline) {
-			e[0] = fmin(e[0], l->x);
-			e[1] = fmin(e[1], l->y);
-			e[2] = fmax(e[2], l->x + l->w);
-			e[3] = fmax(e[3], l->y + l->h);
+			if (said) {
+				label_spot(dr, q, &lt, xy);
+			}
+			e[0] = fmin(e[0], xy[0]);
+			e[1] = fmin(e[1], xy[1]);
+			e[2] = fmax(e[2], xy[0] + l->w);
+			e[3] = fmax(e[3], xy[1] + l->h);
 		}
+		if (q->dev->shape->flag && flag_box(dr, q, c, &ta)) {
+			e[0] = fmin(e[0], c[0]);
+			e[1] = fmin(e[1], c[1]);
+			e[2] = fmax(e[2], c[2]);
+			e[3] = fmax(e[3], c[3]);
+		}
+	}
+}
+
+// The box of the title of text statement t, in points of the drawing,
+// step half units past TITLE_GAP out from the box of its group's parts
+// (title_group_box, said as there), on the side its badge statement
+// says, else above, centred on it, and slid slide half units along it,
+// into b; returns that side, SCH_R ..., or -1 if slid past an end of
+// the box.
+static int title_spot(struct draw *dr, const struct sch_text *t, int said,
+		      int step, int slide, double b[4])
+{
+	double e[4];
+	double w = sch_text_width(t->text, TEXT);
+	double h = TEXT + DESCENT;
+	double d = (TITLE_GAP * GRID) + (step * GRID / 2);
+	int way = SCH_U;
+	int flat = 0;
+
+	for (size_t j = 0; j < dr->sch.nbadge; j++) {
+		if (!strcmp(dr->sch.badge[j].group, t->group)) {
+			way = dr->sch.badge[j].way;
+		}
+	}
+	flat = way == SCH_U || way == SCH_D;
+	title_group_box(dr, t->group, said, e);
+	b[0] = flat	    ? (e[0] + e[2] - w) / 2 :
+	       way == SCH_R ? e[2] + d :
+			      e[0] - d - w;
+	b[1] = !flat	    ? (e[1] + e[3] - h) / 2 :
+	       way == SCH_U ? e[3] + d :
+			      e[1] - d - h;
+	b[0 + !flat] += slide * GRID / 2;
+	b[2] = b[0] + w;
+	b[3] = b[1] + h;
+	// Slid off its group's span, it is no place.
+	if (slide && (b[!flat] < e[!flat] || b[2 + !flat] > e[2 + !flat])) {
+		return -1;
+	}
+	return way;
+}
+
+static void text_box_edges(struct draw *dr, const double b[4],
+			   struct sch_at pt);
+
+// Marks the edges of the grid within the room of the title of each text
+// statement of a group, TITLE_LINE further out than where the placing
+// kept it first (title_spot), so the router keeps off it and has room
+// for a line between it and the group.
+static void title_edges(struct draw *dr)
+{
+	const struct sch_at none = { INT_MIN, INT_MIN, 0 };
+
+	for (size_t i = 0; i < dr->sch.ntext; i++) {
+		double b[4];
+
+		(void)title_spot(dr, &dr->sch.text[i], 1, TITLE_LINE, 0, b);
+		text_box_edges(dr, b, none);
 	}
 }
 
 // Writes the text of each text statement of a group, its title, by
 // the group's parts, where the placing kept it room: TITLE_GAP out from
 // the box of their bodies and labels, on the side its badge statement
-// says, else above, centred on it; or a half unit further out, at most
+// says, else above, centred on it, or slid along it a half unit at a
+// time within its span, or so a half unit further out, at most
 // TITLE_STEPS, where it is clear of all that is drawn, the notes' boxes
 // and the titles before it (note_clear); never further, a warning
 // telling it.
@@ -5554,37 +5632,26 @@ static void write_titles(struct draw *dr, const double room[4])
 					       1) * sizeof *dr->note_box);
 	for (size_t i = 0; i < dr->sch.ntext; i++) {
 		const struct sch_text *t = &dr->sch.text[i];
-		const struct sch_badge *bd = NULL;
 		struct note_row nr = { r, { 0, 0, 0, 0 }, dr->nnote_box, 1, 0,
 				       0, SCH_U };
-		double w = sch_text_width(t->text, TEXT);
-		double h = TEXT + DESCENT;
 		int ok = 0;
 
-		for (size_t j = 0; j < dr->sch.nbadge; j++) {
-			if (!strcmp(dr->sch.badge[j].group, t->group)) {
-				bd = &dr->sch.badge[j];
-				nr.way = bd->way;
-			}
-		}
-		title_group_box(dr, t->group, nr.e);
+		title_group_box(dr, t->group, 0, nr.e);
 		nr.foot = all_in_row(dr, t->group);
 		for (int step = 0; !ok && step <= TITLE_STEPS; step++) {
-			double d = (TITLE_GAP * GRID) + (step * GRID / 2);
-			double *b = dr->note_box[dr->nnote_box];
-			int flat = nr.way == SCH_U || nr.way == SCH_D;
-			double x = flat ? (nr.e[0] + nr.e[2] - w) / 2 :
-				   nr.way == SCH_R ? nr.e[2] + d :
-						     nr.e[0] - d - w;
-			double y = !flat ? (nr.e[1] + nr.e[3] - h) / 2 :
-				   nr.way == SCH_U ? nr.e[3] + d :
-						     nr.e[1] - d - h;
+			int way = 0;
 
-			b[0] = x;
-			b[1] = y;
-			b[2] = x + w;
-			b[3] = y + h;
-			ok = note_clear(dr, b, &nr, NOTE_ROOM);
+			// From the middle out, while within the span.
+			for (int j = 0; !ok && way >= 0; j++) {
+				double *b = dr->note_box[dr->nnote_box];
+
+				way = title_spot(
+					dr, t, 0, step,
+					((j + 1) / 2) * (j % 2 ? 1 : -1), b);
+				nr.way = way;
+				ok = way >= 0 &&
+				     note_clear(dr, b, &nr, NOTE_ROOM);
+			}
 		}
 		if (!ok) {
 			(void)fprintf(stderr,
@@ -6508,9 +6575,9 @@ static void said_label_edges(struct draw *dr, size_t i)
 }
 
 // Marks the edges of the grid within the room of the texts known before
-// the wires: the text of each flag, the number of each pin and the label
+// the wires: the text of each flag, the number of each pin, the label
 // of each part slid along its lead so its text fits on the side its
-// source says, there; the router keeps off them at a cost, the labels
+// source says, there, and the title of each group (title_edges); the router keeps off them at a cost, the labels
 // keep off the wires.  Those of parts skip and skip2 are left out.
 static void text_edges_but(struct draw *dr, long skip, long skip2)
 {
@@ -6550,6 +6617,7 @@ static void text_edges_but(struct draw *dr, long skip, long skip2)
 			}
 		}
 	}
+	title_edges(dr);
 }
 
 static void text_edges(struct draw *dr)

@@ -130,6 +130,7 @@ struct sch_part {
 	// one, y), the part it is lined up with so; -1 for none.
 	long aligned, align_to[2];
 	char *text; // The text of a flag: the name of its net.
+	long hung; // Of a flag, the part whose pin it stands on; -1 if none.
 	// Whether the text of a label reads upward along its lead, as in a
 	// row of labels on pins side by side that point up or down.
 	int turn;
