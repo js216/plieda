@@ -894,7 +894,7 @@ static void window_closed(struct router *rt, const struct conn *cn,
 		    c->box[3] + mk.d > cy(rt, 0) &&
 		    (c->layer < 0 || c->layer == cn->layer) &&
 		    pcb_closed_to(&rt->b, c, cn->net)) {
-			memcpy(mk.box, c->box, sizeof mk.box);
+			pcb_closed_box(c, cn->w / 2, mk.box);
 			mark_box(rt, &mk);
 		}
 	}
@@ -4343,14 +4343,16 @@ static int pair_room(struct router *rt, int a, const struct pair *one)
 {
 	struct pcb *b = &rt->b;
 	const double *x = one->shut;
-	struct pcb_closed c = {
-		{ x[0] - one->d, x[1] - one->d, x[2] + one->d, x[3] + one->d },
-		a,
-		0,
-		NULL,
-		0,
-		0
-	};
+	struct pcb_closed c = { { x[0] - one->d, x[1] - one->d, x[2] + one->d,
+				  x[3] + one->d },
+				a,
+				0,
+				NULL,
+				0,
+				0,
+				0,
+				0,
+				0 };
 	static char by[] = "the room of its pair";
 	int trial = rt->trial;
 	int ok = 0;

@@ -257,13 +257,18 @@ struct pcb_copy {
 // A box of the board closed to tracks by a statement, its line and
 // words: to the tracks of the net, on every layer (pass, layer -1); or,
 // net -1, to those of every net with no pad on the part, on the layer
-// of the part's side (clear).
+// of the part's side (clear).  Of a pass of a pin of its own net, own
+// is set, way is the pass's way and mid the farthest the pin's pads'
+// centers reach into the strip: the strip starts for copper of the net
+// no nearer than its round end reaches from there (pcb_closed_box).
 struct pcb_closed {
 	double box[4];
 	int net, line;
 	char *by;
 	size_t part;
 	int layer;
+	int own, way;
+	double mid;
 };
 
 // A statement overlap A B: parts a and o, by index, and its line.
@@ -625,6 +630,8 @@ int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
 // 2 left, 3 down) may not take: from its side away from the way
 // straight out, past the edge of any board.
 void pcb_strip(double box[4], int way);
+// The box c closes to copper of its net r from its middle to its edge.
+void pcb_closed_box(const struct pcb_closed *c, double r, double box[4]);
 // The box closed to the tracks of net n on layer l that the segment s
 // (x0 y0 x1 y1) of one, r from its middle to its edge, comes into, or
 // NULL; the point of the segment nearest the box goes to at, unless

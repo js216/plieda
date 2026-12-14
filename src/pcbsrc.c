@@ -3629,6 +3629,51 @@ static int pass_box(const struct pcb *b, const struct pcb_stmt *st, int *i,
 	return 1;
 }
 
+// Of a pass of the closed box c, on the way, whose thing is a pin of all
+// pads on c's net: sets c's own and way, and its mid, the farthest the
+// centers of the pin's pads reach the way opposite the way.
+static void own_pin(const struct pcb *b, const char *thing,
+		    struct pcb_closed *c, int way)
+{
+	struct pcb_end at = { 0, 0 };
+	const struct fp *f = NULL;
+	int ax = way % 2;
+	double mid = way < 2 ? FAR : -FAR;
+
+	if (part_named(b, thing) >= 0 || !pcb_pin(b, thing, &at) ||
+	    !b->part[at.part].placed) {
+		return;
+	}
+	f = b->part[at.part].fp;
+	for (size_t k = 0; k < f->npad; k++) {
+		struct pcb_spot s;
+
+		if (strcmp(f->pad[k].name, f->pad[at.pad].name) != 0) {
+			continue;
+		}
+		if (pcb_net_of(b, at.part, k) != c->net) {
+			return;
+		}
+		pcb_spot(b, &b->part[at.part], k, &s);
+		mid = way < 2 ? fmin(mid, ax ? s.y : s.x) :
+				fmax(mid, ax ? s.y : s.x);
+	}
+	c->own = 1;
+	c->way = way;
+	c->mid = mid;
+}
+
+void pcb_closed_box(const struct pcb_closed *c, double r, double box[4])
+{
+	int near = (c->way + 2) % 4;
+
+	memcpy(box, c->box, 4 * sizeof *box);
+	if (c->own) {
+		box[near] = c->way < 2 ? fmin(box[near], c->mid - r) :
+					 fmax(box[near], c->mid + r);
+	}
+}
+
 // The statement pass NET WAY of THING [to THING2]: closes to the net
 // the strip from the box of THING out, the way opposite WAY, to the
 // edge, or to the near side of THING2's box.  Returns 0 if it names no
@@ -3636,7 +3681,7 @@ static int pass_box(const struct pcb *b, const struct pcb_stmt *st, int *i,
 static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 {
 	static const char *const ways[] = { "right", "up", "left", "down" };
-	struct pcb_closed c = { { 0 }, -1, st->line, NULL, 0, -1 };
+	struct pcb_closed c = { { 0 }, -1, st->line, NULL, 0, -1, 0, 0, 0 };
 	double to[4];
 	int way = 0;
 	int i = PASS_WORDS - 1;
@@ -3667,6 +3712,7 @@ static int st_pass(struct pcb *b, const struct pcb_stmt *st)
 			      to[(way + 2) % 4] < c.box[way] - EPS)) {
 		return -1;
 	}
+	own_pin(b, st->w[PASS_WORDS - 1], &c, way);
 	pcb_strip(c.box, way);
 	if (far) {
 		c.box[way] = to[(way + 2) % 4];
@@ -3686,7 +3732,9 @@ static int st_clear(struct pcb *b, const struct pcb_stmt *st)
 
 	for (size_t q = 0; st->n == 2 && q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		struct pcb_closed c = { { 0 }, -1, st->line, NULL, q, 0 };
+		struct pcb_closed c = {
+			{ 0 }, -1, st->line, NULL, q, 0, 0, 0, 0
+		};
 
 		if (strcmp(p->name, st->w[1]) != 0 &&
 		    !of_group(p->name, st->w[1])) {
@@ -3790,9 +3838,14 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 
 	for (size_t i = 0; i < b->nclosed; i++) {
 		const struct pcb_closed *c = &b->closed[i];
-		const double *x = c->box;
-		const double box[2 * BOX_PTS] = { x[0], x[1], x[2], x[1],
-						  x[2], x[3], x[0], x[3] };
+		double x[4];
+		double box[2 * BOX_PTS];
+
+		pcb_closed_box(c, r, x);
+		box[0] = box[6] = x[0];
+		box[1] = box[3] = x[1];
+		box[2] = box[4] = x[2];
+		box[5] = box[7] = x[3];
 
 		if ((c->layer < 0 || c->layer == l) &&
 		    shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS &&
