@@ -26,6 +26,7 @@
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -157,9 +158,37 @@ void vg_select(struct vg *vg, int part)
 	choose(vg, part, 1);
 }
 
+void vg_say(struct vg *vg, const char *fmt, ...)
+{
+	va_list ap;
+	int n = 0;
+
+	va_start(ap, fmt);
+	if (!vg->quiet) {
+		va_list aq;
+
+		va_copy(aq, ap);
+		(void)vprintf(fmt, aq);
+		va_end(aq);
+	}
+	n = vsnprintf(NULL, 0, fmt, ap);
+	va_end(ap);
+	if (n < 0) {
+		return;
+	}
+	if (vg->nsaying + (size_t)n + 1 > vg->capsaying) {
+		vg->capsaying = (2 * vg->capsaying) + (size_t)n + 1;
+		vg->saying = xrealloc(vg->saying, vg->capsaying);
+	}
+	va_start(ap, fmt);
+	(void)vsnprintf(vg->saying + vg->nsaying, (size_t)n + 1, fmt, ap);
+	va_end(ap);
+	vg->nsaying += (size_t)n;
+}
+
 void vg_report_part(struct vg *vg)
 {
-	printf("select %s\n", vg_part_name(vg, vg->sel));
+	vg_say(vg, "select %s\n", vg_part_name(vg, vg->sel));
 }
 
 // Prints the parts selected for the other viewer: a part alone as
@@ -170,18 +199,18 @@ static void report(struct vg *vg, int alone)
 		vg_report_part(vg);
 		return;
 	}
-	printf("select\n");
+	vg_say(vg, "select\n");
 	for (size_t i = 0; i < vg->nchosen; i++) {
 		if (vg->chosen[i]) {
-			printf("add %s\n", vg_part_name(vg, (int)i));
+			vg_say(vg, "add %s\n", vg_part_name(vg, (int)i));
 		}
 	}
 }
 
-void vg_report_net(const char *name)
+void vg_report_net(struct vg *vg, const char *name)
 {
 	if (*name) {
-		printf("net %s\n", name);
+		vg_say(vg, "net %s\n", name);
 	}
 }
 
@@ -1042,18 +1071,35 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	GLXContext ctx = NULL;
 	int n = 0;
 	long pid = 0;
+	int a = 1; // The first file argument.
 
 	vg->viewer = v;
 	who = v->name;
 	catch_signals();
 	(void)XSetErrorHandler(x_error);
 	(void)XSetIOErrorHandler(x_lost);
-	vg->dpy = XOpenDisplay(NULL);
-	if (argc < 2 || argv[1][0] == '-' || !vg->dpy) {
-		(void)fprintf(stderr,
-			      vg->dpy ? "usage: %s FILE.vec...\n" :
-					"%s: no display\n",
+	if (argc > 2 && !strcmp(argv[1], "-s")) {
+		a = 3;
+	}
+	if (argc <= a || argv[a][0] == '-') {
+		(void)fprintf(stderr, "usage: %s [-s FILE] FILE.vec...\n",
 			      v->name);
+		exit(2);
+	}
+	// The file of the selection: -s FILE, - for none; else beside the
+	// first file.
+	if (snprintf(vg->sel_path, sizeof vg->sel_path, "%s%s",
+		     a == 3 ? argv[2] : argv[a],
+		     a == 3 ? "" : ".sel") >= (int)sizeof vg->sel_path) {
+		(void)fprintf(stderr, "%s: too long a path\n", v->name);
+		exit(2);
+	}
+	if (a == 3 && !strcmp(argv[2], "-")) {
+		*vg->sel_path = 0;
+	}
+	vg->dpy = XOpenDisplay(NULL);
+	if (!vg->dpy) {
+		(void)fprintf(stderr, "%s: no display\n", v->name);
 		exit(2);
 	}
 	// Four samples a pixel, or none: more cost every frame and every
@@ -1088,7 +1134,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	(void)snprintf(cls, sizeof cls, "%c%s", v->name[0] - 'a' + 'A',
 		       v->name + 1);
 	XSetClassHint(vg->dpy, vg->win, &hint);
-	vg_title(vg->dpy, vg->win, argv[1], v->dir_title);
+	vg_title(vg->dpy, vg->win, argv[a], v->dir_title);
 	// The process, by which window placers know the window.
 	pid = (long)getpid();
 	XChangeProperty(vg->dpy, vg->win,
@@ -1108,7 +1154,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	glEnableClientState(GL_VERTEX_ARRAY);
 	vg_init(vg);
-	return 1;
+	return a;
 }
 
 // Fits the view to box b.
@@ -1938,7 +1984,7 @@ static void pick_match(struct vg *vg, long k)
 		vg->viewer->net(vg, name);
 	}
 	if (!same && name) {
-		vg_report_net(name);
+		vg_report_net(vg, name);
 	} else if (!same) {
 		report(vg, 1);
 	}
@@ -2009,7 +2055,7 @@ static void search_cancel(struct vg *vg)
 	vg->y = vg->was[1];
 	vg->zoom = vg->was[2];
 	if (!vg->nsel && vg->was_net) {
-		vg_report_net(vg->was_net);
+		vg_report_net(vg, vg->was_net);
 	} else {
 		report_all(vg);
 	}
@@ -2340,6 +2386,146 @@ static void event(struct vg *vg, XEvent *e)
 	}
 }
 
+// What the file of the selection says, the time aside: the place
+// shown (where), then the selection as told, or "none".
+static char *sel_text(struct vg *vg)
+{
+	char where[VG_FIND_LEN] = "";
+	size_t nw = 0;
+	const char *t = vg->told && *vg->told ? vg->told : "none\n";
+	char *s = NULL;
+
+	if (vg->viewer->where) {
+		vg->viewer->where(vg, where, sizeof where - 1);
+		nw = strlen(where);
+		where[nw++] = '\n';
+		where[nw] = 0;
+	}
+	s = xrealloc(NULL, nw + strlen(t) + 1);
+	memcpy(s, where, nw);
+	memcpy(s + nw, t, strlen(t) + 1);
+	return s;
+}
+
+// Writes text, after a line of the time, to the file of the selection:
+// to a file beside it, then renamed to it, so a reader sees one or the
+// other whole.  Whether it was written.
+static int sel_write(struct vg *vg, const char *text)
+{
+	enum { STAMP = 32, MODE = 0644 };
+	char tmp[VG_SHOT_LEN + 8];
+	char stamp[STAMP];
+	time_t now = time(NULL);
+	struct tm tm;
+	FILE *f = NULL;
+	int fd = -1;
+	int bad = 0;
+
+	(void)snprintf(tmp, sizeof tmp, "%s.XXXXXX", vg->sel_path);
+	fd = mkstemp(tmp);
+	if (fd < 0) {
+		return 0;
+	}
+	f = fdopen(fd, "w");
+	if (!f) {
+		int e = errno;
+
+		(void)close(fd);
+		(void)unlink(tmp);
+		errno = e;
+		return 0;
+	}
+	if (!gmtime_r(&now, &tm) ||
+	    !strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", &tm)) {
+		(void)strcpy(stamp, "?");
+	}
+	bad = fchmod(fd, MODE) != 0;
+	bad |= fprintf(f, "time %s\n%s", stamp, text) < 0;
+	bad |= fclose(f) != 0;
+	if (bad || rename(tmp, vg->sel_path) != 0) {
+		int e = errno;
+
+		(void)unlink(tmp);
+		errno = e;
+		return 0;
+	}
+	return 1;
+}
+
+// The selection the file tells of, as a text: the parts selected, by
+// index, then the net of the viewer's own.
+static char *sel_key(struct vg *vg)
+{
+	const char *net = own_net(vg);
+	size_t n = (vg->nsel * ((3 * sizeof(size_t)) + 1)) + 2 +
+		   (net ? strlen(net) : 0);
+	char *k = xrealloc(NULL, n);
+	size_t at = 0;
+
+	for (size_t i = 0; i < vg->nchosen; i++) {
+		if (vg->chosen[i]) {
+			at += (size_t)snprintf(k + at, n - at, "%zu ", i);
+		}
+	}
+	(void)snprintf(k + at, n - at, "\n%s", net ? net : "");
+	return k;
+}
+
+// After the events and the commands of a pass of the loop: what they
+// said of the selection, or with nothing said but the selection
+// changed (a command, Esc, a click on nothing), the selection said
+// anew quietly; the file written if it says other than it did.
+static void sel_keep(struct vg *vg)
+{
+	char *key = NULL;
+	char *text = NULL;
+
+	if (!*vg->sel_path) {
+		vg->nsaying = 0;
+		return;
+	}
+	key = sel_key(vg);
+	if (!vg->nsaying && (!vg->told_key || strcmp(key, vg->told_key))) {
+		vg->quiet = 1;
+		if (vg->nsel) {
+			report(vg, vg->nsel == 1);
+		}
+		if (vg->viewer->retell) {
+			vg->viewer->retell(vg);
+		} else if (own_net(vg)) {
+			vg_report_net(vg, own_net(vg));
+		}
+		vg->quiet = 0;
+	}
+	if (vg->nsaying || !vg->told_key || strcmp(key, vg->told_key)) {
+		free(vg->told);
+		vg->told = xrealloc(NULL, vg->nsaying + 1);
+		if (vg->nsaying) {
+			memcpy(vg->told, vg->saying, vg->nsaying);
+		}
+		vg->told[vg->nsaying] = 0;
+		vg->nsaying = 0;
+		free(vg->told_key);
+		vg->told_key = key;
+	} else {
+		free(key);
+	}
+	text = sel_text(vg);
+	if (vg->kept && !strcmp(text, vg->kept)) {
+		free(text);
+		return;
+	}
+	if (!sel_write(vg, text) && !vg->sel_warned) {
+		(void)fprintf(stderr,
+			      "%s: cannot write %s (%s); the selection is "
+			      "not kept\n",
+			      who, vg->sel_path, strerror(errno));
+		vg->sel_warned = 1;
+	}
+	free(vg->kept);
+	vg->kept = text;
+}
+
 void vg_loop(struct vg *vg, const double box[4])
 {
 	char buf[COMMANDS_LEN];
@@ -2368,6 +2554,7 @@ void vg_loop(struct vg *vg, const double box[4])
 			XNextEvent(vg->dpy, &e);
 			event(vg, &e);
 		}
+		sel_keep(vg);
 		if (vg->redraw) {
 			vg->redraw = 0;
 			frame(vg);

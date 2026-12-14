@@ -6,6 +6,8 @@
 pcbview \- show the layers of a board
 .SH SYNOPSIS
 .B pcbview
+.RB [ \-s
+.IR file ]
 .I layer.vec
 \&...
 .SH DESCRIPTION
@@ -131,6 +133,54 @@ opens empty, saying
 and the reason, until all can.
 While a file cannot be read, a change to the files (written, moved in,
 made readable) that then holds a second reads them, as F5 would.
+.SH OPTIONS
+.TP
+.BI "\-s " file
+keep the selection in
+.I file
+rather than in
+.IB layer.vec .sel\fR;
+.B \-s \-
+keeps it in none.
+.SH FILES
+.TP
+.IB layer.vec .sel
+the selection, beside the first file given, unless
+.B \-s
+says otherwise.
+Pcbview writes it at the start and again whenever what it
+says changes: a selection made, changed or cleared, by the mouse, a key
+or a command on stdin, or the board turned.
+It is written whole to a new file in the same directory, then renamed,
+so a reader sees an old or a new one, never part of one.
+It holds the current selection alone, not a log of them, and stays
+after the viewer ends.
+Its lines:
+.B time
+.I YYYY-MM-DDTHH:MM:SSZ
+(when it last changed, UTC);
+.B view top
+or
+.B view bottom
+(the side the board is seen from);
+then the lines the selection printed on stdout, as above (a selection
+made otherwise, by a command on stdin or Esc, in the lines a click on
+it prints, but no track, via or pad), or
+.B none
+with nothing selected.
+For example:
+.PP
+.nf
+time 2026-12-14T20:46:45Z
+view top
+select power.pos5.reg
+pad U304.2 F.Cu 158.6520 -64.9600 GND
+.fi
+.PP
+Beside a board's generated files (out/), this file is the viewer's,
+not an output of the build.
+A directory that cannot be written in is told once on stderr; the
+viewer goes on without the file.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
@@ -152,7 +202,10 @@ does not name, as a newer writer's;
 a request X refused, the first ten;
 .TP
 .IB pcbview ": stdout failed; nothing more to it"
-the reader of stdout gone; the viewer goes on.
+the reader of stdout gone; the viewer goes on;
+.TP
+.IB pcbview ": cannot write " FILE " (" REASON "); the selection is not kept"
+the selection file could not be written, told once; the viewer goes on.
 .PP
 Every exit says why on stderr first:
 .IB pcbview ": quit (q)" ,

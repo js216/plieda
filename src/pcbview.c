@@ -2,7 +2,7 @@
 // pcbview.c -- Show the layers of a board in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbview LAYER.vec...
+// Usage: pcbview [-s FILE] LAYER.vec...
 //
 // Shows the vec(5) files in an X11 window by OpenGL (vecgl.h), the
 // first underneath, in the colors of KiCad's default theme; each file's
@@ -50,6 +50,9 @@
 // "layer topsilk", "layer bottomsilk", "layer edge",
 // "layer drill", "layer all", "layer none", "courtyard", "zones fill",
 // "zones outline", "bar", "view top" and "view bottom".
+// The selection is kept in LAYER.vec.sel of the first file, or FILE
+// (- none), as vecgl.h says: "view top" or "view bottom", then its
+// lines.
 //
 // The opaque layers are drawn from the top down at depths, so a pixel is
 // drawn about once; of each, its runs alike in polarity from the last
@@ -2112,37 +2115,37 @@ static double drill_at(const struct pcbv *pv, double x, double y)
 
 // What a click selected, besides its net or part, on stdout: track t
 // of layer l, as its file draws it, "track NET LAYER W X Y X Y ...".
-static void report_track(const struct pcbv *pv, size_t l, const struct track *t)
+static void report_track(struct pcbv *pv, size_t l, const struct track *t)
 {
 	char layer[LAYER_LEN];
 
 	vg_layer(pv->paths[l], layer, sizeof layer);
-	printf("track %s %s %.4f", t->net, layer, t->w);
+	vg_say(&pv->vg, "track %s %s %.4f", t->net, layer, t->w);
 	for (int j = 0; j < 2 * t->n; j++) {
-		printf(" %.4f", t->xy[j]);
+		vg_say(&pv->vg, " %.4f", t->xy[j]);
 	}
-	printf("\n");
+	vg_say(&pv->vg, "\n");
 }
 
 // Via v, "via NET X Y D [DRILL]", the drill of the hole there.
-static void report_via(const struct pcbv *pv, const struct via *v)
+static void report_via(struct pcbv *pv, const struct via *v)
 {
 	double d = drill_at(pv, v->x, v->y);
 
-	printf("via %s %.4f %.4f %.4f", v->net, v->x, v->y, v->d);
+	vg_say(&pv->vg, "via %s %.4f %.4f %.4f", v->net, v->x, v->y, v->d);
 	if (d > 0) {
-		printf(" %.4f", d);
+		vg_say(&pv->vg, " %.4f", d);
 	}
-	printf("\n");
+	vg_say(&pv->vg, "\n");
 }
 
 // Pad p of layer l, "pad REF.PIN LAYER X Y [NET]".
-static void report_pad(const struct pcbv *pv, size_t l, const struct pad *p)
+static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 {
 	char layer[LAYER_LEN];
 
 	vg_layer(pv->paths[l], layer, sizeof layer);
-	printf("pad %s %s %.4f %.4f%s%s\n", p->pin, layer, p->x, p->y,
+	vg_say(&pv->vg, "pad %s %s %.4f %.4f%s%s\n", p->pin, layer, p->x, p->y,
 	       *p->net ? " " : "", p->net);
 }
 
@@ -2174,7 +2177,7 @@ static int click(struct vg *vg, int x, int y)
 	if (v) {
 		vg_select(&pv->vg, -1);
 		net(vg, v->net);
-		vg_report_net(v->net);
+		vg_report_net(vg, v->net);
 		report_via(pv, v);
 		return 1;
 	}
@@ -2182,7 +2185,7 @@ static int click(struct vg *vg, int x, int y)
 	if (t) {
 		vg_select(&pv->vg, -1);
 		select_track(pv, l, t);
-		vg_report_net(t->net);
+		vg_report_net(vg, t->net);
 		report_track(pv, l, t);
 		return 1;
 	}
@@ -2199,7 +2202,7 @@ static int click(struct vg *vg, int x, int y)
 	if (z >= 0) {
 		vg_select(&pv->vg, -1);
 		select_zone(pv, l, z);
-		vg_report_net(pv->ls[l].names->zones[z].net);
+		vg_report_net(vg, pv->ls[l].names->zones[z].net);
 		return 1;
 	}
 	return 0;
@@ -2242,6 +2245,12 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
 		}
 	}
+}
+
+// The side the board is seen from, as "view top" turns to it.
+static void where(struct vg *vg, char *s, size_t n)
+{
+	(void)snprintf(s, n, "view %s", vg->flip ? "bottom" : "top");
 }
 
 // The name of the net selected, whole or of a track or a zone; NULL for
@@ -2433,6 +2442,7 @@ int main(int argc, char **argv)
 					    .first = first,
 					    .own_box = own_box,
 					    .net_of = net_of,
+					    .where = where,
 					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,

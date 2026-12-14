@@ -6,6 +6,8 @@
 schview \- show the pages of a schematic
 .SH SYNOPSIS
 .B schview
+.RB [ \-s
+.IR file ]
 .I sheet.vec
 .SH DESCRIPTION
 .I Schview
@@ -115,6 +117,59 @@ readable) that then holds a second reads it, as F5 would.
 Cross-probe with
 .IR pcbview (1)
 through two FIFOs.
+.SH OPTIONS
+.TP
+.BI "\-s " file
+keep the selection in
+.I file
+rather than in
+.IB sheet.vec .sel\fR;
+.B \-s \-
+keeps it in none.
+.SH FILES
+.TP
+.IB sheet.vec .sel
+the selection, beside the first file given, unless
+.B \-s
+says otherwise.
+Schview writes it at the start and again whenever what it
+says changes: a selection made, changed or cleared, by the mouse, a key
+or a command on stdin, or a page turned.
+It is written whole to a new file in the same directory, then renamed,
+so a reader sees an old or a new one, never part of one.
+It holds the current selection alone, not a log of them, and stays
+after the viewer ends.
+Its lines:
+.B time
+.I YYYY-MM-DDTHH:MM:SSZ
+(when it last changed, UTC);
+.B page
+.I N
+(the number of the page shown, as
+.B page
+.I N
+on stdin turns to it);
+then the lines the selection printed on stdout, as above (a selection
+made otherwise, by a command on stdin or Esc, in the lines a click on
+it prints, but no wire), or
+.B none
+with nothing selected.
+For example:
+.PP
+.nf
+time 2026-12-14T20:45:33Z
+page 1
+net +5V
+pins C102.1 C103.1 U101.3 U102.1
+wire power_test.sch:251 supply +5V at cdec.1
+ends C108.1 global:+5V
+path 192.820 259.300 192.820 266.500 164.020 266.500
+.fi
+.PP
+Beside a board's generated files (out/), this file is the viewer's,
+not an output of the build.
+A directory that cannot be written in is told once on stderr; the
+viewer goes on without the file.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
@@ -136,7 +191,10 @@ does not name, as a newer writer's;
 a request X refused, the first ten;
 .TP
 .IB schview ": stdout failed; nothing more to it"
-the reader of stdout gone; the viewer goes on.
+the reader of stdout gone; the viewer goes on;
+.TP
+.IB schview ": cannot write " FILE " (" REASON "); the selection is not kept"
+the selection file could not be written, told once; the viewer goes on.
 .PP
 Every exit says why on stderr first:
 .IB schview ": quit (q)" ,

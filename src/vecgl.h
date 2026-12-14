@@ -127,6 +127,13 @@ struct vg_viewer {
 	// A middle drag measures from the press to the pointer, in mm, mil
 	// and inches (a board), as it is seen; else it pans.
 	int ruler;
+	// For the file of the selection: what the viewer shows, a line into
+	// s of size n ("page N", "view top"); NULL for none.
+	void (*where)(struct vg *vg, char *s, size_t n);
+	// Its own selection (a net, a wire) said again by vg_say, as a
+	// click says it, when it changed unsaid (by a command); NULL: its
+	// net_of, as "net NAME".
+	void (*retell)(struct vg *vg);
 };
 
 enum {
@@ -266,6 +273,17 @@ struct vg {
 	struct vg_place back[VG_BACK];
 	size_t nback;
 	struct vg_file find_file;
+	// The file of the selection (vg_start), "" none; whether it could
+	// not be written, told once; what vg_say said since the last
+	// pass of the loop, and its length and room; while quiet, to the
+	// file alone; what the file says of the selection, and of what
+	// selection (the parts, the net), and the file as last written,
+	// its time aside.
+	char sel_path[VG_SHOT_LEN];
+	int sel_warned, quiet;
+	char *saying;
+	size_t nsaying, capsaying;
+	char *told, *told_key, *kept;
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
@@ -279,7 +297,12 @@ void vg_jumped(struct vg *vg, struct vg_place from);
 // Sets up vg: the view at its first, what the viewer keeps user.
 void vg_setup(struct vg *vg, void *user);
 // Opens the display and the window; returns the index of the first
-// file argument.
+// file argument.  Before the files, -s FILE names the file of the
+// selection, - none; else it is the first file's path and ".sel".  The
+// loop writes it whenever it would say other than it does: a line
+// "time" (UTC), the viewer's where, then what the selection said on
+// stdout (vg_say), or with that stale the selection said anew (the
+// parts, and retell), or "none"; to a file beside it, then renamed.
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v);
 // Reads the file into f; a disk of radius via or less is a via's hole.
 void vg_load(struct vg *vg, struct vg_file *f, const char *path, double via);
@@ -355,7 +378,10 @@ int vg_net_record(struct vg *vg, char *s);
 int vg_net_find(const struct vg *vg, const char *s);
 // Prints the net selected here for the other viewer, "net NAME", on
 // stdout; nothing for a name "".
-void vg_report_net(const char *name);
+void vg_report_net(struct vg *vg, const char *name);
+// Prints what is selected on stdout, as printf, and keeps it for the
+// file of the selection (vg_start); while vg->quiet, keeps it alone.
+void vg_say(struct vg *vg, const char *fmt, ...);
 // Prints the part selected alone for the other viewer, "select NAME".
 void vg_report_part(struct vg *vg);
 const char *vg_net_class(struct vg *vg, int i);

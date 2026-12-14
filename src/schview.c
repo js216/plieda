@@ -2,7 +2,7 @@
 // schview.c -- Show a schematic sheet in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: schview SHEET.vec
+// Usage: schview [-s FILE] SHEET.vec
 //
 // Shows the pages of a schematic as vec(5), from schdraw, one at a time
 // (each starts at its page record; PgDn and PgUp turn them, g and a page
@@ -40,7 +40,8 @@
 // "shot FILE" (the next frame as a picture), and "page next", "page
 // prev" and "page N".  So two
 // viewers cross-probe through two FIFOs, each one's stdout the other's
-// stdin.
+// stdin.  The selection is kept in SHEET.vec.sel, or FILE (- none), as
+// vecgl.h says: "page N" of the page shown, then its lines.
 
 #include "stroke.h"
 #include "util.h"
@@ -862,7 +863,7 @@ static void report_net(struct schv *sv, int n)
 	const char **pin = NULL;
 	size_t np = 0;
 
-	vg_report_net(vg_net_name(&sv->vg, n));
+	vg_report_net(&sv->vg, vg_net_name(&sv->vg, n));
 	for (size_t i = 0; i < sv->nwires; i++) {
 		for (int e = 0; sv->wires[i].net == n && e < 2; e++) {
 			const char *p = sv->wires[i].end[e];
@@ -878,24 +879,24 @@ static void report_net(struct schv *sv, int n)
 	if (np) {
 		qsort((void *)pin, np, sizeof *pin, pin_cmp);
 	}
-	printf("pins");
+	vg_say(&sv->vg, "pins");
 	for (size_t i = 0; i < np; i++) {
 		if (!i || strcmp(pin[i], pin[i - 1]) != 0) {
-			printf(" %s", pin[i]);
+			vg_say(&sv->vg, " %s", pin[i]);
 		}
 	}
-	printf("\n");
+	vg_say(&sv->vg, "\n");
 	free((void *)pin);
 	if (sv->sel_wire >= 0) {
 		const struct wire *wr = &sv->wires[sv->sel_wire];
 
-		printf("wire %s %s\nends %s %s\npath", wr->where, wr->text,
-		       wr->end[0], wr->end[1]);
+		vg_say(&sv->vg, "wire %s %s\nends %s %s\npath", wr->where,
+		       wr->text, wr->end[0], wr->end[1]);
 		for (size_t k = 0; k < wr->n; k++) {
-			printf(" %.3f %.3f", wr->xy[2 * k],
+			vg_say(&sv->vg, " %.3f %.3f", wr->xy[2 * k],
 			       wr->xy[(2 * k) + 1]);
 		}
-		printf("\n");
+		vg_say(&sv->vg, "\n");
 	}
 }
 
@@ -1626,6 +1627,26 @@ static long page(struct vg *vg, long p)
 	return (long)sv->now;
 }
 
+// The net selected and its wire, said again (report_net).
+static void retell(struct vg *vg)
+{
+	struct schv *sv = vg->user;
+
+	if (sv->sel_net >= 0) {
+		report_net(sv, sv->sel_net);
+	}
+}
+
+// The page shown, by its number, as "page N" turns to it.
+static void where(struct vg *vg, char *s, size_t n)
+{
+	const struct schv *sv = vg->user;
+
+	if (sv->now < sv->npages) {
+		(void)snprintf(s, n, "page %d", sv->numbers[sv->now]);
+	}
+}
+
 // Parts added to the selection: the net and the wire cleared.
 static void clear(struct vg *vg)
 {
@@ -1691,6 +1712,8 @@ int main(int argc, char **argv)
 					    .fit_least = FIT_LEAST,
 					    .page = page,
 					    .net_of = net_of,
+					    .where = where,
+					    .retell = retell,
 					    .group_at = group_at,
 					    .shows = shows,
 					    .seek = seek };
