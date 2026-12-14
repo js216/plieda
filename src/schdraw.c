@@ -5797,11 +5797,13 @@ static int piece_ends_at(const struct draw *dr, const struct piece *w,
 // How far the piece w of a wire is from the text of the mark t, and the
 // middle between them into xy; BEST_NONE for the wire that ends at the
 // pin of a pin's number or at the flag of a flag's text, which keeps
-// no room from them.
+// no room from them, and for a wire of a name's own net that does not
+// cross its text: a name stands on its net's wires.
 static double piece_apart(const struct draw *dr, const struct piece *w,
 			  const struct mark *t, double xy[2])
 {
 	const double *b = t->b;
+	double d = 0;
 
 	if (t->kind == MARK_NAME) {
 		if (under_name(dr, t->i, w->net, w->p, w->q)) {
@@ -5816,7 +5818,12 @@ static double piece_apart(const struct draw *dr, const struct piece *w,
 	xy[1] = (fmax(b[1], fmin(w->p[1], w->q[1])) +
 		 fmin(b[3], fmax(w->p[1], w->q[1]))) /
 		2;
-	return box_seg(b, w->p, w->q);
+	d = box_seg(b, w->p, w->q);
+	if (t->kind == MARK_NAME && (int)w->net == dr->names[t->i].net &&
+	    d > 0) {
+		return BEST_NONE;
+	}
+	return d;
 }
 
 // Whether the polyline p keeps too little room from the text of the
