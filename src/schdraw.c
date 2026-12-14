@@ -5739,7 +5739,8 @@ static void over_room(const struct draw *dr, size_t a, double len, double room)
 {
 	double unit = GRID * dr->sc;
 
-	if (len <= room) {
+	// Past by less than the tenth of a unit it tells is not past.
+	if (len - room < unit / 20) {
 		return;
 	}
 	(void)fprintf(stderr,
