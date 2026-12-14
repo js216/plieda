@@ -3602,6 +3602,46 @@ static void from_spot(struct sch_part *q, const struct from_try *ft, int off)
 	       (across ? way_dy[ft->dir] * ft->out : 0);
 }
 
+// Whether the lead of part k, hung near its pin across the pin's way as
+// ft says, off units along it, would take the column of a part hung
+// the other way from a pin of the same part a unit beside its pin,
+// pointing as it does: the two leads would stand in one line.
+static int near_column(const struct reader *rd, size_t k,
+		       const struct from_try *ft, int off)
+{
+	const struct place *pl = &rd->places[k];
+	size_t o = rd->pins[pl->pid[0]].part;
+	int ax = ft->pd % 2 == 0; // The lead runs along x.
+	int col = ax ? ft->x + (way_dx[ft->pd] * off) :
+		       ft->y + (way_dy[ft->pd] * off);
+	int line = ax ? ft->y : ft->x;
+
+	if (!pl->near || ft->dir == ft->pd) {
+		return 0;
+	}
+	for (size_t m = 0; m < rd->s->npart; m++) {
+		const struct place *mp = &rd->places[m];
+		const struct sch_part *h = &rd->s->part[m];
+		struct sch_at b = { 0, 0, 0 };
+		struct sch_at j = { 0, 0, 0 };
+
+		if (m == k || !rd->placed[m] || rd->dead[m] ||
+		    mp->kind != FROM || mp->dir != (ft->dir + 2) % 4 ||
+		    rd->pins[mp->pid[0]].part != o) {
+			continue;
+		}
+		b = sch_pin_at(&rd->s->part[o], rd->pins[mp->pid[0]].pin);
+		if (b.dir != ft->pd || abs((ax ? b.y : b.x) - line) != 1) {
+			continue;
+		}
+		j = sch_pin_at(h, joining_pin(h, mp, (mp->dir + 2) % 4));
+		if ((ax ? j.x : j.y) == col) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // The line part k, placed from a pin as ft says, keeps, if an align
 // statement gives it one it can reach: the statement, its place along
 // the lead into *fixed (or -1 where the line is across the lead, which
@@ -4351,6 +4391,7 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 		}
 		from_spot(q, &ft, off);
 		if ((past || out_of_loops(rd, k, from_lead(&ft, off))) &&
+		    !near_column(rd, k, &ft, off) &&
 		    (st >= 0 ? clear_aligned(rd, k) : clear_unit(rd, k))) {
 			first = off;
 			break;
