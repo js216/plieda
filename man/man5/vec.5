@@ -44,6 +44,8 @@ flag NET X Y port|global|label
 wire FILE:LINE END END TEXT
                         a wire of a net: the statement joining its ends
 path X Y X Y ...        the points of the wire before it
+source FILE:LINE        the records of a statement of the source begin
+source                  and end
 note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
@@ -86,6 +88,10 @@ first end to the second, through its corners, one point if the ends
 meet.
 Neither draws anything; a reader passes over the records it does not
 know.
+A source bracket draws one item of the source, as its statement at
+FILE:LINE makes it: a text or silk statement of a board, a text
+statement or a field of the title block of a sheet; the viewers select
+it by it.
 A field record says what the part of the name is, a key and its text
 to the end of the line: the value, the symbol, the footprint, the side
 (top or bottom), the rotation (rot, degrees), the place (at X Y), the

@@ -34,7 +34,9 @@ struct plot_pin {
 // none); the polarity; a flash; a stroke of width w; a region; where a
 // pad is, for a writer that names pins (NULL for none); and a
 // designator as a text, box the box of its strokes, for a writer that
-// writes texts (NULL for none: the strokes are lines).
+// writes texts (NULL for none: the strokes are lines); and the
+// statement of the source what follows draws, by its file and line
+// (file NULL: no more), for a writer that names them (NULL for none).
 struct pcb_plot {
 	void (*begin)(void *ctx, struct plot_file f);
 	void (*end)(void *ctx);
@@ -46,6 +48,7 @@ struct pcb_plot {
 	void (*region)(void *ctx, const double *xy, size_t n);
 	void (*pin)(void *ctx, struct plot_pin p);
 	void (*text)(void *ctx, const struct pcb_text *t, const double box[4]);
+	void (*source)(void *ctx, const char *file, int line);
 };
 
 // Draws each copper layer (a signal layer its pads, tracks and vias; a

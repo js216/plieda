@@ -3789,8 +3789,10 @@ static int sel_write(struct vg *vg, const char *text)
 static char *sel_key(struct vg *vg)
 {
 	const char *net = own_net(vg);
-	size_t n = (vg->nsel * ((3 * sizeof(size_t)) + 1)) + 2 +
-		   (net ? strlen(net) : 0);
+	const char *item = vg->viewer->own_item ? vg->viewer->own_item(vg) :
+						  NULL;
+	size_t n = (vg->nsel * ((3 * sizeof(size_t)) + 1)) + 3 +
+		   (net ? strlen(net) : 0) + (item ? strlen(item) : 0);
 	char *k = xrealloc(NULL, n);
 	size_t at = 0;
 
@@ -3799,7 +3801,8 @@ static char *sel_key(struct vg *vg)
 			at += (size_t)snprintf(k + at, n - at, "%zu ", i);
 		}
 	}
-	(void)snprintf(k + at, n - at, "\n%s", net ? net : "");
+	(void)snprintf(k + at, n - at, "\n%s\n%s", net ? net : "",
+		       item ? item : "");
 	return k;
 }
 

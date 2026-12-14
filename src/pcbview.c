@@ -21,8 +21,12 @@
 // one on the copper of a zone (no track, via or element of a part there,
 // a courtyard's inside too) the zone, each brightened, its net in the
 // corner, and prints "net NAME"; with Shift, a click on any of them or
-// on a pad of a pin selects its net whole instead.  Where parts of both
-// sides of the board are, a click or a box takes the side's seen, or
+// on a pad of a pin selects its net whole instead.  Before the part,
+// out of the pads of its pins, a click on an item of a silkscreen shown
+// (the strokes of a text or silk statement, its vec(5) source bracket,
+// or a line of a footprint's) selects it alone, brightened, and prints
+// "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  Where parts
+// of both sides of the board are, a click or a box takes the side's seen, or
 // the other's if a layer of it (F.* the top, B.* the bottom) was raised
 // by a layer key with Shift above any raised of the side seen; of the
 // other side only if none is there.  PageDown shows the board from below, PageUp from
@@ -90,6 +94,7 @@ static const char *const help[] = {
 	"click a field   of the part's box: copy its value (clipboard)",
 	"click a track   select it alone, print its net",
 	"click a via     select it alone, print its net",
+	"click silk      select a silk item alone, print its source",
 	"Shift click cu  select the net of a pad, track, via or zone",
 	"click a zone    select it, print its net (tracks, parts first)",
 	"space           fit all",
@@ -240,13 +245,25 @@ struct names {
 	size_t nzones;
 };
 
+// An item of a silkscreen a click selects: the source of a text or
+// silk statement of the board (FILE:LINE), or the part of a line of a
+// footprint's (part, its name); its records, to draw it, and its
+// strokes, each x0 y0 x1 y1 and half its width, n of them.
+struct silk_item {
+	char *src;
+	int part;
+	char *recs;
+	double *seg;
+	size_t n;
+};
+
 // A layer: its file, shown or not (and before the key 0), the key that
 // shows it (0: always shown), its side (1 the top, a layer F.*, -1 the
 // bottom, B.*, 0 neither), its color and opacity, its names (copper
-// only), and the zones of the net selected whole, as sel_file holds a
-// zone's.  Shown, was and rank are of the view showing, the layers' or
-// the realistic; oshown, owas and orank the same of the other, each
-// view keeping its own.
+// only), its items (silkscreen only), and the zones of the net
+// selected whole, as sel_file holds a zone's.  Shown, was and rank are
+// of the view showing, the layers' or the realistic; oshown, owas and
+// orank the same of the other, each view keeping its own.
 struct layer {
 	struct vg_file f, netz;
 	int shown, was, key, side, oshown, owas;
@@ -254,6 +271,8 @@ struct layer {
 	size_t orank;
 	double rgba[4];
 	struct names *names;
+	struct silk_item *items;
+	size_t nitems;
 };
 
 // The board shown: the viewer; the layers, their files; the track or
@@ -2482,9 +2501,100 @@ static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 	       *p->net ? " " : "", p->net);
 }
 
+// The silkscreen item under a point of the board within tol, on the
+// silkscreen shown from the layer on top down, and its layer into
+// *layer; NULL for none.
+static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
+				       double tol, size_t *layer)
+{
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		size_t i = pv->order[o];
+
+		for (size_t k = 0; pv->ls[i].shown && k < pv->ls[i].nitems;
+		     k++) {
+			const struct silk_item *it = &pv->ls[i].items[k];
+
+			for (size_t j = 0; j < it->n; j++) {
+				const double *s = &it->seg[j * 5];
+
+				if (seg_dist(x, y, s, s + 2) <= s[4] + tol) {
+					*layer = i;
+					return it;
+				}
+			}
+		}
+	}
+	return NULL;
+}
+
+// The footprint of part p, by its field records, into fp ("-" for
+// none known).
+static void footprint_of(const struct pcbv *pv, int p, char *fp, size_t n)
+{
+	const char *ref = NULL;
+	const char *f = NULL;
+
+	vg_about(&pv->vg, p, &ref, &f);
+	(void)snprintf(fp, n, "-");
+	for (const char *s = f; s && *s;
+	     s = strchr(s, '\n') ? strchr(s, '\n') + 1 : NULL) {
+		if (starts(s, "footprint ")) {
+			s += strlen("footprint ");
+			(void)snprintf(fp, n, "%.*s", (int)strcspn(s, "\n"), s);
+			return;
+		}
+	}
+}
+
+// What item it is of: FILE:LINE of its statement, or the name of its
+// part and the footprint, into s.
+static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
+			size_t n)
+{
+	char fp[NET_NAME_LEN];
+
+	if (it->part < 0) {
+		(void)snprintf(s, n, "%s", it->src);
+		return;
+	}
+	footprint_of(pv, it->part, fp, sizeof fp);
+	(void)snprintf(s, n, "%s %s", vg_part_name(&pv->vg, it->part), fp);
+}
+
+// Selects silkscreen item it of layer l alone, drawn brightened, its
+// source in the corner.
+static void select_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
+{
+	FILE *out = tmpfile();
+
+	if (!out) {
+		return;
+	}
+	// An error of a write shows as the file is read back.
+	(void)fputs(it->recs ? it->recs : "", out);
+	select_drawn(pv, l, "", out);
+	item_source(pv, it, pv->sel_net, sizeof pv->sel_net);
+}
+
+// Item it of layer l, "silk LAYER FILE:LINE" of a statement of the
+// board, "silk LAYER NAME FOOTPRINT" of a footprint.
+static void report_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
+{
+	char layer[LAYER_LEN];
+	char s[NET_LEN];
+
+	vg_layer(pv->paths[l], layer, sizeof layer);
+	item_source(pv, it, s, sizeof s);
+	vg_say(&pv->vg, "silk %s %s\n", layer, s);
+}
+
 // A click: on a key of the bar, as the key; on a via, the via alone
 // selected, the part cleared; on a track, out of the pads, the track
-// alone selected, the part cleared; else on an element of a part
+// alone selected, the part cleared; else out of the pads of the pins,
+// on an item of the silkscreen, the item alone (a stroke of a text or
+// silk statement, its statement's; a line of a footprint); else on an
+// element of a part
 // (within a courtyard too), the part; else on the copper of a zone, out
 // of the pads and vias, the zone selected, the part cleared; on none,
 // the track, via or zone cleared.
@@ -2499,6 +2609,7 @@ static int click(struct vg *vg, int x, int y)
 	const struct track *t = NULL;
 	const struct via *v = NULL;
 	const struct pad *p = NULL;
+	const struct silk_item *s = NULL;
 	int z = -1;
 
 	if (k) {
@@ -2520,6 +2631,14 @@ static int click(struct vg *vg, int x, int y)
 		select_track(pv, l, t);
 		vg_report_net(vg, t->net);
 		report_track(pv, l, t);
+		return 1;
+	}
+	s = pin_pad_at(pv, w.x, w.y, &l) ? NULL :
+					   silk_at(pv, w.x, w.y, tol, &l);
+	if (s) {
+		vg_select(&pv->vg, -1);
+		select_silk(pv, l, s);
+		report_silk(pv, l, s);
 		return 1;
 	}
 	vg_select(vg, pick(vg, w.x, w.y, tol));
@@ -2593,8 +2712,9 @@ static int add_click(struct vg *vg, int x, int y)
 }
 
 // What a click at pixel (x, y) would select, said as click says it (a
-// note's), nothing selected: a via's or a track's net and it, a part
-// and its pad, a zone's net; on the bar, nothing.
+// note's), nothing selected: a via's or a track's net and it, an item
+// of the silkscreen, a part and its pad, a zone's net; on the bar,
+// nothing.
 static int under(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -2605,6 +2725,7 @@ static int under(struct vg *vg, int x, int y)
 	const struct track *t = NULL;
 	const struct via *v = NULL;
 	const struct pad *p = NULL;
+	const struct silk_item *s = NULL;
 	int part = -1;
 	int z = -1;
 
@@ -2613,8 +2734,13 @@ static int under(struct vg *vg, int x, int y)
 	}
 	v = via_at(pv, w.x, w.y, tol, &l);
 	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
-	part = v || t ? -1 : pick(vg, w.x, w.y, tol);
-	if (v) {
+	s = v || t || pin_pad_at(pv, w.x, w.y, &l) ?
+		    NULL :
+		    silk_at(pv, w.x, w.y, tol, &l);
+	part = v || t || s ? -1 : pick(vg, w.x, w.y, tol);
+	if (s) {
+		report_silk(pv, l, s);
+	} else if (v) {
 		vg_report_net(vg, v->net);
 		report_via(pv, v);
 	} else if (t) {
@@ -2650,8 +2776,88 @@ static int stacked(const struct layer *l)
 	return l->side || (l->key >= '1' && l->key <= '9');
 }
 
-// Reads the file of layer i, from in: its drawing, and for copper its
-// names.
+// The items of silkscreen layer l freed.
+static void free_items(struct layer *l)
+{
+	for (size_t k = 0; k < l->nitems; k++) {
+		free(l->items[k].src);
+		free(l->items[k].recs);
+		free(l->items[k].seg);
+	}
+	free(l->items);
+	l->items = NULL;
+	l->nitems = 0;
+}
+
+// Record line, a line record, added to item it: its text to draw it
+// by, and its strokes.
+static void item_line(struct silk_item *it, const char *line)
+{
+	size_t had = it->recs ? strlen(it->recs) : 0;
+	char *end = NULL;
+	const char *p = line + strlen("line");
+	double w = strtod(p, &end);
+	double xy[4];
+	int k = 0;
+
+	it->recs = xrealloc(it->recs, had + strlen(line) + 2);
+	(void)sprintf(it->recs + had, "%s\n", line);
+	for (p = end; (xy[2] = strtod(p, &end)), end != p; p = end) {
+		xy[3] = strtod(end, &end);
+		if (k++) {
+			it->seg = xrealloc(it->seg,
+					   (it->n + 1) * 5 * sizeof *it->seg);
+			memcpy(&it->seg[it->n * 5], xy, 4 * sizeof *xy);
+			it->seg[(it->n * 5) + 4] = w / 2;
+			it->n++;
+		}
+		xy[0] = xy[2];
+		xy[1] = xy[3];
+	}
+}
+
+// Reads the items of silkscreen layer l from in: the strokes of each
+// source bracket (vec(5) source FILE:LINE), and each line record of a
+// part.
+static void load_items(struct pcbv *pv, struct layer *l, FILE *in)
+{
+	char *line = NULL;
+	size_t cap = 0;
+	int part = -1;
+	int src = 0;
+
+	free_items(l);
+	while (get_line(&line, &cap, in) > 0) {
+		line[strcspn(line, "\n")] = 0;
+		if (starts(line, "part")) {
+			char *r = line + strlen("part");
+
+			r += *r == ' ';
+			r[strcspn(r, " ")] = 0;
+			part = *r ? vg_part(&pv->vg, r) : -1;
+		} else if (starts(line, "source")) {
+			src = line[strlen("source")] == ' ';
+		}
+		if ((starts(line, "source ") ||
+		     (starts(line, "line ") && !src && part >= 0))) {
+			struct silk_item *it = NULL;
+
+			l->items = xrealloc(l->items,
+					    (l->nitems + 1) * sizeof *l->items);
+			it = &l->items[l->nitems++];
+			memset(it, 0, sizeof *it);
+			it->part = src ? -1 : part;
+			it->src = xstrdup(src ? line + strlen("source ") : "");
+		}
+		if (starts(line, "line ") && (src || part >= 0)) {
+			item_line(&l->items[l->nitems - 1], line);
+		}
+	}
+	free(line);
+}
+
+// Reads the file of layer i, from in: its drawing, for copper its
+// names, and for silkscreen its items.
 static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 {
 	pv->vg.hair = pv->ls[i].key == 'e' || pv->ls[i].key == 'y';
@@ -2668,6 +2874,10 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 		for (size_t z = 0; z < pv->ls[i].names->nzones; z++) {
 			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
 		}
+	}
+	if (pv->ls[i].key == 's' || pv->ls[i].key == 'k') {
+		rewind(in);
+		load_items(pv, &pv->ls[i], in);
 	}
 }
 
@@ -2687,6 +2897,15 @@ static const char *net_of(const struct vg *vg)
 		return pv->own_net;
 	}
 	return NULL;
+}
+
+// The item of the silkscreen selected, by its source; NULL for none.
+static const char *own_item(const struct vg *vg)
+{
+	const struct pcbv *pv = vg->user;
+
+	return pv->sel_layer >= 0 && !pv->whole && !*pv->own_net ? pv->sel_net :
+								   NULL;
 }
 
 // The box of what is selected besides the parts, for c: the net
@@ -2867,6 +3086,7 @@ int main(int argc, char **argv)
 					    .first = first,
 					    .own_box = own_box,
 					    .net_of = net_of,
+					    .own_item = own_item,
 					    .where = where,
 					    .under = under,
 					    .places = 4,

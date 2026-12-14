@@ -45,6 +45,10 @@ A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
 showing net, width and routed length), else the part under the
 pointer (Shift toggles), else a zone (net and layer).
+Before the part, out of the pads of its pins, a click on an item of a
+silkscreen shown selects that item alone: the text or the line of a
+text or silk statement of the board, all of it, or a line of a
+footprint's silkscreen (not a designator, which selects its part).
 A click with Shift on a via, a track, the pad of a pin or a zone
 selects its net whole instead, as
 .B net
@@ -79,6 +83,14 @@ A click adds a line after it of what it hit:
 .I "REF.PIN LAYER X Y"
 .RI [ NET ]
 (the pad of a pin, at its center), in mm.
+An item of a silkscreen prints
+.B silk
+.I "LAYER FILE:LINE"
+(of a statement of the board) or
+.B silk
+.I "LAYER NAME FOOTPRINT"
+(of a footprint: its part's name and the footprint, - if not known),
+its source also in the corner.
 Zoomed in, pads, tracks and vias show their nets.
 A part selected alone shows in the upper right corner its designator
 and value, its name, and the rest of its field records (footprint,
@@ -164,8 +176,8 @@ Inner layers and the far side do not show through the board, nor do
 the names of nets.
 From below, it is mirrored as above, the bottom's layers shown.
 The parts selected (their pads, silkscreen and courtyards, of either
-side), the net selected whole, and the track, via or zone selected
-show over it in pink.
+side), the net selected whole, and the track, via, zone or item of a
+silkscreen selected show over it in pink.
 .PP
 Commands on stdin, a line each:
 .B select

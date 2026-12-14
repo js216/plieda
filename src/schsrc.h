@@ -277,6 +277,7 @@ struct sch {
 	struct sch_page *pages;
 	size_t npages;
 	char *field[8][2]; // Name and text of the fields of the title block.
+	int field_line[8]; // The lines of their statements.
 	size_t nfield;
 	const char *rev; // The board's revision, its pages' Rev, or NULL.
 	char *sheet;

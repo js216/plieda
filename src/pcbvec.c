@@ -420,8 +420,22 @@ static void v_text(void *ctx, const struct pcb_text *t, const double box[4])
 		      t->text);
 }
 
-static const struct pcb_plot vec = { v_begin, v_end,  v_part,	v_net, v_dark,
-				     v_flash, v_line, v_region, v_pin, v_text };
+// The statement of the source what follows draws: its bracket opened,
+// or with file NULL closed.
+static void v_source(void *ctx, const char *file, int line)
+{
+	struct vec_out *v = ctx;
+
+	if (file) {
+		(void)fprintf(v->out, "source %s:%d\n", file, line);
+	} else {
+		(void)fprintf(v->out, "source\n");
+	}
+}
+
+static const struct pcb_plot vec = { v_begin, v_end,   v_part,	v_net,
+				     v_dark,  v_flash, v_line,	v_region,
+				     v_pin,   v_text,  v_source };
 
 // The holes: the vias', the parts' plated holes and their unplated
 // holes, as disks.

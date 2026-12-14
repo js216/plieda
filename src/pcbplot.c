@@ -676,11 +676,21 @@ static void silk(const struct plotter *pl, int bottom)
 	struct plot_file f = { bottom ? "bottomsilk" : "topsilk",
 			       bottom ? "Legend,Bot" : "Legend,Top" };
 	char *said = pcb_alloc(b->npart + 1); // The designators written.
+	size_t st = 0; // The statement of a stroke, or nstmt for none.
 
 	p->begin(pl->ctx, f);
 	for (size_t i = 0; i < n; i++) {
 		if (s[i].bottom != bottom) {
 			continue;
+		}
+		// The strokes of a statement, together, in its bracket.
+		st = s[i].part >= b->npart && s[i].part - b->npart < b->nstmt ?
+			     s[i].part - b->npart :
+			     b->nstmt;
+		if (p->source && st < b->nstmt &&
+		    (i == 0 || s[i - 1].part != s[i].part ||
+		     s[i - 1].bottom != bottom)) {
+			p->source(pl->ctx, b->file, b->stmt[st].line);
 		}
 		p->part(pl->ctx,
 			s[i].part < b->npart ? b->part[s[i].part].name : NULL);
@@ -693,6 +703,11 @@ static void silk(const struct plotter *pl, int bottom)
 			p->line(pl->ctx, s[i].w, xy, 2);
 		}
 		p->part(pl->ctx, NULL);
+		if (p->source && st < b->nstmt &&
+		    (i + 1 == n || s[i + 1].part != s[i].part ||
+		     s[i + 1].bottom != bottom)) {
+			p->source(pl->ctx, NULL, 0);
+		}
 	}
 	p->dark(pl->ctx, 0);
 	for (size_t q = 0; q < b->npart; q++) {

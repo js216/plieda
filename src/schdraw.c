@@ -4613,6 +4613,17 @@ static void points(struct draw *dr, const double *xy, size_t n)
 // The text of a field, by its name after a $.
 static const char *field(struct draw *dr, const char *name);
 
+// The line of the statement of a field, by its name; 0 for one made.
+static int field_line(const struct draw *dr, const char *name)
+{
+	for (size_t i = 0; i < dr->sch.nfield; i++) {
+		if (strcmp(dr->sch.field[i][0], name) == 0) {
+			return dr->sch.field_line[i];
+		}
+	}
+	return 0;
+}
+
 // Reads up to n numbers from s into v as sscanf's %lf would, each
 // after the blanks before it; returns how many, *end past the last.
 static int read_numbers(const char *s, double *v, int n, const char **end)
@@ -4641,6 +4652,7 @@ static void sheet_text(struct draw *dr, const char *buf)
 	const char *t = buf + strlen("text");
 	char *e = NULL;
 	long tj = 0;
+	int line = 0;
 
 	if (strncmp(buf, "text", strlen("text")) != 0 ||
 	    read_numbers(t, v, 2, &t) != 2) {
@@ -4654,11 +4666,18 @@ static void sheet_text(struct draw *dr, const char *buf)
 		t++;
 	}
 	if (*t == '$') {
+		line = field_line(dr, t + 1);
 		t = field(dr, t + 1);
+	}
+	if (*t && line) {
+		printf("source %s:%d\n", dr->sch.file, line);
 	}
 	if (*t) {
 		printf("text %.3f %g %d %g %g %s\n", v[0], v[1], (int)tj, v[2],
 		       v[3], t);
+	}
+	if (*t && line) {
+		printf("source\n");
 	}
 }
 
@@ -5823,9 +5842,11 @@ static void write_titles(struct draw *dr, const double room[4])
 		{
 			const double *b = dr->note_box[dr->nnote_box++];
 
+			printf("source %s:%d\n", dr->sch.file, t->line);
 			printf("text %.3f 0 1 %.3f %.3f %s\n", TEXT * dr->sc,
 			       dr->ox + ((b[0] + b[2]) / 2 * dr->sc),
 			       dr->oy + ((b[1] + DESCENT) * dr->sc), t->text);
+			printf("source\n");
 		}
 	}
 	// The titles are no notes: the boxes after first are let go.

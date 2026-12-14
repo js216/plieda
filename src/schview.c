@@ -23,7 +23,10 @@
 // (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout, then
 // "pins PIN..." of its wires (vec(5) wire records), and the nearest
 // wire of the net, yellow, by its statement, ends and path: "wire
-// FILE:LINE TEXT", "ends END END" and "path X Y ...".  A note is a khaki box with an N, a layout note one with an L; the pointer
+// FILE:LINE TEXT", "ends END END" and "path X Y ...".  A click on a
+// text of a source bracket (vec(5): a group's text statement, a field
+// of the title block) out of parts and nets selects it alone, yellow,
+// and prints "text FILE:LINE TEXT".  A note is a khaki box with an N, a layout note one with an L; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
 // badge and its group's parts are lit magenta, the parts outside it its
 // notes speak of (about) orange.  The texts over the
@@ -66,6 +69,7 @@ enum {
 	KIND_LEN = 16,
 	SPANS = 32, // The spans of a flag, the most.
 	LINE_LEN = 4096, // Room for a line of a page.
+	SRC_LEN = 512, // Room for FILE:LINE of a source bracket.
 	RECORD_NUMS = 8, // Room for the numbers of a record,
 	WIRE_FIELDS = 5, // and those of a wire read: its width, two points.
 	NOTE_LINES = 16, // The lines of a note's text shown, the most, and
@@ -81,6 +85,7 @@ enum {
 };
 #define LEAD (VG_CAP * 5 / 3) // The lines of text a capital and 2/3 apart.
 #define FAR 1e300 // Past any box.
+#define PI 3.14159265358979323846
 // The box of a span's text, below and above its baseline, as a share of
 // its size.
 #define BELOW 0.25
@@ -119,6 +124,7 @@ static const char *const help[] = {
 	"Shift drag      add the parts of the box",
 	"click a field   of the part's box: copy its value (clipboard)",
 	"click a wire    select it and its net, print them (a name, a pin too)",
+	"click a text    select a text or title field, print its line",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
 	"g N Enter       go to page N",
@@ -178,6 +184,15 @@ struct wire {
 	size_t n;
 };
 
+// The texts of the source (vec(5) a text record in a source bracket:
+// a text statement, a field of the title block), by page: FILE:LINE
+// of the statement, the record, and its box.
+struct item {
+	size_t page;
+	char *src, *rec;
+	double b[4];
+};
+
 // The notes (vec(5) note X Y GROUP TEXT, and layout X Y GROUP TEXT of
 // a layout note): the middle of the box, its group (- outside any), its
 // text and page, and whether it is a layout note.
@@ -221,6 +236,10 @@ struct schv {
 	size_t nwires;
 	long sel_wire, wire_of;
 	struct vg_file *wire_file;
+	struct item *items;
+	size_t nitems;
+	long sel_item, item_of;
+	struct vg_file *item_file;
 	struct note *notes;
 	size_t nnotes;
 	struct about *abouts;
@@ -519,6 +538,42 @@ static void open_wire(struct schv *sv)
 	}
 }
 
+// The text selected, yellow, on its page; made anew when it changes.
+static void open_item(struct schv *sv)
+{
+	struct vg_file *f = sv->item_file;
+	FILE *out = NULL;
+
+	if (sv->sel_item != sv->item_of || !f) {
+		if (f) {
+			vg_free(&sv->vg, f);
+			free(f);
+			f = sv->item_file = NULL;
+		}
+		sv->item_of = sv->sel_item;
+		if (sv->sel_item < 0) {
+			return;
+		}
+		out = tmpfile();
+		if (!out) {
+			fail("cannot make a temporary file", errno);
+		}
+		// An error of a write shows as the file is read back.
+		(void)fprintf(out, "%s\n", sv->items[sv->sel_item].rec);
+		rewind_text(out);
+		f = calloc(1, sizeof *f);
+		if (!f) {
+			fail("out of memory", 0);
+		}
+		vg_load_stream(&sv->vg, f, out, 0);
+		(void)fclose(out);
+		sv->item_file = f;
+	}
+	if (sv->sel_item >= 0 && sv->items[sv->sel_item].page == sv->now) {
+		vg_draw(&sv->vg, f, all, wire_color);
+	}
+}
+
 static void draw(struct vg *vg)
 {
 	struct schv *sv = vg->user;
@@ -534,6 +589,7 @@ static void draw(struct vg *vg)
 		vg_draw(&sv->vg, sv->note_files[sv->now], all, note_color);
 	}
 	open_wire(sv);
+	open_item(sv);
 	open_badge(sv);
 }
 
@@ -1027,10 +1083,34 @@ static size_t hit_at(const struct schv *sv, double x, double y, double tol)
 	return i;
 }
 
+// The text of the source on the page shown within tol of (x, y);
+// nitems for none.
+static size_t item_at(const struct schv *sv, double x, double y, double tol)
+{
+	size_t i = 0;
+
+	while (i < sv->nitems && (sv->items[i].page != sv->now ||
+				  box_dist(sv->items[i].b, x, y) > tol)) {
+		i++;
+	}
+	return i;
+}
+
+// Text i of the source said: text FILE:LINE TEXT.
+static void report_item(struct schv *sv, size_t i)
+{
+	const char *r = sv->items[i].rec;
+	int at = 0;
+
+	(void)sscanf(r, "text %*f %*f %*d %*f %*f %n", &at);
+	vg_say(&sv->vg, "text %s %s\n", sv->items[i].src, r + at);
+}
+
 // A click: on a flag, as flag_click; on a part, the part (vgview's); on
 // a wire, a dot, a pin's end or a name of a net out of any part, within
 // 3 pixels, its net and its nearest wire selected and the part cleared;
-// on nothing, all cleared.
+// else on a text of the source (a text statement, a field of the title
+// block), the text alone; on nothing, all cleared.
 static int click(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
@@ -1046,6 +1126,7 @@ static int click(struct vg *vg, int px, int py)
 	}
 	sv->sel_net = -1;
 	sv->sel_wire = -1;
+	sv->sel_item = -1;
 	if (pick(&sv->vg, x, y, tol) >= 0) {
 		return 0;
 	}
@@ -1055,6 +1136,13 @@ static int click(struct vg *vg, int px, int py)
 		sv->sel_wire = wire_at(sv, sv->sel_net, x, y);
 		vg_select(&sv->vg, -1);
 		report_net(sv, sv->sel_net);
+		return 1;
+	}
+	i = item_at(sv, x, y, tol);
+	if (i < sv->nitems) {
+		sv->sel_item = (long)i;
+		vg_select(&sv->vg, -1);
+		report_item(sv, i);
 		return 1;
 	}
 	return 0;
@@ -1088,6 +1176,9 @@ static int under(struct vg *vg, int px, int py)
 		sv->sel_net = sv->hits[i].net;
 		sv->sel_wire = wire_at(sv, sv->sel_net, w.x, w.y);
 	} else {
+		if ((i = item_at(sv, w.x, w.y, tol)) < sv->nitems) {
+			report_item(sv, i);
+		}
 		return 1;
 	}
 	report_net(sv, sv->sel_net);
@@ -1103,6 +1194,7 @@ static int key(struct vg *vg, KeySym k)
 	if (k == XK_Escape) {
 		sv->sel_net = -1;
 		sv->sel_wire = -1;
+		sv->sel_item = -1;
 		sv->typing = -1;
 		return 1;
 	}
@@ -1156,6 +1248,7 @@ struct page_reader {
 	int nsp;
 	int net;
 	size_t first, first_wire;
+	char src[SRC_LEN]; // Of the source bracket open, "" none.
 };
 
 // A text record, a span of the flag that may follow; whether it is one.
@@ -1427,6 +1520,56 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 }
 
 // Reads what a click finds on page pg of the text buf: the flags and
+// A text record in a source bracket: an item of the page, its box as
+// the stroke font draws it, turned about its point.
+static void text_item(struct schv *sv, const struct page_reader *pr,
+		      const char *line)
+{
+	const char *r = line;
+	struct item *it = NULL;
+	double sz = NAN;
+	double a = NAN;
+	double x = NAN;
+	double y = NAN;
+	double w = NAN;
+	int al = 0;
+	int at = 0;
+	double c = 0;
+	double s = 0;
+	double u[4];
+
+	if (scan(&r, "text %lf %lf %d %lf %lf %n", &sz, &a, &al, &x, &y, &at) !=
+		    5 ||
+	    !at) {
+		return;
+	}
+	w = stroke_width(line + at, fabs(sz));
+	u[0] = -w * al / 2;
+	u[1] = -BELOW * fabs(sz);
+	u[2] = u[0] + w;
+	u[3] = ABOVE * fabs(sz);
+	c = cos(a * PI / 180);
+	s = sin(a * PI / 180);
+	sv->items = grow(sv->items, (sv->nitems + 1) * sizeof *sv->items);
+	it = &sv->items[sv->nitems++];
+	it->page = pr->pg;
+	it->src = xstrdup(pr->src);
+	it->rec = xstrdup(line);
+	it->b[0] = it->b[1] = FAR;
+	it->b[2] = it->b[3] = -FAR;
+	for (int k = 0; k < 4; k++) {
+		double ux = u[k % 2 ? 2 : 0];
+		double uy = u[k / 2 ? 3 : 1];
+		double px = x + (ux * c) - (uy * s);
+		double py = y + (ux * s) + (uy * c);
+
+		it->b[0] = fmin(it->b[0], px);
+		it->b[1] = fmin(it->b[1], py);
+		it->b[2] = fmax(it->b[2], px);
+		it->b[3] = fmax(it->b[3], py);
+	}
+}
+
 // their texts' spans (the text records just before a flag record are
 // its), and the wires, dots and pin ends of the nets, a pin by the wire
 // that meets it.
@@ -1448,6 +1591,15 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 		memcpy(line, l, n);
 		line[n] = 0;
 		l = e ? e + 1 : NULL;
+		if (starts(line, "source")) {
+			(void)snprintf(pr.src, sizeof pr.src, "%.*s",
+				       (int)sizeof pr.src - 1,
+				       line[strlen("source")] == ' ' ?
+					       line + strlen("source ") :
+					       "");
+		} else if (*pr.src && starts(line, "text ")) {
+			text_item(sv, &pr, line);
+		}
 		if (!span_record(&pr, line)) {
 			page_record(sv, &pr, line);
 		} else if (pr.net >= 0) {
@@ -1567,6 +1719,12 @@ static void load(struct schv *sv, FILE *in)
 	}
 	sv->nwires = 0;
 	sv->sel_wire = -1;
+	for (size_t i = 0; i < sv->nitems; i++) {
+		free(sv->items[i].src);
+		free(sv->items[i].rec);
+	}
+	sv->nitems = 0;
+	sv->sel_item = -1;
 	for (size_t i = 0; i < sv->nnotes; i++) {
 		free(sv->notes[i].text);
 	}
@@ -1646,6 +1804,7 @@ static void net(struct vg *vg, const char *name)
 
 	sv->sel_net = vg_net_find(&sv->vg, name);
 	sv->sel_wire = -1;
+	sv->sel_item = -1;
 	turn(sv, net_page(sv, sv->sel_net));
 }
 
@@ -1666,6 +1825,14 @@ static const char *net_of(const struct vg *vg)
 	struct schv *sv = vg->user;
 
 	return sv->sel_net >= 0 ? vg_net_name(&sv->vg, sv->sel_net) : NULL;
+}
+
+// The text of the source selected, by its source; NULL for none.
+static const char *own_item(const struct vg *vg)
+{
+	const struct schv *sv = vg->user;
+
+	return sv->sel_item >= 0 ? sv->items[sv->sel_item].src : NULL;
 }
 
 // The page shown; with p 0 or more, page p shown first, the view to be
@@ -1708,6 +1875,7 @@ static void clear(struct vg *vg)
 
 	sv->sel_net = -1;
 	sv->sel_wire = -1;
+	sv->sel_item = -1;
 }
 
 // Whether the file is of the page shown: a box selects on it alone.
@@ -1766,6 +1934,7 @@ int main(int argc, char **argv)
 					    .fit_least = FIT_LEAST,
 					    .page = page,
 					    .net_of = net_of,
+					    .own_item = own_item,
 					    .where = where,
 					    .retell = retell,
 					    .under = under,
@@ -1784,6 +1953,8 @@ int main(int argc, char **argv)
 	ctx.typing = -1;
 	ctx.sel_net = -1;
 	ctx.sel_wire = -1;
+	ctx.sel_item = -1;
+	ctx.item_of = -1;
 	ctx.wire_of = -1;
 	ctx.hover = -1;
 	ctx.px = -1;

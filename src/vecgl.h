@@ -116,6 +116,9 @@ struct vg_viewer {
 	// The name of the net selected (whole, or a track's or a zone's),
 	// NULL for none: what Esc of a search selects again.
 	const char *(*net_of)(const struct vg *vg);
+	// The viewer's own item selected that is of no net (a text), as a
+	// text, so the file of the selection follows it; NULL for none.
+	const char *(*own_item)(const struct vg *vg);
 	// Whether pixel (px, py) is on a mark of a group of parts (a note's
 	// badge), its parts set in in (a flag a part, nparts + 1): a click
 	// there selects them, Shift adds them.

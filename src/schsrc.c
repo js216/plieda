@@ -10919,6 +10919,7 @@ static void read_field(struct reader *rd, char **w, int n)
 	}
 	s->field[s->nfield][0] = sch_strdup(t ? "Title" : w[1]);
 	s->field[s->nfield][1] = join(w + (t ? 1 : 2), n - (t ? 1 : 2));
+	s->field_line[s->nfield] = rd->line_no;
 	s->nfield++;
 }
 
