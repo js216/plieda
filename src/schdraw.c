@@ -5040,6 +5040,7 @@ static void over_room(const struct draw *dr, size_t a, double len, double room)
 // dots and the wires of the joins of its pins, then each part, its
 // symbol and its text, and the flags.
 static void stand_in_room(struct draw *dr, const double room[4], double e[4]);
+static void keep_off_foot(struct draw *dr, const double room[4], double e[4]);
 static void centre_blocks(struct draw *dr, const double room[4], double e[4]);
 
 static void write_vec(struct draw *dr)
@@ -5052,6 +5053,7 @@ static void write_vec(struct draw *dr)
 	sheet(dr, room, paper, 1);
 	dr->sc = dr->sch.scale;
 	stand_in_room(dr, room, e);
+	keep_off_foot(dr, room, e);
 	centre_blocks(dr, room, e);
 	for (size_t a = 0; a < 2; a++) {
 		over_room(dr, a, (e[a + 2] - e[a]) * GRID * dr->sc,
@@ -7462,6 +7464,220 @@ static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 	free(in);
 	free(tin);
 	free(win);
+}
+
+// The root of part i in the sets of parts of island.
+static size_t island_root(size_t *set, size_t i)
+{
+	while (set[i] != i) {
+		set[i] = set[set[i]];
+		i = set[i];
+	}
+	return i;
+}
+
+// Marks in in the parts of the island of part k: the parts joined to it
+// by wires and flags, and those an align statement lines up with them,
+// not of the row at the bottom; and in win its wires.
+static void island(struct draw *dr, size_t k, char *in, char *win)
+{
+	size_t np = dr->sch.npart;
+	size_t *set = sch_alloc((np + 1) * sizeof *set);
+
+	for (size_t i = 0; i < np; i++) {
+		set[i] = i;
+	}
+	for (size_t g = 0; g < dr->ngroups; g++) {
+		const struct group *gr = &dr->groups[g];
+		const struct sch_net *t = &dr->sch.net[gr->net];
+
+		for (size_t j = 1; j < gr->nend; j++) {
+			set[island_root(set, t->end[gr->end[j]].part)] =
+				island_root(set, t->end[gr->end[0]].part);
+		}
+	}
+	for (size_t i = 0; i < np; i++) {
+		long t = dr->sch.part[i].aligned;
+
+		if (t >= 0 && !in_row(dr, 0, i) && !in_row(dr, 0, (size_t)t)) {
+			set[island_root(set, i)] = island_root(set, (size_t)t);
+		}
+	}
+	for (size_t i = 0; i < np; i++) {
+		in[i] = (char)(!in_row(dr, 0, i) &&
+			       island_root(set, i) == island_root(set, k));
+	}
+	centre_flags(dr, in);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		win[i] = (char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
+	}
+	free(set);
+}
+
+// The part of thing w of free_room: a part, the part of a label, or a
+// part with a pin on a wire; -1 for none.
+static long thing_part(const struct draw *dr, long w)
+{
+	size_t np = dr->sch.npart;
+
+	if (w < 0) {
+		return -1;
+	}
+	if ((size_t)w < 2 * np) {
+		return (long)((size_t)w % np);
+	}
+	for (size_t k = 0; k < np; k++) {
+		for (size_t p = 0; p < dr->sch.part[k].dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(&dr->sch.part[k], p);
+
+			if (on_poly(&dr->polys[(size_t)w - (2 * np)], at.x,
+				    at.y)) {
+				return (long)k;
+			}
+		}
+	}
+	return -1;
+}
+
+// Lifts one island (island) of the drawing that stands over the foot of
+// the sheet, with the margin of the drawing, up off it, if its free room
+// above (free_room) lets it, CENTRE_GAP short of what ends that room;
+// the islands in its way rise with it, while the room above them all
+// lets them.
+// Returns 1 if one was lifted, 0 if none stands over the foot, and -1 if
+// one cannot rise so far: what is in its way into *who, the island's
+// part into *k and the units it lacks into *lack.
+static int lift_island(struct draw *dr, const double room[4], long *who,
+		       size_t *k, int *lack)
+{
+	struct marks ms = { NULL, 0, 0 };
+	char *in = sch_alloc(dr->sch.npart + 1);
+	char *win = sch_alloc(dr->npolys + 1);
+	char *oin = sch_alloc(dr->sch.npart + 1);
+	char *owin = sch_alloc(dr->npolys + 1);
+	double u = GRID * dr->sc;
+	double my = 2 * GRID * dr->sc;
+	long first = -1;
+	double need = 0;
+	double r[2];
+	long by[2] = { WHO_ROOM, WHO_ROOM };
+	int ret = 0;
+
+	page_marks(dr, &ms);
+	for (size_t j = 0; first < 0 && j < ms.n; j++) {
+		double nd[4] = { 0, 0, 0, 0 };
+
+		if (ms.m[j].kind != MARK_NOTE && ms.m[j].kind != MARK_NAME &&
+		    !mark_in_row(dr, &ms.m[j]) &&
+		    box_need(dr, dr->foot, ms.m[j].b, nd)) {
+			first = (long)ms.m[j].i;
+		}
+	}
+	if (first >= 0) {
+		island(dr, (size_t)first, in, win);
+		for (size_t j = 0; j < ms.n; j++) {
+			double nd[4] = { 0, 0, 0, 0 };
+
+			if (ms.m[j].kind != MARK_NOTE &&
+			    ms.m[j].kind != MARK_NAME && in[ms.m[j].i] &&
+			    box_need(dr, dr->foot, ms.m[j].b, nd)) {
+				need = fmax(need,
+					    dr->foot[3] + my -
+						    (dr->oy +
+						     (ms.m[j].b[1] * dr->sc)));
+			}
+		}
+		ret = -1;
+		*k = (size_t)first;
+		for (size_t n = 0; ret < 0 && n <= dr->sch.npart; n++) {
+			int d = (int)ceil(need / u);
+			int can = 0;
+			long o = -1;
+
+			if (!free_room(dr, 1, room, in, win, r, by)) {
+				*lack = d;
+				*who = WHO_ROOM;
+				break;
+			}
+			can = (int)floor((r[1] / u) - CENTRE_GAP);
+			if (d <= can) {
+				move_marked(dr, 1, in, win, d);
+				ret = 1;
+				break;
+			}
+			*lack = d - can;
+			*who = by[1];
+			o = thing_part(dr, by[1]);
+			if (o < 0 || in[o]) {
+				break;
+			}
+			// What is in the way rises with it.
+			island(dr, (size_t)o, oin, owin);
+			for (size_t i = 0; i < dr->sch.npart; i++) {
+				in[i] = (char)(in[i] || oin[i]);
+			}
+			for (size_t i = 0; i < dr->npolys; i++) {
+				win[i] = (char)(win[i] || owin[i]);
+			}
+		}
+	}
+	free(ms.m);
+	free(in);
+	free(win);
+	free(oin);
+	free(owin);
+	return ret;
+}
+
+// Whether anything of the drawing but the row at the bottom crosses
+// the foot of the sheet, as the check has it, with no margin.
+static int crosses_foot(struct draw *dr)
+{
+	struct marks ms = { NULL, 0, 0 };
+	double xy[2];
+	int in = 0;
+
+	page_marks(dr, &ms);
+	for (size_t j = 0; !in && j < ms.n; j++) {
+		in = !mark_in_row(dr, &ms.m[j]) &&
+		     on_box(dr, dr->foot, ms.m[j].b, xy);
+	}
+	free(ms.m);
+	return in;
+}
+
+// Keeps the blocks off the foot of the sheet: while some of the drawing
+// but the row at the bottom stands over the foot, with the margin of
+// the drawing, its island is lifted off it (lift_island) and the
+// drawing stands in the room again; one that cannot rise and so crosses
+// the foot is told in a warning, with what is in its way.
+static void keep_off_foot(struct draw *dr, const double room[4], double e[4])
+{
+	for (size_t n = 0; has_foot(dr) && n <= dr->sch.npart; n++) {
+		long who = WHO_ROOM;
+		size_t k = 0;
+		int lack = 0;
+		int r = lift_island(dr, room, &who, &k, &lack);
+		char t[NAME_LEN];
+
+		if (r > 0) {
+			stand_in_room(dr, room, e);
+			continue;
+		}
+		if (r < 0 && crosses_foot(dr)) {
+			room_who(dr, who, t, sizeof t);
+			(void)fprintf(
+				stderr,
+				"%s:%d: warning: %s and what is joined to it "
+				"stand over the foot of the sheet, %d units "
+				"short of room above them to clear it: %s is "
+				"in the way; a larger sheet, a smaller scale or "
+				"fewer blocks above them give it room\n",
+				dr->sch.file, dr->sch.part[k].line,
+				dr->sch.part[k].name, lack, t);
+		}
+		break;
+	}
 }
 
 // Finds the top of the row at the bottom, if the sheet has a foot for
