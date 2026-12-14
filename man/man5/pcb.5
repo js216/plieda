@@ -97,7 +97,8 @@ default the first) or edge.
 WAY is right, up, left or down (above, below for ref), in board
 directions, x right and y up.
 A statement naming nothing known, a net not of the netlist, a pin of a
-part not placed yet, or malformed words is a fault.
+part not placed yet, or malformed words is a fault, as is a first word
+of no statement above (told with the nearest that is, if one is near).
 A pin of the netlist, on a net or in a pin record, that its part's
 footprint has no pad of, and a pad of a footprint that names no pin of
 its part, is a fault; a part of no pins may have any pads.

@@ -88,6 +88,8 @@ enum {
 #define GROUND "GND" // A net whose name holds this is a ground.
 #define POWER "power" // The class of a supply net.
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
+#define KEY_LEN 16 // The longest word an unknown one is matched against.
+#define KEY_NEAR 2 // The most edits of a word to the keyword it suggests.
 #define SUPPLY_PINS 3 // A part of this many pads or more has supply pins.
 
 void *pcb_alloc(size_t n)
@@ -3038,6 +3040,74 @@ static void st_row(struct pcb *b, const struct pcb_stmt *st)
 	}
 }
 
+// The first words of the statements of pcb(5).
+static const char *const keywords[] = {
+	"netlist", "board", "cutout", "layer", "rule",	   "footprint",
+	"block",   "fix",   "place",  "row",   "column",   "overlap",
+	"width",   "class", "path",   "fork",  "pair",	   "pass",
+	"via",	   "on",    "decap",  "hop",   "track",	   "area",
+	"solid",   "anew",  "clear",  "probe", "unplaced", "ref",
+	"text",	   "silk",  "note"
+};
+
+// The edit distance of a and c, the least insertions, deletions and
+// changes of a letter that make one the other, up to KEY_NEAR + 1.
+static size_t edits(const char *a, const char *c)
+{
+	size_t la = strlen(a);
+	size_t lc = strlen(c);
+	size_t row[KEY_LEN + 1];
+
+	if (la > KEY_LEN || lc > KEY_LEN) {
+		return KEY_NEAR + 1;
+	}
+	for (size_t j = 0; j <= lc; j++) {
+		row[j] = j;
+	}
+	for (size_t i = 1; i <= la; i++) {
+		size_t diag = row[0];
+
+		row[0] = i;
+		for (size_t j = 1; j <= lc; j++) {
+			size_t up = row[j];
+			size_t best = diag + (a[i - 1] != c[j - 1]);
+
+			best = up + 1 < best ? up + 1 : best;
+			best = row[j - 1] + 1 < best ? row[j - 1] + 1 : best;
+			diag = up;
+			row[j] = best;
+		}
+	}
+	return row[lc];
+}
+
+// Faults a statement whose first word is no statement's of pcb(5),
+// naming the nearest that is, if one is near.
+static void unknown_word(struct pcb *b, const struct pcb_stmt *st)
+{
+	const char *near = NULL;
+	size_t best = KEY_NEAR + 1;
+
+	for (size_t i = 0; i < sizeof keywords / sizeof *keywords; i++) {
+		size_t d = 0;
+
+		if (!strcmp(st->w[0], keywords[i])) {
+			return;
+		}
+		d = edits(st->w[0], keywords[i]);
+		if (d < best) {
+			best = d;
+			near = keywords[i];
+		}
+	}
+	if (near) {
+		pcb_error(b, st->line, "%s: no statement; did you mean %s?",
+			  st->w[0], near);
+	} else {
+		pcb_error(b, st->line, "%s: no statement", st->w[0]);
+	}
+}
+
 // Reads one statement of the source that the reader itself carries out:
 // the netlist, the board, layers, rules, footprints and widths.  The
 // rest are kept for the programs, the footprints read from fs and the
@@ -3048,6 +3118,7 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 	char **w = st->w;
 	int n = st->n;
 
+	unknown_word(b, st);
 	if (!strcmp(w[0], "board") && n == RECT_WORDS &&
 	    !strcmp(w[1], "rect")) {
 		st_board(b, st);
