@@ -250,6 +250,7 @@ struct sch_centre {
 struct sch_bus {
 	char *group, *net;
 	int way, line;
+	int end; // The end its supply flag stands at, SCH_L or SCH_R; -1.
 };
 
 // A badge statement of a group, by the group's path: the side of the

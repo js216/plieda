@@ -2019,7 +2019,8 @@ static long flag_on(const struct draw *dr, struct sch_at p, const char *t)
 }
 
 // Stands the supply flag of the net of each bus statement in its group,
-// if it has one, at the end of the bus nearest the edge of the drawing,
+// if it has one, at the end of the bus the statement says, else at the
+// one nearest the edge of the drawing,
 // a unit out from the pin there, on the first line out from the pins
 // where it and the line stand clear (bus_flag_clear); that line into
 // dr->bus_row.  Returns whether it stood one.
@@ -2072,7 +2073,8 @@ static int bus_flags(struct draw *dr)
 		}
 		struct sch_part *q = &dr->sch.part[f];
 		struct sch_part was = *q;
-		int left = lo - ext[0] <= ext[2] - hi;
+		int left = bs->end >= 0 ? bs->end == SCH_L :
+					  lo - ext[0] <= ext[2] - hi;
 		int xf = left ? lo - 1 : hi + 1;
 
 		// A supply that draws a bar stands turned to the line, so the

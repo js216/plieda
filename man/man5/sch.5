@@ -41,7 +41,7 @@ unit PART UNIT [side WAY] [flip] [PLACE]
 align PART|PIN PART... horizontal|vertical|top|bottom|left|right
 align PART... WAY of PART
 wire PIN to PIN [WAY] [straight]
-bus NET above|below
+bus NET above|below [left|right]
 ground at PIN
 chassis at PIN
 supply NAME at PIN
@@ -413,7 +413,8 @@ one straight line across, above or below them all, at the first line
 out from them where it runs clear, within 20 units; each pin drops to it
 on its own wire, the wire statements of the net saying only what joins.
 A supply statement of the net in the group stands its flag at the end
-of the line nearest the edge of the drawing, a unit past the last pin,
+of the line said (left or right), else at the one nearest the edge of
+the drawing, a unit past the last pin,
 turned to the line if it draws a bar, so the bar stands across it,
 the line then running at the first line out where the flag stands
 clear too; with no room for it, the flag stays on its pin, with a

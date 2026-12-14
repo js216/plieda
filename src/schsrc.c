@@ -9025,22 +9025,29 @@ static void read_badge(struct reader *rd, char **w, int n)
 	}
 }
 
-// A bus statement: bus NET above|below, of the group open, whose pins
-// of the net NET are wired by one straight line on that side of them.
+// A bus statement: bus NET above|below [left|right], of the group open,
+// whose pins of the net NET are wired by one straight line on that side
+// of them, its supply flag at the end said.
 static void read_bus(struct reader *rd, char **w, int n)
 {
-	struct sch_bus b = { NULL, NULL, -1, rd->line_no };
+	struct sch_bus b = { NULL, NULL, -1, rd->line_no, -1 };
 
 	if (!rd->depth) {
 		fault(rd->faults, "%s: bus is said in a group", rd->where);
 		return;
 	}
-	if (n == 3 && !strcmp(w[2], "above")) {
+	if (n == 4 && !strcmp(w[3], "left")) {
+		b.end = SCH_L;
+	} else if (n == 4 && !strcmp(w[3], "right")) {
+		b.end = SCH_R;
+	}
+	if ((n == 3 || b.end >= 0) && !strcmp(w[2], "above")) {
 		b.way = SCH_U;
-	} else if (n == 3 && !strcmp(w[2], "below")) {
+	} else if ((n == 3 || b.end >= 0) && !strcmp(w[2], "below")) {
 		b.way = SCH_D;
 	} else {
-		fault(rd->faults, "%s: bus NET above or below", rd->where);
+		fault(rd->faults, "%s: bus NET above|below [left|right]",
+		      rd->where);
 		return;
 	}
 	b.group = sch_strdup(rd->group_path);
