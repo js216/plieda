@@ -93,6 +93,12 @@ Commands on stdin:
 and
 .B page
 .IR N .
+.PP
+A reload (F5 or
+.BR reload )
+that cannot read the file, gone, unreadable or empty, keeps the
+drawing shown and says so, with the reason, in red at the bottom left;
+the next reload that reads it shows it and clears the message.
 Cross-probe with
 .IR pcbview (1)
 through two FIFOs.

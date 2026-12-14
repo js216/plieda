@@ -22,6 +22,7 @@
 #include <X11/extensions/Xinerama.h>
 #include <X11/keysym.h>
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <poll.h>
 #include <stdio.h>
@@ -306,6 +307,52 @@ static void lower_corner(struct vg *vg, const char *s)
 	glRectd(vg->w - w, 0, vg->w, h);
 	vg_box_text(vg);
 	vg_stroke(vg, vg->w - w + PAD_X, h - PAD_Y - VG_CAP, s);
+}
+
+int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
+{
+	FILE *f = fopen(path, "rb");
+	size_t n = 0;
+	size_t cap = 0;
+	size_t got = 0;
+	const char *why = NULL;
+
+	*in = NULL;
+	*buf = NULL;
+	if (!f) {
+		why = strerror(errno);
+	}
+	while (f && !why) {
+		if (n + BUFSIZ + 1 > cap) {
+			cap = 2 * (n + BUFSIZ + 1);
+			*buf = xrealloc(*buf, cap);
+		}
+		got = fread(*buf + n, 1, BUFSIZ, f);
+		n += got;
+		if (!got) {
+			why = ferror(f) ? strerror(errno) : NULL;
+			break;
+		}
+	}
+	if (f) {
+		(void)fclose(f);
+	}
+	if (!why && !n) {
+		why = "empty";
+	}
+	if (!why) {
+		*in = fmemopen(*buf, n, "r");
+		why = *in ? NULL : strerror(errno);
+	}
+	if (why) {
+		(void)snprintf(vg->trouble, sizeof vg->trouble,
+			       "%s: cannot reload (%s); shown as last read",
+			       path, why);
+		free(*buf);
+		*buf = NULL;
+		return 0;
+	}
+	return 1;
 }
 
 void vg_title(Display *dp, Window w, const char *path, int dir)
@@ -743,6 +790,15 @@ static void frame(struct vg *vg)
 	}
 	if (vg->loading) {
 		vg_corner(vg, "Loading...");
+	}
+	if (*vg->trouble) {
+		double tw = stroke_width(vg->trouble, VG_CAP) + (2 * PAD_X);
+		double th = (VG_CAP * 4 / 3) + (2 * PAD_Y);
+
+		vg_box_ground(vg, 1);
+		glRectd(0, 0, tw, th);
+		glColor3d(1, 0, 0);
+		vg_stroke(vg, PAD_X, th - PAD_Y - VG_CAP, vg->trouble);
 	}
 	if (vg->searching) {
 		char t[VG_FIND_LEN + COUNT_LEN];

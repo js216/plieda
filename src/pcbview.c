@@ -1405,9 +1405,8 @@ static void load_names(struct pcbv *pv, struct names *nm,
 // Makes the names of a copper layer from its file: its pads (polygons
 // and disks of a part under a net), their numbers (its pin records) and
 // its tracks (the lines of a net out of any part).
-static struct names *make_names(struct pcbv *pv, const char *path)
+static struct names *make_names(struct pcbv *pv, const char *path, FILE *in)
 {
-	FILE *in = fopen(path, "r");
 	char *line = NULL;
 	size_t cap = 0;
 	struct reader rd;
@@ -1430,7 +1429,6 @@ static struct names *make_names(struct pcbv *pv, const char *path)
 	group_tracks(rd.nm);
 	load_names(pv, rd.nm, rd.out);
 	free(line);
-	(void)fclose(in);
 	return rd.nm;
 }
 
@@ -2224,16 +2222,18 @@ static int stacked(const struct layer *l)
 	return l->side || (l->key >= '1' && l->key <= '9');
 }
 
-// Reads the file of layer i: its drawing, and for copper its names.
-static void load_layer(struct pcbv *pv, size_t i)
+// Reads the file of layer i, from in: its drawing, and for copper its
+// names.
+static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 {
 	pv->vg.hair = pv->ls[i].key == 'e' || pv->ls[i].key == 'y';
-	vg_load(&pv->vg, &pv->ls[i].f, pv->paths[i],
-		pv->ls[i].key == 'd' ? VIA_HOLE : -1);
+	vg_load_stream(&pv->vg, &pv->ls[i].f, in,
+		       pv->ls[i].key == 'd' ? VIA_HOLE : -1);
 	pv->vg.hair = 0;
 	if (pv->ls[i].key == 't' || pv->ls[i].key == 'b' ||
 	    (pv->ls[i].key >= '1' && pv->ls[i].key <= '9')) {
-		pv->ls[i].names = make_names(pv, pv->paths[i]);
+		rewind(in);
+		pv->ls[i].names = make_names(pv, pv->paths[i], in);
 		// A net of zones alone is a net to search too.
 		for (size_t z = 0; z < pv->ls[i].names->nzones; z++) {
 			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
@@ -2335,11 +2335,34 @@ static void layers_box(const struct pcbv *pv, double box[4])
 	}
 }
 
+// Reads the files anew; if one cannot be read (gone, unreadable or
+// empty), none is, the layers stay as they were, and the window says
+// why.
 static void reload(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
 	double box[4] = { 0 };
+	FILE **in = calloc(pv->nls + 1, sizeof *in);
+	char **buf = calloc(pv->nls + 1, sizeof *buf);
+	size_t got = 0;
 
+	if (!in || !buf) {
+		exit(2);
+	}
+	while (got < pv->nls &&
+	       vg_snapshot(vg, pv->paths[got], &in[got], &buf[got])) {
+		got++;
+	}
+	if (got < pv->nls) {
+		for (size_t i = 0; i < got; i++) {
+			(void)fclose(in[i]);
+			free(buf[i]);
+		}
+		free((void *)in);
+		free((void *)buf);
+		return;
+	}
+	*vg->trouble = 0;
 	drop_net(pv);
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
@@ -2366,8 +2389,12 @@ static void reload(struct vg *vg)
 			free(pv->ls[i].names);
 			pv->ls[i].names = NULL;
 		}
-		load_layer(pv, i);
+		load_layer(pv, i, in[i]);
+		(void)fclose(in[i]);
+		free(buf[i]);
 	}
+	free((void *)in);
+	free((void *)buf);
 	for (int b = 0; b < 2 * NAMES; b++) {
 		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
 	}
@@ -2425,10 +2452,18 @@ int main(int argc, char **argv)
 		out_of_memory();
 	}
 	for (size_t i = 0; i < ctx.nls; i++) {
+		FILE *in = fopen(ctx.paths[i], "r");
+
 		style(ctx.paths[i], &ctx.ls[i]);
 		ctx.ls[i].rank = i;
 		ctx.ls[i].shown = 1;
-		load_layer(&ctx, i);
+		if (!in) {
+			(void)fprintf(stderr, "%s: cannot read\n",
+				      ctx.paths[i]);
+			return 2;
+		}
+		load_layer(&ctx, i, in);
+		(void)fclose(in);
 	}
 	mirror(&ctx);
 	make_via_names(&ctx);

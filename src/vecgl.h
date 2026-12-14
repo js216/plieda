@@ -132,7 +132,8 @@ struct vg_viewer {
 enum {
 	VG_FIND_LEN = 128, // Room for what a search finds.
 	VG_BACK = 64, // The jumps Alt+BackSpace goes back over, the most.
-	VG_SHOT_LEN = 4096, // Room for the path of a shot.
+	VG_SHOT_LEN = 4096, // Room for the path of a shot,
+	VG_TROUBLE_LEN = 4096, // and for what a reload could not read.
 	VG_FILES = 64 // The files kept for centering a part.
 };
 
@@ -179,6 +180,9 @@ struct vg {
 	Window win;
 	int srgb, help, fresh, redraw, loading;
 	char shot[VG_SHOT_LEN];
+	// Why the last reload read nothing, the drawing before it kept; ""
+	// once one reads.
+	char trouble[VG_TROUBLE_LEN];
 	double fit_box[4];
 	// The parts selected: a flag a part, for nchosen parts, and how
 	// many are set.
@@ -360,5 +364,10 @@ void vg_corner(struct vg *vg, const char *s);
 // Titles window w by path as given (WM_NAME and _NET_WM_NAME), or with
 // dir by its directory, a slash at the end (./ for none).
 void vg_title(Display *d, Window w, const char *path, int dir);
+// Reads the file at path whole, for a reload, into a stream of its
+// text from memory (*in, its bytes *buf, to free after closing it);
+// returns 1, or 0 with why it cannot (missing, unreadable, empty) in
+// vg->trouble.
+int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf);
 
 #endif

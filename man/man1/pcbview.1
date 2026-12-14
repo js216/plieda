@@ -112,6 +112,13 @@ and
 .B shot
 .I file
 (a PPM of the next frame).
+.PP
+A reload (F5 or
+.BR reload )
+that cannot read one of the files, gone, unreadable or empty, keeps
+every layer shown as it was and says so, with the file and the reason,
+in red at the bottom left; the next reload that reads them all shows
+them and clears the message.
 .SH EXAMPLES
 Two viewers cross-probe through two FIFOs:
 .PP

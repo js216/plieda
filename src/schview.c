@@ -1480,10 +1480,9 @@ static void add_page(struct schv *sv, const char *buf, size_t len)
 	sv->npages++;
 }
 
-// Reads the file, a page from each page record to the next.
-static void load(struct schv *sv)
+// Reads the file, from in, a page from each page record to the next.
+static void load(struct schv *sv, FILE *in)
 {
-	FILE *in = fopen(sv->path, "r");
 	char *line = NULL;
 	char *buf = NULL;
 	size_t cap = 0;
@@ -1512,10 +1511,6 @@ static void load(struct schv *sv)
 	sv->nabouts = 0;
 	sv->hover = -1;
 	sv->sel_net = -1;
-	if (!in) {
-		(void)fprintf(stderr, "schview: cannot read %s\n", sv->path);
-		exit(2);
-	}
 	for (int more = 1; more;) {
 		n = get_line(&line, &cap, in);
 		more = n > 0;
@@ -1541,7 +1536,6 @@ static void load(struct schv *sv)
 	}
 	free(line);
 	free(buf);
-	(void)fclose(in);
 	if (!sv->npages) {
 		(void)fprintf(stderr, "schview: %s has nothing to show\n",
 			      sv->path);
@@ -1635,10 +1629,18 @@ static int shows(struct vg *vg, const struct vg_file *f)
 	return f == sv->pages[sv->now];
 }
 
+// Reads the file anew; one that cannot be read (gone, unreadable or
+// empty) leaves the pages as they were, and says why in the window.
 static void reload(struct vg *vg)
 {
 	struct schv *sv = vg->user;
+	FILE *in = NULL;
+	char *buf = NULL;
 
+	if (!vg_snapshot(vg, sv->path, &in, &buf)) {
+		return;
+	}
+	*vg->trouble = 0;
 	for (size_t p = 0; p < sv->npages; p++) {
 		vg_free(&sv->vg, sv->pages[p]);
 		free(sv->pages[p]);
@@ -1649,7 +1651,9 @@ static void reload(struct vg *vg)
 	}
 	sv->badge_of = -2; // The notes are new: the badge open is made anew,
 	sv->wire_of = -2; // and the wire selected.
-	load(sv);
+	load(sv, in);
+	(void)fclose(in);
+	free(buf);
 	if (sv->now < sv->npages) {
 		vg_box(&sv->vg, sv->pages[sv->now]->box);
 	}
@@ -1698,7 +1702,17 @@ int main(int argc, char **argv)
 	ctx.path = argv[i];
 	ctx.vg.paths = (const char *const *)&ctx.path;
 	ctx.vg.npaths = 1;
-	load(&ctx);
+	{
+		FILE *in = fopen(ctx.path, "r");
+
+		if (!in) {
+			(void)fprintf(stderr, "schview: cannot read %s\n",
+				      ctx.path);
+			return 2;
+		}
+		load(&ctx, in);
+		(void)fclose(in);
+	}
 	vg_loop(&ctx.vg, ctx.pages[ctx.now]->box);
 	return 0;
 }
