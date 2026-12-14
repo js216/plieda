@@ -9883,9 +9883,13 @@ static void over_budget(struct router *rt, size_t left, const double *stage)
 // Makes each net with a pad on a part of the round that has no place
 // (pcbplace found it no room, or nothing placed it) wait, as for a part
 // not placed yet: none of it is routed, and its copper leaves the layout.
-// Each such part is a fault, told once over the rounds.
+// Such parts are one fault, naming the first and how many more, each
+// told once over the rounds.
 static void no_place(struct router *rt)
 {
+	long first = -1;
+	size_t more = 0;
+
 	for (size_t q = 0; q < rt->b.npart; q++) {
 		const struct pcb_part *p = &rt->b.part[q];
 		int told = 0;
@@ -9911,10 +9915,24 @@ static void no_place(struct router *rt)
 						  rt->all->ntold,
 						  sizeof *rt->all->told);
 		rt->all->told[rt->all->ntold++] = pcb_strdup(p->name);
+		more += first >= 0;
+		first = first < 0 ? (long)q : first;
+	}
+	if (first >= 0 && !more) {
+		const struct pcb_part *p = &rt->b.part[first];
+
 		pcb_error(&rt->b, 0,
 			  "%s (%s) has no place: the nets of its pads wait "
 			  "for it, not routed; place it (pcbplace(1))",
 			  p->name, pcb_ref(p));
+	} else if (first >= 0) {
+		const struct pcb_part *p = &rt->b.part[first];
+
+		pcb_error(&rt->b, 0,
+			  "%s (%s) and %zu more parts have no place: the nets "
+			  "of their pads wait for them, not routed; place them "
+			  "(pcbplace(1))",
+			  p->name, pcb_ref(p), more);
 	}
 }
 

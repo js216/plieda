@@ -3110,6 +3110,53 @@ static void place_all(struct placer *pl, int *done)
 	}
 }
 
+// The part whose want of a place part k waits on: following its
+// anchors while they have no place, the last with none (k itself, if
+// its anchor has a place or it has none).
+static long waits_on(const struct placer *pl, size_t k)
+{
+	long r = (long)k;
+	size_t steps = 0;
+
+	while (pl->anchor[r] >= 0 && !pl->b.part[pl->anchor[r]].placed &&
+	       pl->b.part[pl->anchor[r]].fp && steps++ < pl->b.npart) {
+		r = pl->anchor[r];
+	}
+	return r;
+}
+
+// Tells part k not placed, once for it and the parts that wait on it
+// (waits_on); of one with no statement, that it needs one.
+static void tell_one_unplaced(struct placer *pl, size_t k)
+{
+	const struct pcb_part *p = &pl->b.part[k];
+	char also[WHY_LEN] = "";
+	size_t n = 0;
+
+	for (size_t o = 0; o < pl->b.npart; o++) {
+		n += o != k && !pl->b.part[o].placed && pl->b.part[o].fp &&
+		     in_scope(pl, o) && pl->block_of[o] < 0 &&
+		     waits_on(pl, o) == (long)k;
+	}
+	if (n) {
+		(void)snprintf(also, sizeof also,
+			       ", nor the %zu part%s placed against it", n,
+			       n > 1 ? "s" : "");
+	}
+	if (pl->stmt_of[k] >= 0) {
+		pcb_error(&pl->b, 0, "%s (%s) is not placed%s", p->name,
+			  pcb_ref(p), also);
+	} else {
+		pcb_error(&pl->b, 0,
+			  "%s (%s) is not placed, no statement placing it%s: "
+			  "give it one in this round's statements (%s): fix "
+			  "it, or place it against a part outside its block, "
+			  "which makes it the block's root",
+			  p->name, pcb_ref(p), also,
+			  pl->scope ? pl->scope : "the board");
+	}
+}
+
 // Tells each part not placed, and each fixed that is not clear: it is
 // not moved.
 static void tell_unplaced(struct placer *pl)
@@ -3118,11 +3165,11 @@ static void tell_unplaced(struct placer *pl)
 		const struct pcb_part *p = &pl->b.part[k];
 		char why[WHY_LEN];
 
-		// A block not placed is told as a block, by its root.
+		// A block not placed is told as a block, by its root; a part
+		// placed against one not placed, by that one.
 		if (p->fp && !p->placed && in_scope(pl, k) &&
-		    pl->block_of[k] < 0) {
-			pcb_error(&pl->b, 0, "%s (%s) is not placed", p->name,
-				  pcb_ref(p));
+		    pl->block_of[k] < 0 && waits_on(pl, k) == (long)k) {
+			tell_one_unplaced(pl, k);
 		}
 		if (p->placed && in_scope(pl, k) && pl->block_of[k] < 0 &&
 		    pl->stmt_of[k] >= 0 &&
