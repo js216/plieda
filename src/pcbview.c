@@ -41,7 +41,9 @@
 // P, Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
 // shown, the others keeping their order; z draws the zones filled or as
 // outlines (outlines at first), each zone polygon edged either way by
-// its outline and short hatch marks inside it, as KiCad's; Esc clears the part and the track
+// its outline and short hatch marks inside it, as KiCad's; r shows the
+// side seen as the board is made (realistic, in the colors of KiCad's
+// 3D viewer), and again the layers; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
 // are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" (the
@@ -98,6 +100,7 @@ static const char *const help[] = {
 	"a A             all layers on, all off",
 	"0               the layer on top alone; again, as before",
 	"PageDown PageUp the board from below, from above",
+	"r               realistic view: the side seen as made; again, back",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
@@ -279,6 +282,12 @@ struct pcbv {
 	struct vg_file via_names[2][NAMES];
 	int solo, whole, net;
 	size_t *mirror, *order;
+	// The realistic view (r) on; while it draws, the colors of the
+	// layers plain (a part selected not brightened), and the bits of the
+	// stencil past the first a layer is drawn where all are as in sref
+	// (smask 0: anywhere).
+	int real, plain;
+	unsigned sref, smask;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 
@@ -388,8 +397,9 @@ static void color(struct vg *vg, const struct vg_run *r)
 	const double *c = r->via ? via_hole : pv->now->rgba;
 	double s[3];
 	double br = (c[0] * LUMA_R) + (c[1] * LUMA_G) + (c[2] * LUMA_B);
-	int lit = vg_selected(&pv->vg, r->part) ||
-		  (pv->whole && r->net >= 0 && r->net == pv->net && !r->zone);
+	int lit = !pv->plain &&
+		  (vg_selected(&pv->vg, r->part) ||
+		   (pv->whole && r->net >= 0 && r->net == pv->net && !r->zone));
 
 	brighten(c, s);
 	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, pv->now->rgba[3]);
@@ -416,7 +426,11 @@ static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 {
 	pv->now = l;
 	glDepthRange(depth, depth);
-	glStencilFunc(GL_NOTEQUAL, 1, 1);
+	if (pv->smask) {
+		glStencilFunc(GL_EQUAL, (GLint)pv->sref, 1 | pv->smask);
+	} else {
+		glStencilFunc(GL_NOTEQUAL, 1, 1);
+	}
 	for (size_t e = l->f.nrun; e > 0;) {
 		int d = l->f.run[e - 1].dark;
 		size_t s = e - 1;
@@ -735,10 +749,255 @@ static void draw_selected(struct pcbv *pv)
 	}
 }
 
+// The realistic view (r): the side seen as the board is made, flat, in
+// the colors of KiCad's 3D viewer: its ground from light at the top of
+// the window to dark at the bottom; the board's body, the solder mask
+// over it at 83% (so copper under the mask shows lighter), the copper
+// in the openings of the mask in the finish (KiCad's default, gold, as
+// of ENIG; the files say none), the silkscreen white but in openings;
+// the board cut to its outline and its holes, the ground through them.
+// What is selected is drawn over it in HILITE.
+static const double real_top[3] = { 0.8, 0.8, 0.9 };
+static const double real_bottom[3] = { 0.4, 0.4, 0.5 };
+static const double real_body[3] = { 0.2, 0.17, 0.09 };
+static const double real_mask[3] = { 0.08, 0.2, 0.14 };
+static const double real_finish[3] = { 0.7, 0.61, 0.0 };
+static const double real_silk[3] = { 0.9, 0.9, 0.9 };
+static const double hilite[4] = { 1, 0.25, 0.85, 0.6 };
+#define MASK_ALPHA 0.83
+
+// The bits of the stencil the realistic view keeps past the first (the
+// layers' own): in an opening of the mask, on the board.
+enum {
+	REAL_OPEN = 2,
+	REAL_BOARD = 4,
+	SEG_FLOATS = 5 // A segment kept off the GPU (vecgl.h): x0 y0 x1 y1 w.
+};
+
+// A quad over all the window, of color top at its top and bottom at its
+// bottom.
+static void real_quad(struct pcbv *pv, const double top[3],
+		      const double bottom[3])
+{
+	glMatrixMode(GL_PROJECTION);
+	glPushMatrix();
+	glLoadIdentity();
+	glBegin(GL_QUADS);
+	vg_color(&pv->vg, bottom, 1);
+	glVertex2d(-1, -1);
+	glVertex2d(1, -1);
+	vg_color(&pv->vg, top, 1);
+	glVertex2d(1, 1);
+	glVertex2d(-1, 1);
+	glEnd();
+	glPopMatrix();
+}
+
+static int any_run(struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	return !r->edge;
+}
+
+static void white(struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	(void)r;
+	glColor4d(1, 1, 1, 1);
+}
+
+// Into the stencil of an opening of the mask: a dark run opens it, a
+// clear one closes it again.
+static void open_ink(struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	glStencilFunc(GL_ALWAYS, r->dark ? REAL_OPEN : 0, 0);
+	glColor4d(1, 1, 1, 1);
+}
+
+// The board into the stencil: inside its outline (by parity: a triangle
+// from one point to each segment of the outline inverts it), its holes
+// out; anywhere with no outline.  The openings of the mask of the side
+// seen; anywhere with no mask.
+static void real_stencil(struct pcbv *pv, int seen)
+{
+	int edge = 0;
+	int mask = 0;
+
+	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	glStencilMask(REAL_BOARD);
+	glStencilFunc(GL_ALWAYS, REAL_BOARD, 0);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+	glColor4d(1, 1, 1, 1);
+	for (size_t i = 0; i < pv->nls; i++) {
+		const struct vg_file *f = &pv->ls[i].f;
+
+		if (pv->ls[i].key != 'e' || !f->nseg) {
+			continue;
+		}
+		edge = 1;
+		glBegin(GL_TRIANGLES);
+		for (size_t k = 0; k < f->nseg; k++) {
+			const float *s = f->seg + (k * SEG_FLOATS);
+
+			glVertex2f(f->seg[0], f->seg[1]);
+			glVertex2f(s[0], s[1]);
+			glVertex2f(s[2], s[3]);
+		}
+		glEnd();
+	}
+	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	if (!edge) {
+		real_quad(pv, real_top, real_top);
+	}
+	glStencilFunc(GL_ALWAYS, 0, 0);
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (pv->ls[i].key == 'd') {
+			vg_draw(&pv->vg, &pv->ls[i].f, dark, white);
+		}
+	}
+	glStencilMask(REAL_OPEN);
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (pv->ls[i].key == 'm' && pv->ls[i].side == seen) {
+			mask = 1;
+			vg_draw(&pv->vg, &pv->ls[i].f, any_run, open_ink);
+		}
+	}
+	if (!mask) {
+		glStencilFunc(GL_ALWAYS, REAL_OPEN, 0);
+		real_quad(pv, real_top, real_top);
+	}
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
+
+// The layers of the side seen of a kind (copper: names, else key k) in
+// color c, where the stencil's bits are as in ref, of those of mask.
+static void real_layers(struct pcbv *pv, int seen, int k, const double c[3],
+			unsigned ref)
+{
+	pv->sref = ref;
+	pv->smask = REAL_BOARD | REAL_OPEN;
+	for (size_t i = 0; i < pv->nls; i++) {
+		struct layer z = pv->ls[i];
+
+		if (z.side != seen || (k ? z.key != k : !z.names)) {
+			continue;
+		}
+		memcpy(z.rgba, c, sizeof c[0] * 3);
+		z.rgba[3] = 1;
+		draw_layer(pv, &z, 1);
+	}
+	pv->smask = 0;
+}
+
+// A color c over color u, KiCad's mask at 83%, as KiCad blends.
+static void over(const double c[3], const double u[3], double s[3])
+{
+	for (int i = 0; i < 3; i++) {
+		s[i] = (c[i] * MASK_ALPHA) + (u[i] * (1 - MASK_ALPHA));
+	}
+}
+
+// Of what is selected: the runs of the parts selected and of the net
+// selected whole.
+static int lit_run(struct vg *vg, const struct vg_run *r)
+{
+	struct pcbv *pv = vg->user;
+
+	return r->dark && !r->edge &&
+	       (vg_selected(vg, r->part) ||
+		(pv->whole && r->net >= 0 && r->net == pv->net && !r->zone));
+}
+
+static void lit_ink(struct vg *vg, const struct vg_run *r)
+{
+	(void)r;
+	vg_color(vg, hilite, hilite[3]);
+}
+
+// File f (a track or a zone selected, the zones of a net) in HILITE,
+// its clear runs erasing as a layer's do.
+static void real_lit(struct pcbv *pv, const struct vg_file *f)
+{
+	struct layer z = { 0 };
+
+	z.f = *f;
+	memcpy(z.rgba, hilite, sizeof z.rgba);
+	draw_layer(pv, &z, 1);
+}
+
+// What is selected over the board: the parts selected (their pads,
+// silkscreen and courtyards, either side), the net selected whole, the
+// track or zone selected.
+static void real_selected(struct pcbv *pv)
+{
+	if (pv->vg.sel >= 0) {
+		pv->sel_layer = -1; // A part selected since.
+	}
+	for (size_t i = 0; i < pv->nls; i++) {
+		int k = pv->ls[i].key;
+
+		if (k && k != 'e' && k != 'd' && k != 'm' && k != 'p') {
+			vg_draw(&pv->vg, &pv->ls[i].f, lit_run, lit_ink);
+		}
+	}
+	glEnable(GL_STENCIL_TEST);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	if (pv->sel_layer >= 0) {
+		real_lit(pv, &pv->sel_file);
+	}
+	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
+		if (pv->ls[i].netz.nrun) {
+			real_lit(pv, &pv->ls[i].netz);
+		}
+	}
+}
+
+static void real_draw(struct pcbv *pv)
+{
+	int seen = pv->vg.flip ? -1 : 1;
+	double board[3], copper[3];
+
+	over(real_mask, real_body, board);
+	over(real_mask, real_finish, copper);
+	pv->plain = 1;
+	real_quad(pv, real_top, real_bottom);
+	glEnable(GL_STENCIL_TEST);
+	glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
+	real_stencil(pv, seen);
+	// The ground of the board, under the mask and in its openings; then
+	// the layers, each sample once (the first bit, inverted from 0).
+	glStencilMask(0);
+	glStencilFunc(GL_EQUAL, REAL_BOARD, REAL_BOARD | REAL_OPEN);
+	real_quad(pv, board, board);
+	glStencilFunc(GL_EQUAL, REAL_BOARD | REAL_OPEN, REAL_BOARD | REAL_OPEN);
+	real_quad(pv, real_body, real_body);
+	glStencilMask(1);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+	real_layers(pv, seen, 0, copper, REAL_BOARD);
+	real_layers(pv, seen, 0, real_finish, REAL_BOARD | REAL_OPEN);
+	real_layers(pv, seen, seen > 0 ? 's' : 'k', real_silk, REAL_BOARD);
+	glStencilMask(~0U);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
+	glDisable(GL_STENCIL_TEST);
+	real_selected(pv);
+	pv->plain = 0;
+	glDepthMask(GL_TRUE);
+	glDepthRange(0, 1);
+	glDisable(GL_STENCIL_TEST);
+}
+
 static void draw(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
 
+	if (pv->real) {
+		real_draw(pv);
+		return;
+	}
 	glEnable(GL_STENCIL_TEST);
 	glEnable(GL_DEPTH_TEST);
 	// The coverage of a fragment becomes that of its samples, so the
@@ -1594,6 +1853,11 @@ static int key(struct vg *vg, KeySym k)
 	if (k == XK_Escape) {
 		pv->sel_layer = -1;
 		drop_net(pv);
+		return 1;
+	}
+	// r: the realistic view, or the layers again.
+	if (k == 'r') {
+		pv->real = !pv->real;
 		return 1;
 	}
 	// 0: the layer on top alone; again, the layers as before.
