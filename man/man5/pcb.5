@@ -25,6 +25,11 @@ the nets stay apart.
 .PP
 A statement a line, words separated by blanks; # starts a comment.
 Lengths are mm; angles degrees, rot R 0, 90, 180 or 270.
+A file the source names (netlist FILE) is found relative to the
+source's own directory, not the current one, unless its path is
+absolute; so is the directory footprints
+.RI ( pcbfp (5)).
+A file that cannot be read is a fault naming the path so found.
 .PP
 .RS
 .nf
