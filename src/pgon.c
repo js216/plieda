@@ -812,6 +812,69 @@ static inline int64_t floor_of(long double v)
 	return (long double)i > v ? i - 1 : i;
 }
 
+// A whole number of 128 bits, hi times 2^64 plus lo.
+struct wide {
+	int64_t hi;
+	uint64_t lo;
+};
+
+// The product of a and b, each less than 2^63 in size.
+static struct wide wide_mul(int64_t a, int64_t b)
+{
+	int neg = (a < 0) != (b < 0);
+	uint64_t x = a < 0 ? -(uint64_t)a : (uint64_t)a;
+	uint64_t y = b < 0 ? -(uint64_t)b : (uint64_t)b;
+	uint64_t x0 = x & 0xffffffffu;
+	uint64_t x1 = x >> 32;
+	uint64_t y0 = y & 0xffffffffu;
+	uint64_t y1 = y >> 32;
+	uint64_t p00 = x0 * y0;
+	uint64_t p01 = x0 * y1;
+	uint64_t p10 = x1 * y0;
+	uint64_t mid = (p00 >> 32) + (p01 & 0xffffffffu) + (p10 & 0xffffffffu);
+	uint64_t lo = (p00 & 0xffffffffu) | (mid << 32);
+	uint64_t hi = (x1 * y1) + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+	struct wide w = { 0, lo };
+
+	if (neg) {
+		hi = ~hi + (lo == 0);
+		w.lo = ~lo + 1;
+	}
+	w.hi = (int64_t)hi;
+	return w;
+}
+
+// a plus b.
+static struct wide wide_add(struct wide a, struct wide b)
+{
+	struct wide w = { 0, a.lo + b.lo };
+
+	w.hi = (int64_t)((uint64_t)a.hi + (uint64_t)b.hi + (w.lo < a.lo));
+	return w;
+}
+
+// Whether a is less than b.
+static int wide_less(struct wide a, struct wide b)
+{
+	return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo;
+}
+
+// num d / den rounded, a half up, exactly: the whole number q with
+// 2 den q no more than 2 num d + den and 2 den (q + 1) more, den above
+// nought, found from near, a guess at it within one.
+static int64_t rounded(int64_t num, int64_t d, int64_t den, int64_t near)
+{
+	struct wide twice = wide_add(wide_mul(2 * num, d), wide_mul(den, 1));
+
+	while (wide_less(twice, wide_mul(2 * den, near))) {
+		near--;
+	}
+	while (!wide_less(twice, wide_mul(2 * den, near + 1))) {
+		near++;
+	}
+	return near;
+}
+
 // The cuts edges i and j make in each other: at their crossing, rounded,
 // or where an end of one lies on the other.
 static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
@@ -836,12 +899,21 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 	if (o1 * o2 < 0 && o3 * o4 < 0) {
 		struct pg_pt d = sub(e->b, e->a);
 		struct pg_pt g = sub(f->b, f->a);
-		long double t = (long double)cross(sub(f->a, e->a), g) /
-				(long double)cross(d, g);
-		struct pg_pt x = {
-			floor_of((long double)e->a.x + (t * d.x) + 0.5L),
-			floor_of((long double)e->a.y + (t * d.y) + 0.5L)
-		};
+		int64_t num = cross(sub(f->a, e->a), g);
+		int64_t den = cross(d, g);
+		long double t = 0;
+		struct pg_pt x = { 0, 0 };
+
+		if (den < 0) {
+			num = -num;
+			den = -den;
+		}
+		t = (long double)num / (long double)den;
+		// From the end of e, so the crossing moves with the edges.
+		x.x = e->a.x +
+		      rounded(num, d.x, den, floor_of((t * d.x) + 0.5L));
+		x.y = e->a.y +
+		      rounded(num, d.y, den, floor_of((t * d.y) + 0.5L));
 
 		if (!pt_eq(x, e->a) && !pt_eq(x, e->b)) {
 			add_cut(cs, i, x);
