@@ -70,6 +70,8 @@
 // A note, not a fault, tells two tracks of one net that run side by
 // side, parallel and closer than a track's width apart along a stretch:
 // copper there twice.
+// A note tells a jog of a track, a run shorter than its width, that a
+// way round it fits (pcb_jog_ways), as pcbroute(1) tidies it.
 // A decoupling capacitor whose supply pad reaches its pin only through
 // the plane, or by more copper than rule decap (or its decap
 // statement), is a fault.
@@ -4666,6 +4668,179 @@ static void square(const struct check *ck)
 	}
 }
 
+// The most ways round a jog tried (pcb_jog_ways).
+#define JOG_WAYS 32
+
+// Whether net n is one of a pair statement's: its tracks stay as laid.
+static int pair_net(const struct pcb *b, int n)
+{
+	for (size_t s = 0; n >= 0 && s < b->nstmt; s++) {
+		const struct pcb_stmt *st = &b->stmt[s];
+
+		if (!strcmp(st->w[0], "pair") && (st->n == 3 || st->n == 4) &&
+		    (!strcmp(st->w[1], b->net[n].name) ||
+		     !strcmp(st->w[2], b->net[n].name))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether run k of the points xy of track t is a jog: shorter than the
+// track is wide, and not in a pad or via of its net (in_own_pad).
+static int is_jog(const struct pcb *b, const struct pcb_track *t,
+		  const double *xy, size_t k)
+{
+	const double *a = xy + (2 * k);
+
+	return hypot(a[2] - a[0], a[3] - a[1]) < t->w - SLACK &&
+	       !in_own_pad(b, t, a, a + 2);
+}
+
+// The jogs (is_jog) of the points xy (n of them) of track t.
+static size_t jogs_of(const struct pcb *b, const struct pcb_track *t,
+		      const double *xy, size_t n)
+{
+	size_t c = 0;
+
+	for (size_t k = 0; k + 1 < n; k++) {
+		c += is_jog(b, t, xy, k) != 0;
+	}
+	return c;
+}
+
+// Whether point v of track t lies in a pad or via of its net that an
+// end of t is in.
+static int in_end(const struct pcb *b, const struct pcb_track *t,
+		  const double v[2])
+{
+	for (int e = 0; e < 2; e++) {
+		const double *q = t->xy + (e ? (2 * t->n) - 2 : 0);
+
+		if (in_own_pad(b, t, q, v)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track t may be laid along way w round its jog, as pcbroute(1)
+// would (its tidying): fewer runs, or as many and fewer jogs (is_jog);
+// square (pcb_track_square), no run at 45 degrees in a pad or via of
+// its net, each new run keeping every rule of copper
+// (pcb_piece_legal), and no point that goes joined by other copper of
+// its net (joined_at) but in the pad or via an end of t is in.
+static int jog_fits(const struct pcb *b, const struct pcb_track *t,
+		    const struct pcb_jog_way *w)
+{
+	double *xy = pcb_alloc(2 * (t->n + PCB_JOG_REACH + 3) * sizeof *xy);
+	struct pcb_track u = *t;
+	size_t m = 0;
+	int ok = 1;
+
+	for (size_t k = 0; k < t->n; k++) {
+		const double *q = k < w->i || k > w->j ? t->xy + (2 * k) : NULL;
+		size_t nq = k == w->i ? w->nq : 0;
+
+		for (size_t j = 0; j < nq; j++) {
+			if (!m || hypot(xy[(2 * m) - 2] - w->q[2 * j],
+					xy[(2 * m) - 1] - w->q[(2 * j) + 1]) >=
+					  SLACK) {
+				xy[2 * m] = w->q[2 * j];
+				xy[(2 * m) + 1] = w->q[(2 * j) + 1];
+				m++;
+			}
+		}
+		if (q && (!m || hypot(xy[(2 * m) - 2] - q[0],
+				      xy[(2 * m) - 1] - q[1]) >= SLACK)) {
+			xy[2 * m] = q[0];
+			xy[(2 * m) + 1] = q[1];
+			m++;
+		}
+	}
+	u.xy = xy;
+	u.n = m;
+	ok = m < t->n ||
+	     (m == t->n && jogs_of(b, t, xy, m) < jogs_of(b, t, t->xy, t->n));
+	ok = ok && pcb_track_square(b, &u, NULL);
+	for (size_t k = w->i + 1; ok && k < w->j; k++) {
+		const double *v = t->xy + (2 * k);
+
+		ok = !joined_at(b, t, v) || in_end(b, t, v);
+	}
+	for (size_t k = 1; ok && k < w->nq; k++) {
+		const double *a = w->q + (2 * k) - 2;
+		struct pcb_track run = *t;
+		double ac[4] = { a[0], a[1], a[2], a[3] };
+		struct pcb_piece pc;
+
+		run.xy = ac;
+		run.n = 2;
+		pc = pcb_seg_piece(b, &run, 1);
+		ok = pcb_piece_legal(b, &pc, 1, NULL) &&
+		     (fabs(a[2] - a[0]) < PCB_SQUARE ||
+		      fabs(a[3] - a[1]) < PCB_SQUARE ||
+		      !in_own_pad(b, t, a, a + 2));
+	}
+	free(xy);
+	return ok;
+}
+
+// A note for each jog of a track (is_jog) that a way round it
+// (pcb_jog_ways) fits (jog_fits): a join straight or at 45 degrees, or
+// the jog moved into the pad or via at an end of the track; the track
+// told by its ends, the jog from its end of the lesser x (of x alike,
+// the lesser y) to the other.
+static void jogs(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	struct pcb_jog_way way[JOG_WAYS];
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const double *e = t->xy + (2 * t->n) - 2;
+
+		if (t->n < 3 || t->net < 0 || pcb_link_stated(b, t->link) ||
+		    pcb_is_neck(b, t->link) || pair_net(b, t->net)) {
+			continue;
+		}
+		for (size_t k = 0; k + 1 < t->n; k++) {
+			const double *a = t->xy + (2 * k);
+			int up = a[0] > a[2] + SLACK ||
+				 (fabs(a[0] - a[2]) <= SLACK && a[1] > a[3]);
+			size_t nw = 0;
+			size_t w = 0;
+
+			if (!is_jog(b, t, t->xy, k)) {
+				continue;
+			}
+			nw = pcb_jog_ways(t->xy, t->n, k, way, JOG_WAYS);
+			while (w < nw && !jog_fits(b, t, &way[w])) {
+				w++;
+			}
+			if (w == nw) {
+				continue;
+			}
+			tell(ck,
+			     "%s: note: net %s: a track on %s from %.3f %.3f "
+			     "to %.3f %.3f jogs %.3f mm, under its width "
+			     "%.2f, from %.3f %.3f to %.3f %.3f: %s%s\n",
+			     b->file, b->net[t->net].name,
+			     b->layer[t->layer].name, t->xy[0], t->xy[1], e[0],
+			     e[1], hypot(a[2] - a[0], a[3] - a[1]), t->w,
+			     a[up ? 2 : 0], a[up ? 3 : 1], a[up ? 0 : 2],
+			     a[up ? 1 : 3],
+			     way[w].moved ?
+				     "moved into the pad or via at its " :
+			     way[w].nq == 2 ? "a straight join removes it" :
+					      "a join at 45 degrees removes it",
+			     !way[w].moved    ? "" :
+			     way[w].moved > 0 ? "end, it is gone" :
+						"start, it is gone");
+		}
+	}
+}
+
 // How far point p is from the tracks of net n on the top, less half
 // the width of the nearest: to the edge of its copper.
 static double off_net(const struct pcb *b, int n, struct pcb_pt p)
@@ -5867,6 +6042,7 @@ int main(int argc, char **argv)
 	doubled(&ctx);
 	sharp(&ctx);
 	square(&ctx);
+	jogs(&ctx);
 	paired(&ctx);
 	fill_note(&ctx);
 	if (room) {
