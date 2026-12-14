@@ -862,11 +862,25 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 {
 	const struct edge *e = &es->e[i];
 	const struct edge *f = &es->e[j];
-	int o1 = orient(e->a, e->b, f->a);
-	int o2 = orient(e->a, e->b, f->b);
+	int o1 = 0;
+	int o2 = 0;
 	int o3 = 0;
 	int o4 = 0;
 
+	// Of two edges from one point, the other end of one off the
+	// other's line, neither crosses the other nor has an end on it:
+	// many, of the pieces that the cuts before leave.
+	if (pt_eq(e->a, f->a) || pt_eq(e->b, f->b)) {
+		if (orient(e->a, e->b, pt_eq(e->a, f->a) ? f->b : f->a)) {
+			return;
+		}
+	} else if (pt_eq(e->a, f->b) || pt_eq(e->b, f->a)) {
+		if (orient(e->a, e->b, pt_eq(e->a, f->b) ? f->a : f->b)) {
+			return;
+		}
+	}
+	o1 = orient(e->a, e->b, f->a);
+	o2 = orient(e->a, e->b, f->b);
 	// Of two edges one wholly on one side of the other's line, neither
 	// crosses the other nor has an end on it.
 	if (o1 * o2 > 0) {
