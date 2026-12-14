@@ -521,7 +521,8 @@ Kept copper that breaks the shape and cannot be laid anew square
 stays, a fault.
 .SS Text
 .B ref
-SIDE puts a designator by that side of the courtyard, at its start,
+SIDE puts a designator by that side of its part's frame, the box of
+its courtyard and its own silkscreen lines together, at its start,
 middle (default) or end, rot 90 reading upward, H tall (rule refsize);
 top or bottom prints it on that side's silkscreen, not its part's,
 reading there as any text of the side; off leaves it off;
@@ -530,12 +531,12 @@ from its origin, turned and mirrored with it as its pads are; rot R
 turns it R more than PART, reading left to right or upward.
 A group's ref holds for its parts without one.
 Without ref, or with only top or bottom, a designator takes the first
-clear place by its courtyard, centered on a side,
+clear place by its frame, centered on a side,
 sizes from refsize down to rule silktext, never moving a part, clear
 of courtyards, of other parts' silkscreen lines, of other designators
 and by rule silkgap of mask openings and unplated holes.
 Those with no such place then take, in turn, the first clear place
-from refsize down, in rings out from the courtyard to about 2 mm: at
+from refsize down, in rings out from the frame to about 2 mm: at
 the start or end of a side, then also its middle, either way turned.
 One with none still is left off the silkscreen, as by ref PART off,
 told in a note of
@@ -544,6 +545,7 @@ which tells one shrunk too; it stays in the placement file and the
 bill of materials.
 A designator a ref statement places (SIDE, or at) stands where it
 says: what it runs into is a fault naming it.
+Only at puts one inside its part's own silkscreen lines.
 .B text
 writes on the top (or bottom) silkscreen, baseline from X Y, H tall
 (1.0), reading left to right.

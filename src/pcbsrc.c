@@ -8317,8 +8317,30 @@ static double aligned(int a, double lo, double hi, double len)
 	return a == 2 ? hi - len : (lo + hi - len) / 2;
 }
 
+// The box a designator stands by: of the courtyard of part p and its
+// own silkscreen graphics together, so it stands outside both.
+static void ref_frame(const struct pcb_part *p, double c[4])
+{
+	pcb_court(p, c);
+	for (size_t i = 0; i < p->fp->nsilk; i++) {
+		const struct fp_line *l = &p->fp->silk[i];
+		double h = l->w / 2;
+
+		for (size_t k = 0; k < l->n; k++) {
+			struct pcb_pt a =
+				fp_at(p, (struct pcb_pt){ l->xy[2 * k],
+							  l->xy[(2 * k) + 1] });
+
+			c[0] = fmin(c[0], p->x + a.x - h);
+			c[1] = fmin(c[1], p->y + a.y - h);
+			c[2] = fmax(c[2], p->x + a.x + h);
+			c[3] = fmax(c[3], p->y + a.y + h);
+		}
+	}
+}
+
 // The lower left corner of a designator's box, of size d, by the
-// courtyard c: on the side sd, at the gap, from the start of the side
+// box c (ref_frame): on the side sd, at the gap, from the start of the side
 // (its left or top end), its middle or its end (a, as ref_align).
 static void ref_at(const char *sd, int a, const double c[4], struct dims d,
 		   double at[2])
@@ -8382,11 +8404,10 @@ static void place_dims(struct place *q, const char *t)
 // The places of a designator with no ref statement, in the order it
 // takes them: from full size, top (rule refsize), down by 0.1 mm to no
 // less than floor (rule silktext), top alone if under it, at each size
-// on the long
-// sides first, then on the short ones; on either of a pair, its text
-// along the courtyard's long side (turned for a part taller than wide),
-// then the other way, and so as near the courtyard as fits, centered on
-// the side.  With wide, after those, from full size down again, rings
+// on the long sides of its frame (ref_frame) first, then on the short
+// ones; on either of a pair, its text along the long side (turned for
+// a part taller than wide), then the other way, and so as near the
+// frame as fits, centered on the side.  With wide, after those, from full size down again, rings
 // widening out: at the gaps at the start and the end of each side, then
 // past them (WIDE_RINGS) at the start, middle and end.  Returns their
 // number.
@@ -8398,7 +8419,7 @@ static size_t ref_places(const struct pcb_part *p, const char *ref, double top,
 	int nz = 1;
 	size_t n = 0;
 
-	pcb_court(p, c);
+	ref_frame(p, c);
 	tall = c[3] - c[1] > c[2] - c[0];
 	while (nz < RULE_SIZES && top - (SILK_STEP * nz) > floor - EPS) {
 		nz++;
@@ -8697,7 +8718,7 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 				continue;
 			}
 		} else {
-			pcb_court(p, c);
+			ref_frame(p, c);
 			at->rot = ref_turned(rs);
 			place_dims(at, ref);
 			ref_at(rs->w[2], ref_align(rs), c,
@@ -8918,7 +8939,7 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 			order[nwide++] = order[i];
 		}
 	}
-	// Those with no room by their courtyard, in turn, along the sides
+	// Those with no room by their frame, in turn, along the sides
 	// and further out; with none still, left off, which pcbcheck notes.
 	for (size_t i = 0; i < nwide; i++) {
 		if (!ref_by_rule(&sk, order[i], o, 1)) {
@@ -9098,8 +9119,8 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 }
 
 // The place at full size (rule refsize) of the designator of part q by
-// its courtyard c on side sd, aligned a (ref_align), turned or not, as
-// a box.
+// its frame c (ref_frame) on side sd, aligned a (ref_align), turned or
+// not, as a box.
 static void full_box(const struct pcb *b, const struct pcb_part *p,
 		     const double c[4], int sd, int a, int rot, double t[4])
 {
@@ -9123,7 +9144,7 @@ static struct way side_best(const struct pcb *b, size_t q, int sd,
 	struct way best = { -1, "" };
 	double c[4];
 
-	pcb_court(p, c);
+	ref_frame(p, c);
 	for (int i = 0; i < SIDE_TRIES && best.n != 0; i++) {
 		double t[4];
 		struct way w = { 0, "" };
