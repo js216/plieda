@@ -72,6 +72,16 @@ struct pcb_breach {
 	long link; // The connection of the copper met, -1 none.
 };
 
+// The cells of no copper wholly enclosed by copper in box (x0 y0 x1
+// y1): the pieces own (n of them) and the track of net, layer and width
+// w along xy (np points), the box laid over with cells step wide (wider
+// past PCB_ENCLOSED_CELLS of them), a cell copper where its middle is,
+// the rest reached from the box's edge through cells of no copper; how
+// many.  An acid trap where a track's way opens one in its net's copper.
+#define PCB_ENCLOSED_CELLS 40000
+size_t pcb_enclosed(const struct pcb_piece *own, size_t n, const double *xy,
+		    size_t np, int net, int layer, double w,
+		    const double box[4], double step);
 // Whether piece p (a track's segment, or a via) keeps every rule of
 // copper against the board as it stands, the copper of other nets and
 // the pads of its own: the clearance from the copper of other nets on

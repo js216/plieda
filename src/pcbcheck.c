@@ -4844,8 +4844,107 @@ static int in_end(const struct pcb *b, const struct pcb_track *t,
 	return 0;
 }
 
+// The cell, in mm, the copper round a way is looked over in for holes.
+#define HOLE_STEP 0.02
+
+// Of the copper of the net of track t on its layer but t (its pads,
+// vias and other tracks' runs), whether any comes nearer the runs of way
+// w than the board's clearance without touching them, where the runs of
+// t from point w->i to w->j touched it or came no nearer; or whether t
+// laid along xy (np points) leaves more of no copper wholly enclosed by
+// that copper near the way than it did (pcb_enclosed): a sliver or an
+// acid trap opened (pcbroute(1) lays no such way).
+static int opens_sliver(const struct pcb *b, const struct pcb_track *t,
+			const struct pcb_jog_way *w, const double *xy,
+			size_t np)
+{
+	double cl = b->clearance - SLACK;
+	double pad = (2 * t->w) + b->clearance;
+	double box[4] = { FAR, FAR, -FAR, -FAR };
+	size_t i = w->i;
+	size_t j = w->j;
+	const double *q = w->q;
+	size_t nq = w->nq;
+	size_t n = 0;
+	struct pcb_piece *own = NULL;
+	int opens = 0;
+
+	for (size_t a = 0; a < b->npart; a++) {
+		const struct pcb_part *pt = &b->part[a];
+
+		for (size_t k = 0; pt->placed && pt->fp && k < pt->fp->npad;
+		     k++) {
+			struct pcb_piece o;
+
+			if (pcb_net_of(b, a, k) != t->net) {
+				continue;
+			}
+			o = pcb_pad_piece(b, a, k);
+			if (o.layer < 0 || o.layer == t->layer) {
+				own = pcb_grow(own, n, sizeof *own);
+				own[n++] = o;
+			}
+		}
+	}
+	for (size_t v = 0; v < b->nvia; v++) {
+		if (b->via[v].net == t->net) {
+			own = pcb_grow(own, n, sizeof *own);
+			own[n++] = pcb_via_piece(b, &b->via[v]);
+		}
+	}
+	for (size_t u = 0; u < b->ntrack; u++) {
+		const struct pcb_track *o = &b->track_[u];
+
+		for (size_t k = 1; o != t && o->net == t->net &&
+				   o->layer == t->layer && k < o->n;
+		     k++) {
+			own = pcb_grow(own, n, sizeof *own);
+			own[n++] = pcb_seg_piece(b, o, k);
+		}
+	}
+	for (size_t k = 0; !opens && k < n; k++) {
+		double now = FAR;
+		double was = FAR;
+
+		for (size_t m = 1; m < nq; m++) {
+			struct pcb_seg sg = { { q[(2 * m) - 2],
+						q[(2 * m) - 1] },
+					      { q[2 * m], q[(2 * m) + 1] } };
+			struct pcb_piece p =
+				pcb_new_piece(t->net, t->layer, sg, t->w);
+
+			now = fmin(now, pcb_gap(&p, &own[k]));
+		}
+		if (now <= TOUCH || now >= cl) {
+			continue;
+		}
+		for (size_t m = i + 1; m <= j; m++) {
+			struct pcb_piece p = pcb_seg_piece(b, t, m);
+
+			was = fmin(was, pcb_gap(&p, &own[k]));
+		}
+		opens = was <= TOUCH || was >= cl;
+	}
+	for (size_t k = 0; k < nq + (j + 1 - i); k++) {
+		const double *a = k < nq ? q + (2 * k) :
+					   t->xy + (2 * (i + k - nq));
+
+		box[0] = fmin(box[0], a[0] - pad);
+		box[1] = fmin(box[1], a[1] - pad);
+		box[2] = fmax(box[2], a[0] + pad);
+		box[3] = fmax(box[3], a[1] + pad);
+	}
+	opens = opens || pcb_enclosed(own, n, xy, np, t->net, t->layer, t->w,
+				      box, HOLE_STEP) >
+				 pcb_enclosed(own, n, t->xy, t->n, t->net,
+					      t->layer, t->w, box, HOLE_STEP);
+	free(own);
+	return opens;
+}
+
 // Whether track t may be laid along way w round its jog, as pcbroute(1)
-// would (its tidying): fewer jogs (is_jog) and no more runs;
+// would (its tidying): fewer jogs (is_jog) and no more runs, no
+// sliver opened (opens_sliver);
 // square (pcb_track_square), no run at 45 degrees in a pad or via of
 // its net, each new run keeping every rule of copper
 // (pcb_piece_legal), and no point that goes joined by other copper of
@@ -4901,6 +5000,7 @@ static int jog_fits(const struct pcb *b, const struct pcb_track *t,
 		      fabs(a[3] - a[1]) < PCB_SQUARE ||
 		      !in_own_pad(b, t, a, a + 2));
 	}
+	ok = ok && !opens_sliver(b, t, w, xy, m);
 	free(xy);
 	return ok;
 }

@@ -8351,8 +8351,9 @@ enum { OWN_PAD, OWN_VIA, OWN_RUN };
 // them) and to try them (try), each of 4n; the copper of its net on its
 // layer not its own (own, nown of them, each of kind kind); the ends of
 // the other tracks of its net there (end, nend of them); whether
-// the edge holds; and how much longer than the points it lays anew a
-// span may be (span_ok).
+// the edge holds; how much longer than the points it lays anew a span
+// may be (span_ok); whether a run is laid on its net's copper (snap);
+// and whether a span may open no sliver or hole there (sliver).
 struct miter {
 	const struct pcb_track *t;
 	const double *p;
@@ -8366,7 +8367,7 @@ struct miter {
 	size_t nend;
 	int edge;
 	double slack;
-	int snap;
+	int snap, sliver;
 };
 
 // The pads of each net, as pcbcheck(1) has them (pcb_net_of), into
@@ -8622,6 +8623,47 @@ static int keeps_joins(const struct miter *mt, const struct pcb_seg *gone,
 	return 1;
 }
 
+// Whether the runs along q (nq points) of the track of mt open a sliver
+// of no copper between it and other copper of its net: they come nearer
+// than the board's clearance without touching it, where the runs gone
+// (ngone of them) touched it or came no nearer.
+static int opens_sliver(const struct router *rt, const struct miter *mt,
+			const struct pcb_seg *gone, size_t ngone,
+			const double *q, size_t nq)
+{
+	const struct pcb_track *t = mt->t;
+	double cl = rt->b.clearance - PCB_SLACK;
+
+	for (size_t j = 0; j < mt->nown; j++) {
+		const struct pcb_piece *o = &mt->own[j];
+		double now = FAR;
+		double was = FAR;
+
+		for (size_t k = 1; k < nq; k++) {
+			struct pcb_seg sg = { { q[(2 * k) - 2],
+						q[(2 * k) - 1] },
+					      { q[2 * k], q[(2 * k) + 1] } };
+			struct pcb_piece p =
+				pcb_new_piece(t->net, t->layer, sg, t->w);
+
+			now = fmin(now, pcb_gap(&p, o));
+		}
+		if (now <= PCB_TOUCH || now >= cl) {
+			continue;
+		}
+		for (size_t k = 0; k < ngone; k++) {
+			struct pcb_piece p =
+				pcb_new_piece(t->net, t->layer, gone[k], t->w);
+
+			was = fmin(was, pcb_gap(&p, o));
+		}
+		if (was <= PCB_TOUCH || was >= cl) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether the run of the track of mt from a to c keeps every rule of
 // copper (pcb_piece_legal).
 static int run_legal(struct router *rt, const struct miter *mt,
@@ -8747,12 +8789,41 @@ static int in_one_pad(const struct miter *mt, const double a[2],
 	return 0;
 }
 
+// The cell, in mm, the copper round a way is looked over in for holes.
+#define HOLE_STEP 0.02
+
+// Whether the track of mt laid along xy (np points) for points i to j
+// (given way to q, nq of them) leaves more of no copper wholly enclosed
+// by its net's copper (pcb_enclosed) near them than it did: an acid trap.
+static int opens_hole(const struct router *rt, const struct miter *mt, size_t i,
+		      size_t j, const double *q, size_t nq, const double *xy,
+		      size_t np)
+{
+	const struct pcb_track *t = mt->t;
+	double pad = (2 * t->w) + rt->b.clearance;
+	double box[4] = { FAR, FAR, -FAR, -FAR };
+
+	for (size_t k = 0; k < nq + (j + 1 - i); k++) {
+		const double *a = k < nq ? q + (2 * k) :
+					   mt->p + (2 * (i + k - nq));
+
+		box[0] = fmin(box[0], a[0] - pad);
+		box[1] = fmin(box[1], a[1] - pad);
+		box[2] = fmax(box[2], a[0] + pad);
+		box[3] = fmax(box[3], a[1] + pad);
+	}
+	return pcb_enclosed(mt->own, mt->nown, xy, np, t->net, t->layer, t->w,
+			    box, HOLE_STEP) >
+	       pcb_enclosed(mt->own, mt->nown, mt->p, mt->n, t->net, t->layer,
+			    t->w, box, HOLE_STEP);
+}
+
 // Whether the points of the track of mt from i to j may give way to the
 // points q (nq of them, q[0] point i and the last point j), the rest
 // as they are: the points that go free (point_free), the copper joined
-// as it was (keeps_joins), the runs no longer (but by mt->slack) and
-// legal (run_legal),
-// in no pad at 45 degrees (in_one_pad), the track square and with no
+// as it was (keeps_joins), with mt->sliver no sliver or hole opened
+// (opens_sliver, opens_hole), the runs no longer (but by mt->slack) and legal
+// (run_legal), in no pad at 45 degrees (in_one_pad), the track square and with no
 // more turns at right angles, sharp turns or short runs (no_worse); if
 // so, lays it so in mt->p (from mt->try).
 static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
@@ -8814,7 +8885,8 @@ static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 		stay[nstay++] =
 			(struct pcb_seg){ { a[0], a[1] }, { a[2], a[3] } };
 	}
-	if (!keeps_joins(mt, gone, ngone, stay, nstay)) {
+	if (!keeps_joins(mt, gone, ngone, stay, nstay) ||
+	    (mt->sliver && opens_sliver(rt, mt, gone, ngone, q, nq))) {
 		return 0;
 	}
 	for (size_t k = 1; k < nq; k++) {
@@ -8822,6 +8894,9 @@ static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 		    in_one_pad(mt, q + (2 * k) - 2, q + (2 * k))) {
 			return 0;
 		}
+	}
+	if (mt->sliver && opens_hole(rt, mt, i, j, q, nq, mt->try, m)) {
+		return 0;
 	}
 	memcpy(mt->out, mt->try, 2 * m * sizeof *mt->out);
 	mt->p = mt->out;
@@ -8906,6 +8981,7 @@ static size_t straighten_track(struct router *rt, const struct net_pads *np,
 		return 0;
 	}
 	miter_open(rt, np, &mt, t, edge);
+	mt.sliver = 1;
 	while (more) {
 		more = 0;
 		for (size_t a = 0; !more && a + 2 < mt.n; a++) {
@@ -9003,6 +9079,7 @@ static size_t unjog_track(struct router *rt, const struct net_pads *np,
 		return 0;
 	}
 	miter_open(rt, np, &mt, t, edge);
+	mt.sliver = 1;
 	had = jogs(&mt, mt.p, mt.n);
 	buf = pcb_alloc(2 * (t->n + PCB_JOG_REACH + 3) * sizeof *buf);
 	while (more && had) {
@@ -9148,6 +9225,7 @@ static size_t snap_track(struct router *rt, const struct net_pads *np, size_t i,
 		return 0;
 	}
 	miter_open(rt, np, &mt, t, edge);
+	mt.sliver = 1;
 	for (size_t tries = 0; more && tries < 2 * t->n; tries++) {
 		more = 0;
 		for (size_t j = 1; !more && j < mt.n; j++) {

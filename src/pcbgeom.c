@@ -1344,6 +1344,115 @@ static void jog_keep(const double *xy, size_t n, const size_t c[2],
 	}
 }
 
+// Marks in g (cols by rows, cells step wide from x0) the cells whose
+// middles lie in piece o.
+static void enclose_mark(unsigned char *g, size_t cols, size_t rows,
+			 const double x0[2], double step,
+			 const struct pcb_piece *o)
+{
+	double lo[2] = { fmin(o->ax, o->bx) - o->r, fmin(o->ay, o->by) - o->r };
+	double hi[2] = { fmax(o->ax, o->bx) + o->r, fmax(o->ay, o->by) + o->r };
+	long c0 = (long)floor((lo[0] - x0[0]) / step);
+	long c1 = (long)ceil((hi[0] - x0[0]) / step);
+	long r0 = (long)floor((lo[1] - x0[1]) / step);
+	long r1 = (long)ceil((hi[1] - x0[1]) / step);
+
+	for (long r = r0 < 0 ? 0 : r0; r <= r1 && r < (long)rows; r++) {
+		for (long c = c0 < 0 ? 0 : c0; c <= c1 && c < (long)cols; c++) {
+			double x = x0[0] + (((double)c + 0.5) * step);
+			double y = x0[1] + (((double)r + 0.5) * step);
+			struct pcb_seg at = { { x, y }, { x, y } };
+			struct pcb_piece p =
+				pcb_new_piece(o->net, o->layer, at, 0);
+			size_t k = ((size_t)r * cols) + (size_t)c;
+
+			if (!g[k] && pcb_gap(&p, o) < PCB_TOUCH) {
+				g[k] = 1;
+			}
+		}
+	}
+}
+
+size_t pcb_enclosed(const struct pcb_piece *own, size_t n, const double *xy,
+		    size_t np, int net, int layer, double w,
+		    const double box[4], double step)
+{
+	double bw = box[2] - box[0];
+	double bh = box[3] - box[1];
+	const double x0[2] = { box[0], box[1] };
+	size_t cols = 0;
+	size_t rows = 0;
+	size_t top = 0;
+	size_t got = 0;
+	size_t *stack = NULL;
+	unsigned char *g = NULL;
+
+	if (!(bw > 0) || !(bh > 0) || !(step > 0)) {
+		return 0;
+	}
+	if ((bw / step) * (bh / step) > PCB_ENCLOSED_CELLS) {
+		step = sqrt(bw * bh / PCB_ENCLOSED_CELLS);
+	}
+	cols = (size_t)ceil(bw / step);
+	rows = (size_t)ceil(bh / step);
+	g = pcb_alloc(cols * rows);
+	stack = pcb_alloc(cols * rows * sizeof *stack);
+	memset(g, 0, cols * rows);
+	for (size_t k = 0; k < n; k++) {
+		enclose_mark(g, cols, rows, x0, step, &own[k]);
+	}
+	for (size_t j = 1; j < np; j++) {
+		struct pcb_seg s = { { xy[(2 * j) - 2], xy[(2 * j) - 1] },
+				     { xy[2 * j], xy[(2 * j) + 1] } };
+		struct pcb_piece p = pcb_new_piece(net, layer, s, w);
+
+		enclose_mark(g, cols, rows, x0, step, &p);
+	}
+	// Reach the cells of no copper from the box's edge.
+	for (size_t k = 0; k < cols * rows; k++) {
+		size_t r = k / cols;
+		size_t c = k % cols;
+
+		if ((r == 0 || c == 0 || r + 1 == rows || c + 1 == cols) &&
+		    !g[k]) {
+			g[k] = 2;
+			stack[top++] = k;
+		}
+	}
+	while (top) {
+		size_t k = stack[--top];
+		size_t r = k / cols;
+		size_t c = k % cols;
+		size_t nb[4];
+		size_t nn = 0;
+
+		if (r > 0) {
+			nb[nn++] = k - cols;
+		}
+		if (r + 1 < rows) {
+			nb[nn++] = k + cols;
+		}
+		if (c > 0) {
+			nb[nn++] = k - 1;
+		}
+		if (c + 1 < cols) {
+			nb[nn++] = k + 1;
+		}
+		for (size_t i = 0; i < nn; i++) {
+			if (!g[nb[i]]) {
+				g[nb[i]] = 2;
+				stack[top++] = nb[i];
+			}
+		}
+	}
+	for (size_t k = 0; k < cols * rows; k++) {
+		got += g[k] == 0;
+	}
+	free(stack);
+	free(g);
+	return got;
+}
+
 size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		    struct pcb_jog_way *way, size_t max)
 {
