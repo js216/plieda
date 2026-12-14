@@ -682,6 +682,10 @@ struct pcb_trackst {
 int pcb_trackst(const struct pcb *b, const struct pcb_stmt *st,
 		struct pcb_trackst *t, char *why, size_t len);
 void pcb_free_trackst(struct pcb_trackst *t);
+// Whether connection l is a track statement's: no tee, between the
+// pads of its two pins, of their net.  Its copper is as the statement
+// says, kept whole, if it lies on an area of its net too.
+int pcb_is_stmt_track(const struct pcb *b, long l);
 // The point (x, y) of the frame of part q on the board: turned and
 // moved with the part as its pads are.
 struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);

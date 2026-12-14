@@ -1162,7 +1162,9 @@ const struct pcb_region *pcb_track_zoned(const struct pcb *b,
 
 			if (p >= 0 && a[l].kept[p] &&
 			    seg_in_piece(&a[l].cut, p, s, t->w)) {
-				return &b->region[l];
+				return pcb_is_stmt_track(b, t->link) ?
+					       NULL :
+					       &b->region[l];
 			}
 		}
 	}

@@ -196,7 +196,7 @@ int pcb_zone_here(const struct pcb *b, size_t l);
 // segment of track t lies on whole, its width and all, in one piece the
 // area keeps; its index into *j; or NULL.  The area joins what the
 // segment joins, so the segment doubles it.  A neck, a pad's to its via
-// or plane, is none.
+// or plane, is none, nor a track statement's (pcb_is_stmt_track).
 const struct pcb_region *pcb_track_zoned(const struct pcb *b,
 					 const struct pcb_area *a,
 					 const struct pcb_track *t, size_t *j);

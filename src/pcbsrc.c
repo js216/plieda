@@ -4784,6 +4784,31 @@ static int track_points(const struct pcb_stmt *st, int i, struct pcb_trackst *t)
 	return t->n > 0;
 }
 
+int pcb_is_stmt_track(const struct pcb *b, long l)
+{
+	const struct pcb_link *k =
+		l >= 0 && (size_t)l < b->nlink ? &b->link[l] : NULL;
+	int is = 0;
+
+	for (size_t s = 0; k && !k->tee && !is && s < b->nstmt; s++) {
+		struct pcb_trackst t;
+		char *p[2] = { NULL, NULL };
+
+		if (!pcb_trackst(b, &b->stmt[s], &t, NULL, 0)) {
+			continue;
+		}
+		p[0] = pcb_pad_key(b, t.pin[0].part, t.pin[0].pad);
+		p[1] = pcb_pad_key(b, t.pin[1].part, t.pin[1].pad);
+		is = t.net == k->net &&
+		     ((!strcmp(k->a, p[0]) && !strcmp(k->b, p[1])) ||
+		      (!strcmp(k->a, p[1]) && !strcmp(k->b, p[0])));
+		free(p[0]);
+		free(p[1]);
+		pcb_free_trackst(&t);
+	}
+	return is;
+}
+
 int pcb_trackst(const struct pcb *b, const struct pcb_stmt *st,
 		struct pcb_trackst *t, char *why, size_t len)
 {
