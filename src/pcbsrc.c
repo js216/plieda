@@ -7251,6 +7251,26 @@ static int by_text(const void *lhs, const void *rhs)
 // Writes the section read, made anew.
 static void write_section(const struct pcb *b, FILE *f);
 
+// Whether the layout's section of group name is of a block now: the
+// board's, one a block statement names (block GROUP, or block GROUP as
+// SOURCE), or one of a group in a copy, which the copy's pass made.
+static int live_section(const struct pcb *b, const char *name)
+{
+	if (!*name) {
+		return 1;
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (!strcmp(st->w[0], "block") && st->n >= 2 &&
+		    (!strcmp(st->w[1], name) ||
+		     (st->n == 4 && of_group(name, st->w[1])))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 void pcb_write_lock(const struct pcb *b, FILE *f)
 {
 	const char **names =
@@ -7262,6 +7282,20 @@ void pcb_write_lock(const struct pcb *b, FILE *f)
 		f, "# layout of %s: made by the programs; edit the source\n",
 		strrchr(b->file, '/') ? strrchr(b->file, '/') + 1 : b->file);
 	for (size_t i = 0; i < b->nsec; i++) {
+		// A section of a group that is no block, as the group is no
+		// longer or its block statement went, is laid out by no round
+		// and read by none: it goes, told.
+		if (!live_section(b, b->sec_name[i]) &&
+		    (!b->group || strcmp(b->sec_name[i], b->group) != 0)) {
+			(void)fprintf(stderr,
+				      "%s: note: the layout's section of group "
+				      "%s is dropped: %s\n",
+				      b->file, b->sec_name[i],
+				      names_part(b, b->sec_name[i]) ?
+					      "no block statement names it" :
+					      "no part of the board is of it");
+			continue;
+		}
 		names[n++] = b->sec_name[i];
 	}
 	names[n++] = b->group ? b->group : "";

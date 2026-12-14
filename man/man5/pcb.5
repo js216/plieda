@@ -544,6 +544,12 @@ It is named after the source: board.layout for board.pcb.
 The board's section comes first, then one per block from
 .B group
 .IR GROUP .
+A section of a group that is no block, its group or its block
+statement gone, is dropped, with a note, by the next run of
+.IR pcbplace (1)
+or
+.IR pcbroute (1)
+that writes the layout.
 .PP
 .RS
 .nf
