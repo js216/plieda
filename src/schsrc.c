@@ -5114,15 +5114,41 @@ static long of_line(struct reader *rd, size_t k, struct of_place *op,
 	return (long)st;
 }
 
+// Whether the text of part k, on the side its statement says, keeps
+// clear of the parts placed and their text, and stands nearer its own
+// body than any other's (reads_as).
+static int said_text_clear(struct reader *rd, size_t k)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	struct label_try lt = { q->side, -1 };
+
+	if (q->dev->shape->flag) {
+		return 1;
+	}
+	if (!label_clear(rd, q, &lt)) {
+		return 0;
+	}
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		if (i != k && rd->placed[i] &&
+		    reads_as(rd, q, &rd->s->part[i])) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Whether part k, placed of a part or a group as its statement says,
 // stands clear where it is (as clear_aligned if it keeps a line, st 0 or
-// more, else as clear_unit), its branches fit, and it keeps off the
-// turns of the part's wires.
+// more, else as clear_unit), with room for its text on the side its
+// statement says, its branches fit, and it keeps off the turns of the
+// part's wires.
 static int of_fits(struct reader *rd, size_t k, long st)
 {
 	const struct place *pl = &rd->places[k];
+	const struct sch_part *q = &rd->s->part[k];
 
 	return (st >= 0 ? clear_aligned(rd, k) : clear_unit(rd, k)) &&
+	       (!q->said_side || said_text_clear(rd, k)) &&
 	       branches_fit(rd, k) &&
 	       (pl->group || exits_clear(rd, k, pl->part, pl->dir));
 }
