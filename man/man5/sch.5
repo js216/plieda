@@ -281,8 +281,16 @@ else their own.
 A row that cannot stand clear so is a fault.
 .TP
 .B of
-next to the part, not joined, a shared net's pins in line; of a part of
-another group it starts a new block.
+next to the part, not joined: its pin on a net it shares with the part
+in line, across the way, with the part's pin on that net, a net not
+of power (a supply or ground flag on it, or class power) first, else
+one of power (two parts that share only ground have their ground pins
+in line); sharing none, the middle
+of its body in line with the middle of the part's, or the middle of
+its block, if it starts one, of a part of another group; of a
+group, the origin of its symbol in line with the middle of the
+group's parts.
+Of a part of another group it starts a new block.
 Of PART.PIN, that pin is the part's pin lined up; a pin that shares
 no net with the part is a fault.
 A part that says the side of its text keeps room for it there,

@@ -4595,6 +4595,23 @@ struct of_place {
 	int ox, oy;
 };
 
+// Sets where part q, placed of a part or a group of box b sharing no
+// net it lines up by, stands across the way op->dir, op: the middle
+// of its body on the middle of b.
+static void centre_across(struct sch_part *q, struct of_place *op,
+			  const double b[4])
+{
+	double c[4];
+
+	q->x = q->y = 0;
+	sch_box(q, c);
+	if (op->dir == SCH_U || op->dir == SCH_D) {
+		op->ox = (int)lround(((b[0] + b[2]) - (c[0] + c[2])) / 2);
+	} else {
+		op->oy = (int)lround(((b[1] + b[3]) - (c[1] + c[3])) / 2);
+	}
+}
+
 static void place_past(struct sch_part *q, const struct of_place *op,
 		       const double b[4], int off)
 {
@@ -5361,6 +5378,8 @@ static int place_of(struct reader *rd, size_t k)
 	op.oy = o ? o->y : (int)((b[1] + b[3]) / 2);
 	if (lined) {
 		line_up(rd, k, pl->part, pr, &op);
+	} else if (!pl->group) {
+		centre_across(q, &op, b);
 	}
 	op0 = op;
 	st = of_line(rd, k, &op, b, &fixed);
@@ -6951,6 +6970,8 @@ static int seed_place(struct reader *rd, size_t k, int at[2])
 	op.oy = o ? o->y : (int)((b[1] + b[3]) / 2);
 	if (!pl->group && of_pins(rd, k, (long)pl->part, pr)) {
 		line_up(rd, k, pl->part, pr, &op);
+	} else if (!pl->group) {
+		centre_across(q, &op, b);
 	}
 	place_past(q, &op, b, OF_GAP);
 	at[0] = q->x;
