@@ -1321,7 +1321,22 @@ static void snap(const struct edges *es, struct cuts *cs)
 			for (int64_t cy = r0; cy <= r1; cy++) {
 				int64_t c = (cx * side) + cy;
 
-				for (size_t k = at[c]; k < at[c + 1]; k++) {
+				size_t k = at[c];
+				size_t hi = at[c + 1];
+
+				// From the first point of the cell (by x) at
+				// the left end of e, to the last at its right.
+				while (k < hi) {
+					size_t mid = k + ((hi - k) / 2);
+
+					if (cell[mid].x < e->a.x) {
+						k = mid + 1;
+					} else {
+						hi = mid;
+					}
+				}
+				for (; k < at[c + 1] && cell[k].x <= e->b.x;
+				     k++) {
 					if (near_pixel(e, cell[k])) {
 						add_cut(cs, i, cell[k]);
 					}
