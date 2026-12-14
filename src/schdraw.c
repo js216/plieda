@@ -31,10 +31,11 @@
 // way the pin points; it runs through no body and no other pin, along
 // no wire of another group, and may cross one at right angles; it joins
 // its own tree where that makes a T and nowhere else, so there are no
-// four-way junctions and no junctions on pins.  Bends, crossings, running
-// next to a body or a foreign wire, a junction next to another or next
-// to a pin and, for
-// a wire the source gives a side, straying off that side cost more than
+// four-way junctions; on a pin only where the pin's one wire runs on
+// straight from its lead and the path comes in across it (pin_tee).
+// Bends, crossings, running next to a body or a foreign wire, a
+// junction next to another or next to a pin (or on one) and, for a
+// wire the source gives a side, straying off that side cost more than
 // length.  A path from a pin to a pin that faces it on one line, with
 // nothing on the line between, is the line itself.  The smallest groups are routed first.  A group that finds no
 // way is put first and all are routed again (rip-up); once all are
@@ -48,7 +49,9 @@
 // between two pins or junctions is laid straight from one of them where
 // a straight wire, no longer, would join the tree beyond the bend clear
 // (straighten): the test of the warning of a needless bend (look_bends)
-// on the grid.
+// on the grid; then each piece between two pins that bends twice or
+// more is routed again from one pin to the other where that is cheaper
+// (reroute_pieces), and the wires straightened again.
 //
 // Blocks that nothing joins, side by side across the sheet or one over
 // another, are spread so the margins and the gaps between them come
@@ -785,6 +788,7 @@ struct leg {
 	const struct keep *k;
 	int free;
 	int straight; // Said straight: one turn at the most, if it may.
+	int only; // To the pin t alone, through no point of the tree.
 };
 
 // Whether a wire of group g may pass the point a the way d: no body
@@ -828,6 +832,41 @@ static int route_start(struct draw *dr, const struct leg *lg)
 	return 1;
 }
 
+// The way the pin of group gr at point a points, or -1 if none of its
+// pins is there.
+static int group_pin_way(const struct draw *dr, const struct group *gr, int a)
+{
+	const struct sch_net *t = &dr->sch.net[gr->net];
+	int x = (a % dr->w) + dr->x0;
+	int y = (a / dr->w) + dr->y0;
+
+	for (size_t j = 0; j < gr->nend; j++) {
+		const struct sch_end *e = &t->end[gr->end[j]];
+		struct sch_at at = sch_pin_at(&dr->sch.part[e->part], e->pin);
+
+		if (at.x == x && at.y == y) {
+			return at.dir;
+		}
+	}
+	return -1;
+}
+
+// Whether a wire of group gr coming the way d may end at the point a, a
+// pin of the group, as a T: the pin's one wire runs straight on from
+// its lead, the wire comes in across it, and no other net's wire and
+// no junction is there or next to it.  The lead, its wire and the new
+// one meet there with a dot, as on any wire.
+static int pin_tee(const struct draw *dr, const struct group *gr, int a, int d)
+{
+	int pd = group_pin_way(dr, gr, a);
+	unsigned mine = ways(dr, a, gr);
+	struct gpt p = { (a % dr->w) + dr->x0, (a / dr->w) + dr->y0 };
+
+	return pd >= 0 && !dr->thru[a] && mine == way_bit(pd) &&
+	       pd % 2 != d % 2 && !(ways(dr, a, NULL) & ~mine) &&
+	       !next_to_dot(dr, p);
+}
+
 // The cost of the step of the leg lg from state s, at the way d, the
 // way nd to the point b at p; or -1 if the step may not be taken.
 static int step_cost(const struct draw *dr, const struct leg *lg, int s,
@@ -846,12 +885,15 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 		if (nd != (lg->t.dir + 2) % 4) {
 			return -1;
 		}
-	} else if (!may_pass(dr, b, lg->g, nd)) {
+	} else if (!may_pass(dr, b, lg->g, nd) && !pin_tee(dr, gr, b, nd)) {
 		return -1;
 	}
 	bm = ways(dr, b, gr);
 	bo = ways(dr, b, NULL) & ~bm;
 	crossing = bo != 0;
+	if (bm && lg->only) {
+		return -1;
+	}
 	if (crossing && (bm || bo != across(nd))) {
 		return -1;
 	}
@@ -862,7 +904,8 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	    (nd != d ? BEND + (dr->namerun[s / 4] ? NAME_BEND : 0) : 0) +
 	    (crossing && !lg->free && !dr->lead[b] ? CROSS : 0) +
 	    near_cost(dr, p, gr) + stray(lg->k, p);
-	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, lg->g, lg->s, p))) {
+	if (bm && (next_to_dot(dr, p) || next_to_pin(dr, lg->g, lg->s, p) ||
+		   dr->pinnet[b] != -1)) {
 		c += CROWD;
 	}
 	return c;
@@ -924,7 +967,7 @@ static int route_search(struct draw *dr, const struct leg *lg)
 			}
 			continue;
 		}
-		if (mine && dr->pinnet[a] == -1) {
+		if (mine && (dr->pinnet[a] == -1 || pin_tee(dr, gr, a, d))) {
 			if (bits(mine) <= 2 && !(mine & way_bit((d + 2) % 4)) &&
 			    !other) {
 				return s;
@@ -1274,8 +1317,8 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		long a = hint_pin(dr, gr, hn, 0);
 		long b = hint_pin(dr, gr, hn, 1);
 		struct keep k = { 0, { 0, 0 }, { 0, 0 }, 0 };
-		struct leg lg = { (int)g, to_tree,  to_tree,
-				  &k,	  hn->near, hn->straight };
+		struct leg lg = { (int)g,   to_tree,	  to_tree, &k,
+				  hn->near, hn->straight, 0 };
 		int both = 0;
 
 		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b]) ||
@@ -1333,7 +1376,7 @@ static void route_spine(struct draw *dr, size_t g, struct group_pins *gp,
 		}
 	}
 	if (far > 0) {
-		struct leg lg = { (int)g, p[sj], p[si], NULL, 0, 0 };
+		struct leg lg = { (int)g, p[sj], p[si], NULL, 0, 0, 0 };
 
 		if (route(dr, &lg)) {
 			gp->done[si] = gp->done[sj] = 1;
@@ -1467,7 +1510,7 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 {
 	for (;;) {
 		size_t best = nearest_pin(gp);
-		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0 };
+		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0, 0 };
 
 		if (best == gp->m) {
 			return 1;
@@ -2035,7 +2078,7 @@ static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y,
 	}
 	for (;;) {
 		size_t best = gp->m;
-		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0 };
+		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0, 0 };
 
 		for (size_t j = 0; j < gp->m; j++) {
 			if (!gp->done[j] &&
@@ -2819,10 +2862,10 @@ static int straight_side(const struct draw *dr, const struct group *gr, int f,
 
 // The steps of a straight wire of group gr from point a the way d, at
 // most len, to where it joins the tree on the far side (st->side) of
-// the piece taken off, as a T with no junction next to it, or to that
-// piece's far end f, coming in the way the piece came in (last); 0 if
-// it meets anything else first, or runs through a body, a pin or the
-// room of a text.
+// the piece taken off, as a T with no junction next to it (on a wire,
+// or at a pin as pin_tee has it), or to that piece's far end f, coming
+// in the way the piece came in (last); 0 if it meets anything else
+// first, or runs through a body, a pin or the room of a text.
 static int straight_run(const struct draw *dr, const struct group *gr, int a,
 			int d, int len, int f, int last,
 			const struct straight *st)
@@ -2844,6 +2887,9 @@ static int straight_run(const struct draw *dr, const struct group *gr, int a,
 			return last == d ? k : 0;
 		}
 		mine = ways(dr, p, gr);
+		if (dr->pinnet[p] != -1 && st->side[p]) {
+			return pin_tee(dr, gr, p, d) ? k : 0;
+		}
 		if (dr->blocked[p] || dr->pinnet[p] != -1 ||
 		    (ways(dr, p, NULL) & ~mine)) {
 			return 0;
@@ -2946,6 +2992,166 @@ static int straighten_at(struct draw *dr, size_t g, int a, int d0,
 	return 1;
 }
 
+// The plain cost of a path of len steps, the edges e[0 .. len - 1] in
+// order, of group g: its length, bends and crossings.
+static int plain_cost(const struct draw *dr, size_t g, const int *e, int len)
+{
+	int c = STEP * len;
+	int x = 0;
+
+	for (int i = 0; i < len; i++) {
+		int a = e[i] / 2;
+		int b = a + (e[i] % 2 ? dr->w : 1);
+
+		c += i > 0 && e[i] % 2 != e[i - 1] % 2 ? BEND : 0;
+		for (int k = 0; k < 2; k++) {
+			int p = k ? b : a;
+
+			x += (ways(dr, p, NULL) &
+			      ~ways(dr, p, &dr->groups[g])) != 0;
+		}
+	}
+	// Each point crossed is an end of two of the edges.
+	return c + (CROSS * (x / 2));
+}
+
+// The pin of group gr at point a, its place and way, into *at; 0 if
+// none of its pins is there.
+static int group_pin_at(const struct draw *dr, const struct group *gr, int a,
+			struct sch_at *at)
+{
+	int d = group_pin_way(dr, gr, a);
+
+	*at = (struct sch_at){ (a % dr->w) + dr->x0, (a / dr->w) + dr->y0, d };
+	return d >= 0;
+}
+
+// Routes the piece of the wire of group g from the pin at node a the
+// way d0 to the next node, a pin too, again, the cheapest way from
+// either pin to the other alone, where that costs less than the piece
+// (plain_cost): a piece a later wire or a straightened one left
+// bending, as a jog beside a T at a pin.  Returns whether it did.
+static int reroute_at(struct draw *dr, size_t g, int a, int d0,
+		      struct straight *st)
+{
+	struct group *gr = &dr->groups[g];
+	struct sch_at pa;
+	struct sch_at pb;
+	int *old = NULL;
+	int n = 1;
+	int bends = 0;
+	int best = 0;
+	int bi = -1;
+	size_t n0 = gr->nedge;
+	int c0 = gr->cost;
+
+	st->pt[0] = a;
+	for (int b = a, dd = d0;;) {
+		unsigned bm = 0;
+		int nd = 0;
+
+		b += way_dx[dd] + (way_dy[dd] * dr->w);
+		st->pt[n++] = b;
+		if (b == a) {
+			return 0;
+		}
+		if (is_node(dr, b, gr)) {
+			break;
+		}
+		bm = ways(dr, b, gr);
+		while (!(bm & way_bit(nd)) || nd == (dd + 2) % 4) {
+			nd++;
+		}
+		bends += nd != dd;
+		dd = nd;
+	}
+	if (bends < 2 || !group_pin_at(dr, gr, a, &pa) ||
+	    !group_pin_at(dr, gr, st->pt[n - 1], &pb)) {
+		return 0;
+	}
+	old = sch_alloc((size_t)n * sizeof *old);
+	for (int i = 1; i < n; i++) {
+		old[i - 1] = edge(dr, (struct gstep){ st->pt[i - 1],
+						      way_to(dr, st->pt[i - 1],
+							     st->pt[i]) });
+	}
+	best = plain_cost(dr, g, old, n - 1);
+	own_piece(dr, st, n, -1);
+	for (int t = 0; t < 2; t++) {
+		struct leg lg = { (int)g, t ? pb : pa, t ? pa : pb, NULL, 0, 0,
+				  1 };
+		int c = 0;
+
+		if (route(dr, &lg)) {
+			c = plain_cost(dr, g, &gr->edge[n0],
+				       (int)(gr->nedge - n0));
+			if (c < best) {
+				best = c;
+				bi = t;
+			}
+		}
+		for (size_t i = n0; i < gr->nedge; i++) {
+			dr->eown[gr->edge[i]] = -1;
+		}
+		gr->nedge = n0;
+		gr->cost = c0;
+	}
+	if (bi >= 0) {
+		struct leg lg = {
+			(int)g, bi ? pb : pa, bi ? pa : pb, NULL, 0, 0, 1
+		};
+
+		(void)route(dr, &lg);
+		gr->cost = c0 + best - plain_cost(dr, g, old, n - 1);
+		for (int i = 1; i < n; i++) {
+			for (size_t k = 0; k < gr->nedge; k++) {
+				if (gr->edge[k] == old[i - 1]) {
+					gr->edge[k] = gr->edge[--gr->nedge];
+					break;
+				}
+			}
+		}
+	} else {
+		own_piece(dr, st, n, (int)g);
+	}
+	free(old);
+	return bi >= 0;
+}
+
+// Routes again each piece of the wires of each group between two pins
+// that bends twice or more, where reroute_at finds a cheaper way.
+// Returns whether any changed.
+static int reroute_pieces(struct draw *dr)
+{
+	size_t n = (size_t)dr->w * (size_t)dr->h;
+	struct straight st = { NULL, NULL, NULL };
+	int any = 0;
+
+	st.pt = sch_alloc((n + 1) * sizeof *st.pt);
+	for (size_t g = 0; g < dr->ngroups; g++) {
+		const struct group *gr = &dr->groups[g];
+		int more = 1;
+
+		for (size_t t = 0; more && t < gr->nedge; t++) {
+			more = 0;
+			for (size_t i = 0; !more && i < 2 * gr->nedge; i++) {
+				int e = gr->edge[i / 2];
+				int a = (e / 2) +
+					(i % 2 ? (e % 2 ? dr->w : 1) : 0);
+
+				for (int d = 0; !more && d < 4; d++) {
+					more = dr->pinnet[a] != -1 &&
+					       (ways(dr, a, gr) & way_bit(d)) &&
+					       reroute_at(dr, g, a, d, &st);
+				}
+			}
+			any = any || more;
+		}
+	}
+	free(st.pt);
+	return any;
+}
+
 // Straightens the wires of each group: each piece from a pin or a
 // junction to the next that bends, where a straight wire from one of
 // its ends would join the tree in its place (straighten_at), until
@@ -3007,6 +3213,9 @@ static void route_all(struct draw *dr)
 	}
 	reroute_crossings(dr);
 	straighten(dr);
+	if (reroute_pieces(dr)) {
+		straighten(dr);
+	}
 	free(order);
 }
 
@@ -3123,13 +3332,31 @@ static int on_poly(const struct poly *p, int x, int y)
 	return 0;
 }
 
+// Whether the lead of a pin ends at (x, y), as the parts stand now: of
+// a part, not a flag, which stands on its wire.
+static int pin_end_at(const struct draw *dr, int x, int y)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+
+		for (size_t p = 0;
+		     !q->dev->shape->flag && p < q->dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(q, p);
+
+			if (at.x == x && at.y == y) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // The number of wire arms at (x, y): one for each wire ending there, two
-// for each running through.
+// for each running through, and one for the lead of a pin there, which
+// a wire ends at or, of a part placed across, passes.
 static int arms(struct draw *dr, int x, int y)
 {
-	// The lead of a pin of a part placed across, which wires pass.
-	int n = inside(dr, x, y) && dr->pinnet[idx(dr, x, y)] != -1 &&
-		dr->thru[idx(dr, x, y)];
+	int n = pin_end_at(dr, x, y);
 
 	for (size_t i = 0; i < dr->npolys; i++) {
 		const struct poly *p = &dr->polys[i];
@@ -9965,10 +10192,43 @@ static int look_clear(struct draw *dr, size_t i, const int *a, const int *s,
 	return 1;
 }
 
+// Whether a wire of the net of polyline i, but i, leaves the point a the
+// way d.
+static int look_taken(const struct draw *dr, size_t i, const int *a, int d);
+
+// Whether a wire of the net of polyline i coming the way d may end at
+// the point s, a pin of the net, as a T (pin_tee): one wire, not i, runs
+// straight on from its lead, d runs across it, and no junction stands
+// next to it.
+static int look_pin_tee(struct draw *dr, size_t i, const int *s, int d)
+{
+	const struct sch_net *t = &dr->sch.net[dr->polys[i].net];
+
+	for (int k = 0; k < 4; k++) {
+		if (dot_at(dr, s[0] + way_dx[k], s[1] + way_dy[k])) {
+			return 0;
+		}
+	}
+
+	for (size_t j = 0; j < t->nend; j++) {
+		const struct sch_end *en = &t->end[j];
+		const struct sch_part *q = &dr->sch.part[en->part];
+		struct sch_at at = sch_pin_at(q, en->pin);
+
+		if (at.x == s[0] && at.y == s[1]) {
+			return !q->across && at.dir % 2 != d % 2 &&
+			       arms(dr, s[0], s[1]) == 2 &&
+			       look_taken(dr, i, s, at.dir);
+		}
+	}
+	return 0;
+}
+
 // Whether a straight wire from the end e of polyline i, the way d, would
-// join its net in place of i: it meets no pin and no wire of another
-// net on its way; the first wire of its net it meets is on the side of
-// the other end of i, not of this one, with room for a junction (or is
+// join its net in place of i: it meets no pin (but one of its net it
+// may end at as a T, look_pin_tee) and no wire of another net on its
+// way; the first wire of its net it meets is on the side of the other
+// end of i, not of this one, with room for a junction (or is
 // that end itself, met along the way its wire leaves it); it is no
 // longer than i; and it runs clear (look_clear).
 static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
@@ -9993,7 +10253,8 @@ static int look_straight(struct draw *dr, const struct look_grid *g, size_t i,
 			return look_way(f, fn) == (d + 2) % 4 &&
 			       look_clear(dr, i, a, s, ms);
 		}
-		if (k < 0 || g->pin[k] || o == -2) {
+		if (k < 0 || o == -2 ||
+		    (g->pin[k] && !look_pin_tee(dr, i, s, d))) {
 			return 0;
 		}
 		if (o < 0 || (size_t)o == i) {
@@ -10056,6 +10317,190 @@ static void look_point(struct draw *dr, size_t net, const int *a, char *s,
 	} else {
 		(void)snprintf(s, n, "a junction");
 	}
+}
+
+// A notch of a wire: the line it leaves and comes back to, from the
+// point a the way d for n units, and how far out it steps (out).
+struct look_notch {
+	int a[2], d, n, out;
+};
+
+// Names into s of size n the first thing a straight wire of the net of
+// polyline i along the notch k would meet, in place of the notch: a
+// wire of another net, a pin (one of its net at an end only if no T
+// may stand there), a body, or a text nearer than its room; "nothing"
+// if none.
+static void look_notch_why(struct draw *dr, const struct look_grid *g, size_t i,
+			   const struct look_notch *k, const struct marks *ms,
+			   char *s, size_t n)
+{
+	size_t net = dr->polys[i].net;
+	int xy[4] = { k->a[0], k->a[1], k->a[0] + (way_dx[k->d] * k->n),
+		      k->a[1] + (way_dy[k->d] * k->n) };
+	struct poly p = { xy, 2, net, 0 };
+	double w[4];
+	double d = 0;
+	double at[2];
+
+	for (int m = 0; m <= k->n; m++) {
+		int pt[2] = { k->a[0] + (way_dx[k->d] * m),
+			      k->a[1] + (way_dy[k->d] * m) };
+		long o = g->poly[look_at(g, pt[0], pt[1])];
+
+		int end = m == 0 || m == k->n;
+
+		for (size_t j = 0; o != -1 && j < dr->npolys; j++) {
+			int mine = dr->polys[j].net == net;
+
+			if (j == i || !on_poly(&dr->polys[j], pt[0], pt[1]) ||
+			    (mine && end && arms(dr, pt[0], pt[1]) < 3)) {
+				continue;
+			}
+			if (mine && end) {
+				look_point(dr, net, pt, s, n);
+				(void)strncat(s, ", which would join four ways",
+					      n - strlen(s) - 1);
+			} else {
+				(void)snprintf(
+					s, n, "a wire of %s",
+					dr->sch.net[dr->polys[j].net].name);
+			}
+			return;
+		}
+		for (size_t q = 0; q < dr->sch.npart; q++) {
+			const struct sch_part *pq = &dr->sch.part[q];
+
+			for (size_t pn = 0; pn < pq->dev->shape->npin; pn++) {
+				struct sch_at pa = sch_pin_at(pq, pn);
+
+				if (pa.x != pt[0] || pa.y != pt[1] ||
+				    (end && net_of(dr, q, pn) == (int)net &&
+				     (pa.dir % 2 == k->d % 2 ||
+				      look_pin_tee(dr, i, pt, k->d)))) {
+					continue;
+				}
+				(void)snprintf(s, n, "the end of pin %s.%s",
+					       ref_of(dr, q),
+					       sch_pnum(pq->dev, pn));
+				return;
+			}
+		}
+	}
+	seg_box(&p, 1, w);
+	for (size_t j = 0; j < ms->n; j++) {
+		const struct mark *mk = &ms->m[j];
+		int hit = 0;
+
+		if (mk->kind == MARK_BODY) {
+			double b[4] = { mk->b[0], mk->b[1], mk->b[2],
+					mk->b[3] };
+
+			if (part_on_net(dr, mk->i, net) || is_flag(dr, mk)) {
+				grow(b, -ROOM_SLACK);
+				hit = apart(w, b) <= 0;
+			} else {
+				hit = apart(w, b) <
+				      dr->sch.clear_body - ROOM_SLACK;
+			}
+		} else if (mk->kind != MARK_NOTE) {
+			hit = poly_text_near(dr, &p, mk, &d, at);
+		}
+		if (hit) {
+			mark_name(dr, mk, s, n);
+			return;
+		}
+	}
+	(void)snprintf(s, n, "nothing");
+}
+
+// Whether the polyline i has a notch (look_notch): a wire that runs on
+// a line steps off it and back, each step at most two units: three of
+// its pieces out, across and back, with a piece along the line before
+// or after them, or, from an end of it on another wire of its net,
+// across and back over that wire, then on along the line.  The first
+// into *k.
+static int look_notch_of(const struct draw *dr, size_t i, struct look_notch *k)
+{
+	const struct poly *p = &dr->polys[i];
+	const int *xy = p->xy;
+
+	for (size_t j = 1; j + 2 < p->n; j++) {
+		const int *a = &xy[(2 * j) - 2];
+		const int *b = &xy[2 * j];
+		const int *c = &xy[(2 * j) + 2];
+		const int *e = &xy[(2 * j) + 4];
+		int l1 = abs(b[0] - a[0]) + abs(b[1] - a[1]);
+		int l2 = abs(c[0] - b[0]) + abs(c[1] - b[1]);
+		int l3 = abs(e[0] - c[0]) + abs(e[1] - c[1]);
+
+		int v = look_way(b, c);
+		int on = (j >= 2 && look_way(&xy[(2 * j) - 4], a) == v) ||
+			 (j + 3 < p->n && look_way(e, &xy[(2 * j) + 6]) == v);
+
+		if (look_way(c, e) == (look_way(a, b) + 2) % 4 && l1 <= 2 &&
+		    l2 <= 2 && l3 <= 2 && on) {
+			*k = (struct look_notch){
+				{ a[0], a[1] }, v, l2, l1 < l3 ? l1 : l3
+			};
+			return 1;
+		}
+	}
+	for (int t = 0; p->n > 3 && t < 2; t++) {
+		const int *a = &xy[t ? (2 * p->n) - 2 : 0];
+		const int *b = &xy[t ? (2 * p->n) - 4 : 2];
+		const int *c = &xy[t ? (2 * p->n) - 6 : 4];
+		const int *f = &xy[t ? (2 * p->n) - 8 : 6];
+		int l1 = abs(b[0] - a[0]) + abs(b[1] - a[1]);
+		int l2 = abs(c[0] - b[0]) + abs(c[1] - b[1]);
+		int u = look_way(b, c);
+
+		if (l1 <= 2 && l2 <= 2 && look_way(c, f) == look_way(a, b) &&
+		    look_taken(dr, i, a, u)) {
+			*k = (struct look_notch){ { a[0] + (way_dx[u] * l2),
+						    a[1] + (way_dy[u] * l2) },
+						  look_way(a, b),
+						  l1,
+						  l2 };
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Warns of each wire that steps off its line and back, two units or
+// less each way (look_notch_of), naming what a straight wire there
+// would meet.
+static void look_notches(struct draw *dr, const struct marks *ms)
+{
+	struct look_grid g = { 0, 0, 0, 0, NULL, NULL };
+	char why[NAME_LEN];
+	char by[NAME_LEN];
+
+	look_grid(dr, &g);
+	for (size_t i = 0; i < dr->npolys; i++) {
+		struct look_notch k = { { 0, 0 }, 0, 0, 0 };
+		size_t on = 0;
+		size_t pin = 0;
+
+		if (!look_notch_of(dr, i, &k)) {
+			continue;
+		}
+		look_notch_why(dr, &g, i, &k, ms, why, sizeof why);
+		by[0] = '\0';
+		if (look_near_pin(dr, (int)dr->polys[i].net, k.a[0], k.a[1],
+				  &on, &pin)) {
+			(void)snprintf(by, sizeof by, " by %s.%s",
+				       ref_of(dr, on),
+				       sch_pnum(dr->sch.part[on].dev, pin));
+		}
+		sch_warn("%s: warning: page %d: a wire of %s%s steps %d "
+			 "unit%s off its line and back, round %s",
+			 dr->sch.file, dr->sch.page,
+			 dr->sch.net[dr->polys[i].net].name, by, k.out,
+			 k.out == 1 ? "" : "s", why);
+	}
+	free(g.poly);
+	free(g.pin);
 }
 
 // Warns of each wire that bends where a straight one from one of its
@@ -10539,6 +10984,7 @@ static void look_over(struct draw *dr)
 	look_texts(dr, &ts);
 	look_crowd(dr, &ts);
 	look_bends(dr, &ms);
+	look_notches(dr, &ms);
 	look_obs(dr, &ms, &os);
 	look_groups(dr, &ms, &os);
 	look_pressed(dr, &ms, &os, &ts);
