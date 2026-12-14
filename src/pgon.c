@@ -382,12 +382,49 @@ void pg_grown(struct pg_set *s, const struct pg_set *o, double r)
 	edge_stadiums(s, o, r);
 }
 
+// The n clean sets band as one: joined two and two, the first with the
+// second and so on, till one is left, if join; else their rings as
+// they are, not clean.  Frees band.
+static struct pg_set joined(struct pg_set *band, size_t n, int join)
+{
+	struct pg_set none = { NULL, 0, 0 };
+
+	while (join && n > 1) {
+		size_t m = 0;
+
+		for (size_t i = 0; i < n; i += 2) {
+			if (i + 1 < n) {
+				struct pg_set two =
+					pg_op(&band[i], &band[i + 1], PG_UNION);
+
+				pg_free(&band[i]);
+				pg_free(&band[i + 1]);
+				band[m] = two;
+			} else {
+				band[m] = band[i];
+			}
+			m++;
+		}
+		n = m;
+	}
+	for (size_t i = 0; i < n; i++) {
+		none.r = xrealloc(none.r,
+				  (none.n + band[i].n + 1) * sizeof *none.r);
+		memcpy(&none.r[none.n], band[i].r, band[i].n * sizeof *none.r);
+		none.n += band[i].n;
+		free(band[i].r);
+	}
+	free(band);
+	return none;
+}
+
 // The stadiums of radius r along the edges of the rings of o (those
-// of ring i edge k for which sel[i] has bit k, or all for sel NULL), as
-// one clean set: those of a run of BAND_EDGES edges of a ring joined
-// first, then the runs two and two, so few edges cross in each join.
+// of ring i edge k for which sel[i] has bit k, or all for sel NULL):
+// those of a run of BAND_EDGES edges of a ring joined first, then the
+// runs two and two, so few edges cross in each join, as one clean set,
+// if join; else the runs, each clean, as they are.
 static struct pg_set edge_band(const struct pg_set *o, double r,
-			       char *const *sel)
+			       char *const *sel, int join)
 {
 	struct pg_set none = { NULL, 0, 0 };
 	struct pg_set *band = NULL;
@@ -417,28 +454,7 @@ static struct pg_set edge_band(const struct pg_set *o, double r,
 			pg_free(&run);
 		}
 	}
-	while (n > 1) {
-		size_t m = 0;
-
-		for (size_t i = 0; i < n; i += 2) {
-			if (i + 1 < n) {
-				struct pg_set two =
-					pg_op(&band[i], &band[i + 1], PG_UNION);
-
-				pg_free(&band[i]);
-				pg_free(&band[i + 1]);
-				band[m] = two;
-			} else {
-				band[m] = band[i];
-			}
-			m++;
-		}
-		n = m;
-	}
-	if (n) {
-		none = band[0];
-	}
-	free(band);
+	none = joined(band, n, join);
 	return none;
 }
 
@@ -538,10 +554,9 @@ static void sector_at(struct pg_set *s, const struct pg_ring *g, size_t k,
 }
 
 // The clean set o grown by r, not clean: o, and what lies within r of
-// its rings on their right as one clean set, the right_rect of each
-// edge and sector_at each corner joined as edge_band joins its
-// stadiums.
-static struct pg_set right_grown(const struct pg_set *o, double r)
+// its rings on their right, the right_rect of each edge and sector_at
+// each corner joined as edge_band joins its stadiums.
+static struct pg_set right_grown(const struct pg_set *o, double r, int join)
 {
 	struct pg_set none = { NULL, 0, 0 };
 	struct pg_set *band = NULL;
@@ -563,28 +578,7 @@ static struct pg_set right_grown(const struct pg_set *o, double r)
 			pg_free(&run);
 		}
 	}
-	while (n > 1) {
-		size_t m = 0;
-
-		for (size_t i = 0; i < n; i += 2) {
-			if (i + 1 < n) {
-				struct pg_set two =
-					pg_op(&band[i], &band[i + 1], PG_UNION);
-
-				pg_free(&band[i]);
-				pg_free(&band[i + 1]);
-				band[m] = two;
-			} else {
-				band[m] = band[i];
-			}
-			m++;
-		}
-		n = m;
-	}
-	if (n) {
-		none = band[0];
-	}
-	free(band);
+	none = joined(band, n, join);
 	pg_add(&none, o);
 	return none;
 }
@@ -594,9 +588,9 @@ static struct pg_set right_grown(const struct pg_set *o, double r)
 // rings, grown back by r.
 static struct pg_set disks_in(const struct pg_set *s, double r)
 {
-	struct pg_set edges = edge_band(s, r, NULL);
+	struct pg_set edges = edge_band(s, r, NULL, 1);
 	struct pg_set core = pg_op(s, &edges, PG_DIFF);
-	struct pg_set grown = edge_band(&core, r, NULL);
+	struct pg_set grown = edge_band(&core, r, NULL, 1);
 
 	pg_add(&grown, &core);
 	pg_free(&edges);
@@ -625,12 +619,16 @@ static int boxes_meet(const int64_t *b, const int64_t *c, int64_t d)
 // pg_open takes off; then, of the pieces it leaves of area least, half
 // least to spare (none less holds a piece of more), what the stadiums
 // of the core's edges that reach them leave: the same as pg_open, as
-// no other stadium reaches them, to the unit its own rounding moves.
+// no other stadium reaches them, to the units its own rounding moves.
+// The runs of stadiums, rectangles and sectors are each joined, but
+// not joined to each other: the operation they go into takes what any
+// of them covers, each winding round it once or more, as it would
+// their union.
 struct pg_set pg_thin(const struct pg_set *s, double r, double least)
 {
-	struct pg_set edges = edge_band(s, r, NULL);
+	struct pg_set edges = edge_band(s, r, NULL, 0);
 	struct pg_set core = pg_op(s, &edges, PG_DIFF);
-	struct pg_set grown = right_grown(&core, r);
+	struct pg_set grown = right_grown(&core, r, 0);
 	struct pg_set more = pg_op(s, &grown, PG_DIFF);
 	struct pg_set big = { NULL, 0, 0 };
 	struct pg_set out = { NULL, 0, 0 };
@@ -679,7 +677,7 @@ struct pg_set pg_thin(const struct pg_set *s, double r, double least)
 		}
 	}
 	pg_free(&grown);
-	grown = edge_band(&core, r, sel);
+	grown = edge_band(&core, r, sel, 0);
 	out = pg_op(&big, &grown, PG_DIFF);
 	for (size_t i = 0; i < core.n; i++) {
 		free(sel[i]);
