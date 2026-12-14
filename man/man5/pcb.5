@@ -96,9 +96,10 @@ courtyards) or a pin (its pads); where said, also cutout [N] (the Nth,
 default the first) or edge.
 WAY is right, up, left or down (above, below for ref), in board
 directions, x right and y up.
-A statement naming nothing known, a net not of the netlist, a pin of a
-part not placed yet, or malformed words is a fault, as is a first word
-of no statement above (told with the nearest that is, if one is near).
+A statement naming nothing known (but footprint, below), a net not of
+the netlist, a pin of a part not placed yet, or malformed words is a
+fault, as is a first word of no statement above (told with the nearest
+that is, if one is near).
 A pin of the netlist, on a net or in a pin record, that its part's
 footprint has no pad of, and a pad of a footprint that names no pin of
 its part, is a fault; a part of no pins may have any pads.
@@ -110,8 +111,11 @@ key.
 Of the statements naming a part, the closest holds: its name, then
 its group (the deeper the closer), then its mpn, then its type; of two
 as close, the later.
-A part on the board no statement names, and a KEY naming no part, are
-faults.
+A part on the board no statement names is a fault.
+A KEY naming no part is a note, so a footprint may be given ahead of
+the schematic, or outlive a part it dropped; but it is a fault if it is
+the value of a part, its type past the maker, or its mpn or type but
+for case.
 .PP
 .nf
 footprint capacitor c100

@@ -2961,9 +2961,11 @@ static int same_word(const char *a, const char *c)
 	return !*a && !*c;
 }
 
-// Tells that no part is named by the key of a footprint statement,
-// with what the key may be and, if it is the value of a part, or the
-// type of one after its maker, that part's names for it.
+// Tells that no part is named by the key of a footprint statement: a
+// fault if the key is a slip, the value of a part, its type after its
+// maker, or its mpn or type but for case, with that part's names for
+// it; else a note, as the key may name a part, group or mpn the
+// schematic has not yet, or no longer.
 static void fp_unknown(struct pcb *b, const struct pcb_stmt *st)
 {
 	const char *key = st->w[1];
@@ -2973,7 +2975,9 @@ static void fp_unknown(struct pcb *b, const struct pcb_stmt *st)
 		const char *slash = strrchr(q->type, '/');
 
 		if ((q->value && !strcmp(q->value, key)) ||
-		    (slash && same_word(slash + 1, key))) {
+		    (slash && same_word(slash + 1, key)) ||
+		    (q->mpn && same_word(q->mpn, key)) ||
+		    (same_word(q->type, key) && strcmp(q->type, key) != 0)) {
 			pcb_error(b, st->line,
 				  "footprint %s: no part, group, mpn or type "
 				  "of that name; %s (%s) is %s, of %s %s: "
@@ -2985,10 +2989,14 @@ static void fp_unknown(struct pcb *b, const struct pcb_stmt *st)
 			return;
 		}
 	}
-	pcb_error(b, st->line,
-		  "footprint %s: no part, group, mpn or (of a part with "
-		  "no mpn) type of that name",
-		  key);
+	if (!b->mute) {
+		(void)fflush(stdout);
+		(void)fprintf(stderr,
+			      "%s:%d: note: footprint %s: no part, group, mpn "
+			      "or (of a part with no mpn) type of that name; "
+			      "the statement gives no footprint\n",
+			      b->file, st->line, key);
+	}
 }
 
 // The statement footprint KEY NAME: the footprint of the part KEY
