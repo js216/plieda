@@ -1959,8 +1959,12 @@ static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 	}
 	if (d == SCH_U) {
 		at_line(rd, rd->pins[pid].line);
-		fault(rd->faults, "%s: a %s on a pin that points up", rd->where,
-		      rd->pins[pid].flag->flag);
+		fault(rd->faults,
+		      "%s: a %s on a pin that points up: it hangs down, so "
+		      "put it on a pin that points down or aside, wired to "
+		      "this one, or turn the part (placed the other way, or "
+		      "by its other pin)",
+		      rd->where, rd->pins[pid].flag->flag);
 	}
 	*fx = x + (d == SCH_D ? 0 : way_dx[d]);
 	// Under a pin that points down, past the junction of a wire said.
@@ -2461,9 +2465,20 @@ static int lie_ok(struct reader *rd, size_t k)
 	return 0;
 }
 
+// Whether pin i has a ground or a chassis flag, which hangs down.
+static int grounded(const struct reader *rd, size_t i)
+{
+	const struct sch_shape *f = rd->pins[i].flag;
+
+	return f && f->flag &&
+	       (!strcmp(f->flag, "ground") || !strcmp(f->flag, "chassis"));
+}
+
 // Lays part k as its statement says, if it says flat or upright: as
 // its shape stands if that is so, else turned with its first pin to
-// the left, flat, or on top, upright.
+// the left, flat, or on top, upright.  A part of two pins standing
+// with a ground on its upper pin, and none on its lower, is turned
+// half round, so the ground hangs down.
 static void lay(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -2471,6 +2486,16 @@ static void lay(struct reader *rd, size_t k)
 
 	if (lie && lies(q) != lie) {
 		turn_pin(q, 0, lie == FLAT ? SCH_L : SCH_U);
+	}
+	if (q->dev->shape->npin == 2) {
+		size_t up = sch_pin_at(q, 0).dir == SCH_U ? 0 : 1;
+
+		if (sch_pin_at(q, up).dir == SCH_U &&
+		    sch_pin_at(q, 1 - up).dir == SCH_D &&
+		    grounded(rd, rd->base[k] + up) &&
+		    !grounded(rd, rd->base[k] + 1 - up)) {
+			q->rot = (q->rot + 2) % 4;
+		}
 	}
 }
 
