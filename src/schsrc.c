@@ -7815,8 +7815,9 @@ static int hang_again(struct reader *rd, size_t j, int last)
 // Slides part k along the lead it hangs from, as align statement a,
 // WAY of PART, says, until its body stands that way of PART's, its gap
 // and more apart; then places again each part hung alone from the pin
-// it joins its lead by, before the end of the lead.  Keeps what it
-// moves in em.  Returns 0 if any does not stand clear.
+// it joins its lead by, before the end of the lead; its other units
+// move with it.  Keeps what it moves in em.  Returns 0 if any does not
+// stand clear.
 static int edge_line(struct reader *rd, const struct align_st *a, size_t k,
 		     int more, struct edge_move *em)
 {
@@ -7841,6 +7842,16 @@ static int edge_line(struct reader *rd, const struct align_st *a, size_t k,
 	keep_unit(rd, k, &em->kp[em->n++]);
 	move_unit(rd, k, ax ? 0 : d, ax ? d : 0);
 	ok = !d || hang_clear(rd, k, at, e);
+	// The part's other units go with it, as one.
+	for (size_t j = 0; d && q->first_unit >= 0 && j < rd->s->npart; j++) {
+		if (j != k && rd->placed[j] &&
+		    rd->s->part[j].first_unit == q->first_unit) {
+			em->kp = grow(em->kp, em->n, sizeof *em->kp);
+			keep_unit(rd, j, &em->kp[em->n++]);
+			move_unit(rd, j, ax ? 0 : d, ax ? d : 0);
+			ok = ok && clear_moved(rd, j);
+		}
+	}
 	to = sch_pin_at(q, e);
 	len = abs(to.x - at.x) + abs(to.y - at.y);
 	for (size_t j = 0; ok && j < rd->s->npart; j++) {
@@ -7877,6 +7888,19 @@ static int edge_hangs(struct reader *rd, const struct align_st *a, size_t k)
 	return 1;
 }
 
+// Whether a part kept in em stands elsewhere than it stood.
+static int edge_moved(const struct reader *rd, const struct edge_move *em)
+{
+	for (size_t i = 0; i < em->n; i++) {
+		const struct sch_part *q = &rd->s->part[em->kp[i].k];
+
+		if (q->x != em->kp[i].xy[0] || q->y != em->kp[i].xy[1]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Carries out align statement a, WAY of PART, once all stand: its
 // parts slide as one onto its line (edge_line), or further, the least
 // that lets all stand clear.  If none does, that is a fault, and they
@@ -7907,6 +7931,17 @@ static void edge_slide(struct reader *rd, const struct align_st *a)
 		}
 		for (size_t i = em.n; !ok && i > 0; i--) {
 			put_back(rd, &em.kp[i - 1]);
+		}
+		if (ok && more && !edge_moved(rd, &em)) {
+			// Where they stood already: the statement did nothing.
+			at_line(rd, a->line);
+			sch_warn(
+				"%s: warning: %s stays where it stands, "
+				"%d units further %s of %s than of puts it%s%s",
+				rd->where, rd->s->part[bad].name, more,
+				way_name[a->way], o->name,
+				w >= 0 ? ": nearer, in the way, " : "",
+				w >= 0 ? rd->s->part[w].name : "");
 		}
 		free_kept(&em);
 		if (ok) {
