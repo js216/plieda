@@ -70,6 +70,8 @@
 // A note, not a fault, tells two tracks of one net that run side by
 // side, parallel and closer than a track's width apart along a stretch:
 // copper there twice.
+// A note tells tracks of one net lying on each other, parallel and off
+// by less than the narrower width: copper widened there.
 // A note tells a jog of a track, a run shorter than its width, that a
 // way round it fits (pcb_jog_ways), as pcbroute(1) tidies it.
 // A decoupling capacitor whose supply pad reaches its pin only through
@@ -4438,6 +4440,124 @@ static int in_own_pad(const struct pcb *b, const struct pcb_track *t,
 	return 0;
 }
 
+// The step a stretch of copper laid twice is trimmed by, out of the
+// pads and vias of its net, in mm.
+#define OVERLAP_STEP 0.005
+
+// Of segment j of track t and segment k of track u, of one net on one
+// layer, parallel, their middle lines nearer than the narrower width
+// but not one (copper no wider than a track):
+// the stretch of the one beside the other, out of the pads and vias of
+// their net (in_own_pad), into s, its offset into *off; whether it is
+// longer than the narrower width.
+static int overlap(const struct pcb *b, const struct pcb_track *t, size_t j,
+		   const struct pcb_track *u, size_t k, struct pcb_seg *s,
+		   double *off)
+{
+	const double *a = t->xy + (2 * j) - 2;
+	const double *c = u->xy + (2 * k) - 2;
+	double d[2] = { a[2] - a[0], a[3] - a[1] };
+	double e[2] = { c[2] - c[0], c[3] - c[1] };
+	double l = hypot(d[0], d[1]);
+	double m = hypot(e[0], e[1]);
+	double w = fmin(t->w, u->w);
+	double r[2];
+	double lo = 0;
+	double hi = 0;
+
+	if (l < PCB_SHORT_RUN || m < PCB_SHORT_RUN ||
+	    fmax(a[0], a[2]) + w < fmin(c[0], c[2]) ||
+	    fmax(c[0], c[2]) + w < fmin(a[0], a[2]) ||
+	    fmax(a[1], a[3]) + w < fmin(c[1], c[3]) ||
+	    fmax(c[1], c[3]) + w < fmin(a[1], a[3]) ||
+	    fabs((d[0] * e[1]) - (d[1] * e[0])) > PCB_SQUARE * l * m) {
+		return 0;
+	}
+	*off = fabs(((c[0] - a[0]) * d[1]) - ((c[1] - a[1]) * d[0])) / l;
+	r[0] = (((c[0] - a[0]) * d[0]) + ((c[1] - a[1]) * d[1])) / l;
+	r[1] = (((c[2] - a[0]) * d[0]) + ((c[3] - a[1]) * d[1])) / l;
+	if (*off < PCB_SQUARE || *off >= w - SLACK) {
+		return 0;
+	}
+	lo = fmax(fmin(r[0], r[1]), 0);
+	hi = fmin(fmax(r[0], r[1]), l);
+	// Trimmed at each end while in a pad or a via of its net: copper
+	// there anyway.
+	for (int f = 0; f < 2 && hi - lo > w; f++) {
+		double *at = f ? &hi : &lo;
+		double step = f ? -OVERLAP_STEP : OVERLAP_STEP;
+
+		for (;;) {
+			double p[2] = { a[0] + (d[0] * *at / l),
+					a[1] + (d[1] * *at / l) };
+
+			if (hi - lo <= w || !in_own_pad(b, t, p, p)) {
+				break;
+			}
+			*at += step;
+		}
+	}
+	if (hi - lo <= w) {
+		return 0;
+	}
+	s->a = (struct pcb_pt){ a[0] + (d[0] * lo / l),
+				a[1] + (d[1] * lo / l) };
+	s->b = (struct pcb_pt){ a[0] + (d[0] * hi / l),
+				a[1] + (d[1] * hi / l) };
+	return 1;
+}
+
+// A note for each two segments of tracks of one net on one layer that
+// lie on each other (overlap), parallel and off by less than the
+// narrower width, but for tracks doubling each other, noted already
+// (doubled): copper widened there; from the end of the stretch of the
+// lesser x (of x alike, the lesser y) to the other.
+static void overlaps(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t i2 = i; t->net >= 0 && i2 < b->ntrack; i2++) {
+			const struct pcb_track *u = &b->track_[i2];
+			int told = 0;
+
+			if (u->net != t->net || u->layer != t->layer ||
+			    (u != t && pcb_doubles(b, t, u, NULL))) {
+				continue;
+			}
+			for (size_t j = 1; !told && j < t->n; j++) {
+				for (size_t k = u == t ? j + 2 : 1;
+				     !told && k < u->n; k++) {
+					struct pcb_seg s;
+					double off = 0;
+					int up = 0;
+
+					if (!overlap(b, t, j, u, k, &s, &off)) {
+						continue;
+					}
+					up = s.a.x > s.b.x + SLACK ||
+					     (fabs(s.a.x - s.b.x) <= SLACK &&
+					      s.a.y > s.b.y);
+					tell(ck,
+					     "%s: note: net %s: tracks on %s "
+					     "lie on each other, %.3f mm "
+					     "apart, under the width %.2f, "
+					     "from %.3f %.3f to %.3f %.3f\n",
+					     b->file, b->net[t->net].name,
+					     b->layer[t->layer].name, off,
+					     fmin(t->w, u->w),
+					     up ? s.b.x : s.a.x,
+					     up ? s.b.y : s.a.y,
+					     up ? s.a.x : s.b.x,
+					     up ? s.a.y : s.b.y);
+					told = 1;
+				}
+			}
+		}
+	}
+}
 // A note for each sharp turn of a track (pcb_sharp_turn), at the angle
 // of its runs, and each short run (pcb_short_run) not in a pad or via
 // of its net (in_own_pad), from its end of the lesser x (of x alike, the
@@ -6040,6 +6160,7 @@ int main(int argc, char **argv)
 	check_probes(&ctx);
 	notes(&ctx);
 	doubled(&ctx);
+	overlaps(&ctx);
 	sharp(&ctx);
 	square(&ctx);
 	jogs(&ctx);
