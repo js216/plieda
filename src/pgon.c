@@ -2110,8 +2110,48 @@ static size_t *firsts_from(const struct arrow *ar, size_t n)
 	return first;
 }
 
-// Drops the corners of the n points p where the ring runs straight on.
-static size_t straighten(struct pg_pt *p, size_t n)
+// The points where two or more rings meet, or a ring meets itself: of
+// the n points knot, sorted, whether p is one.
+struct knots {
+	struct pg_pt *p;
+	size_t n;
+};
+
+static int is_knot(const struct knots *k, struct pg_pt p)
+{
+	size_t lo = 0;
+	size_t hi = k->n;
+
+	while (lo < hi) {
+		size_t mid = lo + ((hi - lo) / 2);
+
+		if (pt_less(k->p[mid], p)) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo < k->n && pt_eq(k->p[lo], p);
+}
+
+// Keeps one of each run of equal points of the n sorted points p;
+// returns how many are left.
+static size_t distinct_sorted(struct pg_pt *p, size_t n)
+{
+	size_t m = 1;
+
+	for (size_t i = 1; i < n; i++) {
+		if (!pt_eq(p[i], p[m - 1])) {
+			p[m++] = p[i];
+		}
+	}
+	return m;
+}
+
+// Drops the corners of the n points p where the ring runs straight on,
+// but for the knots k: another pass there keeps its corner, which an
+// edge straight through it would then pass on.
+static size_t straighten(struct pg_pt *p, size_t n, const struct knots *k)
 {
 	int again = 1;
 
@@ -2123,7 +2163,7 @@ static size_t straighten(struct pg_pt *p, size_t n)
 			struct pg_pt a = m ? p[m - 1] : p[n - 1];
 			struct pg_pt c = p[(i + 1) % n];
 
-			if (orient(a, p[i], c) == 0) {
+			if (orient(a, p[i], c) == 0 && !is_knot(k, p[i])) {
 				again = 1;
 			} else {
 				p[m++] = p[i];
@@ -2136,7 +2176,8 @@ static size_t straighten(struct pg_pt *p, size_t n)
 
 // Takes ring p of n points (room for them) into s as rings that pass no
 // point twice, each loop between two passes its own ring.
-static void add_loops(struct pg_set *s, struct pg_pt *p, size_t n)
+static void add_loops(struct pg_set *s, struct pg_pt *p, size_t n,
+		      const struct knots *k)
 {
 	for (size_t i = 1; i < n; i++) {
 		for (size_t j = 0; j < i; j++) {
@@ -2145,14 +2186,14 @@ static void add_loops(struct pg_set *s, struct pg_pt *p, size_t n)
 					xmalloc((i - j + 1) * sizeof *loop);
 
 				memcpy(loop, &p[j], (i - j) * sizeof *loop);
-				add_loops(s, loop, i - j);
+				add_loops(s, loop, i - j, k);
 				memmove(&p[j], &p[i], (n - i) * sizeof *p);
-				add_loops(s, p, n - (i - j));
+				add_loops(s, p, n - (i - j), k);
 				return;
 			}
 		}
 	}
-	add_ring(s, p, straighten(p, n));
+	add_ring(s, p, straighten(p, n, k));
 }
 
 // Whether the n points p pass a point twice.
@@ -2177,6 +2218,18 @@ static void link(struct pg_set *s, const struct arrow *ar, size_t n)
 	char *used = xcalloc(n + 1, 1);
 	struct pg_pt *p = xmalloc((n + 1) * sizeof *p);
 	size_t *first = firsts_from(ar, n);
+	struct knots k = { xmalloc((n + 1) * sizeof *k.p), 0 };
+
+	// A point two arrows leave is passed twice.
+	for (size_t j = 0; j < n; j++) {
+		if (first[j] + 1 < n &&
+		    pt_eq(ar[first[j] + 1].from, ar[j].to) &&
+		    (!k.n || !pt_eq(k.p[k.n - 1], ar[j].to))) {
+			k.p[k.n++] = ar[j].to;
+		}
+	}
+	sort_pts(k.p, k.n);
+	k.n = k.n ? distinct_sorted(k.p, k.n) : 0;
 
 	for (size_t i0 = 0; i0 < n; i0++) {
 		size_t cur = i0;
@@ -2207,13 +2260,13 @@ static void link(struct pg_set *s, const struct arrow *ar, size_t n)
 			used[best] = 1;
 			cur = best;
 		}
-		m = straighten(p, m);
+		m = straighten(p, m, &k);
 		if (m >= 3) {
 			struct pg_pt *q = xmalloc((m + 1) * sizeof *q);
 
 			memcpy(q, p, m * sizeof *q);
 			if (repeats(q, m)) {
-				add_loops(s, q, m);
+				add_loops(s, q, m, &k);
 			} else {
 				add_ring(s, q, m);
 			}
@@ -2222,6 +2275,7 @@ static void link(struct pg_set *s, const struct arrow *ar, size_t n)
 	free(used);
 	free(p);
 	free(first);
+	free(k.p);
 }
 
 // Whether the point m, in units doubled, is inside ring r (the even-odd
