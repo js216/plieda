@@ -4161,10 +4161,110 @@ static void lead_back(struct reader *rd, size_t k, int d, int pd)
 }
 
 static int place_from_upto(struct reader *rd, size_t k, int last);
+static int held_by(const struct reader *rd, size_t a, size_t k, char *in);
+static int move_held(struct reader *rd, const char *in, int dx, int dy);
 
+// The stretch of lead part k, hung across the lead of its pin, stands
+// on: between the pin and the pin that faces it on the same lead, of
+// the part its part was placed from, or of a part placed from it in
+// line.  Into *mover the part of the two placed from the other, which
+// moves out to lengthen it, by (*dx, *dy) a step, and into *anchor the
+// pin it was placed from; returns the stretch's length, or -1 if the
+// lead is no such stretch.
+static int stretch_of(const struct reader *rd, size_t k, size_t *mover,
+		      size_t *anchor, int *dx, int *dy)
+{
+	const struct place *pl = &rd->places[k];
+	size_t pid = pl->pid[0];
+	const struct pinrec *r = &rd->pins[pid];
+	size_t p = r->part;
+	const struct place *pp = &rd->places[p];
+	struct sch_at at = sch_pin_at(&rd->s->part[p], r->pin);
+	struct sch_at f = { 0, 0, 0 };
+	int got = 0;
+
+	if (pl->dir % 2 == at.dir % 2) {
+		return -1;
+	}
+	if (pp->kind == FROM && rd->placed[p] &&
+	    joining_pin(&rd->s->part[p], pp, (pp->dir + 2) % 4) == r->pin) {
+		const struct pinrec *ar = &rd->pins[pp->pid[0]];
+
+		f = sch_pin_at(&rd->s->part[ar->part], ar->pin);
+		got = f.dir == (at.dir + 2) % 4;
+		*mover = p;
+		*anchor = pp->pid[0];
+		*dx = -way_dx[at.dir];
+		*dy = -way_dy[at.dir];
+	}
+	for (size_t m = 0; !got && m < rd->s->npart; m++) {
+		const struct place *mp = &rd->places[m];
+
+		if (m == k || !rd->placed[m] || mp->kind != FROM ||
+		    mp->pid[0] != pid || mp->dir != at.dir) {
+			continue;
+		}
+		f = sch_pin_at(&rd->s->part[m], joining_pin(&rd->s->part[m], mp,
+							    (mp->dir + 2) % 4));
+		got = f.dir == (at.dir + 2) % 4;
+		*mover = m;
+		*anchor = pid;
+		*dx = way_dx[at.dir];
+		*dy = way_dy[at.dir];
+	}
+	if (!got || (at.dir % 2 ? f.x != at.x : f.y != at.y)) {
+		return -1;
+	}
+	return abs(f.x - at.x) + abs(f.y - at.y);
+}
+
+// Places part k from its pin.  A part hung across a lead between two
+// pins that face each other stands on that stretch alone (stretch_of);
+// if it finds no place there, the part placed from the other moves
+// out, with what is placed against it, a unit at a time, until it does.
 static int place_from(struct reader *rd, size_t k)
 {
-	return place_from_upto(rd, k, -1);
+	size_t mover = 0;
+	size_t anchor = 0;
+	int dx = 0;
+	int dy = 0;
+	int len = stretch_of(rd, k, &mover, &anchor, &dx, &dy);
+	char *in = NULL;
+	int n = 0;
+
+	if (len < 0) {
+		return place_from_upto(rd, k, -1);
+	}
+	if (place_from_upto(rd, k, len - 1)) {
+		return 1;
+	}
+	in = sch_alloc(rd->s->npart + 1);
+	if (held_by(rd, mover, k, in)) {
+		for (n = 1; n <= FAR; n++) {
+			if (!move_held(rd, in, dx, dy)) {
+				continue;
+			}
+			if (place_from_upto(rd, k, len + n - 1)) {
+				rd->pins[anchor].reach += n;
+				rd->along_of[mover] += n;
+				free(in);
+				return 1;
+			}
+		}
+		(void)move_held(rd, in, -dx * (n - 1), -dy * (n - 1));
+	}
+	free(in);
+	fault(rd->faults,
+	      "%s: no room for %s on the lead between %s and %s, and %s "
+	      "cannot move out to make it",
+	      rd->where, rd->s->part[k].name,
+	      rd->s->part[rd->pins[rd->places[k].pid[0]].part].name,
+	      rd->s->part[mover == rd->pins[rd->places[k].pid[0]].part ?
+				  rd->pins[anchor].part :
+				  mover]
+		      .name,
+	      rd->s->part[mover].name);
+	return 0;
 }
 
 // Places part k from its pin, as place_from, but no further along the
