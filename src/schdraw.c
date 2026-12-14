@@ -2243,6 +2243,10 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 		}
 		rip(dr, g);
 	}
+	// The tree starts afresh: no pin of it is wired.
+	for (size_t j = 0; j < gp->m; j++) {
+		gp->done[j] = 0;
+	}
 	return 0;
 }
 
