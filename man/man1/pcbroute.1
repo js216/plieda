@@ -72,9 +72,11 @@ Last, the round's own copper, kept or laid anew, is tidied (pcb(5)
 Shape): each track is laid with the fewest runs that fit, no longer,
 and each corner of two runs at right angles is cut with a run at 45
 degrees where it fits, its legs the longest that fit up to three times
-the track's width; neither leaves a track more bends at an acute angle
-or more runs under 0.05 mm long than it had; a round short of time
-leaves the rest to the next.
+the track's width, else, where the stub out of a pad leaves no room, by
+moving the run after it out, and the cuts beside a cut inside them
+concentric with it (pcb(5) Shape); none leaves a track more bends at an
+acute angle or more runs under 0.05 mm long than it had; a round short
+of time leaves the rest to the next.
 .PP
 Each connection keeps clearance and the edge rule, stays out of pass
 strips, clear courtyards and, for other nets, screw keep-outs
@@ -95,8 +97,8 @@ blocks, or give their way by path, pass or on.
 With
 .B \-v
 each net, via, decoupling join laid as a stub and a 45, kept
-connection laid anew or kept unsquare, round's runs taken off and
-corners cut, and round's time is told on stderr.
+connection laid anew or kept unsquare, round's runs taken off, corners
+cut and cuts laid anew concentric, and round's time is told on stderr.
 A copy is not routed but copied from its source.
 .SH DIAGNOSTICS
 Each fault is a line, FILE: net NAME:, then what failed and the

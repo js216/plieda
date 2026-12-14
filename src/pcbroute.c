@@ -204,6 +204,21 @@ enum {
 #define MITER_STEP 0.05
 // What the cosine of the angle of two runs at a corner cut may be off.
 #define MITER_SQUARE 1e-3
+// How much longer, in legs of its cut, a track may get by a run moved
+// out to cut a corner it leaves square (push_cut): the most a move
+// takes, of a run turning back; none on a loop (in_loop), whose area
+// it would grow.
+#define MITER_PUSH 1.42
+// What a leg of a cut tried shrinks by, when a longer one does not fit
+// with a run moved (push_cut).
+#define MITER_SHRINK 0.7
+// How far, past the room the two tracks take, the corner of a track
+// beside one being cut may stand to be cut alike (concentric_leg), in
+// widths of the track.
+#define MITER_BESIDE 10.0
+// The most passes cutting corners anew concentric with those inside
+// them (recut_track): the tracks of a bus, from the inside out.
+#define MITER_PASSES 16
 // The most runs of a track laid anew at once with fewer
 // (straighten_track).
 #define STRAIGHT_RUNS 8
@@ -7794,8 +7809,9 @@ enum { OWN_PAD, OWN_VIA, OWN_RUN };
 // as they stand (p, n of them); room for points laid anew (out, m of
 // them) and to try them (try), each of 4n; the copper of its net on its
 // layer not its own (own, nown of them, each of kind kind); the ends of
-// the other tracks of its net there (end, nend of them); and whether
-// the edge holds.
+// the other tracks of its net there (end, nend of them); whether
+// the edge holds; and how much longer than the points it lays anew a
+// span may be (span_ok).
 struct miter {
 	const struct pcb_track *t;
 	const double *p;
@@ -7808,6 +7824,7 @@ struct miter {
 	struct pcb_pt *end;
 	size_t nend;
 	int edge;
+	double slack;
 };
 
 // The pads of each net, as pcbcheck(1) has them (pcb_net_of), into
@@ -8191,7 +8208,8 @@ static int in_one_pad(const struct miter *mt, const double a[2],
 // Whether the points of the track of mt from i to j may give way to the
 // points q (nq of them, q[0] point i and the last point j), the rest
 // as they are: the points that go free (point_free), the copper joined
-// as it was (keeps_joins), the runs no longer and legal (run_legal),
+// as it was (keeps_joins), the runs no longer (but by mt->slack) and
+// legal (run_legal),
 // in no pad at 45 degrees (in_one_pad), the track square and with no
 // more turns at right angles, sharp turns or short runs (no_worse); if
 // so, lays it so in mt->p (from mt->try).
@@ -8213,7 +8231,7 @@ static int span_ok(struct router *rt, struct miter *mt, size_t i, size_t j,
 		len += hypot(q[2 * k] - q[(2 * k) - 2],
 			     q[(2 * k) + 1] - q[(2 * k) - 1]);
 	}
-	if (len > run_length(mt->p, i, j) + SAME) {
+	if (len > run_length(mt->p, i, j) + mt->slack + SAME) {
 		return 0;
 	}
 	for (size_t k = 0; k < i; k++) {
@@ -8420,12 +8438,71 @@ static int try_leg(struct router *rt, struct miter *mt, size_t k,
 	return cut_ok(rt, mt, k, a, c);
 }
 
+// Whether d, of length l, runs along the unit vector u.
+static int along(const double d[2], double l, const double u[2])
+{
+	return l > SAME && fabs((d[0] / l) - u[0]) < MITER_SQUARE &&
+	       fabs((d[1] / l) - u[1]) < MITER_SQUARE;
+}
+
+// The leg of the cut of the corner at v of the track of mt, its runs
+// along the unit vectors u, concentric with the cut of the nearest
+// corner inside it (of a track on its layer turning the same ways and
+// cut, the runs of the two no further apart than the room the tracks
+// take and MITER_BESIDE widths): the two cuts as far apart as the
+// nearer of the two pairs of runs, so the innermost cut of a bus sets
+// the others'.  Into *leg; returns whether there is one.
+static int concentric_leg(const struct router *rt, const struct miter *mt,
+			  const double v[2], const double u[4], double *leg)
+{
+	const struct pcb_track *t = mt->t;
+	double best = FAR;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *o = &rt->b.track_[i];
+
+		for (size_t j = 1;
+		     o != t && o->layer == t->layer && j + 2 < o->n; j++) {
+			// The cut from point j to j + 1, between runs along u.
+			const double *a = o->xy + (2 * j);
+			double d[6] = {
+				a[0] - a[-2], a[1] - a[-1], a[2] - a[0],
+				a[3] - a[1],  a[4] - a[2],  a[5] - a[3]
+			};
+			double leg_o = hypot(d[2], d[3]) / sqrt(2);
+			double cv[2] = { a[0] + (leg_o * u[0]),
+					 a[1] + (leg_o * u[1]) };
+			// Its corner from this one, along u and across.
+			double s1 = ((cv[0] - v[0]) * u[0]) +
+				    ((cv[1] - v[1]) * u[1]);
+			double s2 = ((cv[0] - v[0]) * u[2]) +
+				    ((cv[1] - v[1]) * u[3]);
+			double gap = fmin(fabs(s1), fabs(s2));
+
+			if (!along(d, hypot(d[0], d[1]), u) ||
+			    !along(d + 4, hypot(d[4], d[5]), u + 2) ||
+			    fabs(d[2] - (leg_o * (u[0] + u[2]))) > PCB_SQUARE ||
+			    fabs(d[3] - (leg_o * (u[1] + u[3]))) > PCB_SQUARE ||
+			    s1 >= 0 || s2 <= 0 || gap < SAME ||
+			    fmax(fabs(s1), fabs(s2)) - ((t->w + o->w) / 2) >
+				    MITER_BESIDE * t->w ||
+			    fabs(s1) + fabs(s2) >= best) {
+				continue;
+			}
+			best = fabs(s1) + fabs(s2);
+			*leg = leg_o - (s1 - s2) + copysign(sqrt(2) * gap, s1);
+		}
+	}
+	return best < FAR;
+}
+
 // Cuts corner k of the track of mt with a run at 45 degrees, the legs
-// as long as fit (try_leg), up to MITER_LONG track widths, the room
-// its runs leave, and no shorter than MITER_SHORT: the longest if it
-// fits, else the shortest if it does, and between the two the longest
-// found by halving to MITER_STEP; puts its points on mt->out.  Returns
-// whether it cut it.
+// concentric with the cut inside it (concentric_leg) where that fits,
+// else as long as fit (try_leg), up to MITER_LONG track widths, the
+// room its runs leave, and no shorter than MITER_SHORT: the longest if
+// it fits, else the shortest if it does, and between the two the
+// longest found by halving to MITER_STEP; puts its points on mt->out.
+// Returns whether it cut it.
 static int miter_corner(struct router *rt, struct miter *mt, size_t k)
 {
 	const double *v = mt->p + (2 * k);
@@ -8433,14 +8510,21 @@ static int miter_corner(struct router *rt, struct miter *mt, size_t k)
 	double u[4] = { v[0] - v[-2], v[1] - v[-1], v[2] - v[0], v[3] - v[1] };
 	double l1 = hypot(u[0], u[1]);
 	double l2 = hypot(u[2], u[3]);
-	double hi = fmin(fmin(run_room(mt->p, mt->n, k, k - 1),
-			      run_room(mt->p, mt->n, k, k + 1)),
-			 MITER_LONG * w);
+	double room = fmin(run_room(mt->p, mt->n, k, k - 1),
+			   run_room(mt->p, mt->n, k, k + 1));
+	double hi = fmin(room, MITER_LONG * w);
 	double lo = MITER_SHORT * w;
+	double cl = 0;
 	double a[2], c[2], best[4];
 
 	for (int i = 0; i < 4; i++) {
 		u[i] /= i < 2 ? l1 : l2;
+	}
+	if (concentric_leg(rt, mt, v, u, &cl) && cl >= lo - SAME &&
+	    try_leg(rt, mt, k, u, fmin(cl, room), a, c)) {
+		put_point(mt->out, &mt->m, a);
+		put_point(mt->out, &mt->m, c);
+		return 1;
 	}
 	if (hi < lo - SAME) {
 		put_point(mt->out, &mt->m, v);
@@ -8507,6 +8591,259 @@ static size_t miter_track(struct router *rt, const struct net_pads *np,
 		t->xy = mt.out;
 		t->n = mt.m;
 		mt.out = NULL;
+		pcb_index_stale(&rt->b);
+	}
+	miter_close(&mt);
+	return cut;
+}
+
+// Where the line through a along u and that through b along v meet,
+// into x; returns whether they do (are not parallel).
+static int meet(const double a[2], const double u[2], const double b[2],
+		const double v[2], double x[2])
+{
+	double d = (u[0] * v[1]) - (u[1] * v[0]);
+	double s = 0;
+
+	if (fabs(d) < SAME) {
+		return 0;
+	}
+	s = (((b[0] - a[0]) * v[1]) - ((b[1] - a[1]) * v[0])) / d;
+	x[0] = a[0] + (s * u[0]);
+	x[1] = a[1] + (s * u[1]);
+	return 1;
+}
+
+// Point b moved by d, along x and y alike to the steps of the layout
+// (where d is at 45 degrees, it stays so), into x.
+static void step_to(const double b[2], const double d[2], double x[2])
+{
+	double m = round(fabs(d[0]) * LAYOUT_UNITS) / LAYOUT_UNITS;
+	double r = round(fabs(d[1]) * LAYOUT_UNITS) / LAYOUT_UNITS;
+
+	if (fabs(fabs(d[0]) - fabs(d[1])) < PCB_SQUARE) {
+		r = m;
+	}
+	x[0] = b[0] + copysign(m, d[0]);
+	x[1] = b[1] + copysign(r, d[1]);
+}
+
+// Cuts corner k of the track of mt, which a cut in place does not fit
+// (the run before it the stub out of a pad, say), with a run at 45
+// degrees legs leg long from the corner on, the run after it moved out
+// by leg along the run before it, the run after that taking up the
+// move (back: the same the other way along the track).  The cut and
+// the moved run must keep every rule (span_ok), the track no more than
+// MITER_PUSH legs longer, or with tight set no longer.  Returns whether
+// it did.
+static int push_cut(struct router *rt, struct miter *mt, size_t k, int back,
+		    double leg, int tight)
+{
+	size_t n = mt->n;
+	size_t kk = back ? n - 1 - k : k; // k seen from the end walked from
+	double p[4][2], u[3][2], e[2], x[2], d[2], q[8];
+	int ok = 0;
+
+	if (kk < 1 || kk + 2 >= n) {
+		return 0;
+	}
+	for (size_t i = 0; i < 4; i++) {
+		size_t o = back ? n - 1 - (kk - 1 + i) : kk - 1 + i;
+
+		p[i][0] = mt->p[2 * o];
+		p[i][1] = mt->p[(2 * o) + 1];
+	}
+	for (size_t i = 0; i < 3; i++) {
+		double l = hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]);
+
+		if (l < SAME) {
+			return 0;
+		}
+		u[i][0] = (p[i + 1][0] - p[i][0]) / l;
+		u[i][1] = (p[i + 1][1] - p[i][1]) / l;
+	}
+	d[0] = leg * (u[0][0] + u[1][0]);
+	d[1] = leg * (u[0][1] + u[1][1]);
+	step_to(p[1], d, e);
+	if (!meet(e, u[1], p[2], u[2], x)) {
+		return 0;
+	}
+	d[0] = x[0] - p[2][0];
+	d[1] = x[1] - p[2][1];
+	step_to(p[2], d, x);
+	if (((p[3][0] - x[0]) * u[2][0]) + ((p[3][1] - x[1]) * u[2][1]) <
+		    SAME ||
+	    ((x[0] - e[0]) * u[1][0]) + ((x[1] - e[1]) * u[1][1]) < SAME) {
+		return 0;
+	}
+	for (size_t i = 0; i < 4; i++) {
+		const double *r = i == 0 ? p[1] :
+				  i == 1 ? e :
+				  i == 2 ? x :
+					   p[3];
+		size_t o = back ? 3 - i : i;
+
+		q[2 * o] = r[0];
+		q[(2 * o) + 1] = r[1];
+	}
+	mt->slack = tight ? 0 : MITER_PUSH * leg;
+	ok = back ? span_ok(rt, mt, k - 2, k, q, 4) :
+		    span_ok(rt, mt, k, k + 2, q, 4);
+	mt->slack = 0;
+	return ok;
+}
+
+// Whether connection l joins a pad of a part of two pads on two nets:
+// its copper is of the current loop through the part (pcbcheck(1) -l).
+static int in_loop(const struct router *rt, long l)
+{
+	int in = 0;
+
+	for (size_t q = 0; !in && l >= 0 && q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+		int n0 = 0;
+		int n1 = 0;
+
+		if (!p->placed || !p->fp || p->fp->npad != 2) {
+			continue;
+		}
+		n0 = pcb_net_of(&rt->b, q, 0);
+		n1 = pcb_net_of(&rt->b, q, 1);
+		for (size_t k = 0; n0 >= 0 && n1 >= 0 && n0 != n1 && k < 2;
+		     k++) {
+			char *key = pcb_pad_key(&rt->b, q, k);
+
+			in |= !strcmp(key, rt->b.link[l].a) ||
+			      !strcmp(key, rt->b.link[l].b);
+			free(key);
+		}
+	}
+	return in;
+}
+
+// Cuts each corner of track i at right angles left by miter_track, the
+// last first, by moving a run out (push_cut, the track no longer where
+// it is of a loop, in_loop): the legs the longest that fit up to
+// MITER_LONG track widths and the room the run moved leaves (run_room,
+// for the cut of its other corner too, which is left to miter_track),
+// shrinking by MITER_SHRINK down to MITER_SHORT; returns the corners
+// cut.
+static size_t push_track(struct router *rt, const struct net_pads *np, size_t i,
+			 int edge)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+	struct miter mt;
+	size_t cut = 0;
+	double hi = MITER_LONG * t->w;
+	double lo = MITER_SHORT * t->w;
+	int tight = -1; // Whether of a loop, not yet known (-1).
+
+	if (t->n < 4) {
+		return 0;
+	}
+	miter_open(rt, np, &mt, t, edge);
+	for (size_t k = mt.n - 2; k >= 1; k--) {
+		int done = 0;
+
+		if (!right_turn(mt.p, mt.n, k) ||
+		    !point_free(rt, &mt, mt.p + (2 * k), 0)) {
+			continue;
+		}
+		if (tight < 0) {
+			tight = in_loop(rt, t->link);
+		}
+		for (int back = 0; !done && back < 2; back++) {
+			double room =
+				run_room(mt.p, mt.n, k, back ? k - 1 : k + 1);
+
+			for (double leg = fmin(hi, room);
+			     !done && leg > lo - SAME;
+			     leg = leg > lo ? fmax(lo, leg * MITER_SHRINK) :
+					      0) {
+				done = push_cut(rt, &mt, k, back, leg, tight);
+			}
+			// The corner the moved run ends at is the next
+			// one: it is cut in place, after (miter_track).
+			if (done && back && k > 1) {
+				k--;
+			}
+		}
+		cut += (size_t)done;
+	}
+	if (cut) {
+		free(t->xy);
+		t->xy = pcb_alloc(2 * mt.n * sizeof *t->xy);
+		memcpy(t->xy, mt.p, 2 * mt.n * sizeof *t->xy);
+		t->n = mt.n;
+		pcb_index_stale(&rt->b);
+	}
+	miter_close(&mt);
+	return cut;
+}
+
+// Cuts anew each cut of a corner of track i (a run at 45 degrees between
+// two at right angles) whose legs are not those concentric with the
+// cut inside it (concentric_leg, to MITER_STEP widths), where that
+// fits (span_ok; the track no longer where it is of a loop, in_loop);
+// returns the cuts laid anew.
+static size_t recut_track(struct router *rt, const struct net_pads *np,
+			  size_t i, int edge)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+	struct miter mt;
+	size_t cut = 0;
+
+	if (t->n < 4) {
+		return 0;
+	}
+	miter_open(rt, np, &mt, t, edge);
+	for (size_t j = 1; j + 2 < mt.n; j++) {
+		const double *a = mt.p + (2 * j);
+		double d[6] = { a[0] - a[-2], a[1] - a[-1], a[2] - a[0],
+				a[3] - a[1],  a[4] - a[2],  a[5] - a[3] };
+		double l0 = hypot(d[0], d[1]);
+		double l2 = hypot(d[4], d[5]);
+		double leg = hypot(d[2], d[3]) / sqrt(2);
+		double u[4], v[2], q[8], to = 0;
+
+		if (l0 < SAME || l2 < SAME) {
+			continue;
+		}
+		for (int e = 0; e < 2; e++) {
+			u[e] = d[e] / l0;
+			u[2 + e] = d[4 + e] / l2;
+			v[e] = a[e] + (leg * u[e]);
+		}
+		if (fabs((u[0] * u[2]) + (u[1] * u[3])) > MITER_SQUARE ||
+		    !pcb_square_run(d[0], d[1]) ||
+		    fabs(d[2] - (leg * (u[0] + u[2]))) > PCB_SQUARE ||
+		    fabs(d[3] - (leg * (u[1] + u[3]))) > PCB_SQUARE ||
+		    !concentric_leg(rt, &mt, v, u, &to) ||
+		    fabs(to - leg) < MITER_STEP * t->w ||
+		    to < MITER_SHORT * t->w || to > fmin(l0, l2) + leg) {
+			continue;
+		}
+		q[0] = a[-2];
+		q[1] = a[-1];
+		q[6] = a[4];
+		q[7] = a[5];
+		for (int e = 0; e < 2; e++) {
+			q[2 + e] = v[e] - (round(u[e] * to * LAYOUT_UNITS) /
+					   LAYOUT_UNITS);
+			q[4 + e] = v[e] + (round(u[2 + e] * to * LAYOUT_UNITS) /
+					   LAYOUT_UNITS);
+		}
+		mt.slack = in_loop(rt, t->link) ?
+				   0 :
+				   fmax(0, (2 - sqrt(2)) * (leg - to));
+		cut += (size_t)span_ok(rt, &mt, j - 1, j + 2, q, 4);
+		mt.slack = 0;
+	}
+	if (cut) {
+		free(t->xy);
+		t->xy = pcb_alloc(2 * mt.n * sizeof *t->xy);
+		memcpy(t->xy, mt.p, 2 * mt.n * sizeof *t->xy);
+		t->n = mt.n;
 		pcb_index_stale(&rt->b);
 	}
 	miter_close(&mt);
@@ -8584,69 +8921,93 @@ static int tidier(const struct router *rt, size_t l,
 	return 1;
 }
 
+// Tidies the copper of connection l: in the first pass each track laid
+// with the fewest runs that keep every rule (straighten_track), then
+// each corner at right angles cut with a run at 45 degrees where it
+// fits (miter_track), else by moving a run out (push_track), and the
+// corners that leaves cut; in later passes each cut cut anew concentric
+// with the one inside it (recut_track).  The connection is then held
+// to every rule of its copper as a whole (pcb_link_legal), and each
+// track to no more sharp turns or short runs (no_worse), else laid back
+// as it was.  Adds the runs taken off, the corners cut and those cut
+// anew to got.
+static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
+		      int pass, size_t got[3])
+{
+	struct pcb_track *was = NULL;
+	size_t nwas = 0;
+	size_t did[2] = { 0, 0 };
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		struct pcb_track t = rt->b.track_[i];
+		size_t pushed = 0;
+
+		if (t.link != (long)l) {
+			continue;
+		}
+		t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+		memcpy(t.xy, rt->b.track_[i].xy, 2 * t.n * sizeof *t.xy);
+		was = pcb_grow(was, nwas, sizeof *was);
+		was[nwas++] = t;
+		if (pass) {
+			did[1] += recut_track(rt, np, i, !alone(rt));
+			continue;
+		}
+		did[0] += straighten_track(rt, np, i, !alone(rt));
+		did[1] += miter_track(rt, np, i, !alone(rt));
+		pushed = push_track(rt, np, i, !alone(rt));
+		if (pushed) {
+			did[1] += pushed + miter_track(rt, np, i, !alone(rt));
+		}
+	}
+	if ((did[0] || did[1]) &&
+	    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
+	     !tidier(rt, l, was))) {
+		size_t k = 0;
+
+		for (size_t i = 0; i < rt->b.ntrack; i++) {
+			struct pcb_track *t = &rt->b.track_[i];
+
+			if (t->link == (long)l) {
+				free(t->xy);
+				*t = was[k];
+				was[k++].xy = NULL;
+			}
+		}
+		pcb_index_stale(&rt->b);
+		did[0] = did[1] = 0;
+	}
+	for (size_t k = 0; k < nwas; k++) {
+		free(was[k].xy);
+	}
+	free(was);
+	got[0] += did[0];
+	got[pass ? 2 : 1] += did[1];
+}
+
 // Tidies the round's copper, kept or laid anew, connection by
-// connection: each track laid with the fewest runs that keep every
-// rule (straighten_track), then each corner at right angles cut with a
-// run at 45 degrees where it fits (miter_track); the connection then
-// held to every rule of its copper as a whole (pcb_link_legal), and
-// each track to no more sharp turns or short runs (no_worse), else laid
-// back as it was.  Stops short of the round's budget: what is
-// left is tidied in the next round.
+// connection (tidy_link): a first pass, then passes cutting anew while
+// a cut changes, MITER_PASSES at most.  Stops short of the round's
+// budget: what is left is tidied in the next round.
 static void tidy(struct router *rt)
 {
 	struct net_pads np;
-	size_t runs = 0;
-	size_t cut = 0;
+	size_t got[3] = { 0, 0, 0 };
+	size_t recut = 1;
 
 	net_pads(&rt->b, &np);
-	for (size_t l = 0; l < rt->b.nlink; l++) {
-		struct pcb_track *was = NULL;
-		size_t nwas = 0;
-		size_t got[2] = { 0, 0 };
+	for (int pass = 0; pass <= MITER_PASSES && recut; pass++) {
+		size_t had = got[2];
 
-		if (cpu() - rt->t0 > TIDY_BUDGET * ROUND_BUDGET) {
-			break;
-		}
-		if (!may_tidy(rt, (long)l)) {
-			continue;
-		}
-		for (size_t i = 0; i < rt->b.ntrack; i++) {
-			struct pcb_track t = rt->b.track_[i];
-
-			if (t.link != (long)l) {
-				continue;
+		for (size_t l = 0; l < rt->b.nlink; l++) {
+			if (cpu() - rt->t0 > TIDY_BUDGET * ROUND_BUDGET) {
+				break;
 			}
-			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
-			memcpy(t.xy, rt->b.track_[i].xy,
-			       2 * t.n * sizeof *t.xy);
-			was = pcb_grow(was, nwas, sizeof *was);
-			was[nwas++] = t;
-			got[0] += straighten_track(rt, &np, i, !alone(rt));
-			got[1] += miter_track(rt, &np, i, !alone(rt));
-		}
-		if ((got[0] || got[1]) &&
-		    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
-		     !tidier(rt, l, was))) {
-			size_t k = 0;
-
-			for (size_t i = 0; i < rt->b.ntrack; i++) {
-				struct pcb_track *t = &rt->b.track_[i];
-
-				if (t->link == (long)l) {
-					free(t->xy);
-					*t = was[k];
-					was[k++].xy = NULL;
-				}
+			if (may_tidy(rt, (long)l)) {
+				tidy_link(rt, &np, l, pass, got);
 			}
-			pcb_index_stale(&rt->b);
-			got[0] = got[1] = 0;
 		}
-		for (size_t k = 0; k < nwas; k++) {
-			free(was[k].xy);
-		}
-		free(was);
-		runs += got[0];
-		cut += got[1];
+		recut = pass ? got[2] - had : 1;
 	}
 	for (size_t n = 0; n < rt->b.nnet; n++) {
 		free(np.pad[n]);
@@ -8656,8 +9017,8 @@ static void tidy(struct router *rt)
 	if (rt->all->verbose) {
 		(void)fprintf(stderr,
 			      "%s: %zu runs taken off tracks, %zu corners cut "
-			      "at 45 degrees\n",
-			      rt->b.file, runs, cut);
+			      "at 45 degrees, %zu cut anew concentric\n",
+			      rt->b.file, got[0], got[1], got[2]);
 	}
 }
 
