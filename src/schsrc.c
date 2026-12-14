@@ -4906,6 +4906,34 @@ static int wire_between(const struct reader *rd, size_t k, size_t o,
 	return 0;
 }
 
+// How far past the end of o's pin pin, at b and pointing across the way
+// dir a part stands of o, the ends of o's other pins that point as it
+// does, on that part's side of it, reach; in grid units, 0 if none
+// reaches past it.
+static int pass_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
+		     int dir)
+{
+	const struct sch_part *p = &rd->s->part[o];
+	int ax = b.dir % 2 == 0; // The pin points across x.
+	int sg = b.dir < 2 ? 1 : -1; // Its way, along its axis.
+	int far = 0;
+
+	for (size_t i = 0; i < p->dev->shape->npin; i++) {
+		struct sch_at c = sch_pin_at(p, i);
+		int d = ax ? c.y - b.y : c.x - b.x;
+		int l = ax ? c.x : c.y;
+
+		if (i == pin || c.dir != b.dir ||
+		    d * (way_dx[dir] + way_dy[dir]) <= 0) {
+			continue;
+		}
+		if ((l - (ax ? b.x : b.y)) * sg > far) {
+			far = (l - (ax ? b.x : b.y)) * sg;
+		}
+	}
+	return far;
+}
+
 // Whether the wire from o's pin pr[1], which has a name, or a supply's
 // name on its run and a wire said to k's pin, to the pin pr[0] of part
 // k, placed of o, turns though k's pin does not face back: o's pin
@@ -4927,6 +4955,9 @@ static int name_turns(struct reader *rd, size_t k, size_t o, const size_t pr[2])
 // turn room, and the wire turns once; or, if o's pin points across the
 // way and has a name, but k's does not face back, stands out by the
 // turn room all the same, so the name lies on the run out of the pin.
+// Placed of the pin itself, with both pins pointing across the way,
+// k stands so the wire comes across a unit past the ends of the pins
+// of o between them (pass_room), turning there once.
 static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 		    struct of_place *op)
 {
@@ -4942,6 +4973,15 @@ static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 	op->oy = b.y - a.y;
 	if (turns_to(rd, k, o, pr) || name_turns(rd, k, o, pr)) {
 		int t = turn_room(rd, o, pr[1], b, dir);
+
+		op->ox += t * way_dx[b.dir];
+		op->oy += t * way_dy[b.dir];
+	} else if (rd->places[k].onpin && b.dir % 2 != dir % 2 &&
+		   a.dir % 2 == b.dir % 2) {
+		// The wire comes down a unit past the pin ends between;
+		// a pin pointing back at it stands a unit short of it.
+		int t = pass_room(rd, o, pr[1], b, dir) +
+			(a.dir == b.dir ? 0 : 2);
 
 		op->ox += t * way_dx[b.dir];
 		op->oy += t * way_dy[b.dir];
