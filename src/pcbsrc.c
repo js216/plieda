@@ -6998,6 +6998,164 @@ int pcb_sees(const struct pcb *b, const char *g, const char *o)
 	return 1;
 }
 
+// Whether the parts q (nq of them) of a block's section all stand in
+// the parts r (nr) of the section round it, moved unturned by one
+// offset, which goes to off; 0 if any stands elsewhere or not at all.
+static int sec_moved(const struct sec_part *q, size_t nq,
+		     const struct sec_part *r, size_t nr, double off[2])
+{
+	for (size_t i = 0; i < nq; i++) {
+		const struct sec_part *at =
+			bsearch(&q[i], r, nr, sizeof *r, by_sec_name);
+
+		if (!at || at->rot != q[i].rot || at->bottom != q[i].bottom) {
+			return 0;
+		}
+		if (!i) {
+			off[0] = at->x - q[i].x;
+			off[1] = at->y - q[i].y;
+		} else if (fabs(at->x - q[i].x - off[0]) > SEC_SAME ||
+			   fabs(at->y - q[i].y - off[1]) > SEC_SAME) {
+			return 0;
+		}
+	}
+	return nq > 0;
+}
+
+// The part records of the board's section as read: its parts placed.
+static struct sec_part *board_parts(const struct pcb *b, size_t *n)
+{
+	struct sec_part *p = pcb_alloc((b->npart + 1) * sizeof *p);
+
+	*n = 0;
+	for (size_t i = 0; i < b->npart; i++) {
+		const struct pcb_part *q = &b->part[i];
+
+		if (q->placed && !q->outside) {
+			p[(*n)++] = (struct sec_part){ q->name, strlen(q->name),
+						       q->x,	q->y,
+						       q->rot,	q->bottom };
+		}
+	}
+	if (*n) {
+		qsort(p, *n, sizeof *p, by_sec_name);
+	}
+	return p;
+}
+
+// By how much the section of block g is moved on the board as the
+// layout has it now, into off: as the section of the round round it
+// holds it whole, plus that section's own; else, but for a copy or a
+// group in one, none for a block with a fixed part, or as block_known
+// has it.  0 if not known: a block was laid out anew since the round
+// round it ran, whose name goes to *why.
+static int sec_offset(const struct pcb *b, const char *g,
+		      const struct sec_part *top, size_t ntop, double off[2],
+		      const char **why, int deep)
+{
+	int held = 0;
+
+	long s = pcb_block_stmt(b, g);
+	const char *up = s >= 0 ? b->stmt[s].w[1] : NULL;
+	double o[2] = { 0, 0 };
+	struct sec_part *q = NULL;
+	struct sec_part *r = NULL;
+	size_t nq = 0;
+	size_t nr = 0;
+	int ok = 0;
+
+	off[0] = off[1] = 0;
+	if (deep > KNOWN_DEEP) {
+		return 0;
+	}
+	q = sec_parts(pcb_section(b, g), &nq);
+	r = up ? sec_parts(pcb_section(b, up), &nr) : NULL;
+	held = sec_moved(q, nq, up ? r : top, up ? nr : ntop, off);
+	ok = held && (!up || sec_offset(b, up, top, ntop, o, why, deep + 1));
+	free(q);
+	free(r);
+	if (ok) {
+		off[0] += o[0];
+		off[1] += o[1];
+		return 1;
+	}
+	off[0] = off[1] = 0;
+	if (!block_in_copy(b, g) &&
+	    (pcb_fixed_in(b, g) || block_known(b, g, off, 0))) {
+		return 1;
+	}
+	if (!held) {
+		*why = g;
+	}
+	return 0;
+}
+
+struct pcb_stale *pcb_newest(struct pcb *b, size_t *n)
+{
+	size_t ntop = 0;
+	struct sec_part *top = board_parts(b, &ntop);
+	// Each part's newest place, whether known, and whether it differs.
+	struct sec_part *at = pcb_alloc((b->npart + 1) * sizeof *at);
+	char *how = pcb_alloc(b->npart + 1);
+	struct pcb_stale *stale = pcb_alloc((b->npart + 1) * sizeof *stale);
+
+	*n = 0;
+	for (size_t k = 0; k < b->npart; k++) {
+		struct pcb_part *p = &b->part[k];
+		struct sec_part want = { p->name, strlen(p->name), 0, 0, 0, 0 };
+		const struct sec_part *rec = NULL;
+		struct sec_part *q = NULL;
+		size_t nq = 0;
+		long s = pcb_block_stmt(b, p->name);
+		double off[2] = { 0, 0 };
+		const char *why = NULL;
+
+		if (!p->fp || p->unplaced) {
+			continue;
+		}
+		// The deepest block whose section holds the part.
+		for (; s >= 0; s = pcb_block_stmt(b, b->stmt[s].w[1])) {
+			q = sec_parts(pcb_section(b, b->stmt[s].w[1]), &nq);
+			rec = bsearch(&want, q, nq, sizeof *q, by_sec_name);
+			if (rec) {
+				break;
+			}
+			free(q);
+			q = NULL;
+		}
+		if (!rec) {
+			continue;
+		}
+		if (sec_offset(b, b->stmt[s].w[1], top, ntop, off, &why, 0)) {
+			at[k] = *rec;
+			at[k].x += off[0];
+			at[k].y += off[1];
+			how[k] = !p->placed || p->rot != at[k].rot ||
+				 p->bottom != at[k].bottom ||
+				 fabs(p->x - at[k].x) > SEC_SAME ||
+				 fabs(p->y - at[k].y) > SEC_SAME;
+		} else if (p->placed) {
+			stale[(*n)++] = (struct pcb_stale){ k, why };
+		}
+		free(q);
+	}
+	for (size_t k = 0; k < b->npart; k++) {
+		struct pcb_part *p = &b->part[k];
+
+		if (how[k]) {
+			p->x = at[k].x;
+			p->y = at[k].y;
+			p->rot = at[k].rot;
+			p->bottom = at[k].bottom;
+			p->placed = 1;
+		}
+	}
+	free(how);
+	free(at);
+	free(top);
+	return stale;
+}
+
 // Whether the pad of key (PART.PAD) of a part placed stands elsewhere
 // than at x y, its center by the layout's record of the pad, the part
 // moved by d since; 0 if no part placed has the pad.

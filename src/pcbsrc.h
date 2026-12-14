@@ -540,6 +540,19 @@ void pcb_round_args(struct pcb_run *r, int n, char **w, int i, const char *u);
 // when its copper was made, by its net's record of its pads: the router
 // makes it anew, so its copper is no obstacle to placing.
 int pcb_link_anew(const struct pcb *b, int l);
+// Puts each part where the newest section of the layout holding it
+// has it, if that differs from the board's section, as when a block was
+// laid out anew since the board's round ran: the deepest block's section
+// holding it, moved by where the sections round it hold that block
+// whole, or where its fixed part or block_known puts it.  Returns the
+// parts (*n of them) left where the board's section has them as the
+// place on the board of a block holding them is not known, stale: each
+// with that block, laid out anew since the round round it ran.
+struct pcb_stale {
+	size_t part;
+	const char *block;
+};
+struct pcb_stale *pcb_newest(struct pcb *b, size_t *n);
 // The text of a section of the layout as read, or NULL.
 char *pcb_section(const struct pcb *b, const char *group);
 // Where pad k of part q stands: its footprint turned by the part's rot,

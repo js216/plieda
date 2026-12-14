@@ -28,7 +28,18 @@ Each begins with its KiCad layer record; parts, nets and zones are
 bracketed, part boxes named, designators text records of their part,
 and each part's value, symbol, footprint, side, rot, place (at, in mm)
 and netlist fields (mpn, ...), and dnp and bom if set, field records.
-It draws the board's section of the layout.
+It draws the board's section of the layout, but each part at the
+newest place the layout knows: a block laid out anew since the round
+round it ran (its section no longer stands whole in that round's
+section) has its parts drawn as its own section has them, where that
+block stands on the board: by its fixed part, or by its root placed at
+an offset of a part whose place is known.
+Where that place is not known (a block placed near or next to a thing,
+a copy, or one in a block laid out anew so), its parts are drawn where
+the round round it left them, and a note on stderr, and a fault record
+at its first part in each file, name the block and the designators of
+its parts.
+Copper is drawn as the board's section has it.
 A part with no place is not drawn, is named on stderr, and the exit
 status is 1.
 .SH EXAMPLES

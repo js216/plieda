@@ -16,9 +16,12 @@
 // the netlist's fields), so pcbview shows it selected.  A
 // designator is a text record of its part (mirrored on the bottom), the
 // Gerber's strokes of it, so a viewer knows it for the part's label.
-// A part with no place (not placed, and no unplaced statement leaves it
-// off) is not drawn: it is named on stderr, and
-// the exit status is 1.
+// Each part stands at the newest place the layout knows (pcb_newest);
+// the parts of a block laid out anew whose place on the board is not
+// known stand where the round round it left them, told on stderr and by
+// a fault record in each file.  A part with no place (not placed, and
+// no unplaced statement leaves it off) is not drawn: it is named on
+// stderr, and the exit status is 1.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -45,6 +48,8 @@ struct vec_out {
 	int part_open;
 	int net_open;
 	double (*box)[4];
+	const struct pcb_stale *stale;
+	size_t nstale;
 };
 
 // Whether s starts with prefix.
@@ -168,6 +173,35 @@ static void fields(FILE *out, const struct pcb_part *q)
 	}
 }
 
+// Whether stale part i is the first of its block: of each block, its
+// stale parts are told once, at the place of its first.
+static int first_stale(const struct pcb_stale *st, size_t i)
+{
+	for (size_t j = 0; j < i; j++) {
+		if (!strcmp(st[j].block, st[i].block)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Tells to f that the parts of the block of stale part i are drawn at a
+// stale place, and why.
+static void stale_text(FILE *f, const struct pcb *b, const struct pcb_stale *st,
+		       size_t n, size_t i)
+{
+	(void)fprintf(f,
+		      "block %s was laid out anew since the round round it "
+		      "ran: its parts",
+		      st[i].block);
+	for (size_t j = i; j < n; j++) {
+		if (!strcmp(st[j].block, st[i].block)) {
+			(void)fprintf(f, " %s", pcb_ref(&b->part[st[j].part]));
+		}
+	}
+	(void)fprintf(f, " are drawn where that round left them\n");
+}
+
 static void v_end(void *ctx)
 {
 	struct vec_out *v = ctx;
@@ -191,6 +225,14 @@ static void v_end(void *ctx)
 		}
 	}
 	free(order);
+	for (size_t i = 0; i < v->nstale; i++) {
+		const struct pcb_part *p = &b->part[v->stale[i].part];
+
+		if (first_stale(v->stale, i)) {
+			(void)fprintf(v->out, "fault %.4f %.4f ", p->x, p->y);
+			stale_text(v->out, b, v->stale, v->nstale, i);
+		}
+	}
 	failed = ferror(v->out);
 	if (fclose(v->out) || failed) {
 		pcb_die("%s: cannot write", v->dir);
@@ -444,7 +486,9 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbvec [-L LIB]... -o DIR board.pcb < board.layout";
 	struct pcb b;
-	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
+	struct vec_out v = { &b,   NULL, NULL, 1,    0,	   NULL,
+			     NULL, 0,	 0,    NULL, NULL, 0 };
+	struct pcb_stale *stale = NULL;
 	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;
 
@@ -462,8 +506,17 @@ int main(int argc, char **argv)
 	}
 	memset(&b, 0, sizeof b);
 	pcb_read(&b, argv[i], &lib, stdin, NULL);
+	stale = pcb_newest(&b, &v.nstale);
+	v.stale = stale;
+	for (size_t k = 0; k < v.nstale; k++) {
+		if (first_stale(stale, k)) {
+			(void)fprintf(stderr, "%s: note: ", b.file);
+			stale_text(stderr, &b, stale, v.nstale, k);
+		}
+	}
 	pcb_regions(&b, 0);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
+	free(stale);
 	return no_place(&b) || b.failed;
 }
