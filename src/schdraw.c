@@ -41,7 +41,10 @@
 // routed, each is ripped up and routed again among the others, and its
 // new path kept if it costs no more; then each two whose wires cross
 // are ripped up together and routed again, each first in turn, and the
-// cheapest of the three kept.  Last, each piece of wire that bends
+// cheapest of the three kept.  Old and new are costed among the wires
+// as they lie, an old path with each crossing of a wire laid after it,
+// so the order the groups were first routed in does not keep a
+// crossing a way round would spare.  Last, each piece of wire that bends
 // between two pins or junctions is laid straight from one of them where
 // a straight wire, no longer, would join the tree beyond the bend clear
 // (straighten): the test of the warning of a needless bend (look_bends)
@@ -181,10 +184,12 @@ struct poly {
 };
 
 // A group of pins of a net that are wired together, with the edges of
-// the grid its wires take and what they cost.
+// the grid its wires take and what they cost, and how many wires of
+// other groups they crossed when laid, of those that cost (crossed):
+// a group laid later may cross them too, which its own cost holds.
 struct group {
 	size_t net, *end, nend;
-	int *edge, cost;
+	int *edge, cost, crossed;
 	size_t nedge;
 };
 
@@ -1126,6 +1131,7 @@ static void rip(struct draw *dr, size_t g)
 	}
 	dr->groups[g].nedge = 0;
 	dr->groups[g].cost = 0;
+	dr->groups[g].crossed = 0;
 }
 
 static struct sch_at end_at(struct draw *dr, const struct sch_end *e)
@@ -1558,6 +1564,8 @@ static void trim_ends(struct draw *dr, size_t g)
 	}
 }
 
+static int crossings(const struct draw *dr, size_t g, long skip);
+
 // Routes group g as a tree.  Returns 0 if a pin finds no way.
 static int route_group(struct draw *dr, size_t g)
 {
@@ -1588,6 +1596,7 @@ static int route_group(struct draw *dr, size_t g)
 	if (ok && under) {
 		trim_ends(dr, g);
 	}
+	gr->crossed = crossings(dr, g, -1);
 	free(gp.p);
 	free(gp.done);
 	return ok;
@@ -1729,7 +1738,7 @@ static void route_what_goes(struct draw *dr, const size_t *order)
 
 // The wires of a group taken off the grid, to be laid again.
 struct laid {
-	int *edge, cost;
+	int *edge, cost, crossed;
 	size_t nedge;
 };
 
@@ -1737,7 +1746,7 @@ struct laid {
 static struct laid lift(struct draw *dr, size_t g)
 {
 	struct group *gr = &dr->groups[g];
-	struct laid l = { gr->edge, gr->cost, gr->nedge };
+	struct laid l = { gr->edge, gr->cost, gr->crossed, gr->nedge };
 
 	for (size_t i = 0; i < l.nedge; i++) {
 		dr->eown[l.edge[i]] = -1;
@@ -1745,6 +1754,7 @@ static struct laid lift(struct draw *dr, size_t g)
 	gr->edge = NULL;
 	gr->nedge = 0;
 	gr->cost = 0;
+	gr->crossed = 0;
 	return l;
 }
 
@@ -1757,18 +1767,29 @@ static void lay_back(struct draw *dr, size_t g, struct laid l)
 	gr->edge = l.edge;
 	gr->nedge = l.nedge;
 	gr->cost = l.cost;
+	gr->crossed = l.crossed;
 	for (size_t i = 0; i < l.nedge; i++) {
 		dr->eown[l.edge[i]] = (int)g;
 	}
 }
 
+// The cost of the wires of group g as they lie now, among the wires of
+// the rest: as laid, with each crossing of a group laid after it.
+static int cost_now(const struct draw *dr, size_t g)
+{
+	const struct group *gr = &dr->groups[g];
+
+	return gr->cost + (CROSS * (crossings(dr, g, -1) - gr->crossed));
+}
+
 // Rips up group g and routes it again among the rest; the old path
-// comes back if the new one is no better.
+// comes back if the new one is no better, each costed among the rest.
 static void reroute(struct draw *dr, size_t g)
 {
+	int was = cost_now(dr, g);
 	struct laid old = lift(dr, g);
 
-	if (!route_group(dr, g) || dr->groups[g].cost > old.cost) {
+	if (!route_group(dr, g) || dr->groups[g].cost > was) {
 		lay_back(dr, g, old);
 	} else {
 		free(old.edge);
@@ -1795,6 +1816,28 @@ static int crossing_at(const struct draw *dr, int a, size_t gh[2])
 	return 1;
 }
 
+// How many times the wires of group g cross those of other groups but
+// skip (-1 none), as a crossing costs: not on the lead of a part hung
+// near its pin.
+static int crossings(const struct draw *dr, size_t g, long skip)
+{
+	const struct group *gr = &dr->groups[g];
+	int n = 0;
+
+	for (size_t i = 0; i < gr->nedge; i++) {
+		int a = gr->edge[i] / 2;
+		size_t gh[2] = { 0, 0 };
+
+		// Each crossing once: at the edge of g that starts there.
+		if (crossing_at(dr, a, gh) && !dr->lead[a] &&
+		    (gh[0] == g || gh[1] == g) &&
+		    (long)(gh[0] == g ? gh[1] : gh[0]) != skip) {
+			n++;
+		}
+	}
+	return n;
+}
+
 // Rips up groups g and h, whose wires cross, and routes them again,
 // each first in turn: the one first takes its way as if alone, and the
 // other goes round it, so of two leads from neighbouring pins that
@@ -1802,9 +1845,12 @@ static int crossing_at(const struct draw *dr, int a, size_t gh[2])
 // paths and the new are kept.
 static void reroute_pair(struct draw *dr, size_t g, size_t h)
 {
+	// Each costs its crossings of the other: count them once.
+	int best = cost_now(dr, g) + cost_now(dr, h) +
+		   (CROSS * crossings(dr, g, (long)h)) -
+		   (CROSS * crossings(dr, g, -1));
 	struct laid kg = lift(dr, g);
 	struct laid kh = lift(dr, h);
-	int best = kg.cost + kh.cost;
 
 	for (int turn = 0; turn < 2; turn++) {
 		size_t a = turn ? g : h;
