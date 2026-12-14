@@ -10937,6 +10937,92 @@ static void hinted(struct router *rt)
 	(void)fflush(rt->all->hinted);
 }
 
+// Whether net n, its copper all taken up, routes whole on layer ly as
+// on LAYER NET has it: tried in a process of its own, on trial, so the
+// round's own copper stays as it is.
+static int routes_on(struct router *rt, int n, int ly)
+{
+	pid_t pid = 0;
+	int ws = 0;
+
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		return 0;
+	}
+	if (pid == 0) {
+		static char on[] = "on";
+		struct pcb_stmt st = { NULL, 3, 0 };
+		int ok = 0;
+
+		rt->b.mute = 1;
+		st.w = (char **)pcb_alloc(4 * sizeof *st.w);
+		st.w[0] = on;
+		st.w[1] = rt->b.layer[ly].name;
+		st.w[2] = rt->b.net[n].name;
+		rt->b.stmt =
+			pcb_grow(rt->b.stmt, rt->b.nstmt, sizeof *rt->b.stmt);
+		rt->b.stmt[rt->b.nstmt++] = st;
+		for (size_t l = 0; l < rt->b.nlink; l++) {
+			if (rt->b.link[l].net == n) {
+				rip(rt, n, (long)l);
+			}
+		}
+		rt->done[n] = 0;
+		rt->trial = 1;
+		ok = route_net(rt, n, 1);
+		_exit(ok ? 0 : 1);
+	}
+	return waitpid(pid, &ws, 0) == pid && WIFEXITED(ws) &&
+	       WEXITSTATUS(ws) == 0;
+}
+
+// Of each net here, of signals and with no on LAYER NET, that found no
+// way: whether it routes whole on the other outer layer (routes_on);
+// if so, a note says which on statement routes it.  The router chooses
+// no layer itself.
+static void layer_hints(struct router *rt)
+{
+	int last = (int)rt->b.nlayer - 1;
+
+	if (!rt->b.failed || rt->over || rt->b.mute || last <= 0) {
+		return;
+	}
+	for (size_t k = 0; k < rt->b.nnet && !spent(rt); k++) {
+		struct pcb_end *e = NULL;
+		size_t m = 0;
+		int ly = 0;
+		int stated = 0;
+
+		if (rt->done[k] != 2 || rt->b.net[k].plane >= 0 ||
+		    !net_here(rt, k)) {
+			continue;
+		}
+		for (size_t i = 0; !stated && i < rt->b.nstmt; i++) {
+			const struct pcb_stmt *st = &rt->b.stmt[i];
+
+			stated = !strcmp(st->w[0], "on") && st->n == 3 &&
+				 !strcmp(st->w[2], rt->b.net[k].name);
+		}
+		m = top_ends(rt, (int)k, &e);
+		if (!stated && m >= 2) {
+			ly = pcb_on_layer(&rt->b, (int)k, e[0], e[1]) == 0 ?
+				     last :
+				     0;
+			if (routes_on(rt, (int)k, ly)) {
+				(void)fprintf(stderr,
+					      "%s: note: net %s: on %s %s "
+					      "routes it whole\n",
+					      rt->b.file, rt->b.net[k].name,
+					      rt->b.layer[ly].name,
+					      rt->b.net[k].name);
+			}
+		}
+		free(e);
+	}
+}
+
 // Puts back the hints the round laid without (hints_off), and tells
 // each its net's copper breaks: a warning, and its mark in the words of
 // the net (pcb_net_unmet), so the next round lays the net without it.
@@ -11103,6 +11189,7 @@ static int pass(const struct pcb_run *r)
 		nfresh += rt->b.link[l].net >= 0;
 	}
 	hinted(rt);
+	layer_hints(rt);
 	hints_told(rt, words);
 	tell_lock(rt, words);
 	over_budget(rt, left, stage);

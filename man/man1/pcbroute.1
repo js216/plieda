@@ -99,7 +99,11 @@ strips, clear courtyards and, for other nets, screw keep-outs
 and is tested by the checker's rules before it is kept.
 Long connections are searched on coarse cells, so a gap with less room
 to spare than a cell (the fault tells it) may be missed.
-The router never chooses a layer or hops by itself.
+The router never chooses a layer or hops by itself; but of a signal
+net with no on LAYER NET that finds no way, a round that fails tries
+alone, its copper all laid anew, on the other outer layer, and if that
+routes it whole a note says so (on LAYER NET routes it); the
+layout written is not of that try.
 .PP
 A fault stops nothing: what finds no way is left out, retried once,
 then told; the layout written holds all copper made, and the exit status
