@@ -277,7 +277,7 @@ static void write_net(const struct net_at *n, size_t m)
 // default one; *argi is set to the first argument past the options.
 static struct sch_lib read_options(int argc, char **argv, int *argi)
 {
-	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
+	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0, NULL, NULL, 0 };
 	int i = 1;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {

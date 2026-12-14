@@ -339,6 +339,13 @@ struct sch_lib {
 	struct sch_device **dev;
 	size_t ndev;
 	int verbose;
+	// Of the page drawn before: the parts whose text stood nearer
+	// another part's body than their own, by name, and the box of that
+	// text from the part's place, in units; the placing keeps the other
+	// parts off it.
+	char **read_part;
+	double (*read_box)[4];
+	size_t nread;
 };
 // Prints a message as sch_warn does and exits.  As a macro, the exit is
 // visible in every caller and to the analyzer.

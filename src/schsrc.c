@@ -2072,6 +2072,47 @@ static void padded_box(const struct sch_part *q, double pad, double b[4])
 	b[3] += pad;
 }
 
+// The gap between the boxes a and b: 0 if they meet.
+static double gap_of(const double a[4], const double b[4])
+{
+	double dx = fmax(fmax(b[0] - a[2], a[0] - b[2]), 0);
+	double dy = fmax(fmax(b[1] - a[3], a[1] - b[3]), 0);
+
+	return hypot(dx, dy);
+}
+
+// Whether the label of part a, centred on its side (or where the page
+// drawn before put it, as the lib tells), stands nearer the body of part
+// b than its own, so that it would read as b's: the label keeps its
+// place, so b must stand off.  Flags and drawings read as no part's.
+static int reads_as(const struct reader *rd, const struct sch_part *a,
+		    const struct sch_part *b)
+{
+	double lb[4];
+	double ba[4];
+	double bb[4];
+	const struct sch_lib *l = rd->lib;
+	size_t k = 0;
+
+	if (a->dev->shape->flag || a->dev->shape->drawing ||
+	    b->dev->shape->flag || b->dev->shape->drawing) {
+		return 0;
+	}
+	while (k < l->nread && strcmp(l->read_part[k], a->name) != 0) {
+		k++;
+	}
+	if (k < l->nread) {
+		for (int j = 0; j < 4; j++) {
+			lb[j] = l->read_box[k][j] + (j % 2 ? a->y : a->x);
+		}
+	} else if (!label_box(rd->s, a, lb)) {
+		return 0;
+	}
+	sch_box(a, ba);
+	sch_box(b, bb);
+	return gap_of(lb, bb) < gap_of(lb, ba);
+}
+
 #define TITLE_GAP 0.5 // Between a group's title and its parts, in units,
 #define TITLE_LINE 1 // and the room it keeps past that for a line.
 
@@ -2199,7 +2240,7 @@ static long in_way(struct reader *rd, const struct sch_part *q, long skip)
 			   cb.b);
 		cb.has_lb = label_box(rd->s, o, cb.lb);
 		if (overlap(cb.a, cb.b) ||
-		    (cb.has_lb && overlap(cb.a, cb.lb))) {
+		    (cb.has_lb && overlap(cb.a, cb.lb)) || reads_as(rd, o, q)) {
 			return (long)i;
 		}
 		for (size_t p = 0; p < o->dev->shape->npin; p++) {

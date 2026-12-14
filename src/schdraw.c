@@ -249,6 +249,11 @@ struct draw {
 	size_t *near_part;
 	double (*near_box)[4];
 	size_t nnear;
+	// The parts whose text the drawing aside put nearer another part's
+	// body than their own, and where, for the page read anew (sch_lib).
+	char **read_part;
+	double (*read_box)[4];
+	size_t nread;
 	int seek_near; // Whether to gather them, of the drawing tried.
 	// The grid of the router: the bodies, the pins (the net of each, -1
 	// none, -2 a pin on no net) and the edges (the group whose wire
@@ -3894,6 +3899,22 @@ static void place_label(struct draw *dr, size_t i)
 		double box[4] = { b->x, b->y, b->x + b->w, b->y + b->h };
 		long o = nearer_body(dr, box, i);
 
+		if (o >= 0 && dr->seek_near) {
+			double *rb = NULL;
+
+			dr->read_part = xrealloc((void *)dr->read_part,
+						 (dr->nread + 1) *
+							 sizeof *dr->read_part);
+			dr->read_box = xrealloc((void *)dr->read_box,
+						(dr->nread + 1) *
+							sizeof *dr->read_box);
+			dr->read_part[dr->nread] = sch_strdup(q->name);
+			rb = dr->read_box[dr->nread++];
+			rb[0] = (box[0] / GRID) - q->x;
+			rb[1] = (box[1] / GRID) - q->y;
+			rb[2] = (box[2] / GRID) - q->x;
+			rb[3] = (box[3] / GRID) - q->y;
+		}
 		if (o >= 0) {
 			sch_warn("%s:%d: warning: page %d: the text of %s "
 				 "stands nearer the body of %s (line %d) than "
@@ -11196,7 +11217,7 @@ static void let_go_at_exit(void)
 int main(int argc, char **argv)
 {
 	struct bodies bodies = { NULL, NULL, 0 };
-	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
+	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0, NULL, NULL, 0 };
 	struct draw ctx;
 	char **lib = NULL;
 	size_t nlib = 0;
@@ -11252,16 +11273,23 @@ int main(int argc, char **argv)
 		ctx.seek_near = 1;
 		draw_page(&ctx, k);
 		ctx.seek_near = 0;
-		if (!ctx.nnear) {
+		if (!ctx.nnear && !ctx.nread) {
 			let_go(&h, 1);
 		} else {
 			let_go(&h, 0);
 			clear_page(&ctx);
 			ctx.failed = failed;
-			// Read again, its faults told already.
+			// Read again, its faults told already, the parts off
+			// the texts that read as theirs.
+			sl.read_part = ctx.read_part;
+			sl.read_box = ctx.read_box;
+			sl.nread = ctx.nread;
 			hold(&h);
 			(void)sch_read(&ctx.pages[k], argv[i], k, &sl);
 			let_go(&h, 0);
+			sl.read_part = NULL;
+			sl.read_box = NULL;
+			sl.nread = 0;
 			sch_faults_keep(read);
 			draw_page(&ctx, k);
 			free(ctx.near_part);
@@ -11270,6 +11298,14 @@ int main(int argc, char **argv)
 			ctx.near_box = NULL;
 			ctx.nnear = 0;
 		}
+		for (size_t r = 0; r < ctx.nread; r++) {
+			free(ctx.read_part[r]);
+		}
+		free((void *)ctx.read_part);
+		free((void *)ctx.read_box);
+		ctx.read_part = NULL;
+		ctx.read_box = NULL;
+		ctx.nread = 0;
 		free(ctx.bus_kept);
 		ctx.bus_kept = NULL;
 		ctx.nbus_kept = 0;

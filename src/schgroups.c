@@ -35,7 +35,7 @@ struct group {
 static struct sch_lib read_options(int argc, char **argv, int *argi,
 				   const char **layout, int *rev)
 {
-	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0 };
+	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0, NULL, NULL, 0 };
 	int i = 1;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
