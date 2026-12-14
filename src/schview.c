@@ -1334,18 +1334,22 @@ static void path_record(struct schv *sv, const struct page_reader *pr,
 	const char *p = line + strlen("path ");
 	char *end = NULL;
 	double v = NAN;
+	double *xy = NULL;
+	size_t k = 0;
 
 	if (!wr || wr->n) {
 		return;
 	}
-	for (size_t k = 0; (v = strtod(p, &end)), end != p; k++) {
+	xy = wr->xy;
+	for (; (v = strtod(p, &end)), end != p; k++) {
 		if (k % 2 == 0) {
-			wr->xy = grow(wr->xy, (k + 2) * sizeof *wr->xy);
+			xy = grow(xy, (k + 2) * sizeof *xy);
 		}
-		wr->xy[k] = v;
-		wr->n = (k + 1) / 2; // Whole points alone.
+		xy[k] = v;
 		p = end;
 	}
+	wr->xy = xy;
+	wr->n = k / 2; // Whole points alone.
 }
 
 // A pin's end at (x, y), of the net of the wire of the page that ends
