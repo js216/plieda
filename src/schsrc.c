@@ -2982,6 +2982,19 @@ static void resolve_aligns(struct reader *rd)
 				rd->in_align[a->part[j]] = 1;
 			}
 		}
+		for (int j = 0; a->way < 0 && j < a->n; j++) {
+			if (a->part[j] >= 0) {
+				break;
+			}
+			if (j == a->n - 1 && a->n > 1 && a->pin[0] >= 0) {
+				fault(rd->faults,
+				      "%s: align names pins alone, and a pin's "
+				      "line puts only the parts named on it; "
+				      "name the parts to stand on the line of "
+				      "%s, or wire the net with a bus statement",
+				      rd->where, a->name[0]);
+			}
+		}
 	}
 }
 
@@ -8011,6 +8024,30 @@ static void read_badge(struct reader *rd, char **w, int n)
 	}
 }
 
+// A bus statement: bus NET above|below, of the group open, whose pins
+// of the net NET are wired by one straight line on that side of them.
+static void read_bus(struct reader *rd, char **w, int n)
+{
+	struct sch_bus b = { NULL, NULL, -1, rd->line_no };
+
+	if (!rd->depth) {
+		fault(rd->faults, "%s: bus is said in a group", rd->where);
+		return;
+	}
+	if (n == 3 && !strcmp(w[2], "above")) {
+		b.way = SCH_U;
+	} else if (n == 3 && !strcmp(w[2], "below")) {
+		b.way = SCH_D;
+	} else {
+		fault(rd->faults, "%s: bus NET above or below", rd->where);
+		return;
+	}
+	b.group = sch_strdup(rd->group_path);
+	b.net = sch_strdup(w[1]);
+	rd->s->bus = grow(rd->s->bus, rd->s->nbus, sizeof *rd->s->bus);
+	rd->s->bus[rd->s->nbus++] = b;
+}
+
 // A centre statement: centre horizontal|vertical, of the group open,
 // whose block the drawing stands midway across or up the free room
 // beside it; centre vertical low, at the bottom of that room; centre
@@ -8179,6 +8216,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_badge(rd, w, n);
 	} else if (!strcmp(w[0], "centre")) {
 		read_centre(rd, w, n);
+	} else if (!strcmp(w[0], "bus")) {
+		read_bus(rd, w, n);
 	} else if (!strcmp(w[0], "align")) {
 		read_align(rd, w, n);
 	} else if (!strcmp(w[0], "wire") && n >= 4 && n <= WIRE_WORDS + 1 &&
@@ -9103,10 +9142,11 @@ static const char *value_word(char **w, int n)
 // Every page read counts the whole file alike, so all number alike.
 static void count_part(struct reader *rd, char **w, int n)
 {
-	static const char *const said[] = { "group", "end",    "note",	"port",
-					    "nc",    "class",  "about", "wire",
-					    "field", "title",  "sheet", "scale",
-					    "badge", "layout", "centre" };
+	static const char *const said[] = {
+		"group", "end",	   "note",   "port",  "nc",    "class",
+		"about", "wire",   "field",  "title", "sheet", "scale",
+		"badge", "layout", "centre", "bus"
+	};
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;
 	const char *prefix = NULL;

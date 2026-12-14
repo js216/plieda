@@ -38,6 +38,7 @@ KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
 align PART|PIN PART... horizontal|vertical|top|bottom|left|right
 align PART... WAY of PART
 wire PIN to PIN [WAY] [straight]
+bus NET above|below
 ground at PIN
 chassis at PIN
 supply NAME at PIN
@@ -299,7 +300,7 @@ to it is straight.
 A PIN pointing along the line has it run through the pin: each part's
 first pin on the pin's net stands on it, the part's block moved only
 across it, and the wire between them is straight.
-A part on no net of a PIN is a fault.
+A part on no net of a PIN is a fault, and so are pins named alone.
 With
 .B of
 the parts named before it, each hung from a pin whose lead runs WAY
@@ -341,6 +342,13 @@ is warned of; the rest of the wire keeps WAY as it can.
 .B straight
 runs it out the way its pin points and turns at most once, crossing
 other wires if it must, where such a path exists.
+.B bus
+wires the pins of net NET (by its name, as a flag, label or name
+statement gives it) joined to the parts of the group it is said in by
+one straight line across, above or below them all, at the first line
+out from them where it runs clear, within 20 units; each pin drops to it
+on its own wire, the wire statements of the net saying only what joins.
+Where no such line is clear, the net is wired as if none were said.
 .BR ground ,
 .BR chassis ,
 .B supply

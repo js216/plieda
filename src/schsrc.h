@@ -217,6 +217,14 @@ struct sch_centre {
 	int axis, line, low;
 };
 
+// A bus statement of a group, by the group's path: the net it names,
+// the side of the group's pins of that net the bus runs on (SCH_U or
+// SCH_D, for above and below), and its line.
+struct sch_bus {
+	char *group, *net;
+	int way, line;
+};
+
 // A badge statement of a group, by the group's path: the side of the
 // box its note badges stand by (SCH_R ... SCH_D, for right, above, left
 // and below), its line, and the parts whose box that is, by their full
@@ -259,6 +267,8 @@ struct sch {
 	size_t nbadge;
 	struct sch_centre *centre;
 	size_t ncentre;
+	struct sch_bus *bus;
+	size_t nbus;
 	char **lib;
 	size_t nlib;
 	char **require; // The fields every part must have (require NAME...).

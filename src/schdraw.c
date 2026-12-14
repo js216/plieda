@@ -118,6 +118,7 @@
 	1 // Between the rows the row at the bottom wraps into, in units.
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
+#define BUS_FAR 20 // How far out from its pins a bus may run, in units.
 // The room, in grid units, a block standing low or over a group keeps
 // from what ends its free room: the margin of the drawing.
 #define CENTRE_GAP 2
@@ -1675,6 +1676,135 @@ static void trim_ends(struct draw *dr, size_t g)
 
 static int crossings(const struct draw *dr, size_t g, long skip);
 
+// The bus statement that wires group g, if any: of the group's net, by
+// name, said in a group a part of g is of; -1 if none.
+static long bus_of(const struct draw *dr, size_t g)
+{
+	const struct group *gr = &dr->groups[g];
+	const struct sch_net *t = &dr->sch.net[gr->net];
+
+	for (size_t b = 0; t->name && b < dr->sch.nbus; b++) {
+		const struct sch_bus *bs = &dr->sch.bus[b];
+		size_t len = strlen(bs->group);
+
+		if (strcmp(bs->net, t->name) != 0) {
+			continue;
+		}
+		for (size_t j = 0; j < gr->nend; j++) {
+			const char *name =
+				dr->sch.part[t->end[gr->end[j]].part].name;
+
+			if (!strncmp(name, bs->group, len) &&
+			    name[len] == '.') {
+				return (long)b;
+			}
+		}
+	}
+	return -1;
+}
+
+// Joins each pin of group g to its bus on line y, the nearest first;
+// returns 0 if one finds no way.
+static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y)
+{
+	for (size_t j = 0; j < gp->m; j++) {
+		gp->done[j] = 0;
+	}
+	for (;;) {
+		size_t best = gp->m;
+		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0 };
+
+		for (size_t j = 0; j < gp->m; j++) {
+			if (!gp->done[j] &&
+			    (best == gp->m ||
+			     abs(gp->p[j].y - y) < abs(gp->p[best].y - y))) {
+				best = j;
+			}
+		}
+		if (best == gp->m) {
+			return 1;
+		}
+		gp->done[best] = 1;
+		if (ways(dr, idx(dr, gp->p[best].x, gp->p[best].y),
+			 &dr->groups[g])) {
+			continue;
+		}
+		lg.s = gp->p[best];
+		if (!route(dr, &lg)) {
+			return 0;
+		}
+	}
+}
+
+// Wires group g by its bus statement, if it has one (bus_of): one
+// straight line across, on the side the statement says, past every pin
+// of the group (and a unit out from one pointing across), at the first
+// line out from them where it lies clear, within BUS_FAR units; then
+// each pin joined to it, the nearest first.  Returns whether it wired
+// the group so; if not, it lays nothing.
+static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
+{
+	long b = bus_of(dr, g);
+	int up = 0;
+	int lo = INT_MAX;
+	int hi = INT_MIN;
+	int y0 = 0;
+
+	if (b < 0 || gp->m < 2) {
+		return 0;
+	}
+	up = dr->sch.bus[b].way == SCH_U;
+	y0 = up ? INT_MIN : INT_MAX;
+	for (size_t j = 0; j < gp->m; j++) {
+		struct sch_at p = gp->p[j];
+		int x = p.x + (p.dir % 2 ? 0 : way_dx[p.dir]);
+
+		lo = x < lo ? x : lo;
+		hi = x > hi ? x : hi;
+		y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
+	}
+	if (hi <= lo) {
+		return 0;
+	}
+	for (int k = 1; k <= BUS_FAR; k++) {
+		int y = up ? y0 + k : y0 - k;
+		struct sch_at s = { lo, y, SCH_R };
+		struct sch_at t = { hi, y, SCH_R };
+
+		if (!lay_line(dr, g, s, t)) {
+			continue;
+		}
+		if (bus_drops(dr, g, gp, y)) {
+			trim_ends(dr, g);
+			return 1;
+		}
+		rip(dr, g);
+	}
+	return 0;
+}
+
+// Faults each bus statement no group of the page wires (bus_of): one
+// that names no net joined to its group's parts.
+static void check_buses(struct draw *dr)
+{
+	for (size_t b = 0; b < dr->sch.nbus; b++) {
+		int used = 0;
+
+		for (size_t g = 0; !used && g < dr->ngroups; g++) {
+			used = bus_of(dr, g) == (long)b;
+		}
+		if (!used) {
+			draw_fault(NAN, NAN,
+				   "%s:%d: bus %s: no pins of a net %s are "
+				   "joined to the parts of group %s",
+				   dr->sch.file, dr->sch.bus[b].line,
+				   dr->sch.bus[b].net, dr->sch.bus[b].net,
+				   dr->sch.bus[b].group);
+			dr->failed = 1;
+		}
+	}
+}
+
 // Routes group g as a tree.  Returns 0 if a pin finds no way.
 static int route_group(struct draw *dr, size_t g)
 {
@@ -1694,6 +1824,9 @@ static int route_group(struct draw *dr, size_t g)
 		under = lay_under(dr, g, &gp, j) || under;
 	}
 	wired = under;
+	if (!under && route_bus(dr, g, &gp)) {
+		goto routed;
+	}
 	ok = route_hints(dr, g, &gp, &wired);
 	if (ok && !wired) {
 		route_spine(dr, g, &gp, &wired);
@@ -1705,6 +1838,7 @@ static int route_group(struct draw *dr, size_t g)
 	if (ok && under) {
 		trim_ends(dr, g);
 	}
+routed:
 	gr->crossed = crossings(dr, g, -1);
 	free(gp.p);
 	free(gp.done);
@@ -9485,6 +9619,7 @@ static void draw_page(struct draw *ctx, size_t k)
 	make_labels(ctx);
 	text_edges(ctx);
 	make_groups(ctx);
+	check_buses(ctx);
 	route_all(ctx);
 	trace(ctx);
 	hang_flags(ctx);
