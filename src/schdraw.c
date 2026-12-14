@@ -246,6 +246,10 @@ struct draw {
 	unsigned char *thru;
 	int *pinnet;
 	int *eown;
+	// Of each edge, the net of the flag whose name it underlines, or
+	// whose pin it joins to the flag (-1 none): no other net's wire
+	// runs along it, though one may cross it.
+	int *erun;
 	struct group *groups;
 	size_t ngroups;
 	// The heap of Dijkstra's method: states are point * 4 + the way in.
@@ -461,6 +465,16 @@ static void mark_name_runs(struct draw *dr)
 	}
 }
 
+static void mark_flag_runs(struct draw *dr);
+
+// Whether the edge e is not free for a wire of group g: off the grid,
+// laid, or the run of a flag of another net.
+static int edge_taken(const struct draw *dr, int e, int g)
+{
+	return e < 0 || dr->eown[e] >= 0 ||
+	       (dr->erun[e] >= 0 && dr->erun[e] != (int)dr->groups[g].net);
+}
+
 // Sets up the grid: its extent, the bodies and the pins.
 static void grid(struct draw *dr)
 {
@@ -482,9 +496,11 @@ static void grid(struct draw *dr)
 	dr->thru = sch_alloc(n);
 	dr->pinnet = sch_alloc(n * sizeof *dr->pinnet);
 	dr->eown = sch_alloc(2 * n * sizeof *dr->eown);
+	dr->erun = sch_alloc(2 * n * sizeof *dr->erun);
 	for (size_t i = 0; i < n; i++) {
 		dr->pinnet[i] = -1;
 		dr->eown[2 * i] = dr->eown[(2 * i) + 1] = -1;
+		dr->erun[2 * i] = dr->erun[(2 * i) + 1] = -1;
 	}
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		block_body(dr, i);
@@ -494,6 +510,7 @@ static void grid(struct draw *dr)
 	}
 	mark_leads(dr);
 	mark_name_runs(dr);
+	mark_flag_runs(dr);
 }
 
 // A point of the grid.
@@ -842,7 +859,7 @@ static void expand(struct draw *dr, const struct leg *lg, int s, struct gpt x)
 			continue;
 		}
 		e = edge(dr, (struct gstep){ a, nd });
-		if (e < 0 || dr->eown[e] >= 0) {
+		if (edge_taken(dr, e, lg->g)) {
 			continue;
 		}
 		c = step_cost(dr, lg, s,
@@ -915,7 +932,7 @@ static int ell_step(const struct draw *dr, const struct leg *lg, struct gpt p,
 	a = idx(dr, p.x, p.y);
 	e = edge(dr, (struct gstep){ idx(dr, p.x - way_dx[d], p.y - way_dy[d]),
 				     d });
-	if (e < 0 || dr->eown[e] >= 0) {
+	if (edge_taken(dr, e, lg->g)) {
 		return -1;
 	}
 	ec->run += STEP;
@@ -1065,7 +1082,7 @@ static int route_straight(struct draw *dr, const struct leg *lg)
 		int a = idx(dr, p.x, p.y);
 		int e = edge(dr, (struct gstep){ a, d });
 
-		if (e < 0 || dr->eown[e] >= 0 || dr->etext[e]) {
+		if (edge_taken(dr, e, lg->g) || dr->etext[e]) {
 			return 0;
 		}
 		if (i > 0 &&
@@ -1299,7 +1316,7 @@ static int lay_line(struct draw *dr, size_t g, struct sch_at s, struct sch_at t)
 						 d });
 		unsigned mine = ways(dr, a, &dr->groups[g]);
 
-		if (e < 0 || dr->eown[e] >= 0 || dr->etext[e]) {
+		if (edge_taken(dr, e, (int)g) || dr->etext[e]) {
 			return 0;
 		}
 		c += STEP;
@@ -1443,15 +1460,83 @@ static int under_units(const struct sch_part *q)
 		       0;
 }
 
-// Whether the edge of step st is free for group gr to lay, to the
-// point a: no wire on it, and, but at pin end, nothing at a.
-static int lay_free(const struct draw *dr, struct gstep st, int a, int end)
+// Marks the edges of the run of the wire under the name of each flag
+// of a supply on a pin across, from the pin it hangs from out to the
+// end of its underline, and those across at that end, for the flag's
+// net alone.
+static void mark_flag_runs(struct draw *dr)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		int run = under_units(q);
+		struct sch_at f = { 0, 0, 0 };
+		int back = 0;
+		int k = 1;
+
+		if (!run || q->dev->shape->npin != 1) {
+			continue;
+		}
+		f = sch_pin_at(q, 0);
+		back = (f.dir + 2) % 4;
+		// The pin it hangs from, a few units in at the most.
+		while (k <= LABEL_OUTS &&
+		       inside(dr, f.x + (way_dx[f.dir] * k),
+			      f.y + (way_dy[f.dir] * k)) &&
+		       dr->pinnet[idx(dr, f.x + (way_dx[f.dir] * k),
+				      f.y + (way_dy[f.dir] * k))] == -1) {
+			k++;
+		}
+		if (k > LABEL_OUTS) {
+			continue;
+		}
+		for (int j = -k; j < run; j++) {
+			int x = f.x + (way_dx[back] * j);
+			int y = f.y + (way_dy[back] * j);
+			int e = inside(dr, x, y) ?
+					edge(dr, (struct gstep){ idx(dr, x, y),
+								 back }) :
+					-1;
+
+			if (e >= 0) {
+				dr->erun[e] = net_of(dr, i, 0);
+			}
+		}
+		// Its end, where the rest of its net may join it.
+		for (int t = 1; t < 4; t += 2) {
+			int x = f.x + (way_dx[back] * run);
+			int y = f.y + (way_dy[back] * run);
+			int e = inside(dr, x, y) ?
+					edge(dr,
+					     (struct gstep){ idx(dr, x, y),
+							     (back + t) % 4 }) :
+					-1;
+
+			if (e >= 0) {
+				dr->erun[e] = net_of(dr, i, 0);
+			}
+		}
+	}
+}
+
+// Whether the edge of step st is free to lay, to the point a: no wire
+// on it, and, but at pin end, no body or pin at a, and no wire but
+// one straight across, which it crosses (*cross set).
+static int lay_free(const struct draw *dr, struct gstep st, int a, int end,
+		    int *cross)
 {
 	int e = edge(dr, st);
+	unsigned w = ways(dr, a, NULL);
 
-	return e >= 0 && dr->eown[e] < 0 &&
-	       (end ||
-		(!dr->blocked[a] && dr->pinnet[a] == -1 && !ways(dr, a, NULL)));
+	*cross = 0;
+	if (e < 0 || dr->eown[e] >= 0) {
+		return 0;
+	}
+	if (end) {
+		return 1;
+	}
+	*cross = w != 0;
+	return !dr->blocked[a] && dr->pinnet[a] == -1 &&
+	       (!w || w == across(st.d));
 }
 
 // Whether the source says a wire from the pin end i of group gr to
@@ -1476,8 +1561,8 @@ static int wire_said(const struct draw *dr, const struct group *gr, size_t i)
 // Lays the wire of group g from a pin to the flag j of the pins gp that
 // stands out in line from it, a supply on a pin across, and on under the
 // flag's name, if a wire the source says leaves the pin for another of
-// the group and nothing is in the way: the run the name underlines,
-// which the rest of the group joins.  Marks the two wired; returns whether it laid it.
+// the group and nothing is in the way but wires straight across: the
+// run the name underlines, which the rest of the group joins.  Marks the two wired; returns whether it laid it.
 static int lay_under(struct draw *dr, size_t g, struct group_pins *gp, size_t j)
 {
 	struct group *gr = &dr->groups[g];
@@ -1487,6 +1572,7 @@ static int lay_under(struct draw *dr, size_t g, struct group_pins *gp, size_t j)
 	size_t h = gp->m;
 	int k = 0;
 	int n = 0;
+	int crossed = 0;
 
 	for (size_t i = 0; run && gp->m > 2 && i < gp->m; i++) {
 		struct sch_at a = gp->p[i];
@@ -1511,11 +1597,15 @@ static int lay_under(struct draw *dr, size_t g, struct group_pins *gp, size_t j)
 		struct gstep st = {
 			idx(dr, x - way_dx[a.dir], y - way_dy[a.dir]), a.dir
 		};
+		int cross = 0;
 
+		// A wire across may cross it, but not at its end.
 		if (!inside(dr, x, y) ||
-		    !lay_free(dr, st, idx(dr, x, y), i + 1 == k)) {
+		    !lay_free(dr, st, idx(dr, x, y), i + 1 == k, &cross) ||
+		    (cross && i + 1 == n)) {
 			return 0;
 		}
+		crossed += cross;
 	}
 	gr->edge =
 		xrealloc(gr->edge, (gr->nedge + (size_t)n) * sizeof *gr->edge);
@@ -1529,7 +1619,7 @@ static int lay_under(struct draw *dr, size_t g, struct group_pins *gp, size_t j)
 		dr->eown[e] = (int)g;
 		gr->edge[gr->nedge++] = e;
 	}
-	gr->cost += STEP * n;
+	gr->cost += (STEP * n) + (CROSS * crossed);
 	gp->done[h] = gp->done[j] = 1;
 	return 1;
 }
@@ -1977,8 +2067,8 @@ static int straight_run(const struct draw *dr, const struct group *gr, int a,
 		int e = edge(dr, (struct gstep){ p, d });
 		unsigned mine = 0;
 
-		if (!inside(dr, x, y) || e < 0 || dr->eown[e] >= 0 ||
-		    dr->etext[e]) {
+		if (!inside(dr, x, y) ||
+		    edge_taken(dr, e, (int)(gr - dr->groups)) || dr->etext[e]) {
 			return 0;
 		}
 		p = idx(dr, x, y);
@@ -7617,6 +7707,7 @@ static void clear_page(struct draw *dr)
 	free(dr->etext);
 	free(dr->pinnet);
 	free(dr->eown);
+	free(dr->erun);
 	free(dr->heap);
 	free(dr->cost);
 	free(dr->from);
@@ -7633,7 +7724,7 @@ static void clear_page(struct draw *dr)
 	dr->namerun = NULL;
 	dr->thru = NULL;
 	dr->etext = NULL;
-	dr->pinnet = dr->eown = NULL;
+	dr->pinnet = dr->eown = dr->erun = NULL;
 	dr->heap = dr->cost = dr->from = NULL;
 	dr->npolys = dr->ngroups = dr->nheap = 0;
 }
