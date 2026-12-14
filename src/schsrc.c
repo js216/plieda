@@ -7035,9 +7035,37 @@ static int seed_place(struct reader *rd, size_t k, int at[2])
 	return 1;
 }
 
+// Whether part m, placed between two pins, slides d across the line
+// of an align statement on axis ax out its own way, with what hangs
+// from it, and stands clear there; if not, it stays.
+static int between_out(struct reader *rd, long m, int ax, int d)
+{
+	const struct place *pl = &rd->places[m];
+	int dx = ax ? 0 : d;
+	int dy = ax ? d : 0;
+	char *in = NULL;
+	int ok = 0;
+
+	if (pl->kind != BETWEEN || pl->across ||
+	    (way_dx[pl->dir] * dx) + (way_dy[pl->dir] * dy) <= 0) {
+		return 0;
+	}
+	in = sch_alloc(rd->s->npart + 1);
+	if (held_by(rd, (size_t)m, (size_t)m, in)) {
+		ok = move_held(rd, in, dx, dy);
+		if (!ok) {
+			(void)move_held(rd, in, -dx, -dy);
+		}
+	}
+	free(in);
+	return ok;
+}
+
 // Moves unit u so that part m stands on the line of part r as align
 // statement a says, unless held already holds the block on that axis
-// and the line does not hold, a fault; marks m lined up with r.
+// and the line does not hold, a fault: but a part placed between two
+// pins slides out its way onto the line, if it stands clear there
+// (between_out).  Marks m lined up with r.
 static void pair_line(struct reader *rd, size_t u, const struct align_st *a,
 		      long m, long r, int *held)
 {
@@ -7045,6 +7073,9 @@ static void pair_line(struct reader *rd, size_t u, const struct align_st *a,
 	int d = (int)lround(align_at(&rd->s->part[r], a->how) -
 			    align_at(&rd->s->part[m], a->how));
 
+	if (d && held[ax] && between_out(rd, m, ax, d)) {
+		d = 0;
+	}
 	if (d && held[ax]) {
 		at_line(rd, a->line);
 		fault(rd->faults,
