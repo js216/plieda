@@ -8965,8 +8965,8 @@ static size_t jogs(const struct miter *mt, const double *xy, size_t n)
 	return c;
 }
 
-// Whether way w round a jog of the track of mt leaves it fewer runs, or
-// as many and fewer jogs (jogs); laid in buf.
+// Whether way w round a jog of the track of mt leaves it fewer jogs
+// (jogs) and no more runs; laid in buf.
 static int unjogs(const struct miter *mt, const struct pcb_jog_way *w,
 		  double *buf)
 {
@@ -8981,14 +8981,13 @@ static int unjogs(const struct miter *mt, const struct pcb_jog_way *w,
 	for (size_t k = w->j + 1; k < mt->n; k++) {
 		put_point(buf, &m, mt->p + (2 * k));
 	}
-	return m < mt->n ||
-	       (m == mt->n && jogs(mt, buf, m) < jogs(mt, mt->p, mt->n));
+	return m <= mt->n && jogs(mt, buf, m) < jogs(mt, mt->p, mt->n);
 }
 
 // Lays track i anew without its jogs (is_jog), one at a time, by the
-// first way round it (pcb_jog_ways) that leaves the track fewer runs,
-// or as many and fewer jogs (unjogs), and keeps every rule (span_ok),
-// while one does; returns the jogs gone.
+// first way round it (pcb_jog_ways) that leaves the track fewer jogs
+// and no more runs (unjogs), and keeps every rule (span_ok), while one
+// does; returns the jogs gone.
 static size_t unjog_track(struct router *rt, const struct net_pads *np,
 			  size_t i, int edge)
 {

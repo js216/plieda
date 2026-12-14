@@ -4845,7 +4845,7 @@ static int in_end(const struct pcb *b, const struct pcb_track *t,
 }
 
 // Whether track t may be laid along way w round its jog, as pcbroute(1)
-// would (its tidying): fewer runs, or as many and fewer jogs (is_jog);
+// would (its tidying): fewer jogs (is_jog) and no more runs;
 // square (pcb_track_square), no run at 45 degrees in a pad or via of
 // its net, each new run keeping every rule of copper
 // (pcb_piece_legal), and no point that goes joined by other copper of
@@ -4880,8 +4880,7 @@ static int jog_fits(const struct pcb *b, const struct pcb_track *t,
 	}
 	u.xy = xy;
 	u.n = m;
-	ok = m < t->n ||
-	     (m == t->n && jogs_of(b, t, xy, m) < jogs_of(b, t, t->xy, t->n));
+	ok = m <= t->n && jogs_of(b, t, xy, m) < jogs_of(b, t, t->xy, t->n);
 	ok = ok && pcb_track_square(b, &u, NULL);
 	for (size_t k = w->i + 1; ok && k < w->j; k++) {
 		const double *v = t->xy + (2 * k);
