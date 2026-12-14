@@ -34,7 +34,8 @@ unchanged, with a note.
 .PP
 Kept copper is not moved, but for its corners cut (below); the rest is
 routed anew round it.
-A connection is kept while its statements, pads and width are
+A connection is kept while its net's statements (in their order, but
+not their order among other nets'; pcb(5), anew), pads and width are
 unchanged and it is still legal.
 Blocks' copper comes from their sections and is not rerouted, but
 where it breaks the edge rule or its via has no room; where the round's

@@ -1665,6 +1665,11 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 
 			about = pcb_pin(b, st->w[1], &at) &&
 				pcb_net_of(b, at.part, at.pad) == (int)k;
+		} else if (!strcmp(st->w[0], "anew")) {
+			for (int j = 1; j < st->n; j++) {
+				about = about ||
+					!strcmp(st->w[j], b->net[k].name);
+			}
 		}
 		if (about) {
 			char *w = pcb_words(st->w, st->n);
@@ -6940,6 +6945,29 @@ static void read_solids(struct pcb *b)
 	}
 }
 
+// Checks the anew statements (anew NET...), the source's own told their
+// faults: a word that is no net.  They do nothing else: each is one of
+// the statements of the nets it names (pcb_net_words).
+static void read_anews(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+
+		if (strcmp(st->w[0], "anew") != 0 || i >= b->nown) {
+			continue;
+		}
+		if (st->n < 2) {
+			pcb_error(b, st->line, "anew NET...");
+		}
+		for (int j = 1; j < st->n; j++) {
+			if (net_named(b, st->w[j]) < 0) {
+				pcb_error(b, st->line, "anew NET...: no net %s",
+					  st->w[j]);
+			}
+		}
+	}
+}
+
 // Reads the probe statements (probe PART|GROUP... bottom), marking the
 // parts named and those of the groups named; the source's own told
 // their faults: malformed, or a word that is no part or group.
@@ -7132,6 +7160,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	read_overlaps(b);
 	read_probes(b);
 	read_solids(b);
+	read_anews(b);
 	read_rooted(b);
 	net_widths(b);
 	read_widths(b);
