@@ -6,6 +6,10 @@
 gbrvec \- turn a Gerber or drill file into vectors
 .SH SYNOPSIS
 .B gbrvec
+[
+.B \-l
+.I layer
+]
 .I file
 .RI > file.vec
 .SH DESCRIPTION
@@ -16,7 +20,25 @@ in mm, with a name record for each part (TO.C, or TO.P).
 It reads apertures C, R, O and macros (primitives 1, 4, 5, 20, 21),
 draws, flashes, arcs, regions, polarity and drill tools; a region with
 TO.N begins a zone of the net.
-The layer record comes from TF.FileFunction (Drill for a drill file).
+The layer record is
+.I layer
+if
+.B \-l
+says one, else of TF.FileFunction (Drill for a drill file), else
+guessed from the file name's extension, as Protel and OrCAD name the
+files and KiCad's gerbview reads them, with a note on stderr:
+.PP
+.RS
+.nf
+GTL TOP CMP     F.Cu            GBL BOT SOL     B.Cu
+GTO SST PLC     F.Silkscreen    GBO SSB PLS     B.Silkscreen
+GTS SMT STC     F.Mask          GBS SMB STS     B.Mask
+GTP             F.Paste         GBP             B.Paste
+GKO GM1         Edge.Cuts       DRL XLN TAP TXT NC  Drill
+.fi
+.RE
+.PP
+in either case; else there is none.
 .PP
 A drill file has a header (M48 to % or M95), or none: tools and holes
 alone on lines of their own, a tool's size (T1C0.025) said where it is

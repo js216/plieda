@@ -2,7 +2,7 @@
 // gbrvec.c -- Turn a Gerber or Excellon file into plain vectors
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: gbrvec FILE > FILE.vec
+// Usage: gbrvec [-l LAYER] FILE > FILE.vec
 //
 // Reads an RS-274X (Gerber) file, or an Excellon drill file, and writes
 // what it draws as vec(5): one record per line, in mm,
@@ -1152,11 +1152,50 @@ static char *read_all(const struct gbr *g)
 	return text;
 }
 
-// Writes the layer of the file, if it names one.
-static void write_layer(const char *text)
+// The layer the extension of the file's name tells, by the habits of
+// Protel and OrCAD that KiCad's gerbview follows, or NULL.
+static const char *guess_layer(const char *file)
+{
+	static const char *const ext[][2] = {
+		{ "gtl", "F.Cu" },	   { "top", "F.Cu" },
+		{ "cmp", "F.Cu" },	   { "gbl", "B.Cu" },
+		{ "bot", "B.Cu" },	   { "sol", "B.Cu" },
+		{ "gto", "F.Silkscreen" }, { "sst", "F.Silkscreen" },
+		{ "plc", "F.Silkscreen" }, { "gbo", "B.Silkscreen" },
+		{ "ssb", "B.Silkscreen" }, { "pls", "B.Silkscreen" },
+		{ "gts", "F.Mask" },	   { "smt", "F.Mask" },
+		{ "stc", "F.Mask" },	   { "gbs", "B.Mask" },
+		{ "smb", "B.Mask" },	   { "sts", "B.Mask" },
+		{ "gtp", "F.Paste" },	   { "gbp", "B.Paste" },
+		{ "gko", "Edge.Cuts" },	   { "gm1", "Edge.Cuts" },
+		{ "drl", "Drill" },	   { "xln", "Drill" },
+		{ "tap", "Drill" },	   { "txt", "Drill" },
+		{ "nc", "Drill" },
+	};
+	const char *slash = strrchr(file, '/');
+	const char *dot = strrchr(slash ? slash : file, '.');
+
+	for (size_t i = 0; dot && i < sizeof ext / sizeof ext[0]; i++) {
+		const char *a = dot + 1;
+		const char *b = ext[i][0];
+
+		for (; *a && tolower((unsigned char)*a) == *b; a++, b++) {
+		}
+		if (!*a && !*b) {
+			return ext[i][1];
+		}
+	}
+	return NULL;
+}
+
+// Writes the layer of the file: the one said (NULL for none), else the
+// one its file function names (Drill for a drill file), else the one
+// its extension tells, noted on stderr.
+static void write_layer(const char *file, const char *text, const char *said)
 {
 	const char *key = "TF.FileFunction,";
 	const char *fn = strstr(text, key);
+	const char *guess = NULL;
 	char layer[LAYER_LEN] = "";
 
 	if (fn) {
@@ -1164,6 +1203,16 @@ static void write_layer(const char *text)
 	}
 	if (is_excellon(text)) {
 		(void)snprintf(layer, sizeof layer, "Drill");
+	}
+	if (said) {
+		(void)snprintf(layer, sizeof layer, "%s", said);
+	}
+	guess = *layer ? NULL : guess_layer(file);
+	if (guess) {
+		(void)snprintf(layer, sizeof layer, "%s", guess);
+		(void)fprintf(stderr,
+			      "%s: note: layer %s, guessed from the name\n",
+			      file, layer);
 	}
 	if (*layer) {
 		printf("layer %s\n", layer);
@@ -1174,9 +1223,16 @@ int main(int argc, char **argv)
 {
 	struct gbr g;
 	char *text = NULL;
+	const char *said = NULL;
 
-	if (argc != 2) {
-		(void)fprintf(stderr, "usage: gbrvec FILE > FILE.vec\n");
+	if (argc == 4 && !strcmp(argv[1], "-l") && *argv[2]) {
+		said = argv[2];
+		argv += 2;
+		argc -= 2;
+	}
+	if (argc != 2 || argv[1][0] == '-') {
+		(void)fprintf(stderr,
+			      "usage: gbrvec [-l LAYER] FILE > FILE.vec\n");
 		return 2;
 	}
 	memset(&g, 0, sizeof g);
@@ -1187,7 +1243,7 @@ int main(int argc, char **argv)
 	text = read_all(&g);
 	printf("# vec of %s\n",
 	       strrchr(g.file, '/') ? strrchr(g.file, '/') + 1 : g.file);
-	write_layer(text);
+	write_layer(g.file, text, said);
 	if (is_excellon(text)) {
 		excellon(&g, text);
 	} else if (!strstr(text, "%FS")) {
