@@ -43,7 +43,8 @@
 // outlines (outlines at first), each zone polygon edged either way by
 // its outline and short hatch marks inside it, as KiCad's; r shows the
 // side seen as the board is made (realistic, in the colors of KiCad's
-// 3D viewer), and again the layers; Esc clears the part and the track
+// 3D viewer), and again the layers, each view with its own layers shown
+// and hidden; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
 // are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" (the
@@ -239,11 +240,14 @@ struct names {
 // shows it (0: always shown), its side (1 the top, a layer F.*, -1 the
 // bottom, B.*, 0 neither), its color and opacity, its names (copper
 // only), and the zones of the net selected whole, as sel_file holds a
-// zone's.
+// zone's.  Shown, was and rank are of the view showing, the layers' or
+// the realistic; oshown, owas and orank the same of the other, each
+// view keeping its own.
 struct layer {
 	struct vg_file f, netz;
-	int shown, was, key, side;
+	int shown, was, key, side, oshown, owas;
 	size_t rank; // Its place in the order of drawing, the highest on top.
+	size_t orank;
 	double rgba[4];
 	struct names *names;
 };
@@ -288,9 +292,8 @@ struct pcbv {
 	// (smask 0: anywhere).
 	int real, plain;
 	unsigned sref, smask;
-	// Whether r has been pressed: the first time, it hides the layers
-	// not of the board as made (courtyards, paste, those not known).
-	int real_seen;
+	// Whether the other view shows the layer on top alone (solo).
+	int osolo;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 
@@ -998,17 +1001,47 @@ static void real_others(struct pcbv *pv)
 	}
 }
 
-// r: the realistic view, the first time the layers not of the board as
-// made hidden; again, the layers' view.
+// r: the realistic view, or the layers' view, each with the layers it
+// shows, as it left them.
 static void real_key(struct pcbv *pv)
 {
+	int t = pv->solo;
+
 	pv->real = !pv->real;
-	for (size_t i = 0; pv->real && !pv->real_seen && i < pv->nls; i++) {
-		if (!physical(&pv->ls[i])) {
-			pv->ls[i].shown = 0;
+	pv->solo = pv->osolo;
+	pv->osolo = t;
+	for (size_t i = 0; i < pv->nls; i++) {
+		struct layer *l = &pv->ls[i];
+		size_t r = l->rank;
+
+		t = l->shown;
+		l->shown = l->oshown;
+		l->oshown = t;
+		t = l->was;
+		l->was = l->owas;
+		l->owas = t;
+		l->rank = l->orank;
+		l->orank = r;
+	}
+}
+
+// The realistic view's layers as at first, its own (shown if the view
+// shows, else other): those of the board as made shown, the rest
+// (courtyards, paste, those not known) hidden, in the files' order.
+static void real_defaults(struct pcbv *pv)
+{
+	for (size_t i = 0; i < pv->nls; i++) {
+		struct layer *l = &pv->ls[i];
+		int on = physical(l);
+
+		if (pv->real) {
+			l->shown = l->was = on;
+			l->rank = i;
+		} else {
+			l->oshown = l->owas = on;
+			l->orank = i;
 		}
 	}
-	pv->real_seen |= pv->real;
 }
 
 static void real_draw(struct pcbv *pv)
@@ -2716,6 +2749,7 @@ static void reload(struct vg *vg)
 			style(in[i], &pv->ls[i]);
 		}
 		mirror(pv);
+		real_defaults(pv);
 	}
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
@@ -2834,6 +2868,9 @@ int main(int argc, char **argv)
 	free((void *)in);
 	free((void *)buf);
 	mirror(&ctx);
+	if (!ctx.vg.waiting) {
+		real_defaults(&ctx);
+	}
 	make_via_names(&ctx);
 	layers_box(&ctx, box);
 	vg_loop(&ctx.vg, ctx.vg.waiting ? nothing : box);
