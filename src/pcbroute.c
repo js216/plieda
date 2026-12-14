@@ -2152,21 +2152,44 @@ static void tell_illegal(struct router *rt, const struct conn *cn,
 // lies on a zone of its net as laid (pcb_track_zoned): the zone joins
 // the copper on either side of it, which ends in the zone, so the
 // segment would double it; the rest of the track stays, in pieces.
+// Whether track t is of this round's copper: a block's is as its
+// section has it.
+static int ours_track(const struct router *rt, const struct pcb_track *t)
+{
+	return t->link >= 0 &&
+	       ((size_t)t->link < rt->ours || (size_t)t->link >= rt->nkept);
+}
+
 static void unzone(struct router *rt)
 {
-	struct pcb_area *a = pcb_areas(&rt->b, 0);
+	char *need = pcb_alloc(rt->b.nregion + 1);
+	struct pcb_area *a = NULL;
 	size_t k = 0;
+	int any = 0;
 
+	// Only the areas a track of the round could lie on are laid
+	// (pcb_track_zoned looks at no other): none, often.
+	memset(need, 0, rt->b.nregion + 1);
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		for (size_t l = 0; ours_track(rt, t) && l < rt->b.nregion;
+		     l++) {
+			const struct pcb_region *r = &rt->b.region[l];
+
+			need[l] |= (char)(r->area && r->net == t->net &&
+					  r->layer == t->layer);
+			any |= need[l];
+		}
+	}
+	a = any ? pcb_areas_of(&rt->b, 0, need) : NULL;
+	free(need);
+	for (size_t i = 0; a && i < rt->b.ntrack; i++) {
 		struct pcb_track *t = &rt->b.track_[i];
 		struct pcb_track rest = *t;
 		size_t j = 0;
 
-		// A block's copper is as its section has it.
-		if (t->link < 0 ||
-		    ((size_t)t->link >= rt->ours &&
-		     (size_t)t->link < rt->nkept) ||
-		    !pcb_track_zoned(&rt->b, a, t, &j)) {
+		if (!ours_track(rt, t) || !pcb_track_zoned(&rt->b, a, t, &j)) {
 			continue;
 		}
 		// Segment j goes: the points after it make a track of their

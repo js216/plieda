@@ -5624,17 +5624,36 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 
 struct pcb_area *pcb_areas(const struct pcb *b, int planes)
 {
+	return pcb_areas_of(b, planes, NULL);
+}
+
+struct pcb_area *pcb_areas_of(const struct pcb *b, int planes, const char *need)
+{
 	struct pcb_area *a = pcb_alloc((b->nregion + 1) * sizeof *a);
+	char *lay = pcb_alloc(b->nregion + 1);
 
 	memset(a, 0, (b->nregion + 1) * sizeof *a);
+	// An area is laid round those before it on its layer (pour): each
+	// of them is laid too.
+	for (size_t i = b->nregion; i-- > 0;) {
+		const struct pcb_region *r = &b->region[i];
+
+		lay[i] = (char)(!need || need[i]);
+		for (size_t j = i + 1; !lay[i] && r->area && j < b->nregion;
+		     j++) {
+			lay[i] = (char)(lay[j] && b->region[j].area &&
+					b->region[j].layer == r->layer);
+		}
+	}
 	for (size_t i = 0; i < b->nregion; i++) {
 		const struct pcb_region *r = &b->region[i];
 
-		if (!r->open && !r->whole && r->box[2] >= r->box[0] &&
+		if (lay[i] && !r->open && !r->whole && r->box[2] >= r->box[0] &&
 		    (r->area || planes)) {
 			a[i] = pour(b, r, a);
 		}
 	}
+	free(lay);
 	return a;
 }
 

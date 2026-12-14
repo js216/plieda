@@ -602,6 +602,10 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 // plane over things; of any other region none (no rings).  Freed by
 // pcb_free_areas.
 struct pcb_area *pcb_areas(const struct pcb *b, int planes);
+// The same, of the regions i with need[i] only (all, for need NULL): the
+// copper of each of them as pcb_areas lays it, of the others none.
+struct pcb_area *pcb_areas_of(const struct pcb *b, int planes,
+			      const char *need);
 void pcb_free_areas(const struct pcb *b, struct pcb_area *a);
 // The spokes that join pad k of part q to zone r, a pad pcb_spoked: of
 // the copper a as laid, or for a whole plane (a NULL) of the plane as
