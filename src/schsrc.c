@@ -7342,13 +7342,40 @@ static void place_block(struct reader *rd, size_t k)
 	to_corner(rd, k);
 }
 
+// Whether an align statement lines a part of unit u up with a part of
+// another unit that stands, or with a pin of one: where the block
+// stands across that line is fixed already.
+static int lined_now(const struct reader *rd, size_t u)
+{
+	for (size_t i = 0; i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int x = 0; a->way < 0 && x < a->n * a->n; x++) {
+			long m = a->part[x / a->n];
+			long r = a->part[x % a->n];
+			long p = a->pin[x % a->n];
+			long o = p >= 0 ? (long)rd->pins[p].part : r;
+
+			if (m >= 0 && o >= 0 && unit_of(rd, (size_t)m) == u &&
+			    unit_of(rd, (size_t)o) != u && rd->placed[o]) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // The part that started the next block to place: the first in the
 // source, placed of a part or a group, whose part stands, or all the
-// parts of whose group stand; if there is none, the first placed
-// against nothing; or -1.  done tells the blocks placed, by unit.
+// parts of whose group stand, one an align statement lines up with what
+// stands (lined_now) before any other, so its line is taken before a
+// block placed after it could stand on it; if there is none, the first
+// placed against nothing; or -1.  done tells the blocks placed, by
+// unit.
 static long next_block(const struct reader *rd, const int *done)
 {
 	long root = -1;
+	long first = -1;
 
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		const struct place *pl = &rd->places[k];
@@ -7369,11 +7396,15 @@ static long next_block(const struct reader *rd, const int *done)
 				stands = 0;
 			}
 		}
-		if (pl->group ? stands : rd->placed[pl->part]) {
+		if (!(pl->group ? stands : rd->placed[pl->part])) {
+			continue;
+		}
+		if (lined_now(rd, u)) {
 			return (long)k;
 		}
+		first = first < 0 ? (long)k : first;
 	}
-	return root;
+	return first >= 0 ? first : root;
 }
 
 // Places the blocks against each other, each whole, one at a time.

@@ -424,6 +424,10 @@ part.
 Each block is laid out alone, then placed whole against earlier blocks
 and moved its way until clear (within 80 units); an edit moves only its
 own block and those after it.
+The blocks are placed in source order as their parts or groups come to
+stand, but one an align statement lines up with what stands already
+goes before the others, so the line it stands on is taken before a
+block placed after it could stand there.
 A block placed of a part that moves past a block other than that
 part's is told in a warning naming both and how far it moved.
 .SS Wires and flags
