@@ -232,6 +232,8 @@ enum {
 // The most runs of a track laid anew at once with fewer
 // (straighten_track).
 #define STRAIGHT_RUNS 8
+// The most ways round a jog tried (pcb_jog_ways).
+#define JOG_WAYS 32
 // The share of the round's budget past which no copper is tidied.
 #define TIDY_BUDGET 0.75
 enum {
@@ -8927,6 +8929,115 @@ static size_t straighten_track(struct router *rt, const struct net_pads *np,
 	return was - t->n;
 }
 
+// Whether run k of the points xy of the track of mt is a jog: shorter
+// than the track is wide, and not in one pad or via of its net, whose
+// copper it is.
+static int is_jog(const struct miter *mt, const double *xy, size_t k)
+{
+	const double *a = xy + (2 * k);
+	struct pcb_seg sa = { { a[0], a[1] }, { a[0], a[1] } };
+	struct pcb_seg sc = { { a[2], a[3] }, { a[2], a[3] } };
+	struct pcb_piece pa = pcb_new_piece(mt->t->net, mt->t->layer, sa, 0);
+	struct pcb_piece pc = pcb_new_piece(mt->t->net, mt->t->layer, sc, 0);
+
+	if (hypot(a[2] - a[0], a[3] - a[1]) >= mt->t->w - SAME) {
+		return 0;
+	}
+	for (size_t j = 0; j < mt->nown; j++) {
+		if (mt->kind[j] != OWN_RUN &&
+		    pcb_gap(&pa, &mt->own[j]) < PCB_TOUCH &&
+		    pcb_gap(&pc, &mt->own[j]) < PCB_TOUCH) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// The jogs (is_jog) of the points xy (n of them) of the track of mt.
+static size_t jogs(const struct miter *mt, const double *xy, size_t n)
+{
+	size_t c = 0;
+
+	for (size_t k = 0; k + 1 < n; k++) {
+		c += is_jog(mt, xy, k) != 0;
+	}
+	return c;
+}
+
+// Whether way w round a jog of the track of mt leaves it fewer runs, or
+// as many and fewer jogs (jogs); laid in buf.
+static int unjogs(const struct miter *mt, const struct pcb_jog_way *w,
+		  double *buf)
+{
+	size_t m = 0;
+
+	for (size_t k = 0; k < w->i; k++) {
+		put_point(buf, &m, mt->p + (2 * k));
+	}
+	for (size_t k = 0; k < w->nq; k++) {
+		put_point(buf, &m, w->q + (2 * k));
+	}
+	for (size_t k = w->j + 1; k < mt->n; k++) {
+		put_point(buf, &m, mt->p + (2 * k));
+	}
+	return m < mt->n ||
+	       (m == mt->n && jogs(mt, buf, m) < jogs(mt, mt->p, mt->n));
+}
+
+// Lays track i anew without its jogs (is_jog), one at a time, by the
+// first way round it (pcb_jog_ways) that leaves the track fewer runs,
+// or as many and fewer jogs (unjogs), and keeps every rule (span_ok),
+// while one does; returns the jogs gone.
+static size_t unjog_track(struct router *rt, const struct net_pads *np,
+			  size_t i, int edge)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+	struct pcb_jog_way way[JOG_WAYS];
+	struct miter mt;
+	double *buf = NULL;
+	size_t had = 0;
+	size_t now = 0;
+	int more = 1;
+
+	if (t->n < 3) {
+		return 0;
+	}
+	miter_open(rt, np, &mt, t, edge);
+	had = jogs(&mt, mt.p, mt.n);
+	buf = pcb_alloc(2 * (t->n + PCB_JOG_REACH + 3) * sizeof *buf);
+	while (more && had) {
+		more = 0;
+		for (size_t k = 0; !more && k + 1 < mt.n; k++) {
+			size_t nw = 0;
+
+			if (!is_jog(&mt, mt.p, k)) {
+				continue;
+			}
+			nw = pcb_jog_ways(mt.p, mt.n, k, way, JOG_WAYS);
+			for (size_t w = 0; !more && w < nw; w++) {
+				// mt.out holds the points once they
+				// change: tried in mt.try.
+				more = unjogs(&mt, &way[w], buf) &&
+				       span_ok(rt, &mt, way[w].i, way[w].j,
+					       way[w].q, way[w].nq);
+			}
+		}
+	}
+	free(buf);
+	if (mt.p != t->xy) {
+		now = jogs(&mt, mt.p, mt.n);
+		free(t->xy);
+		t->xy = mt.out;
+		t->n = mt.n;
+		mt.out = NULL;
+		pcb_index_stale(&rt->b);
+	} else {
+		now = had;
+	}
+	miter_close(&mt);
+	return had > now ? had - now : 0;
+}
+
 // Whether the cut of corner k from a to c keeps every rule: the point
 // of the corner may go (point_free, in no pad of its net at all), the
 // copper joined as it was (keeps_joins), its run at 45 degrees legal
@@ -9462,21 +9573,22 @@ static int tidier(const struct router *rt, size_t l,
 }
 
 // Tidies the copper of connection l: in the first pass each track laid
-// with the fewest runs that keep every rule (straighten_track), then
-// each corner at right angles cut with a run at 45 degrees where it
-// fits (miter_track), else by moving a run out (push_track), and the
-// corners that leaves cut; in later passes each cut cut anew concentric
-// with the one inside it (recut_track).  The connection is then held
-// to every rule of its copper as a whole (pcb_link_legal), and each
-// track to no more sharp turns or short runs (no_worse), else laid back
-// as it was.  Adds the runs taken off, the corners cut and those cut
-// anew to got.
+// with the fewest runs that keep every rule (straighten_track) and
+// without its jogs (unjog_track), then each corner at right angles cut
+// with a run at 45 degrees where it fits (miter_track), else by moving
+// a run out (push_track), and the corners that leaves cut; in later
+// passes each cut cut anew concentric with the one inside it
+// (recut_track).  The connection is then held to every rule of its
+// copper as a whole (pcb_link_legal), and each track to no more sharp
+// turns or short runs (no_worse), else laid back as it was.  Adds the
+// runs taken off, the corners cut, those cut anew and the jogs gone to
+// got.
 static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
-		      int pass, size_t got[3])
+		      int pass, size_t got[4])
 {
 	struct pcb_track *was = NULL;
 	size_t nwas = 0;
-	size_t did[2] = { 0, 0 };
+	size_t did[3] = { 0, 0, 0 };
 
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		struct pcb_track t = rt->b.track_[i];
@@ -9494,13 +9606,14 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 			continue;
 		}
 		did[0] += straighten_track(rt, np, i, !alone(rt));
+		did[2] += unjog_track(rt, np, i, !alone(rt));
 		did[1] += miter_track(rt, np, i, !alone(rt));
 		pushed = push_track(rt, np, i, !alone(rt));
 		if (pushed) {
 			did[1] += pushed + miter_track(rt, np, i, !alone(rt));
 		}
 	}
-	if ((did[0] || did[1]) &&
+	if ((did[0] || did[1] || did[2]) &&
 	    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
 	     !tidier(rt, l, was))) {
 		size_t k = 0;
@@ -9515,7 +9628,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 			}
 		}
 		pcb_index_stale(&rt->b);
-		did[0] = did[1] = 0;
+		did[0] = did[1] = did[2] = 0;
 	}
 	for (size_t k = 0; k < nwas; k++) {
 		free(was[k].xy);
@@ -9523,6 +9636,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	free(was);
 	got[0] += did[0];
 	got[pass ? 2 : 1] += did[1];
+	got[3] += did[2];
 }
 
 // Tidies the round's copper, kept or laid anew, connection by
@@ -9532,7 +9646,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 static void tidy(struct router *rt)
 {
 	struct net_pads np;
-	size_t got[3] = { 0, 0, 0 };
+	size_t got[4] = { 0, 0, 0, 0 };
 	size_t recut = 1;
 
 	net_pads(&rt->b, &np);
@@ -9557,9 +9671,10 @@ static void tidy(struct router *rt)
 	free(np.npad);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr,
-			      "%s: %zu runs taken off tracks, %zu corners cut "
-			      "at 45 degrees, %zu cut anew concentric\n",
-			      rt->b.file, got[0], got[1], got[2]);
+			      "%s: %zu runs taken off tracks, %zu jogs, %zu "
+			      "corners cut at 45 degrees, %zu cut anew "
+			      "concentric\n",
+			      rt->b.file, got[0], got[3], got[1], got[2]);
 	}
 }
 

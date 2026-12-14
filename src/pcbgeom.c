@@ -1252,6 +1252,187 @@ int pcb_short_run(double dx, double dy)
 	return hypot(dx, dy) < PCB_SHORT_RUN - PCB_SLACK;
 }
 
+// Appends point q to the points xy (*m of them), unless it is the last.
+static void jog_put(double *xy, size_t *m, const double *q)
+{
+	if (*m && hypot(xy[(2 * *m) - 2] - q[0], xy[(2 * *m) - 1] - q[1]) <
+			  PCB_SLACK) {
+		return;
+	}
+	xy[2 * *m] = q[0];
+	xy[(2 * *m) + 1] = q[1];
+	(*m)++;
+}
+
+// Of the points xy (n of them), the turns at right angles into c[0],
+// the sharp turns (pcb_sharp_turn) into c[1].
+static void jog_turns(const double *xy, size_t n, size_t c[2])
+{
+	c[0] = c[1] = 0;
+	for (size_t k = 1; k + 1 < n; k++) {
+		const double *a = xy + (2 * k) - 2;
+		double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2],
+				a[5] - a[3] };
+		double l = hypot(d[0], d[1]) * hypot(d[2], d[3]);
+
+		c[0] += fabs((d[0] * d[2]) + (d[1] * d[3])) <= PCB_SQUARE * l;
+		c[1] += pcb_sharp_turn(xy, k) != 0;
+	}
+}
+
+// Drops each point of q (*nq of them) but the first and the last where
+// its runs go on the one way: one run.
+static void jog_straight(double *q, size_t *nq)
+{
+	size_t m = 1;
+
+	for (size_t k = 1; k < *nq; k++) {
+		const double *a = q + (2 * m) - 2;
+		const double *c = q + (2 * k) + 2;
+		double d[4] = { q[2 * k] - a[0], q[(2 * k) + 1] - a[1],
+				c[0] - q[2 * k], c[1] - q[(2 * k) + 1] };
+
+		if (k + 1 < *nq &&
+		    fabs((d[0] * d[3]) - (d[1] * d[2])) <=
+			    PCB_SQUARE * hypot(d[0], d[1]) *
+				    hypot(d[2], d[3]) &&
+		    (d[0] * d[2]) + (d[1] * d[3]) > 0) {
+			continue;
+		}
+		q[2 * m] = q[2 * k];
+		q[(2 * m) + 1] = q[(2 * k) + 1];
+		m++;
+	}
+	*nq = m;
+}
+
+// Keeps way w of the track along points xy (n of them), turning as
+// often as c (jog_turns), in way[*got] if it lays each run square and
+// turns no more often (up to max).
+static void jog_keep(const double *xy, size_t n, const size_t c[2],
+		     struct pcb_jog_way *w, struct pcb_jog_way *way,
+		     size_t *got, size_t max)
+{
+	double *all = NULL;
+	size_t m = 0;
+	size_t d[2];
+
+	jog_straight(w->q, &w->nq);
+	if (*got >= max || w->nq < 2) {
+		return;
+	}
+	for (size_t k = 1; k < w->nq; k++) {
+		if (!pcb_square_run(w->q[2 * k] - w->q[(2 * k) - 2],
+				    w->q[(2 * k) + 1] - w->q[(2 * k) - 1])) {
+			return;
+		}
+	}
+	all = pcb_alloc(2 * (n + PCB_JOG_REACH + 3) * sizeof *all);
+	for (size_t k = 0; k < w->i; k++) {
+		jog_put(all, &m, xy + (2 * k));
+	}
+	for (size_t k = 0; k < w->nq; k++) {
+		jog_put(all, &m, w->q + (2 * k));
+	}
+	for (size_t k = w->j + 1; k < n; k++) {
+		jog_put(all, &m, xy + (2 * k));
+	}
+	jog_turns(all, m, d);
+	free(all);
+	if (d[0] <= c[0] && d[1] <= c[1]) {
+		way[(*got)++] = *w;
+	}
+}
+
+size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
+		    struct pcb_jog_way *way, size_t max)
+{
+	const double v[2] = { xy[(2 * k) + 2] - xy[2 * k],
+			      xy[(2 * k) + 3] - xy[(2 * k) + 1] };
+	size_t got = 0;
+	size_t c[2];
+
+	if (k + 1 >= n) {
+		return 0;
+	}
+	jog_turns(xy, n, c);
+	// Joins, the fewest runs first: one straight run, then two at 45
+	// degrees, the run along x or y first or last.
+	for (size_t runs = 1; runs <= 2; runs++) {
+		for (size_t i = k >= 2 ? k - 2 : 0; i <= k; i++) {
+			for (size_t j = k + 1; j < n && j <= k + 3; j++) {
+				const double *a = xy + (2 * i);
+				const double *e = xy + (2 * j);
+				double dx = e[0] - a[0];
+				double dy = e[1] - a[1];
+				int alx = fabs(dx) >= fabs(dy);
+				double lng = alx ? fabs(dx) : fabs(dy);
+				double sht = alx ? fabs(dy) : fabs(dx);
+				double u[2] = { alx ? (dx < 0 ? -1 : 1) : 0,
+						alx ? 0 : (dy < 0 ? -1 : 1) };
+				double s[2] = { lng - sht, 0 };
+
+				if (j - i <= runs ||
+				    (runs == 1) != pcb_square_run(dx, dy)) {
+					continue;
+				}
+				for (size_t f = 0; f < runs; f++) {
+					struct pcb_jog_way w = {
+						i, j, 0, 0, { 0 }
+					};
+					double b[2] = { a[0] + (s[f] * u[0]),
+							a[1] + (s[f] * u[1]) };
+
+					jog_put(w.q, &w.nq, a);
+					if (runs == 2) {
+						jog_put(w.q, &w.nq, b);
+					}
+					jog_put(w.q, &w.nq, e);
+					jog_keep(xy, n, c, &w, way, &got, max);
+				}
+			}
+		}
+	}
+	// The jog moved to the end, then to the start.
+	if (k + 2 < n) {
+		struct pcb_jog_way w = { k ? k - 1 : k, n - 1, 0, 1, { 0 } };
+
+		if (w.j - w.i <= PCB_JOG_REACH + 1) {
+			for (size_t m = w.i; m <= k; m++) {
+				jog_put(w.q, &w.nq, xy + (2 * m));
+			}
+			for (size_t m = k + 2; m < n; m++) {
+				double q[2] = { xy[2 * m] - v[0],
+						xy[(2 * m) + 1] - v[1] };
+
+				jog_put(w.q, &w.nq, q);
+			}
+			jog_put(w.q, &w.nq, xy + (2 * n) - 2);
+			jog_keep(xy, n, c, &w, way, &got, max);
+		}
+	}
+	if (k > 0) {
+		struct pcb_jog_way w = {
+			0, k + 2 < n ? k + 2 : k + 1, 0, -1, { 0 }
+		};
+
+		if (w.j - w.i <= PCB_JOG_REACH + 1) {
+			jog_put(w.q, &w.nq, xy);
+			for (size_t m = 0; m <= k; m++) {
+				double q[2] = { xy[2 * m] + v[0],
+						xy[(2 * m) + 1] + v[1] };
+
+				jog_put(w.q, &w.nq, q);
+			}
+			for (size_t m = k + 1; m <= w.j; m++) {
+				jog_put(w.q, &w.nq, xy + (2 * m));
+			}
+			jog_keep(xy, n, c, &w, way, &got, max);
+		}
+	}
+	return got;
+}
+
 int pcb_exit_axes(const struct pcb_spot *s)
 {
 	double e[2][2];

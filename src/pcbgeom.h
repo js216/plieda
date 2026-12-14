@@ -145,6 +145,28 @@ int pcb_square_run(double dx, double dy);
 int pcb_sharp_turn(const double *xy, size_t k);
 // Whether a run dx dy of a track is short: under PCB_SHORT_RUN long.
 int pcb_short_run(double dx, double dy);
+// The most runs of a track pcb_jog_ways moves with a jog.
+#define PCB_JOG_REACH 6
+// A way round a jog: points i to j of a track give way to the points q
+// (nq of them, q[0] point i and the last point j); joined, the jog
+// gone (0), or the jog moved to the track's end (1) or start (-1).
+struct pcb_jog_way {
+	size_t i, j, nq;
+	int moved;
+	double q[2 * (PCB_JOG_REACH + 3)];
+};
+// The ways to lay the track along points xy (n of them) without its run
+// k (from point k to k + 1) where it is, the rest as it is, each run
+// along x or y or at 45 degrees and none longer: a join of fewer runs
+// from point k or one of the two before it to point k + 1 or one of the
+// two after it, one straight run or two meeting at 45 degrees; else the
+// jog moved to an end of the track, the runs on that side (up to
+// PCB_JOG_REACH) moved by it; runs going on one way made one; each with
+// no more turns at right angles or sharp (pcb_sharp_turn) than the
+// track has.  Up to max of them into way, joins first, the fewest runs
+// first; returns their number.
+size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
+		    struct pcb_jog_way *way, size_t max);
 // The axes a track leaves pad s along: 1 x, 2 y, 3 either.
 int pcb_exit_axes(const struct pcb_spot *s);
 // How far a track w wide from point p of pad s runs straight the way
