@@ -129,7 +129,8 @@ static int quotable(char **w, int n)
 		return 1;
 	}
 	if (n < 2 || !strcmp(w[0], "note") || !strcmp(w[0], "layout") ||
-	    !strcmp(w[0], "title") || !strcmp(w[0], "field")) {
+	    !strcmp(w[0], "text") || !strcmp(w[0], "title") ||
+	    !strcmp(w[0], "field")) {
 		return 0;
 	}
 	return !strcmp(w[n - 1], "field") || !strcmp(w[n - 1], "show") ||
@@ -1269,7 +1270,7 @@ struct later {
 	int straight; // Of a wire, whether it is said straight.
 };
 
-enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE, NAME };
+enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE, NAME, TEXT };
 
 static const int way_dx[4] = { 1, 0, -1, 0 };
 static const int way_dy[4] = { 0, 1, 0, -1 };
@@ -8860,6 +8861,8 @@ static void read_align(struct reader *rd, char **w, int n)
 	rd->aligns[rd->naligns++] = a;
 }
 
+static void read_text(struct reader *rd, char **w, int n);
+
 static void read_statement(struct reader *rd, char **w, int n)
 {
 	if (!strcmp(w[0], "group") && n == 2) {
@@ -8886,6 +8889,8 @@ static void read_statement(struct reader *rd, char **w, int n)
 		read_centre(rd, w, n);
 	} else if (!strcmp(w[0], "bus")) {
 		read_bus(rd, w, n);
+	} else if (!strcmp(w[0], "text")) {
+		read_text(rd, w, n);
 	} else if (!strcmp(w[0], "unit")) {
 		read_unit(rd, w, n);
 	} else if (!strcmp(w[0], "align")) {
@@ -9009,6 +9014,57 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	}
 }
 
+// text at PIN TEXT: TEXT printed on the wire of PIN, as a name
+// statement writes a name, naming nothing; text TEXT, in a group: TEXT
+// printed by the group's parts, as its title.
+static void read_text(struct reader *rd, char **w, int n)
+{
+	if (n >= 4 && !strcmp(w[1], "at")) {
+		struct later l = new_later(rd, TEXT);
+
+		l.ref[0] = sch_strdup(w[2]);
+		l.name = join(w + 3, n - 3);
+		push_later(rd, &l);
+	} else if (n >= 2 && rd->depth && strcmp(w[1], "at") != 0) {
+		struct sch_text t;
+
+		for (size_t i = 0; i < rd->s->ntext; i++) {
+			if (!strcmp(rd->s->text[i].group, rd->group_path)) {
+				fault(rd->faults,
+				      "%s: the group has a text already "
+				      "(line %d)",
+				      rd->where, rd->s->text[i].line);
+				return;
+			}
+		}
+		t.group = sch_strdup(rd->group_path);
+		t.text = join(w + 1, n - 1);
+		t.line = rd->line_no;
+		rd->s->text =
+			grow(rd->s->text, rd->s->ntext, sizeof *rd->s->text);
+		rd->s->text[rd->s->ntext++] = t;
+	} else {
+		fault(rd->faults,
+		      "%s: text at PIN TEXT, or text TEXT inside a group",
+		      rd->where);
+	}
+}
+
+// Keeps the text statement l for the drawing, on the wire of pin pid.
+static void text_pin(struct reader *rd, size_t pid, const struct later *l)
+{
+	struct sch_netname nn;
+
+	nn.text = sch_strdup(l->name);
+	nn.part = rd->pins[pid].part;
+	nn.pin = rd->pins[pid].pin;
+	nn.line = l->line;
+	nn.note = 1;
+	rd->s->netname =
+		grow(rd->s->netname, rd->s->nnetname, sizeof *rd->s->netname);
+	rd->s->netname[rd->s->nnetname++] = nn;
+}
+
 // Gives pin pid the name of the name statement l, and keeps the
 // statement for the drawing; one name to a pin.
 static void name_pin(struct reader *rd, size_t pid, const struct later *l)
@@ -9027,6 +9083,7 @@ static void name_pin(struct reader *rd, size_t pid, const struct later *l)
 	nn.part = r->part;
 	nn.pin = r->pin;
 	nn.line = l->line;
+	nn.note = 0;
 	rd->s->netname =
 		grow(rd->s->netname, rd->s->nnetname, sizeof *rd->s->netname);
 	rd->s->netname[rd->s->nnetname++] = nn;
@@ -9319,6 +9376,8 @@ static void resolve_later(struct reader *rd, size_t i)
 		q->nc[rd->pins[a].pin] = 1;
 	} else if (l->kind == NAME) {
 		name_pin(rd, (size_t)a, l);
+	} else if (l->kind == TEXT) {
+		text_pin(rd, (size_t)a, l);
 	} else {
 		flag_pin(rd, (size_t)a, (struct flag_of){ l->ref[1], l->name });
 	}
@@ -9884,7 +9943,7 @@ static void count_part(struct reader *rd, char **w, int n)
 	static const char *const said[] = {
 		"group", "end",	   "note",   "port",  "nc",    "class",
 		"about", "wire",   "field",  "title", "sheet", "scale",
-		"badge", "layout", "centre", "bus",   "unit"
+		"badge", "layout", "centre", "bus",   "unit",  "text"
 	};
 	const struct sch_shape *sh = NULL;
 	const char *value = NULL;

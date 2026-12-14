@@ -3958,8 +3958,9 @@ static void place_name(struct draw *dr, size_t n)
 	}
 	if (!name_wire(dr, n, at, in)) {
 		draw_fault(NAN, NAN,
-			   "%s:%d: no wire leaves the pin of name %s, page %d",
-			   dr->sch.file, nn->line, nn->text, dr->sch.page);
+			   "%s:%d: no wire leaves the pin of %s %s, page %d",
+			   dr->sch.file, nn->line, nn->note ? "text" : "name",
+			   nn->text, dr->sch.page);
 		dr->failed = 1;
 		free(in);
 		return;
@@ -5244,6 +5245,75 @@ static void write_notes(struct draw *dr, const double room[4])
 	about_records(dr);
 }
 
+// Writes the text of each text statement of a group, its title, by
+// the group's parts as its note badges stand (group_box): on the side
+// its badge statement says, else above, centred on the box, a half unit
+// further out each step till it is clear of all that is drawn, the
+// notes' boxes and the titles before it (note_clear); without room, a
+// warning.
+static void write_titles(struct draw *dr, const double room[4])
+{
+	const double r[4] = { (room[0] - dr->ox) / dr->sc,
+			      (room[1] - dr->oy) / dr->sc,
+			      (room[2] - dr->ox) / dr->sc,
+			      (room[3] - dr->oy) / dr->sc };
+	size_t first = dr->nnote_box;
+
+	dr->note_box = xrealloc(dr->note_box, (dr->nnote_box + dr->sch.ntext +
+					       1) * sizeof *dr->note_box);
+	for (size_t i = 0; i < dr->sch.ntext; i++) {
+		const struct sch_text *t = &dr->sch.text[i];
+		const struct sch_badge *bd = NULL;
+		struct note_row nr = { r, { 0, 0, 0, 0 }, dr->nnote_box, 1, 0,
+				       0, SCH_U };
+		double w = sch_text_width(t->text, TEXT);
+		double h = TEXT + DESCENT;
+		int ok = 0;
+
+		for (size_t j = 0; j < dr->sch.nbadge; j++) {
+			if (!strcmp(dr->sch.badge[j].group, t->group)) {
+				bd = &dr->sch.badge[j];
+				nr.way = bd->way;
+			}
+		}
+		group_box(dr, t->group, r, nr.e, bd);
+		nr.foot = all_in_row(dr, t->group);
+		for (int step = 0; !ok && step < NOTE_STEPS; step++) {
+			double d = NOTE_WIDE + (step * GRID / 2);
+			double *b = dr->note_box[dr->nnote_box];
+			int flat = nr.way == SCH_U || nr.way == SCH_D;
+			double x = flat ? (nr.e[0] + nr.e[2] - w) / 2 :
+				   nr.way == SCH_R ? nr.e[2] + d :
+						     nr.e[0] - d - w;
+			double y = !flat ? (nr.e[1] + nr.e[3] - h) / 2 :
+				   nr.way == SCH_U ? nr.e[3] + d :
+						     nr.e[1] - d - h;
+
+			b[0] = x;
+			b[1] = y;
+			b[2] = x + w;
+			b[3] = y + h;
+			ok = note_clear(dr, b, &nr, NOTE_WIDE);
+		}
+		if (!ok) {
+			(void)fprintf(stderr,
+				      "%s:%d: warning: no room for the text "
+				      "of %s\n",
+				      dr->sch.file, t->line, t->group);
+			continue;
+		}
+		{
+			const double *b = dr->note_box[dr->nnote_box++];
+
+			printf("text %.3f 0 1 %.3f %.3f %s\n", TEXT * dr->sc,
+			       dr->ox + ((b[0] + b[2]) / 2 * dr->sc),
+			       dr->oy + ((b[1] + DESCENT) * dr->sc), t->text);
+		}
+	}
+	// The titles are no notes: the boxes after first are let go.
+	dr->nnote_box = first;
+}
+
 // Opens the records of the net of the name: net NAME, and the class the
 // page gives it, if any.
 static void net_record(struct draw *dr, const char *name)
@@ -5879,6 +5949,7 @@ static void write_vec(struct draw *dr)
 		write_part(dr, &dr->sch.part[i], &dr->labels[i]);
 	}
 	write_notes(dr, room);
+	write_titles(dr, room);
 }
 
 // The distance between two boxes, x0 y0 x1 y1.
@@ -6472,7 +6543,9 @@ static void mark_name(const struct draw *dr, const struct mark *m, char *s,
 			       sch_pnum(q->dev, m->pin));
 		break;
 	case MARK_NAME:
-		(void)snprintf(s, n, "the name %s", dr->sch.netname[m->i].text);
+		(void)snprintf(s, n, "the %s %s",
+			       dr->sch.netname[m->i].note ? "text" : "name",
+			       dr->sch.netname[m->i].text);
 		break;
 	default:
 		g = dr->sch.note[m->i].group;
@@ -7138,7 +7211,7 @@ static void join_names(struct draw *dr, struct joints *js)
 		size_t first = js->n;
 		double b[4];
 
-		if (!name_box(dr, n, b)) {
+		if (dr->sch.netname[n].note || !name_box(dr, n, b)) {
 			continue;
 		}
 		for (size_t i = 0; i < js->n; i++) {
@@ -7146,7 +7219,8 @@ static void join_names(struct draw *dr, struct joints *js)
 
 			for (size_t m = 0; m < dr->sch.nnetname; m++) {
 				same = same ||
-				       (!strcmp(dr->sch.netname[m].text,
+				       (!dr->sch.netname[m].note &&
+					!strcmp(dr->sch.netname[m].text,
 						dr->sch.netname[n].text) &&
 					name_box(dr, m, b) &&
 					name_joint(dr, &js->j[i], m));

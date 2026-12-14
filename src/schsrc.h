@@ -171,6 +171,14 @@ struct sch_netname {
 	char *text;
 	size_t part, pin;
 	int line;
+	int note; // Whether a text statement writes it, naming nothing.
+};
+
+// A text statement of a group: the text printed by the group's parts,
+// as its title, with its source line.
+struct sch_text {
+	char *group, *text;
+	int line;
 };
 
 // A wire said in the source between two pins, with the side its path
@@ -287,6 +295,8 @@ struct sch {
 	size_t ncentre;
 	struct sch_bus *bus;
 	size_t nbus;
+	struct sch_text *text;
+	size_t ntext;
 	char **lib;
 	size_t nlib;
 	char **require; // The fields every part must have (require NAME...).
