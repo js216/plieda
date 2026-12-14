@@ -5198,8 +5198,42 @@ static void free_pairs(struct router *rt, struct net_ends *ne,
 // all the same: a pad that found no way is left out, and the rest of
 // the net is joined; then the pads left out join each other where they
 // can, and a fault is told for each piece still apart (join_left); then
-// each pass statement of the net is named.  Returns 0 if a connection
+// each pass statement of the net the net routes whole without is
+// named (pass_blocks).  Returns 0 if a connection
 // found no way.
+static int route_net(struct router *rt, int n, int stmts);
+
+// Whether pass strip i of net n is in the way of what it found no way
+// for: the net, its copper all taken up, routes whole without it, tried
+// in a process of its own, on trial, so the round's copper stays.
+static int pass_blocks(struct router *rt, int n, size_t i)
+{
+	pid_t pid = 0;
+	int ws = 0;
+
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		return 1;
+	}
+	if (pid == 0) {
+		rt->b.mute = 1;
+		// On no layer: the strip is gone.
+		rt->b.closed[i].layer = (int)rt->b.nlayer;
+		for (size_t l = 0; l < rt->b.nlink; l++) {
+			if (rt->b.link[l].net == n) {
+				rip(rt, n, (long)l);
+			}
+		}
+		rt->done[n] = 0;
+		rt->trial = 1;
+		_exit(route_net(rt, n, 1) ? 0 : 1);
+	}
+	return waitpid(pid, &ws, 0) == pid && WIFEXITED(ws) &&
+	       WEXITSTATUS(ws) == 0;
+}
+
 static int route_net(struct router *rt, int n, int stmts)
 {
 	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
@@ -5253,7 +5287,7 @@ static int route_net(struct router *rt, int n, int stmts)
 	     ne.lost && !rt->trial && !rt->over && i < rt->b.nclosed; i++) {
 		const struct pcb_closed *c = &rt->b.closed[i];
 
-		if (c->net == n) {
+		if (c->net == n && pass_blocks(rt, n, i)) {
 			pcb_error(&rt->b, c->line,
 				  "%s: the net finds no way with it", c->by);
 		}
