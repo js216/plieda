@@ -7812,6 +7812,47 @@ static int hang_again(struct reader *rd, size_t j, int last)
 	return 1;
 }
 
+// The nets that two or more pins of part k, of all its units, pointing
+// back the way way, share: each needs a line of its own between them
+// and what they face, to join them.
+static int facing_nets(struct reader *rd, size_t k, int way)
+{
+	const struct sch_part *q = &rd->s->part[k];
+	size_t *seen = sch_alloc((rd->npins + 1) * sizeof *seen);
+	size_t nseen = 0;
+	int n = 0;
+
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		const struct sch_part *u = &rd->s->part[j];
+
+		if (j != k &&
+		    (q->first_unit < 0 || u->first_unit != q->first_unit ||
+		     !rd->placed[j])) {
+			continue;
+		}
+		for (size_t p = 0; p < u->dev->shape->npin; p++) {
+			size_t set = set_of(rd, rd->base[j] + p);
+			size_t c = 0;
+
+			if (sch_pin_at(u, p).dir != (way + 2) % 4) {
+				continue;
+			}
+			while (c < nseen && seen[c] != set) {
+				c++;
+			}
+			if (c == nseen) {
+				seen[nseen++] = set;
+			} else if (seen[c] != (size_t)-1) {
+				// The second pin of the net: one line more.
+				seen[c] = (size_t)-1;
+				n++;
+			}
+		}
+	}
+	free(seen);
+	return n;
+}
+
 // Slides part k along the lead it hangs from, as align statement a,
 // WAY of PART, says, until its body stands that way of PART's, its gap
 // and more apart; then places again each part hung alone from the pin
@@ -7833,8 +7874,10 @@ static int edge_line(struct reader *rd, const struct align_st *a, size_t k,
 	size_t e = joining_pin(q, pl, (pl->dir + 2) % 4);
 	struct sch_at to;
 	int len = 0; // How far along the lead the part's pin stands.
-	int d = (int)lround(align_at(o, far[a->way]) + (sg * (OF_GAP + more)) -
-			    align_at(q, a->how));
+	int d = (int)lround(
+		align_at(o, far[a->way]) +
+		(sg * (OF_GAP + facing_nets(rd, k, a->way) + more)) -
+		align_at(q, a->how));
 	int ok = 1;
 	int again = 0;
 
