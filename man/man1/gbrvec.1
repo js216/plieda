@@ -17,6 +17,19 @@ It reads apertures C, R, O and macros (primitives 1, 4, 5, 20, 21),
 draws, flashes, arcs, regions, polarity and drill tools; a region with
 TO.N begins a zone of the net.
 The layer record comes from TF.FileFunction (Drill for a drill file).
+.PP
+A drill file has a header (M48 to % or M95), or none: tools and holes
+alone on lines of their own, a tool's size (T1C0.025) said where it is
+first chosen.
+Its unit is inch unless the header says METRIC (or M71); a number with
+no point has 4 digits of fraction in inch, 3 in mm, unless the header
+says LZ (leading zeros kept): then 2 digits of whole part in inch, 3
+in mm; a format the header gives (INCH,LZ,00.0000) holds over these.
+A coordinate left out keeps its last value.
+.PP
+A file that is neither a Gerber file (no FS) nor a drill file, a hole
+of a tool of no size, and a drill file of no header and no hole are
+faults: gbrvec says so on stderr and exits 2.
 It is for other programs' Gerbers; boards of
 .IR pcb (5)
 use

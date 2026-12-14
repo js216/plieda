@@ -50,7 +50,11 @@ enum {
 	NAME_LEN = 512, // Room for the name of a part or a net.
 	BOX_XY = 8, // The coordinates of the corners of a rectangle.
 	CONTOUR_FIRST = 256, // The first room for the points of a region.
-	TOOLS = 1000, // The tools of a drill file.
+	TOOLS = 1000, // The tools of a drill file,
+	INCH_WHOLE = 2, // the digits of a number's whole part and of its
+	INCH_FRAC = 4, // fraction, in inch (FS 2.4)
+	MM_WHOLE = 3, // and in mm (3.3), unless it says.
+	MM_FRAC = 3,
 	FUNCTION_LEN = 128, // Room for a file function,
 	LAYER_LEN = 64 // and for the name of a layer.
 };
@@ -916,39 +920,145 @@ static void gerber(struct gbr *g, char *text)
 	}
 }
 
+// How a drill file writes its numbers: the unit in mm, and of a number
+// with no point, the digits of its whole part where the leading zeros
+// are kept (lz), else of its fraction.
+struct drill_fmt {
+	double unit;
+	int lz, whole, frac;
+};
+
+// Reads the unit record INCH or METRIC of a drill file's header, with
+// its zeros (LZ, TZ) and format (00.0000) if it says them.
+static void drill_unit(struct drill_fmt *f, const char *line)
+{
+	const char *c = strchr(line, ',');
+	int inch = line[0] == 'I';
+
+	f->unit = inch ? MM_PER_INCH : 1;
+	f->whole = inch ? INCH_WHOLE : MM_WHOLE;
+	f->frac = inch ? INCH_FRAC : MM_FRAC;
+	for (; c; c = strchr(c + 1, ',')) {
+		const char *dot = strchr(c + 1, '.');
+
+		if (!strncmp(c + 1, "LZ", 2) || !strncmp(c + 1, "TZ", 2)) {
+			f->lz = c[1] == 'L';
+		} else if (c[1] == '0' && dot) {
+			f->whole = (int)(dot - (c + 1));
+			f->frac = (int)strspn(dot + 1, "0");
+		}
+	}
+}
+
+// The number at *s of a drill file, in mm, *s set past it: with a
+// point as it is, else in the file's format.
+static double drill_number(const struct drill_fmt *f, const char **s)
+{
+	const char *p = *s;
+	char *end = NULL;
+	size_t n = 0;
+	double v = 0;
+	int neg = 0;
+
+	if (*p == '+' || *p == '-') {
+		neg = *p++ == '-';
+	}
+	n = strspn(p, "0123456789");
+	if (p[n] == '.') {
+		v = strtod(p, &end);
+		*s = end;
+		return (neg ? -v : v) * f->unit;
+	}
+	v = strtod(p, &end);
+	*s = p + n;
+	// Leading zeros kept: the whole part is the first digits; else the
+	// fraction is the last.
+	v /= pow(DECIMAL, f->lz ? (double)n - f->whole : f->frac);
+	return (neg ? -v : v) * f->unit;
+}
+
+// Whether the text is an Excellon drill file: one with a header (M48),
+// or with none but tools and holes on lines of their own, no Gerber
+// '*' in it.
+static int is_excellon(const char *text)
+{
+	const char *l = text;
+
+	if (strstr(text, "M48")) {
+		return 1;
+	}
+	if (strchr(text, '*')) {
+		return 0;
+	}
+	for (; l; l = strchr(l, '\n')) {
+		l += *l == '\n';
+		if ((l[0] == 'T' && isdigit((unsigned char)l[1])) ||
+		    ((l[0] == 'X' || l[0] == 'Y') &&
+		     (isdigit((unsigned char)l[1]) || l[1] == '-' ||
+		      l[1] == '+'))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Draws the holes of a drill file, with its tools; of one with no
+// header, inch and FS 2.4, the tools said in the body.  A hole of a
+// tool of no size, or a file of no header and no hole, is a fault.
 static void excellon(struct gbr *g, char *text)
 {
 	double tools[TOOLS] = { 0 };
+	struct drill_fmt f = { MM_PER_INCH, 0, INCH_WHOLE, INCH_FRAC };
+	struct pt at = { 0, 0 };
 	double d = 0;
-	double u = 1;
+	int t = -1;
+	size_t holes = 0;
 	char *line = NULL;
 	char *rest = text;
 
 	set_dark(g, 1);
 	for (line = token(&rest, "\n"); line; line = token(&rest, "\n")) {
-		if (!strncmp(line, "INCH", 4)) {
-			u = MM_PER_INCH;
-		} else if (line[0] == 'T') {
-			int t = (int)strtol(line + 1, NULL, DECIMAL);
+		line[strcspn(line, "\r")] = 0;
+		if (!strncmp(line, "INCH", 4) || !strncmp(line, "METRIC", 6)) {
+			drill_unit(&f, line);
+		} else if (!strncmp(line, "M71", 3) ||
+			   !strncmp(line, "M72", 3)) {
+			drill_unit(&f, line[2] == '2' ? "INCH" : "METRIC");
+		} else if (line[0] == 'T' && isdigit((unsigned char)line[1])) {
+			const char *c = NULL;
 
-			if (t >= 0 && t < TOOLS) {
-				const char *c = strchr(line, 'C');
-
-				if (c) {
-					tools[t] = strtod(c + 1, NULL) * u;
-				}
-				d = tools[t];
+			t = (int)strtol(line + 1, NULL, DECIMAL);
+			c = t < TOOLS ? strchr(line, 'C') : NULL;
+			if (t >= TOOLS) {
+				fail(g, "a tool numbered past 999");
 			}
-		} else if (line[0] == 'X') {
-			const char *yp = strchr(line, 'Y');
-
-			if (yp) {
-				struct pt p = { strtod(line + 1, NULL) * u,
-						strtod(yp + 1, NULL) * u };
-
-				disk(g, p, d / 2);
+			if (c) {
+				tools[t] = strtod(c + 1, NULL) * f.unit;
 			}
+			d = tools[t];
+		} else if (line[0] == 'X' || line[0] == 'Y') {
+			const char *p = line;
+
+			while (*p == 'X' || *p == 'Y') {
+				char k = *p++;
+				double v = drill_number(&f, &p);
+
+				*(k == 'X' ? &at.x : &at.y) = v;
+			}
+			if (t < 0 || d <= 0) {
+				(void)fprintf(
+					stderr,
+					"%s: a hole of tool T%d, which has "
+					"no size: %s\n",
+					g->file, t < 0 ? 0 : t, line);
+				exit(2);
+			}
+			disk(g, at, d / 2);
+			holes++;
 		}
+	}
+	if (!holes && !strstr(text, "M48")) {
+		fail(g, "a drill file of no header and no hole");
 	}
 }
 
@@ -1052,7 +1162,7 @@ static void write_layer(const char *text)
 	if (fn) {
 		layer_name(fn + strlen(key), layer);
 	}
-	if (strstr(text, "M48")) {
+	if (is_excellon(text)) {
 		(void)snprintf(layer, sizeof layer, "Drill");
 	}
 	if (*layer) {
@@ -1078,8 +1188,10 @@ int main(int argc, char **argv)
 	printf("# vec of %s\n",
 	       strrchr(g.file, '/') ? strrchr(g.file, '/') + 1 : g.file);
 	write_layer(text);
-	if (strstr(text, "M48")) {
+	if (is_excellon(text)) {
 		excellon(&g, text);
+	} else if (!strstr(text, "%FS")) {
+		fail(&g, "neither a Gerber file (no FS) nor an Excellon one");
 	} else {
 		gerber(&g, text);
 		end_zone(&g);
