@@ -10000,6 +10000,11 @@ static void tell_lock(struct router *rt, char **words)
 	// The layout tells what the copper is made from now, for the nets
 	// with a pad here.
 	for (size_t k = 0; k < rt->b.nnet; k++) {
+		// An anew statement acts once: the copper made, it is told
+		// acted on, and lays nothing anew until it changes.
+		if (net_here(rt, k)) {
+			words[k] = pcb_net_anewed(&rt->b, k, words[k]);
+		}
 		if (unsettled[k] && net_here(rt, k)) {
 			char *w = pcb_net_unsettled(words[k]);
 
@@ -10225,10 +10230,15 @@ static int pass(const struct pcb_run *r)
 	words = (char **)pcb_alloc((rt->b.nnet + 1) * sizeof *words);
 	for (size_t k = 0; k < rt->b.nnet; k++) {
 		words[k] = pcb_net_words(&rt->b, k);
+		char *by = rt->b.netby[k] ? pcb_net_settled(rt->b.netby[k]) :
+					    NULL;
+
 		fresh[k] =
-			!rt->b.netby[k] ||
-			strcmp(rt->b.netby[k], words[k]) != 0 ||
+			!by || pcb_net_is_unsettled(rt->b.netby[k]) ||
+			strcmp(by, words[k]) != 0 ||
+			pcb_net_anew(&rt->b, k, rt->b.netby[k]) ||
 			named(rt->all->anew, rt->all->nanew, rt->b.net[k].name);
+		free(by);
 		rt->first[k] =
 			(unsigned char)(named(rt->all->first, rt->all->nfirst,
 					      rt->b.net[k].name) |

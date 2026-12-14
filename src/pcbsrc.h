@@ -780,8 +780,18 @@ char *pcb_net_words(const struct pcb *b, size_t k);
 // The words of a net whose copper a round that failed made: words
 // marked unsettled, so the next round makes it anew (a new string).
 char *pcb_net_unsettled(const char *words);
-// The words of a net's copper, past the mark of an unsettled one.
-const char *pcb_net_settled(const char *by);
+// The words of a net's copper as its statements give them: past the
+// mark of an unsettled one, and without the marks after them (a new
+// string).
+char *pcb_net_settled(const char *by);
+// Whether by, the words a net's copper was made by, marks it unsettled.
+int pcb_net_is_unsettled(const char *by);
+// Whether an anew statement names net k that by, the words its copper
+// was made by, does not mark as acted on: its copper is made anew.
+int pcb_net_anew(const struct pcb *b, size_t k, const char *by);
+// The words of net k, marked with each anew statement naming it, acted
+// on: words, grown (it is freed).
+char *pcb_net_anewed(const struct pcb *b, size_t k, char *words);
 // The name of pad k of part q as the layout and the links name it:
 // PART.PAD.
 char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);

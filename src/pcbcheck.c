@@ -2132,6 +2132,7 @@ static void check_nets(struct check *ck)
 {
 	for (size_t k = 0; k < ck->b.nnet; k++) {
 		char *w = NULL;
+		char *by = NULL;
 		char **pads = NULL;
 		size_t n = 0;
 
@@ -2139,7 +2140,8 @@ static void check_nets(struct check *ck)
 			continue;
 		}
 		w = pcb_net_words(&ck->b, k);
-		if (strcmp(w, pcb_net_settled(ck->b.netby[k])) != 0) {
+		by = pcb_net_settled(ck->b.netby[k]);
+		if (strcmp(w, by) != 0) {
 			tell(ck,
 			     "%s: net %s: its copper was made by statements "
 			     "since changed\n",
@@ -2147,6 +2149,7 @@ static void check_nets(struct check *ck)
 			ck->faults = 1;
 		}
 		free(w);
+		free(by);
 		pads = pcb_net_pads(&ck->b, k, &n);
 		for (size_t i = 0; i < ck->b.nnetpad[k]; i++) {
 			const char *was = ck->b.netpad[k][i];

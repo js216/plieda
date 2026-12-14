@@ -441,14 +441,17 @@ the pads of the parts and pins named join the zones of their net
 solid, with no thermal relief.
 .TP
 .B anew
-lays the nets' copper anew, and does nothing else: it is a statement
-of each net it names, as a path is.
+lays the nets' copper anew once, and does nothing else.
 A connection is kept while the statements of its net are unchanged,
 in their order; their order among other nets' statements is not of
 them, so lines moved among other nets' keep the copper laid.
 To lay copper in a new order of the lines, name in anew the nets
-moved and those laid before them that wall them: adding, changing or
-removing it lays them anew.
+moved and those laid before them that wall them: adding or changing it
+lays them anew in the next round, and the layout marks it acted on
+(net NAME by ... ; anewed: anew NAME...); while it stands as it is, it
+lays nothing more, and moving or removing it changes nothing.
+.IR pcbcheck (1)
+reads no anew.
 .TP
 .B clear
 no track of a net with no pad on the part enters its courtyard on its

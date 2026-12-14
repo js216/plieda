@@ -1667,11 +1667,6 @@ char *pcb_net_words(const struct pcb *b, size_t k)
 
 			about = pcb_pin(b, st->w[1], &at) &&
 				pcb_net_of(b, at.part, at.pad) == (int)k;
-		} else if (!strcmp(st->w[0], "anew")) {
-			for (int j = 1; j < st->n; j++) {
-				about = about ||
-					!strcmp(st->w[j], b->net[k].name);
-			}
 		}
 		if (about) {
 			char *w = pcb_words(st->w, st->n);
@@ -1700,14 +1695,111 @@ char *pcb_net_unsettled(const char *words)
 	return s;
 }
 
-const char *pcb_net_settled(const char *by)
+int pcb_net_is_unsettled(const char *by)
 {
 	size_t n = strlen(UNSETTLED);
 
-	if (strncmp(by, UNSETTLED, n) != 0) {
-		return by;
+	return !strncmp(by, UNSETTLED, n) && (!by[n] || by[n] == ' ');
+}
+
+#define ANEWED "anewed:" // The mark of an anew statement acted on.
+
+// Whether the word at s, up to a blank or the end, ends in a colon: the
+// first word of a mark, which no statement's is.
+static int mark_word(const char *s)
+{
+	size_t n = strcspn(s, " ");
+
+	return n > 0 && s[n - 1] == ':';
+}
+
+char *pcb_net_settled(const char *by)
+{
+	size_t n = strlen(UNSETTLED);
+	char *s = NULL;
+
+	if (!strncmp(by, UNSETTLED, n) && (!by[n] || by[n] == ' ')) {
+		by = !strncmp(by + n, " ; ", 3) ? by + n + 3 : by + n;
 	}
-	return by[n] == ' ' && !strncmp(by + n, " ; ", 3) ? by + n + 3 : by + n;
+	s = pcb_strdup(by);
+	// The marks come last, each a piece of its own.
+	for (char *p = s; p; p = strstr(p, " ; ")) {
+		char *w = p == s ? p : p + 3;
+
+		if (mark_word(w)) {
+			*p = 0;
+			break;
+		}
+		if (p != s) {
+			p++;
+		}
+	}
+	return s;
+}
+
+// Whether by marks statement st with mark (a piece "MARK WORDS").
+static int marked(const char *by, const char *mark, const struct pcb_stmt *st)
+{
+	char *w = pcb_words(st->w, st->n);
+	size_t n = strlen(w);
+	size_t m = strlen(mark);
+	int hit = 0;
+
+	for (const char *at = by ? strstr(by, mark) : NULL; at && !hit;
+	     at = strstr(at + 1, mark)) {
+		const char *p = at + m;
+
+		hit = (at == by || !strncmp(at - 3, " ; ", 3)) && *p == ' ' &&
+		      !strncmp(p + 1, w, n) &&
+		      (!p[n + 1] || !strncmp(p + n + 1, " ; ", 3));
+	}
+	free(w);
+	return hit;
+}
+
+// Whether anew statement st names net k.
+static int anew_of(const struct pcb *b, const struct pcb_stmt *st, size_t k)
+{
+	for (int j = 1; !strcmp(st->w[0], "anew") && j < st->n; j++) {
+		if (!strcmp(st->w[j], b->net[k].name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_net_anew(const struct pcb *b, size_t k, const char *by)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		if (anew_of(b, &b->stmt[i], k) &&
+		    !marked(by, ANEWED, &b->stmt[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+char *pcb_net_anewed(const struct pcb *b, size_t k, char *words)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		char *w = NULL;
+		char *t = NULL;
+		size_t room = 0;
+
+		if (!anew_of(b, st, k)) {
+			continue;
+		}
+		w = pcb_words(st->w, st->n);
+		room = strlen(words) + strlen(w) + strlen(ANEWED) + 5;
+		t = pcb_alloc(room);
+		(void)snprintf(t, room, "%s%s%s %s", words, *words ? " ; " : "",
+			       ANEWED, w);
+		free(w);
+		free(words);
+		words = t;
+	}
+	return words;
 }
 
 // The key of pad k of part p, as pcb_pad_key gives it.
