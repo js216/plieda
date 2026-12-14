@@ -8050,7 +8050,7 @@ static void read_bus(struct reader *rd, char **w, int n)
 
 // A centre statement: centre horizontal|vertical, of the group open,
 // whose block the drawing stands midway across or up the free room
-// beside it; centre vertical low, at the bottom of that room; centre
+// beside it; low, at the bottom (or left end) of that room; centre
 // horizontal over GROUP, its middle over that group's.  One to a group
 // on each axis.
 static void read_centre(struct reader *rd, char **w, int n)
@@ -8066,13 +8066,14 @@ static void read_centre(struct reader *rd, char **w, int n)
 	} else if (n >= 2 && !strcmp(w[1], "vertical")) {
 		c.axis = 1;
 	}
-	if (c.axis == 1 && n == 3 && !strcmp(w[2], "low")) {
+	if (c.axis >= 0 && n == 3 && !strcmp(w[2], "low")) {
 		c.low = 1;
 	} else if (c.axis == 0 && n == 4 && !strcmp(w[2], "over")) {
 		c.over = sch_strdup(w[3]);
 	} else if (c.axis < 0 || n != 2) {
 		fault(rd->faults,
-		      "%s: centre horizontal [over GROUP] or vertical [low]",
+		      "%s: centre horizontal [low | over GROUP] or "
+		      "vertical [low]",
 		      rd->where);
 		return;
 	}

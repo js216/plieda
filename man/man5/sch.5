@@ -28,7 +28,7 @@ note TEXT
 layout TEXT
 about PART...
 badge SIDE [of PART...]
-centre horizontal [over GROUP] | vertical [low]
+centre horizontal [low | over GROUP] | vertical [low]
 show NAME...
 require NAME...
 KIND NAME [VALUE] [field NAME VALUE]... [show NAME]...
@@ -131,9 +131,14 @@ The groups of parts an align statement lines up with its parts across
 the axis it moves on go with it, so the line holds; if one cannot (it
 is wired outside), the group stays, with a warning.
 .B low
-stands it at the bottom of that room instead, two units above what
-ends it (as close above the title block or the foot as the drawing's
-margin).
+stands it at the low end of that room instead, two units in from what
+ends it: the bottom for vertical, the left for horizontal (as close
+above the title block or the foot, or the left margin, as the drawing's
+margin), with a warning naming what is in its way if it is there
+already.
+Once a group stands low or over another, the drawing no longer stands
+centred in the room after a move, so the group keeps its place on the
+sheet; until then each move centres the drawing again.
 .B over
 GROUP stands its middle across over the middle of GROUP's parts, looked
 up from the group outwards, as near as its free room lets it, two units

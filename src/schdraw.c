@@ -6948,7 +6948,10 @@ static void group_in(const struct draw *dr, size_t i, char *in)
 }
 
 // Marks in in the parts of the block of the group of centre statement
-// c: the group's parts (2), and the parts tied to one of them (1), with
+// c: the group's parts (2), and the parts tied to one of them (1), but
+// none for a group standing over another, and for one standing low only
+// those standing below (or left of) the middle of its own on its axis,
+// on the side it moves to, with
 // the parts of the group of a part an align statement lines up with one
 // of them on the axis of c, so the line holds; no flags.
 static void centre_parts(const struct draw *dr, const struct sch_centre *c,
@@ -6956,6 +6959,8 @@ static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 {
 	size_t len = strlen(c->group);
 	int more = 1;
+	int low = INT_MAX;
+	int high = INT_MIN;
 
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
@@ -6967,6 +6972,13 @@ static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 				       2 :
 				       0);
 	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		int v = c->axis == 0 ? dr->sch.part[i].x : dr->sch.part[i].y;
+
+		low = in[i] == 2 && v < low ? v : low;
+		high = in[i] == 2 && v > high ? v : high;
+	}
+	low = low < high ? low + ((high - low) / 2) : low;
 	while (more) {
 		more = 0;
 		for (size_t i = 0; i < dr->sch.npart; i++) {
@@ -6979,7 +6991,10 @@ static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 			    dr->sch.part[i].dev->shape->flag) {
 				continue;
 			}
-			if (t >= 0 && in[t]) {
+			if (t >= 0 && in[t] && !c->over &&
+			    (!c->low ||
+			     (c->axis == 0 ? dr->sch.part[i].x :
+					     dr->sch.part[i].y) < low)) {
 				in[i] = 1;
 				more = 1;
 			}
@@ -7551,9 +7566,24 @@ static long off_line(const struct draw *dr, int a, const char *in)
 
 // Stands the block of the group of centre statement ce in the free room
 // beside it on its axis (free_room), as centre_blocks has it.
+// Stands the drawing in the room again after a block moved, as
+// stand_in_room does; or, once a block stands low or over another
+// (keep), where it stands, only off the title block, so the block keeps
+// its place on the sheet.
+static void restand(struct draw *dr, const double room[4], double e[4],
+		    int keep)
+{
+	if (!keep) {
+		stand_in_room(dr, room, e);
+		return;
+	}
+	extent(dr, e);
+	clear_title(dr, room, e);
+}
+
 static void centre_block(struct draw *dr, const struct sch_centre *ce,
 			 const double room[4], double e[4], char *in, char *win,
-			 char *tin)
+			 char *tin, int *fixed)
 {
 	size_t a = (size_t)ce->axis;
 	double r[2];
@@ -7581,10 +7611,10 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 			break;
 		}
 		move_marked(dr, a, in, win, d);
-		stand_in_room(dr, room, e);
+		restand(dr, room, e, *fixed || ce->low || ce->over);
 		if (!free_room(dr, a, room, in, win, r, who, NULL)) {
 			move_marked(dr, a, in, win, -d);
-			stand_in_room(dr, room, e);
+			restand(dr, room, e, *fixed || ce->low || ce->over);
 			(void)free_room(dr, a, room, in, win, r, who, NULL);
 			break;
 		}
@@ -7592,6 +7622,16 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	}
 	if (ok && ce->over) {
 		(void)centre_step(dr, ce, r, in, win, tin, &short_by);
+	}
+	*fixed = *fixed || ((ce->low || ce->over) && moved);
+	if (ok && ce->low && !moved) {
+		char t[NAME_LEN];
+
+		room_who(dr, who[0], t, sizeof t);
+		(void)fprintf(stderr,
+			      "%s:%d: warning: group %s stands as low as it "
+			      "can already: %s is in its way\n",
+			      dr->sch.file, ce->line, ce->group, t);
 	}
 	if (line >= 0) {
 		(void)fprintf(stderr,
@@ -7655,6 +7695,7 @@ static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 {
 	char *in = sch_alloc(dr->sch.npart + 1);
 	char *tin = sch_alloc(dr->sch.npart + 1);
+	int fixed = 0;
 	char *win = sch_alloc(dr->npolys + 1);
 
 	for (int pass = 0; pass < 3; pass++) {
@@ -7670,7 +7711,8 @@ static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 			if (ce->axis >= 0 && (ce->over ? 1 :
 					      over     ? 2 :
 							 0) == pass) {
-				centre_block(dr, ce, room, e, in, win, tin);
+				centre_block(dr, ce, room, e, in, win, tin,
+					     &fixed);
 			}
 		}
 	}
