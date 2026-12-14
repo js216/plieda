@@ -254,6 +254,9 @@ struct draw {
 	unsigned char *thru;
 	int *pinnet;
 	int *eown;
+	// Of each net, whether a group of it found no way: told once, by
+	// what is in its way, and not again pin by pin.
+	unsigned char *noway;
 	// Of each edge, the net of the flag whose name it underlines, or
 	// whose pin it joins to the flag (-1 none): no other net's wire
 	// runs along it, though one may cross it.
@@ -2329,26 +2332,6 @@ static int route_tries(struct draw *dr, size_t *order)
 	return ok;
 }
 
-// Routes the groups in order, those with no way left without wires,
-// and told.
-static void route_what_goes(struct draw *dr, const size_t *order)
-{
-	for (size_t g = 0; g < dr->ngroups; g++) {
-		rip(dr, g);
-	}
-	for (size_t o = 0; o < dr->ngroups; o++) {
-		if (!route_group(dr, order[o])) {
-			const struct sch_net *t =
-				&dr->sch.net[dr->groups[order[o]].net];
-
-			draw_fault(NAN, NAN, "%s:%d: no way for net %s",
-				   dr->sch.file, t->line, t->name);
-			rip(dr, order[o]);
-			dr->failed = 1;
-		}
-	}
-}
-
 // The wires of a group taken off the grid, to be laid again.
 struct laid {
 	int *edge, cost, crossed;
@@ -2383,6 +2366,231 @@ static void lay_back(struct draw *dr, size_t g, struct laid l)
 	gr->crossed = l.crossed;
 	for (size_t i = 0; i < l.nedge; i++) {
 		dr->eown[l.edge[i]] = (int)g;
+	}
+}
+
+// Sets the points of the grid in the body of part i, as block_body
+// blocks them, to v.
+static void set_body(struct draw *dr, size_t i, unsigned char v)
+{
+	double b[4];
+	double m = dr->sch.part[i].dev->shape->flag ? 0 :
+						      dr->sch.clear_body / GRID;
+
+	sch_box(&dr->sch.part[i], b);
+	for (int y = hi(b[1] - m); y <= lo(b[3] + m); y++) {
+		for (int x = hi(b[0] - m); x <= lo(b[2] + m); x++) {
+			if (inside(dr, x, y) && x > b[0] - m && x < b[2] + m &&
+			    y > b[1] - m && y < b[3] + m &&
+			    dr->pinnet[idx(dr, x, y)] == -1) {
+				dr->blocked[idx(dr, x, y)] = v;
+			}
+		}
+	}
+}
+
+static void text_edges_but(struct draw *dr, long skip, long skip2);
+
+// Whether group g, which found no way, finds one with the bodies of
+// parts i and j (-1 for none) off the grid, and the texts of them the
+// router knows; it lays nothing.
+static int way_but_parts(struct draw *dr, size_t g, size_t i, long j)
+{
+	size_t n = (size_t)dr->w * (size_t)dr->h;
+	unsigned char *was = sch_alloc(n);
+	unsigned char *text = dr->etext;
+	int ok = 0;
+
+	memcpy(was, dr->blocked, n);
+	set_body(dr, i, 0);
+	if (j >= 0) {
+		set_body(dr, (size_t)j, 0);
+	}
+	dr->etext = NULL;
+	text_edges_but(dr, (long)i, j);
+	ok = route_group(dr, g);
+	rip(dr, g);
+	free(dr->etext);
+	dr->etext = text;
+	memcpy(dr->blocked, was, n);
+	free(was);
+	return ok;
+}
+
+// Whether group g, which found no way, finds one with the wires of
+// group h lifted; h's wires go back, and g lays nothing.
+static int way_but_wires(struct draw *dr, size_t g, size_t h)
+{
+	struct laid l = lift(dr, h);
+	int ok = route_group(dr, g);
+
+	rip(dr, g);
+	lay_back(dr, h, l);
+	return ok;
+}
+
+// The distance in grid units from the pins of group g to the box of
+// part i.
+static int group_dist(struct draw *dr, size_t g, size_t i)
+{
+	const struct group *gr = &dr->groups[g];
+	double b[4];
+	int best = INT_MAX;
+
+	sch_box(&dr->sch.part[i], b);
+	for (size_t j = 0; j < gr->nend; j++) {
+		struct sch_at a =
+			end_at(dr, &dr->sch.net[gr->net].end[gr->end[j]]);
+		double dx = fmax(fmax(b[0] - a.x, a.x - b[2]), 0);
+		double dy = fmax(fmax(b[1] - a.y, a.y - b[3]), 0);
+		int d = (int)ceil(dx + dy);
+
+		best = d < best ? d : best;
+	}
+	return best;
+}
+
+// The name of part i for a fault: NAME (REF) (line N), or the KIND
+// NAME (line N) of a flag or a drawing, into s.
+static void blocker_name(const struct draw *dr, size_t i, char *s, size_t n)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+
+	if (q->dev->shape->flag || !q->ref) {
+		(void)snprintf(s, n, "the %s %s (line %d)",
+			       q->dev->shape->flag ? q->dev->shape->flag :
+						     q->dev->shape->name,
+			       q->name, q->line);
+	} else {
+		(void)snprintf(s, n, "%s (%s) (line %d)", q->name, q->ref,
+			       q->line);
+	}
+}
+
+// The nearest parts tried two at once for what is in a way.
+enum { NEAR_TWO = 8 };
+
+// Tells that group g finds no way: its pins, and what is in its way,
+// as far as one thing is: the nearest part whose body, taken off, lets
+// it through, else the wires of a net laid before it that do, else
+// nothing named.
+static void tell_noway(struct draw *dr, size_t g)
+{
+	const struct group *gr = &dr->groups[g];
+	const struct sch_net *t = &dr->sch.net[gr->net];
+	char pins[FAULT_LEN / 2] = "";
+	char why[FAULT_LEN / 2] = "";
+	size_t len = 0;
+	long by = -1;
+	int near = INT_MAX;
+
+	for (size_t j = 0; j < gr->nend; j++) {
+		const struct sch_end *e = &t->end[gr->end[j]];
+		const struct sch_part *q = &dr->sch.part[e->part];
+		int w = 0;
+
+		if (q->dev->shape->flag) {
+			w = snprintf(pins + len, sizeof pins - len,
+				     "%s the %s %s", len ? "," : "",
+				     q->dev->shape->flag, q->name);
+		} else {
+			w = snprintf(pins + len, sizeof pins - len,
+				     "%s %s.%s (%s.%s)", len ? "," : "",
+				     q->name, q->dev->shape->pin[e->pin].name,
+				     q->ref ? q->ref : "",
+				     sch_pnum(q->dev, e->pin));
+		}
+		if (w < 0 || (size_t)w >= sizeof pins - len) {
+			break;
+		}
+		len += (size_t)w;
+	}
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		int d = group_dist(dr, g, i);
+
+		if (d < near && way_but_parts(dr, g, i, -1)) {
+			near = d;
+			by = (long)i;
+		}
+	}
+	if (by >= 0) {
+		char nm[NAME_LEN];
+
+		blocker_name(dr, (size_t)by, nm, sizeof nm);
+		(void)snprintf(why, sizeof why,
+			       "; %s stands in its way: place it clear of "
+			       "them",
+			       nm);
+	} else {
+		// Two at once, of the nearest few.
+		size_t nn = 0;
+		size_t ord[NEAR_TWO];
+
+		for (size_t i = 0; i < dr->sch.npart; i++) {
+			size_t k = nn < NEAR_TWO ? nn++ : NEAR_TWO;
+
+			if (k == NEAR_TWO &&
+			    group_dist(dr, g, i) >=
+				    group_dist(dr, g, ord[NEAR_TWO - 1])) {
+				continue;
+			}
+			k -= k == NEAR_TWO;
+			for (; k > 0 && group_dist(dr, g, ord[k - 1]) >
+						group_dist(dr, g, i);
+			     k--) {
+				ord[k] = ord[k - 1];
+			}
+			ord[k] = i;
+		}
+		for (size_t a = 0; by < 0 && a < nn; a++) {
+			for (size_t b = a + 1; by < 0 && b < nn; b++) {
+				if (way_but_parts(dr, g, ord[a],
+						  (long)ord[b])) {
+					char na[NAME_LEN];
+					char nb[NAME_LEN];
+
+					blocker_name(dr, ord[a], na, sizeof na);
+					blocker_name(dr, ord[b], nb, sizeof nb);
+					(void)snprintf(why, sizeof why,
+						       "; %s and %s stand in "
+						       "its way: place one "
+						       "clear of them",
+						       na, nb);
+					by = (long)ord[a];
+				}
+			}
+		}
+	}
+	for (size_t h = 0; by < 0 && h < dr->ngroups; h++) {
+		if (h != g && dr->groups[h].nedge && way_but_wires(dr, g, h)) {
+			(void)snprintf(why, sizeof why,
+				       "; the wires of net %s (line %d) are "
+				       "in its way",
+				       dr->sch.net[dr->groups[h].net].name,
+				       dr->sch.net[dr->groups[h].net].line);
+			break;
+		}
+	}
+	draw_fault(NAN, NAN, "%s:%d: no way for net %s to join%s%s",
+		   dr->sch.file, t->line, t->name, pins, why);
+}
+
+// Routes the groups in order, those with no way left without wires,
+// and told.
+static void route_what_goes(struct draw *dr, const size_t *order)
+{
+	free(dr->noway);
+	dr->noway = sch_alloc(dr->sch.nnet + 1);
+	for (size_t g = 0; g < dr->ngroups; g++) {
+		rip(dr, g);
+	}
+	for (size_t o = 0; o < dr->ngroups; o++) {
+		if (!route_group(dr, order[o])) {
+			rip(dr, order[o]);
+			tell_noway(dr, order[o]);
+			dr->noway[dr->groups[order[o]].net] = 1;
+			dr->failed = 1;
+		}
 	}
 }
 
@@ -5824,14 +6032,19 @@ static void said_label_edges(struct draw *dr, size_t i)
 // the wires: the text of each flag, the number of each pin and the label
 // of each part slid along its lead so its text fits on the side its
 // source says, there; the router keeps off them at a cost, the labels
-// keep off the wires.
-static void text_edges(struct draw *dr)
+// keep off the wires.  Those of parts skip and skip2 are left out.
+static void text_edges_but(struct draw *dr, long skip, long skip2)
 {
+	free(dr->etext);
 	dr->etext = sch_alloc(2 * (size_t)dr->w * (size_t)dr->h);
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const struct sch_part *q = &dr->sch.part[i];
 		struct text_at ta = { NAN, NAN, 0, 0 };
 		double b[4];
+
+		if ((long)i == skip || (long)i == skip2) {
+			continue;
+		}
 
 		if (q->text_slid && dr->labels[i].nline) {
 			said_label_edges(dr, i);
@@ -5858,6 +6071,11 @@ static void text_edges(struct draw *dr)
 			}
 		}
 	}
+}
+
+static void text_edges(struct draw *dr)
+{
+	text_edges_but(dr, -1, -1);
 }
 
 // The things of the drawing that keep room from one another, each a
@@ -6861,7 +7079,9 @@ static void tell_apart(struct draw *dr, struct joints *js, size_t *count)
 			char what[2 * NAME_LEN];
 
 			if (t->net != (int)k || r == best ||
-			    (t->kind == JOINT_WIRE && told[r])) {
+			    (t->kind == JOINT_WIRE && told[r]) ||
+			    (t->kind != JOINT_WIRE && dr->noway &&
+			     dr->noway[k])) {
 				continue;
 			}
 			told[r] = 1;
@@ -8731,6 +8951,8 @@ static void clear_page(struct draw *dr)
 	dr->hang = NULL;
 	dr->descent = NULL;
 	free(dr->blocked);
+	free(dr->noway);
+	dr->noway = NULL;
 	free(dr->lead);
 	free(dr->namerun);
 	free(dr->thru);
