@@ -41,7 +41,8 @@ one thin line weight, signal left to right, supplies up, ground down,
 dots at junctions, no four-way junctions, in the stroke font (4.5 points
 to a capital at scale 1, 4 for flags).
 Each set of joined pins is wired to its own flag, on a 0.1 in grid, at
-right angles, round text; where a wire comes within the text room of a
+right angles, round text and off the drawings of parts and flags but
+at their pins; where a wire comes within the text room of a
 part's label, the page is drawn again with the wires keeping off that
 label where it stood.
 A wire crosses another only where the way round is longer by more
@@ -102,7 +103,10 @@ Faults: statements that cannot be followed, nets that cannot be routed
 (one fault for each piece of a net that finds no way, naming its pins
 and, where taking one part or two away would let it through, the
 nearest that would, its pins not told again one by one),
-things nearer than their room, anything out of the frame or over the
+things nearer than their room, a wire over the drawing of a part or a
+flag (its records, not its box), whatever its net, but within 2.5
+points of the end of a pin of it the wire meets, anything out of the
+frame or over the
 title block, anything but the bottom row over the foot, a bottom row
 too tall or too wide, and any difference between what the
 drawn wires join and the nets.

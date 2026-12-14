@@ -28,8 +28,9 @@
 // further pin, the nearest first, takes the cheapest path to the tree,
 // by Dijkstra's method over the points of the grid and the way a wire
 // comes into each.  A path leaves a pin and comes into one along the
-// way the pin points; it runs through no body and no other pin, along
-// no wire of another group, and may cross one at right angles; it joins
+// way the pin points; it runs through no body and no other pin, over no
+// drawing of a part but at its pins (mark_draw_edges), along no wire of
+// another group, and may cross one at right angles; it joins
 // its own tree where that makes a T and nowhere else, so there are no
 // four-way junctions; on a pin only where the pin's one wire runs on
 // straight from its lead and the path comes in across it (pin_tee).
@@ -116,6 +117,10 @@
 #define STEP_SLACK 1e-9 // What a count of steps lets go of rounding.
 #define FAR_GRID 1e9 // Beyond any page, in grid units.
 #define NC_R 1.8 // Half the cross of a pin left unconnected, in points.
+// How far along a wire from the end of a pin it meets the drawing of
+// the pin's part may touch it, in points: its lead, or what its symbol
+// draws from there.
+#define PIN_TRIM 2.5
 #define ROOM_SLACK 0.01 // What the room the drawing keeps lets go, in points.
 #define NO_ROW (-1e9) // The top of the row at the bottom when there is none,
 #define ROW_FLOOR (-1e8) // and over any top it has.
@@ -507,12 +512,19 @@ static int flag_box(const struct draw *dr, const struct sch_part *q,
 static void thing_name(const struct draw *dr, size_t i, char *s);
 
 // Whether the edge e is not free for a wire of group g: off the grid,
-// laid, or the run of a flag of another net.
+// laid, the run of a flag of another net, or over the drawing of a
+// part (of no net, mark_draw_edges).
 static int edge_taken(const struct draw *dr, int e, int g)
 {
 	return e < 0 || dr->eown[e] >= 0 ||
 	       (dr->erun[e] >= 0 && dr->erun[e] != (int)dr->groups[g].net);
 }
+
+static int draw_extent(const struct sch_part *q, double e[4]);
+static int wire_draw_touch(const struct sch_part *q, const int *a, const int *b,
+			   double at[2]);
+
+static void mark_draw_edges(struct draw *dr);
 
 // Sets up the grid: its extent, the bodies and the pins.
 static void grid(struct draw *dr)
@@ -550,6 +562,7 @@ static void grid(struct draw *dr)
 	mark_leads(dr);
 	mark_name_runs(dr);
 	mark_flag_runs(dr);
+	mark_draw_edges(dr);
 }
 
 // A point of the grid.
@@ -578,6 +591,42 @@ static int edge(const struct draw *dr, struct gstep st)
 		return x > 0 ? 2 * (a - 1) : -1;
 	default:
 		return y > 0 ? (2 * (a - dr->w)) + 1 : -1;
+	}
+}
+
+// Marks the edges of the grid that touch the drawing of a part, but at
+// its pins (wire_draw_touch), as runs of no net (erun): no wire runs
+// along or across them.
+static void mark_draw_edges(struct draw *dr)
+{
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		const struct sch_part *q = &dr->sch.part[i];
+		double e[4];
+
+		if (!draw_extent(q, e)) {
+			continue;
+		}
+		for (int y = (int)floor(e[1] / GRID) - 1;
+		     y <= (int)ceil(e[3] / GRID) + 1; y++) {
+			for (int x = (int)floor(e[0] / GRID) - 1;
+			     x <= (int)ceil(e[2] / GRID) + 1; x++) {
+				for (int d = 0; inside(dr, x, y) && d < 2;
+				     d++) {
+					int a[2] = { x, y };
+					int b[2] = { x + way_dx[d],
+						     y + way_dy[d] };
+					int k = edge(dr, (struct gstep){
+								 idx(dr, x, y),
+								 d });
+					double at[2];
+
+					if (k >= 0 && dr->erun[k] < 0 &&
+					    wire_draw_touch(q, a, b, at)) {
+						dr->erun[k] = INT_MAX;
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -2026,7 +2075,11 @@ static int bus_flags(struct draw *dr)
 		int left = lo - ext[0] <= ext[2] - hi;
 		int xf = left ? lo - 1 : hi + 1;
 
-		q->rot = (((bs->way + 2) % 4) - q->dev->shape->pin[0].dir + 4) %
+		// A supply that draws a bar stands turned to the line, so the
+		// bar stands across it, not along it.
+		q->rot = ((q->dev->shape->ndraw ? (left ? SCH_R : SCH_L) :
+						  (bs->way + 2) % 4) -
+			  q->dev->shape->pin[0].dir + 4) %
 			 4;
 		for (int r = 1; r <= BUS_FAR; r++) {
 			int y = up ? y0 + r : y0 - r;
@@ -6535,6 +6588,121 @@ static double box_symbol(const struct sch_part *q, const double b[4])
 	return dist;
 }
 
+// The box of the drawing records of part q, in points; 0 if it has
+// none.
+static int draw_extent(const struct sch_part *q, double e[4])
+{
+	const struct sch_shape *sh = q->dev->shape;
+	int any = 0;
+
+	e[0] = e[1] = FAR_PT;
+	e[2] = e[3] = -FAR_PT;
+	for (size_t i = 0; i < sh->ndraw; i++) {
+		const struct sch_draw *d = &sh->draw[i];
+		size_t np = d->kind >= SCH_CIRCLE ? 1 : d->n / 2;
+		double r = d->kind >= SCH_CIRCLE ? d->xy[2] : 0;
+		double *xy = NULL;
+
+		if ((d->when == 1 && !q->flip) || (d->when == 2 && q->flip) ||
+		    !np) {
+			continue;
+		}
+		xy = sch_alloc(2 * np * sizeof *xy);
+		symbol_points(q, d, np, xy);
+		for (size_t k = 0; k < np; k++) {
+			e[0] = fmin(e[0], xy[2 * k] - r - d->w);
+			e[1] = fmin(e[1], xy[(2 * k) + 1] - r - d->w);
+			e[2] = fmax(e[2], xy[2 * k] + r + d->w);
+			e[3] = fmax(e[3], xy[(2 * k) + 1] + r + d->w);
+		}
+		any = 1;
+		free(xy);
+	}
+	return any;
+}
+
+// Whether the straight piece of wire from p to r, in points, touches a
+// drawing record of part q: comes nearer it than half their two weights.
+static int piece_draw_touch(const struct sch_part *q, const double *p,
+			    const double *r)
+{
+	const struct sch_shape *sh = q->dev->shape;
+	double b[4] = { fmin(p[0], r[0]), fmin(p[1], r[1]), fmax(p[0], r[0]),
+			fmax(p[1], r[1]) };
+	int hit = 0;
+
+	for (size_t i = 0; !hit && i < sh->ndraw; i++) {
+		const struct sch_draw *d = &sh->draw[i];
+		size_t np = d->kind >= SCH_CIRCLE ? 1 : d->n / 2;
+		double *xy = NULL;
+
+		if ((d->when == 1 && !q->flip) || (d->when == 2 && q->flip) ||
+		    !np) {
+			continue;
+		}
+		xy = sch_alloc(2 * np * sizeof *xy);
+		symbol_points(q, d, np, xy);
+		hit = box_draw(b, d, xy, np) < ((LW + d->w) / 2) - ROOM_SLACK;
+		free(xy);
+	}
+	return hit;
+}
+
+// Whether the wire from the point a to the point b of the grid, on one
+// line, touches the drawing of part q (piece_draw_touch), but where
+// it meets a pin of q's: there, PIN_TRIM either way, it may touch the
+// pin's lead, or whatever its drawing has at the pin's end.
+// Where it touches, into at, in points.
+static int wire_draw_touch(const struct sch_part *q, const int *a, const int *b,
+			   double at[2])
+{
+	double trim = PIN_TRIM;
+	double len = (abs(b[0] - a[0]) + abs(b[1] - a[1])) * GRID;
+	double *t = sch_alloc((q->dev->shape->npin + 1) * sizeof *t);
+	size_t nt = 0;
+	double pos = 0;
+	int hit = 0;
+
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at pa = sch_pin_at(q, p);
+		size_t j = nt++;
+
+		if (!on_seg(pa.x, pa.y, a[0], a[1], b[0], b[1])) {
+			nt--;
+			continue;
+		}
+		t[j] = (abs(pa.x - a[0]) + abs(pa.y - a[1])) * GRID;
+		for (; j > 0 && t[j - 1] > t[j]; j--) {
+			double u = t[j];
+
+			t[j] = t[j - 1];
+			t[j - 1] = u;
+		}
+	}
+	t[nt++] = len + trim;
+	for (size_t i = 0; !hit && i < nt; i++) {
+		double hi = fmin(t[i] - trim, len);
+		double s[2];
+		double e[2];
+
+		if (hi > pos) {
+			for (int k = 0; k < 2; k++) {
+				double f = (k ? hi : pos) / len;
+				double *v = k ? e : s;
+
+				v[0] = (a[0] + ((b[0] - a[0]) * f)) * GRID;
+				v[1] = (a[1] + ((b[1] - a[1]) * f)) * GRID;
+			}
+			hit = piece_draw_touch(q, s, e);
+			at[0] = (s[0] + e[0]) / 2;
+			at[1] = (s[1] + e[1]) / 2;
+		}
+		pos = fmax(pos, t[i] + trim);
+	}
+	free(t);
+	return hit;
+}
+
 // Marks the edges of the grid from (x, y), right and up, that come
 // within the room of text of the box b, but those that end at the
 // point pt of the pin of the text: the wire that leaves the pin a
@@ -7334,10 +7502,48 @@ static void check_frame(struct draw *dr, const struct marks *ms)
 // Measures the room the drawing keeps: a wire from the bodies of parts
 // not on its net and from every text, and the room each pair of marks
 // keeps (check_marks); each pair too close is a fault.
+// Tells each part whose drawing the piece j of polyline p touches
+// (wire_draw_touch), whatever its net, but one check_wire told of: the
+// box of each part's drawing in ext, of none where has is 0.
+static void check_wire_draw(struct draw *dr, const struct poly *p, size_t j,
+			    const double *ext, const unsigned char *has)
+{
+	const int *a = &p->xy[(2 * j) - 2];
+	const int *b = &p->xy[2 * j];
+	double w[4];
+
+	seg_box(p, j, w);
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		double bx[4];
+		double at[2];
+
+		if (!has[k] || apart(w, &ext[4 * k]) > 0 ||
+		    (!part_on_net(dr, k, p->net) && body(dr, k, bx) &&
+		     apart(w, bx) < dr->sch.clear_body - ROOM_SLACK) ||
+		    !wire_draw_touch(&dr->sch.part[k], a, b, at)) {
+			continue;
+		}
+		draw_fault(dr->ox + (at[0] * dr->sc), dr->oy + (at[1] * dr->sc),
+			   "%s:%d: a wire of %s runs over the drawing of %s "
+			   "(%s), at %.0f %.0f of page %d",
+			   dr->sch.file, dr->sch.part[k].line,
+			   dr->sch.net[p->net].name, dr->sch.part[k].name,
+			   ref_of(dr, k), dr->ox + (at[0] * dr->sc),
+			   dr->oy + (at[1] * dr->sc), dr->sch.page);
+		dr->failed = 1;
+	}
+}
+
 static void check_room(struct draw *dr)
 {
 	struct marks ms = { NULL, 0, 0 };
+	double *ext = sch_alloc((dr->sch.npart + 1) * 4 * sizeof *ext);
+	unsigned char *has = sch_alloc(dr->sch.npart + 1);
 
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		has[k] = (unsigned char)draw_extent(&dr->sch.part[k],
+						    &ext[4 * k]);
+	}
 	page_marks(dr, &ms);
 	for (size_t i = 0; i < dr->npolys; i++) {
 		const struct poly *p = &dr->polys[i];
@@ -7347,11 +7553,14 @@ static void check_room(struct draw *dr)
 
 			seg_box(p, j, w);
 			check_wire(dr, p, w);
+			check_wire_draw(dr, p, j, ext, has);
 		}
 		check_texts(dr, &ms, p);
 	}
 	check_marks(dr, &ms);
 	check_frame(dr, &ms);
+	free(ext);
+	free(has);
 	free(ms.m);
 }
 
