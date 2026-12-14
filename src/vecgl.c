@@ -802,6 +802,16 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 void vg_layer(const char *path, char *name, size_t size)
 {
 	FILE *in = fopen(path, "r");
+
+	*name = 0;
+	if (in) {
+		vg_layer_stream(in, name, size);
+		(void)fclose(in);
+	}
+}
+
+void vg_layer_stream(FILE *in, char *name, size_t size)
+{
 	char buf[LINE_LEN];
 
 	*name = 0;
@@ -819,9 +829,6 @@ void vg_layer(const char *path, char *name, size_t size)
 		    starts(buf, "poly ") || starts(buf, "text ")) {
 			break; // A drawing: the layer comes before.
 		}
-	}
-	if (in) {
-		(void)fclose(in);
 	}
 }
 

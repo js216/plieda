@@ -53,6 +53,7 @@
 #define FIT_MARGIN 0.25 // The margin of F a side, a share of the box.
 #define BAND_SHADE 0.15F // The opacity of the inside of a box dragged.
 #define PAUSE_MS 120 // A drag still this long gets its drawing anew.
+#define WATCH_MS 1000 // Files that failed to read are looked at so often.
 #define PIXEL_MIDDLE 0.5 // The middle of a pixel, from its corner.
 #define FAR 1e300 // Past any box: where one to grow starts.
 #define MM_PER_MIL 0.0254 // The units of the ruler, in mm.
@@ -316,6 +317,34 @@ static void lower_corner(struct vg *vg, const char *s)
 	vg_stroke(vg, vg->w - w + PAD_X, h - PAD_Y - VG_CAP, s);
 }
 
+// The state of the files shown, as stat tells it, hashed: what a write,
+// a move or a removal of one changes.
+static unsigned long long files_state(const struct vg *vg)
+{
+	unsigned long long h = 14695981039346656037ULL; // FNV-1a
+	struct stat st;
+
+	for (size_t i = 0; i < vg->npaths; i++) {
+		unsigned long long v[8] = { 0 };
+
+		if (stat(vg->paths[i], &st) != 0) {
+			v[0] = (unsigned long long)errno + 1;
+		} else {
+			v[1] = (unsigned long long)st.st_dev;
+			v[2] = (unsigned long long)st.st_ino;
+			v[3] = (unsigned long long)st.st_size;
+			v[4] = (unsigned long long)st.st_mtim.tv_sec;
+			v[5] = (unsigned long long)st.st_mtim.tv_nsec;
+			v[6] = (unsigned long long)st.st_ctim.tv_nsec;
+			v[7] = (unsigned long long)st.st_mode;
+		}
+		for (size_t k = 0; k < sizeof v / sizeof *v; k++) {
+			h = (h ^ v[k]) * 1099511628211ULL;
+		}
+	}
+	return h;
+}
+
 int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 {
 	FILE *f = fopen(path, "rb");
@@ -362,11 +391,18 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 		why = *in ? NULL : strerror(errno);
 	}
 	if (why) {
-		(void)snprintf(vg->trouble, sizeof vg->trouble,
-			       "%s: cannot reload (%s); shown as last read",
-			       path, why);
+		if (vg->waiting) {
+			(void)snprintf(vg->trouble, sizeof vg->trouble,
+				       "waiting for %s (%s)", path, why);
+		} else {
+			(void)snprintf(vg->trouble, sizeof vg->trouble,
+				       "%s: cannot reload (%s); shown as last "
+				       "read",
+				       path, why);
+		}
 		(void)fprintf(stderr, "%s\n", vg->trouble);
 		vg->trouble_path = path;
+		vg->stale = vg->seen = files_state(vg);
 		free(*buf);
 		*buf = NULL;
 		return 0;
@@ -2011,6 +2047,39 @@ static void reload(struct vg *vg)
 	if (was && !*vg->trouble) {
 		(void)fprintf(stderr, "%s: read\n", vg->trouble_path);
 	}
+	if (vg->waiting && !*vg->trouble) {
+		vg->waiting = 0;
+		fit(vg); // The first drawing.
+	}
+}
+
+// While files failed to read, looks at them each WATCH_MS; once they
+// have changed since and are the same two looks running (a write
+// done), reads them anew.
+static void watch(struct vg *vg)
+{
+	struct timespec t;
+	long long now = 0;
+	unsigned long long h = 0;
+
+	if (!*vg->trouble || !vg->viewer->reload ||
+	    clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+		return;
+	}
+	now = ((long long)t.tv_sec * 1000) + (t.tv_nsec / 1000000);
+	if (now - vg->watched < WATCH_MS) {
+		return;
+	}
+	vg->watched = now;
+	h = files_state(vg);
+	if (h != vg->stale && h == vg->seen) {
+		// Failing again, it takes the files' state as stale.
+		reload(vg);
+		vg->redraw = 1;
+		vg->scene_ok = 0;
+		return;
+	}
+	vg->seen = h;
 }
 
 // A command of stdin: of the other viewer, or of a script.  What it
@@ -2217,6 +2286,7 @@ void vg_loop(struct vg *vg, const double box[4])
 	size_t have = 0;
 	int in = 0;
 	int out_gone = 0;
+	int moving = 0;
 
 	memcpy(vg->fit_box, box, sizeof vg->fit_box);
 	fit(vg);
@@ -2249,7 +2319,11 @@ void vg_loop(struct vg *vg, const double box[4])
 				      who);
 			out_gone = 1;
 		}
-		r = poll(fd, 2, picture_moved(vg) ? PAUSE_MS : -1);
+		moving = picture_moved(vg);
+		r = poll(fd, 2,
+			 moving	      ? PAUSE_MS :
+			 *vg->trouble ? WATCH_MS :
+					-1);
 		if (r < 0 && errno == EINTR) {
 			continue;
 		}
@@ -2258,9 +2332,13 @@ void vg_loop(struct vg *vg, const double box[4])
 				      strerror(errno));
 			exit(2);
 		}
+		watch(vg);
 		if (!r) {
-			vg->scene_ok = 0; // A drag paused: the drawing anew.
-			vg->redraw = 1;
+			if (moving) {
+				// A drag paused: the drawing anew.
+				vg->scene_ok = 0;
+				vg->redraw = 1;
+			}
 			continue;
 		}
 		// The input of the window first: a command (a picture) sees

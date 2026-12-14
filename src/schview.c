@@ -1694,7 +1694,10 @@ int main(int argc, char **argv)
 					    .group_at = group_at,
 					    .shows = shows,
 					    .seek = seek };
+	static const double nothing[4] = { 0, 0, 1, 1 };
 	struct schv ctx;
+	FILE *in = NULL;
+	char *buf = NULL;
 	int i = 0;
 
 	memset(&ctx, 0, sizeof ctx);
@@ -1716,17 +1719,20 @@ int main(int argc, char **argv)
 	ctx.path = argv[i];
 	ctx.vg.paths = (const char *const *)&ctx.path;
 	ctx.vg.npaths = 1;
-	{
-		FILE *in = fopen(ctx.path, "r");
-
+	// A file not there yet (or not whole) is waited for: a page of
+	// nothing until it is.
+	ctx.vg.waiting = 1;
+	if (vg_snapshot(&ctx.vg, ctx.path, &in, &buf)) {
+		ctx.vg.waiting = 0;
+	} else {
+		in = text_stream("#\n", 2);
 		if (!in) {
-			(void)fprintf(stderr, "schview: cannot read %s\n",
-				      ctx.path);
-			return 2;
+			fail("cannot make a temporary file", errno);
 		}
-		load(&ctx, in);
-		(void)fclose(in);
 	}
-	vg_loop(&ctx.vg, ctx.pages[ctx.now]->box);
+	load(&ctx, in);
+	(void)fclose(in);
+	free(buf);
+	vg_loop(&ctx.vg, ctx.vg.waiting ? nothing : ctx.pages[ctx.now]->box);
 	return 0;
 }

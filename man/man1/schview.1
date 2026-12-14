@@ -97,8 +97,15 @@ and
 A reload (F5 or
 .BR reload )
 that cannot read the file, gone, unreadable, empty or ending mid-line
-(being written), keeps the drawing shown and says so, with the reason, in red at the bottom left;
-the next reload that reads it shows it and clears the message.
+(being written), keeps the drawing shown and says so, with the reason,
+in red at the bottom left; the next reload that reads it shows it and
+clears the message.
+A file that cannot be read at the start is waited for: the window
+opens empty, saying
+.BI "waiting for " PATH
+and the reason.
+While the file cannot be read, a change to it (written, moved in, made
+readable) that then holds a second reads it, as F5 would.
 Cross-probe with
 .IR pcbview (1)
 through two FIFOs.
@@ -108,8 +115,11 @@ On stderr, one line each:
 .IB PATH ": cannot reload (" REASON "); shown as last read"
 a reload that failed, as the window says it;
 .TP
+.IB "waiting for " PATH " (" REASON )
+a file that could not be read at the start, as the window says it;
+.TP
 .IB PATH ": read"
-the next reload, which read it;
+the next read, which read it;
 .TP
 .IB PATH ": " N " records not known, passed over (the first: " WORD )
 a file read with records
@@ -129,8 +139,7 @@ Every exit says why on stderr first:
 .IB schview ": ended by " SIGNAL
 (any signal but SIGKILL),
 .IB schview ": out of memory"
-and the like, or the usage, no display, or a file that cannot be read
-at the start.
+and the like, or the usage or no display.
 Exit status 0 for q or the window closed, 2 for the others; a signal
 ends it as that signal does.
 .SH EXAMPLES

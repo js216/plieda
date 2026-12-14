@@ -116,17 +116,26 @@ and
 A reload (F5 or
 .BR reload )
 that cannot read one of the files, gone, unreadable, empty or ending
-mid-line (being written), keeps every layer shown as it was and says so, with the file and the reason,
-in red at the bottom left; the next reload that reads them all shows
-them and clears the message.
+mid-line (being written), keeps every layer shown as it was and says
+so, with the file and the reason, in red at the bottom left; the next
+reload that reads them all shows them and clears the message.
+Files that cannot all be read at the start are waited for: the window
+opens empty, saying
+.BI "waiting for " PATH
+and the reason, until all can.
+While a file cannot be read, a change to the files (written, moved in,
+made readable) that then holds a second reads them, as F5 would.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
 .IB PATH ": cannot reload (" REASON "); shown as last read"
 a reload that failed, as the window says it;
 .TP
+.IB "waiting for " PATH " (" REASON )
+a file that could not be read at the start, as the window says it;
+.TP
 .IB PATH ": read"
-the next reload, which read it;
+the next read, which read it;
 .TP
 .IB PATH ": " N " records not known, passed over (the first: " WORD )
 a file read with records
@@ -146,8 +155,7 @@ Every exit says why on stderr first:
 .IB pcbview ": ended by " SIGNAL
 (any signal but SIGKILL),
 .IB pcbview ": out of memory"
-and the like, or the usage, no display, or a file that cannot be read
-at the start.
+and the like, or the usage or no display.
 Exit status 0 for q or the window closed, 2 for the others; a signal
 ends it as that signal does.
 .SH EXAMPLES

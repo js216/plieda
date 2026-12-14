@@ -185,6 +185,12 @@ struct vg {
 	// once one reads; and the file it could not read.
 	char trouble[VG_TROUBLE_LEN];
 	const char *trouble_path;
+	// Whether no file has been read yet (they were not there at the
+	// start), and, while a read fails, the state of the files (as stat
+	// tells) at the failure and as last looked at, and when (ms).
+	int waiting;
+	unsigned long long stale, seen;
+	long long watched;
 	// The records of the files read not known (vec(5)), and the word
 	// of the first, for vg_unknown.
 	size_t unknown;
@@ -281,6 +287,8 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via);
 // The name of the layer a file draws, from its layer record (before any
 // drawing, vec(5)), into name; "" if it has none.
 void vg_layer(const char *path, char *name, size_t size);
+// The same, of the stream in, read from where it is.
+void vg_layer_stream(FILE *in, char *name, size_t size);
 // A point of the drawing.
 struct vg_point {
 	double x, y;
@@ -370,10 +378,13 @@ void vg_corner(struct vg *vg, const char *s);
 // Titles window w by path as given (WM_NAME and _NET_WM_NAME), or with
 // dir by its directory, a slash at the end (./ for none).
 void vg_title(Display *d, Window w, const char *path, int dir);
-// Reads the file at path whole, for a reload, into a stream of its
-// text from memory (*in, its bytes *buf, to free after closing it);
-// returns 1, or 0 with why it cannot (missing, unreadable, empty) in
-// vg->trouble.
+// Reads the file at path whole, for a reload (or with vg->waiting set,
+// the first read), into a stream of its text from memory (*in, its
+// bytes *buf, to free after closing it); returns 1, or 0 with why it
+// cannot (missing, unreadable, empty, ending mid-line) in vg->trouble
+// and on stderr.  While it fails, the window looks at the files every
+// second and reads them anew (viewer->reload) once they have changed
+// and keep still.
 int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf);
 // Says on stderr, once for the file at path, how many of its records
 // vg_load_stream did not know and passed over, and forgets them.

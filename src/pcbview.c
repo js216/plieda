@@ -288,7 +288,7 @@ static int starts(const char *s, const char *pre)
 // KiCad's default colors, by the layer the file draws (its layer
 // record): the key, color and opacity.  A file of no layer known is
 // gray.
-static void style(const char *path, struct layer *l)
+static void style(FILE *in, struct layer *l)
 {
 	static const struct {
 		const char *name;
@@ -315,7 +315,8 @@ static void style(const char *path, struct layer *l)
 	char name[LAYER_LEN];
 	size_t i = 0;
 
-	vg_layer(path, name, sizeof name);
+	vg_layer_stream(in, name, sizeof name);
+	rewind(in);
 	l->side = 0;
 	if (starts(name, "F.") || starts(name, "B.")) {
 		l->side = name[0] == 'F' ? 1 : -1;
@@ -2374,6 +2375,12 @@ static void reload(struct vg *vg)
 	}
 	*vg->trouble = 0;
 	drop_net(pv);
+	if (vg->waiting) { // The first read: the look of each by its layer.
+		for (size_t i = 0; i < pv->nls; i++) {
+			style(in[i], &pv->ls[i]);
+		}
+		mirror(pv);
+	}
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
 		if (pv->ls[i].names) {
@@ -2436,7 +2443,11 @@ int main(int argc, char **argv)
 					    .command = command,
 					    .click = click,
 					    .move = move };
+	static const double nothing[4] = { 0, 0, 1, 1 };
 	struct pcbv ctx;
+	FILE **in = NULL;
+	char **buf = NULL;
+	size_t got = 0;
 	int a = 0;
 	double box[4] = { 0 };
 
@@ -2458,26 +2469,36 @@ int main(int argc, char **argv)
 	ctx.vg.npaths = ctx.nls;
 	ctx.mirror = calloc(ctx.nls + 1, sizeof *ctx.mirror);
 	ctx.order = calloc(ctx.nls + 1, sizeof *ctx.order);
-	if (!ctx.ls || !ctx.mirror || !ctx.order) {
+	in = calloc(ctx.nls + 1, sizeof *in);
+	buf = calloc(ctx.nls + 1, sizeof *buf);
+	if (!ctx.ls || !ctx.mirror || !ctx.order || !in || !buf) {
 		out_of_memory();
 	}
+	// Files not there yet (or not whole) are waited for, nothing shown
+	// until all are.
+	ctx.vg.waiting = 1;
+	while (got < ctx.nls &&
+	       vg_snapshot(&ctx.vg, ctx.paths[got], &in[got], &buf[got])) {
+		got++;
+	}
+	ctx.vg.waiting = got < ctx.nls;
 	for (size_t i = 0; i < ctx.nls; i++) {
-		FILE *in = fopen(ctx.paths[i], "r");
-
-		style(ctx.paths[i], &ctx.ls[i]);
 		ctx.ls[i].rank = i;
 		ctx.ls[i].shown = 1;
-		if (!in) {
-			(void)fprintf(stderr, "%s: cannot read (%s)\n",
-				      ctx.paths[i], strerror(errno));
-			return 2;
+		if (!ctx.vg.waiting) {
+			style(in[i], &ctx.ls[i]);
+			load_layer(&ctx, i, in[i]);
 		}
-		load_layer(&ctx, i, in);
-		(void)fclose(in);
+		if (i < got) {
+			(void)fclose(in[i]);
+			free(buf[i]);
+		}
 	}
+	free((void *)in);
+	free((void *)buf);
 	mirror(&ctx);
 	make_via_names(&ctx);
 	layers_box(&ctx, box);
-	vg_loop(&ctx.vg, box);
+	vg_loop(&ctx.vg, ctx.vg.waiting ? nothing : box);
 	return 0;
 }
