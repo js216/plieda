@@ -5289,10 +5289,13 @@ static void place_ready(struct reader *rd, int between)
 		if (best < 0) {
 			return;
 		}
-		// A part placed next to others keeps off their flags: those
-		// stand first, all their branches being hung by now.
+		// A part placed next to others, or across two lines, keeps
+		// off their flags: those stand first, all their branches
+		// being hung by now.
 		if (rd->places[best].kind == OF ||
-		    rd->places[best].kind == ROOT) {
+		    rd->places[best].kind == ROOT ||
+		    (rd->places[best].kind == BETWEEN &&
+		     rd->places[best].across)) {
 			place_flags(rd);
 		}
 		at_line(rd, rd->places[best].line);
