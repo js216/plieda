@@ -118,6 +118,7 @@
 	1 // Between the rows the row at the bottom wraps into, in units.
 #define FAR_PT 1e9 // Past any point of a sheet, in points.
 #define CENTRE_TRIES 8 // The most moves centre makes of a block.
+#define CENTRE_ROUNDS 12 // How many times the centres stand again at most.
 #define BUS_FAR 20 // How far out from its pins a bus may run, in units.
 #define BUS_WHY 160 // The longest reason a bus was not wired straight.
 // The room, in grid units, a block standing low or over a group keeps
@@ -7507,6 +7508,20 @@ static void group_in(const struct draw *dr, size_t i, char *in)
 	in[i] = (char)(in[i] ? in[i] : 1);
 }
 
+// Whether part i is of a group other than that of centre statement c
+// and the groups round it: a part of another group tied to the group
+// stays, its group's place its own.
+static int other_group(const struct draw *dr, const struct sch_centre *c,
+		       size_t i)
+{
+	const char *name = dr->sch.part[i].name;
+	const char *dot = strrchr(name, '.');
+	size_t len = dot ? (size_t)(dot - name) : 0;
+
+	return len && strncmp(name, c->group, len) != 0 &&
+	       strncmp(name, c->group, strlen(c->group)) != 0;
+}
+
 // Marks in in the parts of the block of the group of centre statement
 // c: the group's parts (2), and the parts tied to one of them (1), but
 // none for a group standing over another, and for one standing low only
@@ -7552,6 +7567,7 @@ static void centre_parts(const struct draw *dr, const struct sch_centre *c,
 				continue;
 			}
 			if (t >= 0 && in[t] && !c->over &&
+			    !other_group(dr, c, i) &&
 			    (!c->low ||
 			     (c->axis == 0 ? dr->sch.part[i].x :
 					     dr->sch.part[i].y) < low)) {
@@ -8141,9 +8157,9 @@ static void restand(struct draw *dr, const double room[4], double e[4],
 	clear_title(dr, room, e);
 }
 
-static void centre_block(struct draw *dr, const struct sch_centre *ce,
-			 const double room[4], double e[4], char *in, char *win,
-			 char *tin, int *fixed)
+static int centre_block(struct draw *dr, const struct sch_centre *ce,
+			const double room[4], double e[4], char *in, char *win,
+			char *tin, int *fixed, int *total, int tell)
 {
 	size_t a = (size_t)ce->axis;
 	double r[2];
@@ -8155,7 +8171,9 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	int ok = 1;
 
 	size_t way[2] = { SIZE_MAX, SIZE_MAX };
+	size_t back[2] = { SIZE_MAX, SIZE_MAX };
 	char what[2][NAME_LEN];
+	double u = GRID * dr->sc;
 
 	centre_parts(dr, ce, in);
 	out = wired_out(dr, in);
@@ -8172,7 +8190,7 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 		}
 		move_marked(dr, a, in, win, d);
 		restand(dr, room, e, *fixed || ce->low || ce->over);
-		if (!free_room(dr, a, room, in, win, r, who, NULL)) {
+		if (!free_room(dr, a, room, in, win, r, who, back)) {
 			move_marked(dr, a, in, win, -d);
 			restand(dr, room, e, *fixed || ce->low || ce->over);
 			(void)free_room(dr, a, room, in, win, r, who, NULL);
@@ -8184,7 +8202,32 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 		(void)centre_step(dr, ce, r, in, win, tin, &short_by);
 	}
 	*fixed = *fixed || ((ce->low || ce->over) && moved);
-	if (ok && ce->low && !moved) {
+	*total += moved;
+	if (!tell) {
+		return moved;
+	}
+	if (ok && !ce->low && !ce->over && !*total && back[0] != SIZE_MAX) {
+		thing_name(dr, back[0], what[0]);
+		thing_name(dr, back[1], what[1]);
+		(void)fprintf(stderr,
+			      "%s:%d: warning: group %s stays: moved to the "
+			      "middle of its free room, %s would stand on %s "
+			      "of its block\n",
+			      dr->sch.file, ce->line, ce->group, what[0],
+			      what[1]);
+	} else if (ok && !ce->low && !ce->over && !*total &&
+		   r[0] + r[1] < 2 * u) {
+		char t[2][NAME_LEN];
+
+		room_who(dr, who[0], t[0], sizeof t[0]);
+		room_who(dr, who[1], t[1], sizeof t[1]);
+		(void)fprintf(stderr,
+			      "%s:%d: warning: group %s stays: it has no free "
+			      "room %s, between %s and %s\n",
+			      dr->sch.file, ce->line, ce->group,
+			      a ? "up or down" : "across", t[0], t[1]);
+	}
+	if (ok && ce->low && !*total) {
 		char t[NAME_LEN];
 
 		room_who(dr, who[0], t, sizeof t);
@@ -8199,7 +8242,7 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 			      "with %s (line %d), which cannot move with it\n",
 			      dr->sch.file, ce->line, ce->group,
 			      dr->sch.part[line].name, dr->sch.part[line].line);
-		return;
+		return moved;
 	}
 	if (!ok) {
 		const char *how = ce->low  ? "low" :
@@ -8222,7 +8265,7 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 				   what[0], what[1]);
 		}
 		dr->failed = 1;
-		return;
+		return moved;
 	}
 	if (short_by >= 0) {
 		char t[NAME_LEN];
@@ -8236,9 +8279,24 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	}
 	if (dr->verbose) {
 		(void)fprintf(stderr, "%s:%d: %s moved %d grid %s\n",
-			      dr->sch.file, ce->line, ce->group, moved,
+			      dr->sch.file, ce->line, ce->group, *total,
 			      a ? "up" : "across");
 	}
+	return moved;
+}
+
+// The pass of the centre statements centre statement ce comes in: 0 for
+// one of a group with no centre over another, 1 for a centre over
+// another, 2 for the other centre of a group that has one.
+static int centre_pass(const struct draw *dr, const struct sch_centre *ce)
+{
+	int over = 0;
+
+	for (size_t o = 0; o < dr->sch.ncentre; o++) {
+		over = over || (dr->sch.centre[o].over &&
+				!strcmp(dr->sch.centre[o].group, ce->group));
+	}
+	return ce->over ? 1 : over ? 2 : 0;
 }
 
 // Stands the block of the group of each centre statement in the free
@@ -8248,7 +8306,9 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 // its way, with a warning), as the drawing stands in the room, its
 // wires with it, the drawing standing in the room again each time it
 // moves.  The statements over a group come after the others, and the
-// other statements of their groups after them, each in source order.  Parts tied to the group whose wires join parts outside stay.
+// other statements of their groups after them, each in source order,
+// round after round till they settle, at most CENTRE_ROUNDS more.
+// Parts tied to the group whose wires join parts outside stay.
 // A group wired to a part outside it, or with something standing across
 // it, is a fault and stays.
 static void centre_blocks(struct draw *dr, const double room[4], double e[4])
@@ -8258,24 +8318,34 @@ static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 	int fixed = 0;
 	char *win = sch_alloc(dr->npolys + 1);
 
-	for (int pass = 0; pass < 3; pass++) {
-		for (size_t c = 0; c < dr->sch.ncentre; c++) {
-			const struct sch_centre *ce = &dr->sch.centre[c];
-			int over = 0;
+	int *total = sch_alloc((dr->sch.ncentre + 1) * sizeof *total);
+	int any = 1;
 
-			for (size_t o = 0; o < dr->sch.ncentre; o++) {
-				over = over || (dr->sch.centre[o].over &&
-						!strcmp(dr->sch.centre[o].group,
-							ce->group));
-			}
-			if (ce->axis >= 0 && (ce->over ? 1 :
-					      over     ? 2 :
-							 0) == pass) {
-				centre_block(dr, ce, room, e, in, win, tin,
-					     &fixed);
+	// Round after round till none moves, so that blocks sharing their
+	// room share it evenly; the last round tells.
+	for (int round = 0; round <= CENTRE_ROUNDS; round++) {
+		int tell = !any || round == CENTRE_ROUNDS;
+
+		any = 0;
+		for (int pass = 0; pass < 3; pass++) {
+			for (size_t c = 0; c < dr->sch.ncentre; c++) {
+				const struct sch_centre *ce =
+					&dr->sch.centre[c];
+
+				if (ce->axis >= 0 &&
+				    centre_pass(dr, ce) == pass) {
+					any |= centre_block(dr, ce, room, e, in,
+							    win, tin, &fixed,
+							    &total[c],
+							    tell) != 0;
+				}
 			}
 		}
+		if (tell) {
+			break;
+		}
 	}
+	free(total);
 	free(in);
 	free(tin);
 	free(win);
