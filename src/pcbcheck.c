@@ -2998,6 +2998,11 @@ static void link_width(struct check *ck, const struct pcb_track *t, char *done)
 	// pass straight (pcb_neck_narrowed) is held to that rule instead.
 	w = neck ? pcb_neck_width(&ck->b, ab[0].part, ab[0].pad, l->net) :
 		   pcb_pads_width(&ck->b, l->net, ab[0], l->a, l->b);
+	// A net's width with a least (width NET W min M) holds the least.
+	if (!neck && ck->b.net[l->net].minwidth > 0 &&
+	    fabs(w - ck->b.net[l->net].width) < SLACK) {
+		w = ck->b.net[l->net].minwidth;
+	}
 	if (t->w >= w - SLACK || (!neck && stated(ck, ab)) ||
 	    (neck && pcb_neck_narrowed(&ck->b, t, w, 1))) {
 		return;

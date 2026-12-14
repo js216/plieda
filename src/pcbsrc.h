@@ -136,6 +136,9 @@ struct pcb_net {
 	int global, plane;
 	int waits; // It has pins on parts unplaced, and so is not whole.
 	double width;
+	// The least its tracks narrow to where width finds no way (width
+	// NET W min M), or 0: they do not.
+	double minwidth;
 	// Its copper's least gap to copper of other nets: its class's
 	// clearance, else rule clearance.
 	double clearance;

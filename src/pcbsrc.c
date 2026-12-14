@@ -4473,6 +4473,7 @@ static void net_widths(struct pcb *b)
 	}
 	for (size_t k = 0; k < b->nnet; k++) {
 		b->net[k].width = b->track;
+		b->net[k].minwidth = 0;
 		b->net[k].clearance = b->clearance;
 		for (size_t i = 0; b->net[k].klass && i < b->nclass; i++) {
 			if (strcmp(b->klass[i], b->net[k].klass) != 0) {
@@ -4733,6 +4734,7 @@ static void read_widths(struct pcb *b)
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		double v = NAN;
+		double m = NAN;
 		long k = 0;
 
 		if (strcmp(st->w[0], "width") != 0) {
@@ -4747,18 +4749,23 @@ static void read_widths(struct pcb *b)
 			}
 			continue;
 		}
-		k = st->n == 3 ? net_named(b, st->w[1]) : -1;
-		if (k < 0 || !number(st->w[2], &v)) {
+		k = st->n == 3 || (st->n == 5 && !strcmp(st->w[3], "min")) ?
+			    net_named(b, st->w[1]) :
+			    -1;
+		if (k < 0 || !number(st->w[2], &v) ||
+		    (st->n == 5 &&
+		     (!number(st->w[4], &m) || m <= 0 || m > v))) {
 			if (i >= b->nown) {
 				continue;
 			}
 			pcb_error(
 				b, st->line,
-				"width NET W, of a net of the netlist; or width "
-				"PIN PIN W");
+				"width NET W [min M], of a net of the netlist, M "
+				"no more than W; or width PIN PIN W");
 			continue;
 		}
 		b->net[k].width = v;
+		b->net[k].minwidth = st->n == 5 ? m : 0;
 	}
 }
 

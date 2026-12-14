@@ -19,8 +19,9 @@
 // When a net finds no way, its pads and where it got stuck are named.
 //
 // The statements:
-//   width NET W            its tracks W mm wide (its class's width, else
-//                          rule track, by default)
+//   width NET W [min M]    its tracks W mm wide (its class's width, else
+//                          rule track, by default); with no way at W,
+//                          as narrow as needs, down to M (neck_widths)
 //   width PIN PIN W        the copper between two pins of one net
 //   class CLASS width W    the tracks of the nets of the class W mm wide
 //   path NET PIN PIN...    its pins wired in this order, one to the next
@@ -143,6 +144,8 @@
 #define ROUND_BUDGET 2.0
 // The tries of a round whose connections find no way (tries).
 #define TRIES 4
+// The narrowings a connection of a net with a least width tries.
+#define NECK_TRIES 3
 #define BEND 0.5 // The cost of a turn of 45 degrees, in cells.
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
@@ -2868,8 +2871,44 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	return 1;
 }
 
-// Joins pad a to pad b, as connect_once, but none once the round is
-// past its budget; the time it takes is noted (note_slow).
+// The widths a connection of width w of net n narrows to, one by one,
+// where it finds no way at w (width NET W min M): of a net with a
+// least width, as wide as the net, NECK_TRIES steps down to the least
+// width; else none (0).
+static int neck_widths(const struct router *rt, const struct conn *cn,
+		       double w[NECK_TRIES])
+{
+	const struct pcb_net *n = &rt->b.net[cn->net];
+	double step = NAN;
+
+	if (n->minwidth <= 0 || fabs(cn->w - n->width) > SAME ||
+	    cn->w <= n->minwidth + SAME) {
+		return 0;
+	}
+	step = (cn->w - n->minwidth) / NECK_TRIES;
+	for (int i = 0; i < NECK_TRIES; i++) {
+		w[i] = cn->w - (step * (i + 1));
+	}
+	w[NECK_TRIES - 1] = n->minwidth;
+	return NECK_TRIES;
+}
+
+// Notes a connection of cn's net laid w wide, under its width, and
+// where it found no way at that width (was, the fault).
+static void tell_neck(struct router *rt, const struct conn *cn, double w,
+		      const char *was)
+{
+	(void)fprintf(stderr,
+		      "%s: note: net %s: a connection laid %.3f mm wide, "
+		      "narrowed from %.3f (min %.3f): at %.3f, %s\n",
+		      rt->b.file, rt->b.net[cn->net].name, w, cn->w,
+		      rt->b.net[cn->net].minwidth, cn->w, was);
+}
+
+// Joins pad a to pad b, as connect_once, at the widest of the
+// connection's width and its narrowings (neck_widths) that finds a way,
+// noting the narrowing; none once the round is past its budget; the
+// time it takes is noted (note_slow).
 static int connect(struct router *rt, const struct conn *cn,
 		   const struct pcb_end *a, const struct pcb_end *b,
 		   const double *at)
@@ -2877,11 +2916,31 @@ static int connect(struct router *rt, const struct conn *cn,
 	double t = cpu();
 	int ok = 0;
 	char la[PAD_LABEL_LEN];
+	double nw[NECK_TRIES];
+	int nn = 0;
 
 	if (spent(rt)) {
 		return 0;
 	}
 	ok = connect_once(rt, cn, a, b, at);
+	nn = ok ? 0 : neck_widths(rt, cn, nw);
+	if (nn) {
+		char *was = pcb_strdup(rt->stuck);
+
+		for (int i = 0; !ok && i < nn && !spent(rt); i++) {
+			struct conn c = *cn;
+
+			c.w = nw[i];
+			ok = connect_once(rt, &c, a, b, at);
+			if (ok) {
+				tell_neck(rt, cn, nw[i], was);
+			}
+		}
+		if (!ok) {
+			memcpy(rt->stuck, was, strlen(was) + 1);
+		}
+		free(was);
+	}
 	rt->made += (size_t)ok;
 	rt->tried++;
 	rt->tried_t += cpu() - t;
@@ -3042,11 +3101,31 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	int ok = 0;
 	char la[PAD_LABEL_LEN];
 	char to[PAD_LABEL_LEN + 20];
+	double nw[NECK_TRIES];
+	int nn = 0;
 
 	if (spent(rt)) {
 		return 0;
 	}
 	ok = connect_to_once(rt, cn, a, am);
+	nn = ok ? 0 : neck_widths(rt, cn, nw);
+	if (nn) {
+		char *was = pcb_strdup(rt->stuck);
+
+		for (int i = 0; !ok && i < nn && !spent(rt); i++) {
+			struct conn c = *cn;
+
+			c.w = nw[i];
+			ok = connect_to_once(rt, &c, a, am);
+			if (ok) {
+				tell_neck(rt, cn, nw[i], was);
+			}
+		}
+		if (!ok) {
+			memcpy(rt->stuck, was, strlen(was) + 1);
+		}
+		free(was);
+	}
 	rt->made += (size_t)ok;
 	rt->tried++;
 	rt->tried_t += cpu() - t;
@@ -7139,6 +7218,39 @@ static int stmt_lays(struct router *rt, long l)
 	return 0;
 }
 
+// Whether a statement that lays a track in an order or a way (path,
+// fork, on LAYER PIN PIN, track) names both pins of connection l: a
+// block's such copper a try again does not lay anew (tries), as the
+// round round the block does not lay its statements.
+static int stmt_shapes(struct router *rt, long l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+
+	for (size_t s = 0; s < rt->b.nstmt; s++) {
+		const struct pcb_stmt *st = &rt->b.stmt[s];
+		int a = 0;
+		int c = 0;
+
+		if (strcmp(st->w[0], "path") != 0 &&
+		    strcmp(st->w[0], "fork") != 0 &&
+		    strcmp(st->w[0], "on") != 0 &&
+		    strcmp(st->w[0], "track") != 0) {
+			continue;
+		}
+		for (int j = 1; j < st->n; j++) {
+			char *key = pin_key(rt, st->w[j]);
+
+			a |= key && !strcmp(key, k->a);
+			c |= key && !strcmp(key, k->b);
+			free(key);
+		}
+		if (a && (c || pcb_is_neck(&rt->b, l))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether the round's own connection l may stay as a connection of
 // this round: of a net it routes, or between pads of its own parts, or
 // laid by a statement of this round; else it is another round's now.
@@ -7180,7 +7292,8 @@ static void keep_links(struct router *rt, const int *fresh, size_t ours)
 		rt->kept[l] =
 			!net_waits(rt, (size_t)k) &&
 			(l >= ours ? link_in_region(rt, (long)l) &&
-					     !(rt->first[k] & 2) :
+					     (!(rt->first[k] & 2) ||
+					      stmt_shapes(rt, (long)l)) :
 				     !fresh[k] && now &&
 					     keep_link(rt, (long)l, now, np) &&
 					     ours_still(rt, (long)l));

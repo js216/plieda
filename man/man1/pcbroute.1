@@ -101,11 +101,15 @@ is 1.
 While connections find no way (or are not laid), the round is tried
 again from the same layout, up to four tries in all: the nets of those
 connections are laid first, their statements and then the rest, and
-their copper and that of the nets named in their way, a block's too,
-is laid anew after them; the try with the fewest faults, the first of
+their copper and that of the nets named in their way, a block's too
+(but the tracks of its path, fork, on and track statements), is laid
+anew after them; the try with the fewest faults, the first of
 those, is written, and a note names the nets a winning retry laid
 first.
 Each try has the round's time.
+A connection of a net with a least width (pcb(5), width NET W min M)
+that finds no way at W is laid narrower, as pcb(5) Widths says, before
+it is a fault.
 A round that fails (not one short of time) marks each net it laid
 copper of anew, or that lost a connection, unsettled in the layout
 .RI ( pcb (5),
