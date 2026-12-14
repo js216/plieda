@@ -248,6 +248,9 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
+	// The rows the row at the bottom wraps into, and its units (parts
+	// placed bottom) in each but the last; 1 and 0 unwrapped.
+	size_t row_rows, row_units;
 	// The box of the closed lines of the template (of all its lines
 	// if none is closed), its frame, and of those that reach into it
 	// and span neither its width nor its height, its title block,
@@ -7030,6 +7033,7 @@ static void wrap_row(struct draw *dr)
 	size_t k = 0;
 	int pitch = 0;
 
+	dr->row_rows = 0;
 	for (size_t j = 0; j < n; j++) {
 		if (in_row(dr, sp[j].wire, sp[j].i)) {
 			first = fmin(first, sp[j].lo);
@@ -7086,6 +7090,10 @@ static void wrap_row(struct draw *dr)
 		move_span(dr, 0, &sp[j], (int)lo[sp[j].block]);
 		move_span(dr, 1, &sp[j], -(int)row * pitch);
 	}
+	if (k && k < units) {
+		dr->row_rows = (units + k - 1) / k;
+		dr->row_units = k;
+	}
 	if (dr->verbose && k && k < units) {
 		(void)fprintf(stderr,
 			      "%s: the row at the bottom wraps into %zu rows "
@@ -7118,11 +7126,26 @@ static void row_fits(struct draw *dr, size_t a, const struct span *sp, size_t n,
 			line = dr->sch.part[sp[k].i].line;
 		}
 	}
-	(void)fprintf(stderr,
-		      "%s:%d: the row at the bottom stands %.0f pt %s, "
-		      "over the %.0f pt of the foot of the sheet, page %d\n",
-		      dr->sch.file, line, tall, a ? "tall" : "wide", room,
-		      dr->sch.page);
+	if (a && dr->row_rows > 1) {
+		(void)fprintf(stderr,
+			      "%s:%d: the row at the bottom stands %.0f pt "
+			      "tall, over the %.0f pt of the foot of the "
+			      "sheet, page %d: it wraps into %zu rows of %zu "
+			      "parts to fit the foot's %.0f pt width; a "
+			      "smaller scale, a sheet with a larger foot or "
+			      "fewer parts placed bottom fit it\n",
+			      dr->sch.file, line, tall, room, dr->sch.page,
+			      dr->row_rows, dr->row_units,
+			      foot_width(dr) * GRID * dr->sc);
+	} else {
+		(void)fprintf(stderr,
+			      "%s:%d: the row at the bottom stands %.0f pt "
+			      "%s, over the %.0f pt of the foot of the sheet, "
+			      "page %d: a smaller scale or a sheet with a "
+			      "larger foot fits it\n",
+			      dr->sch.file, line, tall, a ? "tall" : "wide",
+			      room, dr->sch.page);
+	}
 	dr->failed = 1;
 }
 
