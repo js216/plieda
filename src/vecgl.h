@@ -326,6 +326,10 @@ struct vg {
 	int note_drag;
 	Time xtime;
 	char *clip[2];
+	// The line of the box of the part last copied (-1 none), lit till
+	// then (ms).
+	int info_lit;
+	long long info_until;
 	// The shader of the segments.
 	unsigned prog;
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;

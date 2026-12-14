@@ -86,6 +86,7 @@ static const char *const help[] = {
 	"left drag left  select the parts it touches (labels aside)",
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
+	"click a field   of the part's box: copy its value (clipboard)",
 	"click a track   select its connected track, print its net",
 	"click a zone    select it, print its net (tracks, parts first)",
 	"space           fit all",

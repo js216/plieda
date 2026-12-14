@@ -62,6 +62,10 @@
 #define MM_PER_INCH 25.4
 #define HALF_TURN 180.0 // Degrees.
 #define PI 3.14159265358979323846
+#define INFO_LIT_R 0.2 // The color a line of the part's box is lit in,
+#define INFO_LIT_G 0.35 // copied,
+#define INFO_LIT_B 0.7
+#define INFO_LIT_MS 600 // and how long.
 enum {
 	VG_WIDTH = 1000, // The first size of the window.
 	VG_HEIGHT = 700,
@@ -97,6 +101,17 @@ enum {
 	RULER_UNDER = 3 // The width of the black under its line.
 };
 
+// The time, in ms, from a time of no meaning.
+static long long now_ms(void)
+{
+	struct timespec t;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) {
+		return 0;
+	}
+	return ((long long)t.tv_sec * 1000) + (t.tv_nsec / 1000000);
+}
+
 void vg_setup(struct vg *vg, void *user)
 {
 	memset(vg, 0, sizeof *vg);
@@ -111,6 +126,7 @@ void vg_setup(struct vg *vg, void *user)
 	vg->user = user;
 	vg->note_next = 1;
 	vg->note_hover = -1;
+	vg->info_lit = -1;
 	vg->ptr_x = vg->ptr_y = -1;
 }
 
@@ -271,10 +287,13 @@ void vg_corner(struct vg *vg, const char *s)
 	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
-// The part selected alone, as its files say (vg_about), in a box
-// in the upper right corner, lines as the help's apart: its designator
-// and value, its name, then its other fields, "KEY TEXT" each.
-static void part_info(struct vg *vg)
+// The lines of the box of the part selected alone, as its files say
+// (vg_about): its designator and value, its name if other, then its
+// other fields, "KEY TEXT" each; each ending in a 0, n of them, in a
+// new string, and the width of the box; NULL with no such part.  The
+// designator's length into *nref, and whether the name has a line.
+static char *info_lines(struct vg *vg, size_t *n, double *w, size_t *nref,
+			int *named)
 {
 	const char *ref = NULL;
 	const char *about = NULL;
@@ -285,15 +304,15 @@ static void part_info(struct vg *vg)
 	char *e = NULL;
 	size_t len = 0;
 	size_t k = 0;
-	size_t n = 1;
-	double w = 0;
-	double h = 0;
 
 	vg_about(vg, vg->sel, &ref, &about);
 	if (vg->nsel != 1 || (!ref && !about)) {
-		return;
+		return NULL;
 	}
 	ref = ref ? ref : name;
+	*nref = strlen(ref);
+	*n = 1;
+	*w = 0;
 	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
 		k = strcspn(a, "\n");
 		if (!strncmp(a, "value ", strlen("value "))) {
@@ -308,9 +327,10 @@ static void part_info(struct vg *vg)
 	t = xrealloc(NULL, len);
 	e = t + snprintf(t, len, "%s%s%.*s", ref, nv ? "  " : "", nv, value) +
 	    1;
-	if (strcmp(name, ref) != 0) {
+	*named = strcmp(name, ref) != 0;
+	if (*named) {
 		e += snprintf(e, len - (size_t)(e - t), "%s", name) + 1;
-		n++;
+		(*n)++;
 	}
 	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
 		k = strcspn(a, "\n");
@@ -318,18 +338,42 @@ static void part_info(struct vg *vg)
 			memcpy(e, a, k);
 			e[k] = 0;
 			e += k + 1;
-			n++;
+			(*n)++;
 		}
 	}
 	e = t;
-	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
-		w = fmax(w, stroke_width(e, VG_CAP) + (2 * PAD_X));
+	for (size_t i = 0; i < *n; i++, e += strlen(e) + 1) {
+		*w = fmax(*w, stroke_width(e, VG_CAP) + (2 * PAD_X));
+	}
+	return t;
+}
+
+// The part selected alone in a box in the upper right corner, lines as
+// the help's apart (info_lines); the line copied lately (info_lit)
+// lit.
+static void part_info(struct vg *vg)
+{
+	size_t n = 0;
+	size_t nref = 0;
+	int named = 0;
+	double w = 0;
+	double h = 0;
+	char *t = info_lines(vg, &n, &w, &nref, &named);
+	const char *e = t;
+
+	if (!t) {
+		return;
 	}
 	h = ((double)n * HELP_LEAD) + (2 * PAD_Y);
 	vg_box_ground(vg, 1);
 	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
+	if (vg->info_lit >= 0 && (size_t)vg->info_lit < n) {
+		double y = vg->h - PAD_Y - VG_CAP - (vg->info_lit * HELP_LEAD);
+
+		glColor3d(INFO_LIT_R, INFO_LIT_G, INFO_LIT_B);
+		glRectd(vg->w - w, y - (VG_CAP / 3) - 2, vg->w, y + VG_CAP + 2);
+	}
 	vg_box_text(vg);
-	e = t;
 	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
 		vg_stroke(vg, vg->w - w + PAD_X,
 			  vg->h - PAD_Y - VG_CAP - ((double)i * HELP_LEAD), e);
@@ -1497,16 +1541,87 @@ static void clip_came(struct vg *vg, const XSelectionEvent *e)
 	}
 }
 
-// The editing of a note's text in its box: a cursor (note_cur) and a
-// mark, the text between them selected; the text wrapped to lines of
-// at most NOTE_COLS characters, or fewer as the window is narrow, at a
-// space where one is.
-
 // The advance of a character of the stroke font, in pixels.
 static double advance(void)
 {
 	return stroke_width("xx", VG_CAP) - stroke_width("x", VG_CAP);
 }
+
+// Whether a word is a word of capitals alone ("MFG", "PN").
+static int capitals(const char *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (!isupper((unsigned char)s[i])) {
+			return 0;
+		}
+	}
+	return n > 0;
+}
+
+// The text of a field line "KEY TEXT" past its key: the first word, and
+// a word of capitals after a key of capitals but the last ("MFG PN").
+static const char *field_text(const char *s)
+{
+	size_t k = strcspn(s, " ");
+	size_t m = 0;
+
+	while (s[k] == ' ' && capitals(s, k) &&
+	       capitals(s + k + 1, m = strcspn(s + k + 1, " ")) &&
+	       s[k + 1 + m] == ' ') {
+		k += 1 + m;
+	}
+	return s[k] ? s + k + 1 : s + k;
+}
+
+// A click at pixel (px, py) of the window on the box of the part
+// (part_info): the value of the line there, the designator or the
+// value of the first, the name, or a field's text, copied to PRIMARY
+// and CLIPBOARD, the line lit a while; whether it was on the box.
+static int info_click(struct vg *vg, int px, int py)
+{
+	size_t n = 0;
+	size_t nref = 0;
+	int named = 0;
+	double w = 0;
+	char *t = info_lines(vg, &n, &w, &nref, &named);
+	char *e = t;
+	const char *v = NULL;
+	size_t i = 0;
+	int k = (int)floor((py - PAD_Y + (VG_CAP / 3)) / HELP_LEAD);
+
+	if (!t || px < vg->w - w ||
+	    py > ((double)n * HELP_LEAD) + (2 * PAD_Y)) {
+		free(t);
+		return 0;
+	}
+	k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
+	for (i = 0; i < (size_t)k; i++) {
+		e += strlen(e) + 1;
+	}
+	if (!k &&
+	    px - (vg->w - w) - PAD_X > stroke_width(e, VG_CAP) -
+					       stroke_width(e + nref, VG_CAP) +
+					       advance() &&
+	    e[nref]) {
+		v = e + nref + strspn(e + nref, " ");
+	} else if (!k) {
+		v = e;
+		e[nref] = 0;
+	} else {
+		v = k == 1 && named ? e : field_text(e);
+	}
+	clip_own(vg, XA_PRIMARY, v, strlen(v));
+	clip_own(vg, a_clipboard, v, strlen(v));
+	vg->info_lit = k;
+	vg->info_until = now_ms() + INFO_LIT_MS;
+	free(t);
+	return 1;
+}
+
+// The editing of a note's text in its box: a cursor (note_cur) and a
+// mark, the text between them selected; the text wrapped to lines of
+// at most NOTE_COLS characters, or fewer as the window is narrow, at a
+// space where one is.
 
 // The characters of a line of a note, as the window allows.
 static size_t note_cols(const struct vg *vg)
@@ -2472,6 +2587,10 @@ static void click(struct vg *vg, int px, int py)
 	struct vg_point w = vg_point_at(vg, px, py);
 	int part = -1;
 
+	// On the box of the part, a value copied.
+	if (info_click(vg, px, py)) {
+		return;
+	}
 	// On a note's marker, its box.
 	if (*vg->note_path && note_at(vg, px, py) >= 0) {
 		vg->note_want = 1;
@@ -3784,6 +3903,7 @@ void vg_loop(struct vg *vg, const double box[4])
 		}
 		moving = picture_moved(vg);
 		r = poll(fd, 2,
+			 vg->info_lit >= 0		? INFO_LIT_MS / 4 :
 			 moving				? PAUSE_MS :
 			 *vg->trouble || *vg->note_path ? WATCH_MS :
 							  -1);
@@ -3797,6 +3917,11 @@ void vg_loop(struct vg *vg, const double box[4])
 		}
 		watch(vg);
 		notes_watch(vg);
+		// A line of the part's box lit long enough.
+		if (vg->info_lit >= 0 && now_ms() >= vg->info_until) {
+			vg->info_lit = -1;
+			vg->redraw = 1;
+		}
 		if (!r) {
 			if (moving) {
 				// A drag paused: the drawing anew.
