@@ -87,6 +87,9 @@ struct vg_viewer {
 	int (*key)(struct vg *vg, KeySym k);
 	int (*command)(struct vg *vg, const char *s);
 	int (*click)(struct vg *vg, int x, int y);
+	// A click with Shift: the viewer's own (a net); 0 for the part
+	// there in or out of the selection.
+	int (*add_click)(struct vg *vg, int x, int y);
 	int (*move)(struct vg *vg, int x, int y);
 	void (*reload)(struct vg *vg); // F5: the files again, the view kept.
 	// Parts added to the selection clear the viewer's own (a net, a

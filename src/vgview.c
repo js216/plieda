@@ -2581,7 +2581,8 @@ static int group_click(struct vg *vg, int px, int py)
 
 // A click: on a mark of a group, its parts (group_click); the viewer's
 // own (its bar), or the part there alone, or clear; with Shift, the
-// part there in or out of the selection.
+// viewer's own (add_click), or the part there in or out of the
+// selection.
 static void click(struct vg *vg, int px, int py)
 {
 	struct vg_point w = vg_point_at(vg, px, py);
@@ -2599,6 +2600,10 @@ static void click(struct vg *vg, int px, int py)
 		return;
 	}
 	if (group_click(vg, px, py)) {
+		return;
+	}
+	if (vg->add && vg->viewer->add_click &&
+	    vg->viewer->add_click(vg, px, py)) {
 		return;
 	}
 	if (vg->add) {

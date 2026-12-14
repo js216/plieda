@@ -17,14 +17,15 @@
 // pixels of its outline, selects the part, of the smallest such
 // element, prints "select NAME", and draws it
 // brightened as KiCad does; a click on none clears it here alone.  A
-// click on a track selects its connected track, before any part, and
+// click on a via or a track selects it alone, before any part, and
 // one on the copper of a zone (no track, via or element of a part there,
 // a courtyard's inside too) the zone, each brightened, its net in the
-// corner, and prints "net NAME".  Where parts of both sides of the
-// board are, a click or a box takes the side's seen, or the other's if
-// a layer of it (F.* the top, B.* the bottom) was raised by a layer key
-// with Shift above any raised of the side seen; of the other side only
-// if none is there.  PageDown shows the board from below, PageUp from
+// corner, and prints "net NAME"; with Shift, a click on any of them or
+// on a pad of a pin selects its net whole instead.  Where parts of both
+// sides of the board are, a click or a box takes the side's seen, or
+// the other's if a layer of it (F.* the top, B.* the bottom) was raised
+// by a layer key with Shift above any raised of the side seen; of the
+// other side only if none is there.  PageDown shows the board from below, PageUp from
 // above (at first): from below mirrored left for right about the middle
 // of the view, the layers of a side or of copper in the reverse of the
 // files' order among their places (the holes and the edge in theirs),
@@ -87,7 +88,9 @@ static const char *const help[] = {
 	"Shift click     add a part to the selection, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a field   of the part's box: copy its value (clipboard)",
-	"click a track   select its connected track, print its net",
+	"click a track   select it alone, print its net",
+	"click a via     select it alone, print its net",
+	"Shift click cu  select the net of a pad, track, via or zone",
 	"click a zone    select it, print its net (tracks, parts first)",
 	"space           fit all",
 	"F5              read the files again",
@@ -191,13 +194,11 @@ enum {
 #define FIT_LEAST 3.0 // The least margin of F, in mm.
 
 // A track of a copper layer, as its file draws it: a line of a net out
-// of any part, its points, width and the group of the tracks joined to
-// it end to end, not through a pad (KiCad's connected track).
+// of any part, its points and width.
 struct track {
 	char net[NET_NAME_LEN], klass[CLASS_LEN]; // Its net, its class or "".
 	double *xy, w;
 	int n;
-	size_t group;
 };
 
 // A via of a copper layer, as its file draws it: a dark disk of a net
@@ -733,7 +734,7 @@ static void zone_edges(struct pcbv *pv)
 	glEnable(GL_STENCIL_TEST);
 }
 
-// The track or zone selected, brightened over its layer, and the zones
+// The track, via or zone selected, brightened over its layer, and the zones
 // of the net selected whole.
 static void draw_selected(struct pcbv *pv)
 {
@@ -955,7 +956,7 @@ static void real_lit(struct pcbv *pv, const struct vg_file *f)
 
 // What is selected over the board: the parts selected (their pads,
 // silkscreen and courtyards, either side), the net selected whole, the
-// track or zone selected.
+// track, via or zone selected.
 static void real_selected(struct pcbv *pv)
 {
 	if (pv->vg.sel >= 0) {
@@ -1412,57 +1413,6 @@ static const struct pad *pad_at(const struct names *nm, double x, double y)
 	return NULL;
 }
 
-// The end e (0 the first, 1 the last) of track t.
-static const double *end_of(const struct track *t, int e)
-{
-	return &t->xy[e ? (2 * t->n) - 2 : 0];
-}
-
-// Whether an end of a meets an end of b out of the pads.
-static int ends_meet(const struct names *nm, const struct track *a,
-		     const struct track *b)
-{
-	for (int e = 0; e < 2; e++) {
-		const double *p = end_of(a, e);
-
-		for (int f = 0; f < 2; f++) {
-			const double *q = end_of(b, f);
-
-			if (hypot(p[0] - q[0], p[1] - q[1]) < JOIN_TOL &&
-			    !pad_at(nm, p[0], p[1])) {
-				return 1;
-			}
-		}
-	}
-	return 0;
-}
-
-// Groups the tracks of a layer as KiCad's connected track: of one net,
-// joined end to end where the end is in no pad.
-static void group_tracks(struct names *nm)
-{
-	for (int changed = 1; changed;) {
-		changed = 0;
-		for (size_t i = 0; i < nm->ntracks; i++) {
-			struct track *a = &nm->tracks[i];
-
-			for (size_t j = 0; j < nm->ntracks; j++) {
-				struct track *b = &nm->tracks[j];
-
-				if (a->group == b->group ||
-				    strcmp(a->net, b->net) != 0 ||
-				    !ends_meet(nm, a, b)) {
-					continue;
-				}
-				a->group = b->group = a->group < b->group ?
-							      a->group :
-							      b->group;
-				changed = 1;
-			}
-		}
-	}
-}
-
 // What make_names keeps as it reads a layer: the names, the streams of
 // the names of the pads and of the tracks, from above and from below,
 // the net and its class of the
@@ -1556,7 +1506,7 @@ static void track_record(struct reader *rd, const double *v, int n)
 		return;
 	}
 	memcpy(t->xy, v + 1, (size_t)(n - 1) * sizeof *t->xy);
-	t->group = nm->ntracks++;
+	nm->ntracks++;
 }
 
 // A polygon or a disk of a part, its n numbers v: a pad, its box.
@@ -1788,7 +1738,6 @@ static struct names *make_names(struct pcbv *pv, FILE *in)
 	}
 	rd.nm->pads = rd.pads;
 	rd.nm->npads = rd.npad;
-	group_tracks(rd.nm);
 	load_names(pv, rd.nm, rd.out);
 	free(line);
 	return rd.nm;
@@ -2369,29 +2318,10 @@ static void corner_text(struct pcbv *pv, const struct track *t)
 	}
 }
 
-// Selects the connected track of track t of layer l: its lines into a
-// file of their own, drawn brightened.
-static void select_track(struct pcbv *pv, size_t l, const struct track *t)
+// Selects what out draws (a track or a via of layer l, of net), its
+// file read back, drawn brightened.
+static void select_drawn(struct pcbv *pv, size_t l, const char *net, FILE *out)
 {
-	const struct names *nm = pv->ls[l].names;
-	FILE *out = tmpfile();
-
-	if (!out) {
-		return;
-	}
-	// An error of a write shows as the file is read back.
-	for (size_t k = 0; k < nm->ntracks; k++) {
-		const struct track *r = &nm->tracks[k];
-
-		if (r->group != t->group) {
-			continue;
-		}
-		(void)fprintf(out, "line %.5f", r->w);
-		for (int j = 0; j < 2 * r->n; j++) {
-			(void)fprintf(out, " %.5f", r->xy[j]);
-		}
-		(void)fprintf(out, "\n");
-	}
 	if (!stream_rewind(out)) {
 		no_temp();
 	}
@@ -2400,13 +2330,52 @@ static void select_track(struct pcbv *pv, size_t l, const struct track *t)
 	(void)fclose(out);
 	pv->sel_layer = (long)l;
 	pv->sel_zone = 0;
-	xsnprintf(pv->own_net, "%s", t->net);
+	xsnprintf(pv->own_net, "%s", net);
+}
+
+// Selects track t of layer l alone: its line into a file of its own.
+static void select_track(struct pcbv *pv, size_t l, const struct track *t)
+{
+	FILE *out = tmpfile();
+
+	if (!out) {
+		return;
+	}
+	// An error of a write shows as the file is read back.
+	(void)fprintf(out, "line %.5f", t->w);
+	for (int j = 0; j < 2 * t->n; j++) {
+		(void)fprintf(out, " %.5f", t->xy[j]);
+	}
+	(void)fprintf(out, "\n");
+	select_drawn(pv, l, t->net, out);
 	corner_text(pv, t);
 }
 
+// Selects via v of layer l alone: its disk into a file of its own;
+// CLASS:NET and its diameter in the corner.
+static void select_via(struct pcbv *pv, size_t l, const struct via *v)
+{
+	const char *c = class_of(pv, v->net);
+	FILE *out = tmpfile();
+
+	if (!out) {
+		return;
+	}
+	// An error of a write shows as the file is read back.
+	(void)fprintf(out, "disk %.5f %.5f %.5f\n", v->x, v->y, v->d / 2);
+	select_drawn(pv, l, v->net, out);
+	// A text too long for the corner is cut.
+	if (snprintf(pv->sel_net, sizeof pv->sel_net,
+		     "%s%s%s  via %.3f mm = %.1f mil", c, *c ? ":" : "", v->net,
+		     v->d, v->d / MM_PER_MIL) < 0) {
+		*pv->sel_net = 0;
+	}
+}
+
 // The via under a point of the board within tol, on the copper shown
-// from the layer on top down; NULL for none.
-static const struct via *via_at(struct pcbv *pv, double x, double y, double tol)
+// from the layer on top down, and its layer into *layer; NULL for none.
+static const struct via *via_at(struct pcbv *pv, double x, double y, double tol,
+				size_t *layer)
 {
 	sort_layers(pv);
 	for (size_t o = pv->nls; o-- > 0;) {
@@ -2417,6 +2386,7 @@ static const struct via *via_at(struct pcbv *pv, double x, double y, double tol)
 			const struct via *v = &nm->vias[k];
 
 			if (hypot(x - v->x, y - v->y) <= v->d / 2 + tol) {
+				*layer = pv->order[o];
 				return v;
 			}
 		}
@@ -2512,12 +2482,12 @@ static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 	       *p->net ? " " : "", p->net);
 }
 
-// A click: on a key of the bar, as the key; on a via, its net selected
-// whole, the part cleared; on a track, out of the pads, its connected
-// track selected, the part cleared; else on an element of a part
+// A click: on a key of the bar, as the key; on a via, the via alone
+// selected, the part cleared; on a track, out of the pads, the track
+// alone selected, the part cleared; else on an element of a part
 // (within a courtyard too), the part; else on the copper of a zone, out
 // of the pads and vias, the zone selected, the part cleared; on none,
-// the track or zone cleared.
+// the track, via or zone cleared.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -2536,10 +2506,10 @@ static int click(struct vg *vg, int x, int y)
 	}
 	pv->sel_layer = -1;
 	drop_net(pv);
-	v = via_at(pv, w.x, w.y, tol);
+	v = via_at(pv, w.x, w.y, tol, &l);
 	if (v) {
 		vg_select(&pv->vg, -1);
-		net(vg, v->net);
+		select_via(pv, l, v);
 		vg_report_net(vg, v->net);
 		report_via(pv, v);
 		return 1;
@@ -2571,6 +2541,57 @@ static int click(struct vg *vg, int x, int y)
 	return 0;
 }
 
+// A click with Shift: on the copper of a pad of a pin (of a net), a
+// track, a via or a zone, as a click there selects (parts before
+// zones), its net selected whole, the part cleared, said as the click
+// says it; on the bar, on none, or on a part elsewhere, 0: the part
+// there in or out of the selection.
+static int add_click(struct vg *vg, int x, int y)
+{
+	struct pcbv *pv = vg->user;
+
+	struct vg_point w = vg_point_at(vg, x, y);
+	double tol = 3 / vg->zoom;
+	size_t l = 0;
+	const struct track *t = NULL;
+	const struct via *v = NULL;
+	const struct pad *p = NULL;
+	const char *n = NULL;
+	int z = -1;
+
+	if (bar_at(pv, x, y)) {
+		return 0;
+	}
+	v = via_at(pv, w.x, w.y, tol, &l);
+	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
+	p = v || t ? NULL : pin_pad_at(pv, w.x, w.y, &l);
+	if (v) {
+		n = v->net;
+	} else if (t) {
+		n = t->net;
+	} else if (p && *p->net) {
+		n = p->net;
+	} else if (pick(vg, w.x, w.y, tol) >= 0) {
+		return 0;
+	} else if ((z = zone_under(pv, w.x, w.y, &l)) >= 0) {
+		n = pv->ls[l].names->zones[z].net;
+	} else {
+		return 0;
+	}
+	vg_select(vg, -1);
+	pv->sel_layer = -1;
+	net(vg, n);
+	vg_report_net(vg, n);
+	if (v) {
+		report_via(pv, v);
+	} else if (t) {
+		report_track(pv, l, t);
+	} else if (p) {
+		report_pad(pv, l, p);
+	}
+	return 1;
+}
+
 // What a click at pixel (x, y) would select, said as click says it (a
 // note's), nothing selected: a via's or a track's net and it, a part
 // and its pad, a zone's net; on the bar, nothing.
@@ -2590,7 +2611,7 @@ static int under(struct vg *vg, int x, int y)
 	if (bar_at(pv, x, y)) {
 		return 1;
 	}
-	v = via_at(pv, w.x, w.y, tol);
+	v = via_at(pv, w.x, w.y, tol, &l);
 	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
 	part = v || t ? -1 : pick(vg, w.x, w.y, tol);
 	if (v) {
@@ -2670,7 +2691,7 @@ static const char *net_of(const struct vg *vg)
 
 // The box of what is selected besides the parts, for c: the net
 // selected whole (its pads, tracks and vias on every layer, and its
-// zones), or the track or zone selected.
+// zones), or the track, via or zone selected.
 static void own_box(const struct vg *vg, double b[4])
 {
 	const struct pcbv *pv = vg->user;
@@ -2858,6 +2879,7 @@ int main(int argc, char **argv)
 					    .key = key,
 					    .command = command,
 					    .click = click,
+					    .add_click = add_click,
 					    .move = move };
 	static const double nothing[4] = { 0, 0, 1, 1 };
 	struct pcbv ctx;

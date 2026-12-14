@@ -41,9 +41,15 @@ A middle click without moving prints nothing.
 .PP
 A left drag selects parts: to the right a window (wholly inside), to the
 left a crossing (touching); Shift adds.
-A click selects the net of a via under the pointer, else a track (its
-connected track, showing net, width and routed length), else the part
-under the pointer (Shift toggles), else a zone (net and layer).
+A click selects a via under the pointer alone (showing net and
+diameter), else a track alone (that track record, all its runs,
+showing net, width and routed length), else the part under the
+pointer (Shift toggles), else a zone (net and layer).
+A click with Shift on a via, a track, the pad of a pin or a zone
+selects its net whole instead, as
+.B net
+.I NAME
+does; elsewhere on a part it toggles the part.
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
 The board is seen from above at first; from below, it is mirrored left
@@ -58,7 +64,7 @@ Selections print
 and
 .B add
 .I NAME
-lines on stdout, a via, track or zone selected
+lines on stdout, a via, track or zone selected, or a net with Shift,
 .B net
 .IR NAME .
 A click adds a line after it of what it hit:
@@ -158,8 +164,8 @@ Inner layers and the far side do not show through the board, nor do
 the names of nets.
 From below, it is mirrored as above, the bottom's layers shown.
 The parts selected (their pads, silkscreen and courtyards, of either
-side), the net selected whole, and the track or zone selected show over
-it in pink.
+side), the net selected whole, and the track, via or zone selected
+show over it in pink.
 .PP
 Commands on stdin, a line each:
 .B select
