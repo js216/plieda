@@ -2254,11 +2254,32 @@ static int wired_beyond(struct reader *rd, size_t k, size_t p, struct sch_at at)
 	return 0;
 }
 
+// Whether a part is placed down from pin i, and none up.
+static int hung_down(const struct reader *rd, size_t i)
+{
+	int down = 0;
+
+	for (size_t k = 0; k < rd->s->npart; k++) {
+		const struct place *pl = &rd->places[k];
+
+		if (rd->dead[k] || pl->kind != FROM || pl->pid[0] != i) {
+			continue;
+		}
+		if (pl->dir == SCH_U) {
+			return 0;
+		}
+		down = down || pl->dir == SCH_D;
+	}
+	return down;
+}
+
 // Whether the way out of pin i is taken, so that its supply, global or
 // port stands aside, on a stub off its wire: a part placed from it goes
 // on in line, or its own part was placed by it, and a wire leaves it
 // for another pin; or it has a supply that stands as a T and a wire
-// said to a part out past it (wired_beyond), and no pin of its part a
+// said to a part out past it (wired_beyond), or, pointing across,
+// parts hung down from it and none up (so the T stands up off its lead,
+// as supplies do), and no pin of its part a
 // unit to either side, pointing the same way, is in use (where one is,
 // a stub would run into its wire: the T stands in line, in the column,
 // its wire leaving between pin and T).
@@ -2275,7 +2296,8 @@ static int taken(struct reader *rd, size_t i)
 		return 0;
 	}
 	at = sch_pin_at(q, r->pin);
-	if (!wired_beyond(rd, r->part, r->pin, at)) {
+	if (!wired_beyond(rd, r->part, r->pin, at) &&
+	    (at.dir % 2 || !hung_down(rd, i))) {
 		return 0;
 	}
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
