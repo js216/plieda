@@ -50,6 +50,12 @@ vias for on LAYER PIN PIN, track statements, then the tracks of fork,
 path, width PIN PIN and on LAYER PIN PIN in source order, then the
 other connections net by net; last, pads with no via room join their
 net's nearest copper.
+Before the other connections, the areas of each net with pads apart
+yet are poured round the copper laid so far, and pads an area joins
+.RI ( pcb (5),
+area) are joined: no connection is routed between them.
+Where the copper laid after may cut such an area, it is poured again,
+and pads it no longer joins are joined by connections.
 Nothing laid moves for what comes later, so the order of the
 statement lines is the order their tracks wall each other in.
 .PP
@@ -90,15 +96,17 @@ A fault stops nothing: what finds no way is left out, retried once,
 then told; the layout written holds all copper made, and the exit status
 is 1.
 A net with a pin on a part with no place waits unrouted.
-A round may take 2 s of CPU time to the end of its free connections, a
-limit nothing raises; past it the round stops, writes what it made, and
-names the time of each stage and the slow connections: lay out smaller
-blocks, or give their way by path, pass or on.
+A round may take 2 s of CPU time to the end of its free connections,
+but for the areas poured, a limit nothing raises; past it the round
+stops, writes what it made, and names the time of each stage and the
+slow connections: lay out smaller blocks, or give their way by path,
+pass or on.
 With
 .B \-v
 each net, via, decoupling join laid as a stub and a 45, kept
 connection laid anew or kept unsquare, round's runs taken off, corners
-cut and cuts laid anew concentric, and round's time is told on stderr.
+cut and cuts laid anew concentric, and round's time, of it the areas
+poured, is told on stderr.
 A copy is not routed but copied from its source.
 .SH DIAGNOSTICS
 Each fault is a line, FILE: net NAME:, then what failed and the

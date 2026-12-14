@@ -381,8 +381,12 @@ edge from the outline; then what is narrower than rule fillwidth
 (what no disk of that width inside it covers) is taken off; pads of
 its net join it by thermal reliefs (Planes); pieces holding nothing of
 its net are dropped.
-It is no plane: tracks are still routed, then taken off where they lie
-on it.
+It is no plane, but its copper joins: pads of its net that one piece of
+it joins (by spokes or solid, or through copper of their connections
+standing on it, as
+.IR pcbcheck (1)
+has it) are joined, and no track is routed between them; a track
+routed is taken off where it lies on it.
 A block's round lays it only if it knows all its things.
 .TP
 .B solid

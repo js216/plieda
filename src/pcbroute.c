@@ -400,6 +400,19 @@ struct router {
 	// connections of its statements that found no way (stmt_tracks).
 	unsigned char *done;
 	int *slost;
+	// Of each net, the pads that the areas of its net join, poured
+	// before the free connections (zone_joins): of each end of the
+	// net, an end of its group, the least once found (zone_find); NULL
+	// for a net no area poured joins.  And the CPU time the pours took,
+	// which is not of the budget.
+	size_t **zg;
+	double poured;
+	// The areas poured for zg, by region (zone_joins), or NULL; the
+	// connections there were then; and whether copper of one has been
+	// taken off since.
+	char *zneed;
+	size_t zlink;
+	int zripped;
 	// Of each net, whether the search passes through its tracks
 	// (hop_net); NULL for none.
 	unsigned char *thru;
@@ -434,7 +447,7 @@ static double cpu(void)
 // Whether the round is past its budget: then it stops.
 static int spent(struct router *rt)
 {
-	if (!rt->over && cpu() - rt->t0 > ROUND_BUDGET) {
+	if (!rt->over && cpu() - rt->t0 - rt->poured > ROUND_BUDGET) {
 		rt->over = 1;
 		rt->over_in = rt->stage;
 	}
@@ -3055,6 +3068,9 @@ struct net_ends {
 	size_t *g;
 	int lost; // Its connections that found no way.
 	char **held; // Where the next fault is kept, not told, or NULL.
+	// Whether its pads an area joins (zone_joins) are of one group:
+	// for the free connections.
+	int zoned;
 };
 
 // Tells the fault of a connection of the net of ne that found no way
@@ -3119,8 +3135,69 @@ static int merge(struct net_ends *ne, size_t x, size_t y)
 	return 1;
 }
 
-// The group of each end of ne, joined by the connections there are: the
-// end of the least index of its group.
+// The end of the group of end k in zg (zone_joins).
+static size_t zone_find(size_t *zg, size_t k)
+{
+	while (zg[k] != k) {
+		zg[k] = zg[zg[k]];
+		k = zg[k];
+	}
+	return k;
+}
+
+// Joins the groups of ends x and y in zg.
+static void zone_join(size_t *zg, size_t x, size_t y)
+{
+	x = zone_find(zg, x);
+	y = zone_find(zg, y);
+	if (x != y) {
+		zg[x > y ? x : y] = x < y ? x : y;
+	}
+}
+
+// The index of pad e among the ends of net n, or its count.
+static size_t net_end(const struct router *rt, int n, struct pcb_end e)
+{
+	const struct pcb_net *nt = &rt->b.net[n];
+
+	for (size_t j = 0; j < nt->nend; j++) {
+		if (nt->end[j].part == e.part && nt->end[j].pad == e.pad) {
+			return j;
+		}
+	}
+	return nt->nend;
+}
+
+// Merges, with ne zoned, the groups of the ends of ne an area of their
+// net joins (zone_joins).
+static void zone_groups(const struct router *rt, struct net_ends *ne)
+{
+	size_t *zg = ne->zoned && rt->zg ? rt->zg[ne->net] : NULL;
+	size_t nend = rt->b.net[ne->net].nend;
+	size_t *mark = NULL;
+
+	if (!zg) {
+		return;
+	}
+	mark = pcb_alloc((ne->m + 1) * sizeof *mark);
+	for (size_t j = 0; j < ne->m; j++) {
+		size_t k = net_end(rt, ne->net, ne->e[j]);
+
+		mark[j] = k < nend ? zone_find(zg, k) : nend + j;
+	}
+	for (size_t j = 0; j < ne->m; j++) {
+		for (size_t i = 0; i < j; i++) {
+			if (mark[i] == mark[j]) {
+				(void)merge(ne, i, j);
+			}
+		}
+	}
+	free(mark);
+}
+
+// The group of each end of ne, joined by the connections there are, and
+// with ne zoned by the areas (zone_groups): the end of the least index
+// of its group.
 static void groups(const struct router *rt, struct net_ends *ne)
 {
 	size_t m = ne->m;
@@ -3156,6 +3233,7 @@ static void groups(const struct router *rt, struct net_ends *ne)
 			}
 		}
 	}
+	zone_groups(rt, ne);
 	for (size_t j = 0; j < m; j++) {
 		free(key[j]);
 	}
@@ -4938,6 +5016,39 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 	return (!rt->trial || !ne->lost) && !rt->over;
 }
 
+// Joins the groups of the pads of ne, of a signal net, that are apart
+// yet, the pads an area of the net joins taken as joined (ne zoned):
+// the nearest pad not joined to the nearest joined, the pads out
+// left out, as are those that find no way, which then join each other
+// where they can (join_left).
+static void free_pairs(struct router *rt, struct net_ends *ne,
+		       unsigned char *out)
+{
+	size_t *left = pcb_alloc((ne->m + 1) * sizeof *left);
+	char **why = (char **)pcb_alloc((ne->m + 1) * sizeof *why);
+	size_t nleft = 0;
+	size_t ij[2] = { 0, 0 };
+
+	ne->zoned = 1;
+	groups(rt, ne);
+	while (goes_on(rt, ne) && nearest_pair(rt, ne, out, ij)) {
+		ne->held = &why[ij[0]];
+		out[ij[0]] = !join_to(rt, ne, ij[0], ij[1]);
+		ne->held = NULL;
+		if (out[ij[0]]) {
+			left[nleft++] = ij[0];
+		}
+	}
+	if (!rt->trial) {
+		join_left(rt, ne, left, nleft, why);
+	}
+	for (size_t j = 0; j < ne->m; j++) {
+		free(why[j]);
+	}
+	free((void *)why);
+	free(left);
+}
+
 // Routes net n, once in a pass: joins its groups of pads by
 // connections, with stmts those its forks name first, then those of its
 // paths, widths and on statements of two pins (else they are made
@@ -4952,12 +5063,8 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 // found no way.
 static int route_net(struct router *rt, int n, int stmts)
 {
-	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
+	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
 	unsigned char *out = NULL;
-	size_t *left = NULL;
-	size_t nleft = 0;
-	char **why = NULL;
-	size_t ij[2] = { 0, 0 };
 	int plane = rt->b.net[n].plane >= 0;
 
 	if (rt->done[n]) {
@@ -4966,8 +5073,6 @@ static int route_net(struct router *rt, int n, int stmts)
 	ne.m = top_ends(rt, n, &ne.e);
 	ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
 	out = pcb_alloc(ne.m + 1);
-	left = pcb_alloc((ne.m + 1) * sizeof *left);
-	why = (char **)pcb_alloc((ne.m + 1) * sizeof *why);
 	groups(rt, &ne);
 	ne.lost = stmts ? 0 : rt->slost[n];
 	for (size_t i = 0;
@@ -5002,16 +5107,8 @@ static int route_net(struct router *rt, int n, int stmts)
 			hop_net(rt, &ne, &rt->b.stmt[i], out);
 		}
 	}
-	while (goes_on(rt, &ne) && !plane && nearest_pair(rt, &ne, out, ij)) {
-		ne.held = &why[ij[0]];
-		out[ij[0]] = !join_to(rt, &ne, ij[0], ij[1]);
-		ne.held = NULL;
-		if (out[ij[0]]) {
-			left[nleft++] = ij[0];
-		}
-	}
-	if (!rt->trial) {
-		join_left(rt, &ne, left, nleft, why);
+	if (!plane) {
+		free_pairs(rt, &ne, out);
 	}
 	for (size_t i = 0;
 	     ne.lost && !rt->trial && !rt->over && i < rt->b.nclosed; i++) {
@@ -5025,11 +5122,6 @@ static int route_net(struct router *rt, int n, int stmts)
 	if (goes_on(rt, &ne)) {
 		rt->done[n] = ne.lost ? 2 : 1;
 	}
-	for (size_t j = 0; j < ne.m; j++) {
-		free(why[j]);
-	}
-	free((void *)why);
-	free(left);
 	free(ne.e);
 	free(ne.g);
 	free(out);
@@ -6326,6 +6418,7 @@ static void rip(struct router *rt, int n, long l)
 	if (l >= 0) {
 		rt->b.link[l].net = -1;
 	}
+	rt->zripped = rt->zneed != NULL;
 }
 
 // The line of a pad by its key among lines (the layout's, or the pads'
@@ -7453,7 +7546,8 @@ static int plane_way(const struct router *rt, int n, const char *key)
 // or a plane, its pad joined by the connections there are to a pad
 // that has its way to the plane (plane_way), its own or another's, as
 // a decoupling capacitor's; else its two pads (a tee's, its pad and the
-// first pad of the copper it ends on) so joined.
+// first pad of the copper it ends on) so joined, or by an area of the
+// net (zone_joins).
 static int made_again(struct router *rt, size_t l, int n)
 {
 	const struct pcb_link *k = &rt->b.link[l];
@@ -7461,7 +7555,7 @@ static int made_again(struct router *rt, size_t l, int n)
 		       (!strcmp(k->b, "via") || !strcmp(k->b, "plane"));
 	long qa = part_of_key(rt, n, k->a, NULL);
 	long qb = to_plane ? qa : part_of_key(rt, n, k->b, NULL);
-	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
+	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 1 };
 	char **key = NULL;
 	size_t x = 0;
 	size_t y = 0;
@@ -9160,6 +9254,283 @@ static void net_order(const struct router *rt, int *order)
 	}
 }
 
+// Whether net n is a signal net routed here whose pads are apart yet,
+// by the copper laid so far: its free connections are to come.
+static int zone_apart(struct router *rt, int n)
+{
+	struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
+	int apart = 0;
+
+	if (rt->b.net[n].plane >= 0 || net_waits(rt, (size_t)n) ||
+	    !net_in_scope(rt, (size_t)n)) {
+		return 0;
+	}
+	ne.m = top_ends(rt, n, &ne.e);
+	ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
+	groups(rt, &ne);
+	for (size_t j = 0; j < ne.m; j++) {
+		apart |= ne.g[j] != ne.g[0];
+	}
+	free(ne.e);
+	free(ne.g);
+	return apart;
+}
+
+// Joins end j of a net to piece k of an area, whose first end found is
+// owner[k] (none for no end yet), in zg.
+static void zone_own(size_t *zg, size_t *owner, size_t k, size_t j, size_t none)
+{
+	if (owner[k] == none) {
+		owner[k] = j;
+	} else {
+		zone_join(zg, owner[k], j);
+	}
+}
+
+// The end of the first pad of connection l among the ends of its net,
+// or their count.
+static size_t link_end(const struct router *rt, int l)
+{
+	const struct pcb_link *k = &rt->b.link[l];
+	size_t pad = 0;
+	long q = k->net >= 0 ? part_of_key(rt, k->net, k->a, &pad) : -1;
+	struct pcb_end e = { q >= 0 ? (size_t)q : 0, pad };
+
+	return q >= 0 ? net_end(rt, k->net, e) : rt->b.net[k->net].nend;
+}
+
+// Joins in zg the ends of the net of area l, poured as a, that a piece
+// of it joins, as pcbcheck(1) joins them: a pad to each piece that
+// holds it (pcb_pad_pieces: by its spokes, or solid), and the first pad
+// of a connection to the piece a via or an end of a track of it on the
+// area's layer stands on.
+static void zone_marks(const struct router *rt, size_t l,
+		       const struct pcb_area *a, size_t *zg)
+{
+	const struct pcb *b = &rt->b;
+	const struct pcb_region *r = &b->region[l];
+	const struct pcb_net *nt = &b->net[r->net];
+	size_t none = nt->nend;
+	size_t np = a->cut.npiece;
+	size_t *owner = pcb_alloc((np + 1) * sizeof *owner);
+	char *on = pcb_alloc(np + 1);
+
+	for (size_t k = 0; k < np; k++) {
+		owner[k] = none;
+	}
+	for (size_t j = 0; j < nt->nend; j++) {
+		memset(on, 0, np + 1);
+		pcb_pad_pieces(b, &a->cut, r->layer, nt->end[j], on);
+		for (size_t k = 0; k < np; k++) {
+			if (on[k] && a->kept[k]) {
+				zone_own(zg, owner, k, j, none);
+			}
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		long p = v->net == r->net && v->link >= 0 ?
+				 pg_piece_at(&a->cut, v->x, v->y) :
+				 -1;
+		size_t j = p >= 0 && a->kept[p] ? link_end(rt, v->link) : none;
+
+		if (j < none) {
+			zone_own(zg, owner, (size_t)p, j, none);
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t e = 0; t->net == r->net && t->layer == r->layer &&
+				   t->link >= 0 && e < t->n;
+		     e += t->n > 1 ? t->n - 1 : 1) {
+			long p = pg_piece_at(&a->cut, t->xy[2 * e],
+					     t->xy[(2 * e) + 1]);
+			size_t j = p >= 0 && a->kept[p] ?
+					   link_end(rt, t->link) :
+					   none;
+
+			if (j < none) {
+				zone_own(zg, owner, (size_t)p, j, none);
+			}
+		}
+	}
+	free(owner);
+	free(on);
+}
+
+// Pours the areas of the nets routed here whose pads are apart yet
+// (with the areas before them on their layers, that they are poured
+// round), round the copper laid so far, and marks in zg the pads each
+// joins, as pcbcheck(1) does (zone_marks): the free connections take
+// them as joined.  None is poured for a round with no such net; the
+// time the pours take is not of the budget.
+static void zone_joins(struct router *rt)
+{
+	struct pcb *b = &rt->b;
+	char *apart = pcb_alloc(b->nnet + 1);
+	char *need = pcb_alloc(b->nregion + 1);
+	struct pcb_area *a = NULL;
+	double t0 = cpu();
+	int any = 0;
+
+	for (size_t l = 0; l < b->nregion; l++) {
+		const struct pcb_region *r = &b->region[l];
+
+		if (!r->area || r->net < 0 || !pcb_zone_here(b, l)) {
+			continue;
+		}
+		if (!apart[r->net]) {
+			apart[r->net] = zone_apart(rt, r->net) ? 1 : 2;
+		}
+		need[l] = (char)(apart[r->net] == 1);
+		any |= need[l];
+	}
+	free(apart);
+	if (!any) {
+		free(need);
+		return;
+	}
+	a = pcb_areas_of(b, 0, need);
+	rt->zg = (size_t **)pcb_alloc((b->nnet + 1) * sizeof *rt->zg);
+	for (size_t l = 0; l < b->nregion; l++) {
+		int n = b->region[l].net;
+
+		if (!need[l]) {
+			continue;
+		}
+		if (!rt->zg[n]) {
+			rt->zg[n] = pcb_alloc((b->net[n].nend + 1) *
+					      sizeof **rt->zg);
+			for (size_t j = 0; j < b->net[n].nend; j++) {
+				rt->zg[n][j] = j;
+			}
+		}
+		zone_marks(rt, l, &a[l], rt->zg[n]);
+	}
+	pcb_free_areas(b, a);
+	rt->zneed = need;
+	rt->zlink = b->nlink;
+	rt->poured += cpu() - t0;
+}
+
+// Whether area l may be cut by copper of another net laid since its
+// pour for zone_joins: a track on its layer or a via; or copper of the
+// round's was taken off since.
+static int zone_cut(const struct router *rt, size_t l)
+{
+	const struct pcb *b = &rt->b;
+	const struct pcb_region *r = &b->region[l];
+	int cut = rt->zripped;
+
+	for (size_t i = 0; !cut && i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		cut = t->link >= 0 && (size_t)t->link >= rt->zlink &&
+		      t->net != r->net && t->layer == r->layer;
+	}
+	for (size_t i = 0; !cut && i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+
+		cut = v->link >= 0 && (size_t)v->link >= rt->zlink &&
+		      v->net != r->net;
+	}
+	return cut;
+}
+
+// After the free connections: the areas poured for them (zone_joins)
+// of each net one of whose areas the copper laid since may cut
+// (zone_cut) are poured anew, and of the net the pads they joined but
+// join no longer are joined by connections; a pad apart then is not
+// tried again, its fault told.
+static void zone_recheck(struct router *rt)
+{
+	struct pcb *b = &rt->b;
+	struct pcb_area *a = NULL;
+	size_t **old = rt->zg;
+	char *again = NULL;
+	char *redo = NULL;
+	double t0 = cpu();
+	int any = 0;
+
+	if (!rt->zneed || rt->over) {
+		return;
+	}
+	again = pcb_alloc(b->nregion + 1);
+	redo = pcb_alloc(b->nnet + 1);
+	for (size_t l = 0; l < b->nregion; l++) {
+		if (rt->zneed[l] && !redo[b->region[l].net] &&
+		    zone_cut(rt, l)) {
+			redo[b->region[l].net] = 1;
+			any = 1;
+		}
+	}
+	for (size_t l = 0; l < b->nregion; l++) {
+		again[l] = (char)(rt->zneed[l] && redo[b->region[l].net]);
+	}
+	if (!any) {
+		free(again);
+		free(redo);
+		return;
+	}
+	a = pcb_areas_of(b, 0, again);
+	rt->zg = (size_t **)pcb_alloc((b->nnet + 1) * sizeof *rt->zg);
+	for (size_t l = 0; l < b->nregion; l++) {
+		int n = b->region[l].net;
+
+		if (!again[l]) {
+			continue;
+		}
+		if (!rt->zg[n]) {
+			rt->zg[n] = pcb_alloc((b->net[n].nend + 1) *
+					      sizeof **rt->zg);
+			for (size_t j = 0; j < b->net[n].nend; j++) {
+				rt->zg[n][j] = j;
+			}
+		}
+		zone_marks(rt, l, &a[l], rt->zg[n]);
+	}
+	pcb_free_areas(b, a);
+	rt->poured += cpu() - t0;
+	for (size_t n = 0; n < b->nnet; n++) {
+		if (!redo[n]) {
+			rt->zg[n] = old[n];
+			old[n] = NULL;
+		}
+	}
+	for (size_t n = 0; n < b->nnet && !rt->over; n++) {
+		struct net_ends ne = { (int)n, NULL, 0, NULL, 0, NULL, 1 };
+		size_t **now = rt->zg;
+		unsigned char *out = NULL;
+
+		if (!redo[n]) {
+			continue;
+		}
+		ne.m = top_ends(rt, (int)n, &ne.e);
+		ne.g = pcb_alloc((ne.m + 1) * sizeof *ne.g);
+		out = pcb_alloc(ne.m + 1);
+		rt->zg = old;
+		groups(rt, &ne);
+		for (size_t j = 0; j < ne.m; j++) {
+			out[j] = ne.g[j] != ne.g[0];
+		}
+		rt->zg = now;
+		free_pairs(rt, &ne, out);
+		if (ne.lost) {
+			rt->done[n] = 2;
+		}
+		free(ne.e);
+		free(ne.g);
+		free(out);
+	}
+	for (size_t n = 0; n < b->nnet; n++) {
+		free(old[n]);
+	}
+	free((void *)old);
+	free(again);
+	free(redo);
+}
+
 // Routes the nets routed here in order, each once: a signal net whole,
 // a plane's net the tracks of its on statements.  Nothing a fault
 // leaves undone stops the rest: every net is routed as far as it has a
@@ -9313,7 +9684,7 @@ static void stmt_tracks(struct router *rt)
 	for (size_t i = 0; i < rt->b.nstmt; i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		struct pcb_end at = { 0, 0 };
-		struct net_ends ne = { -1, NULL, 0, NULL, 0, NULL };
+		struct net_ends ne = { -1, NULL, 0, NULL, 0, NULL, 0 };
 
 		if (strcmp(st->w[0], "track") != 0 || st->n < 3 ||
 		    !pcb_pin(&rt->b, st->w[1], &at)) {
@@ -9337,7 +9708,7 @@ static void stmt_tracks(struct router *rt)
 	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
 		int n = stmt_net(rt, st);
-		struct net_ends ne = { n, NULL, 0, NULL, 0, NULL };
+		struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
 
 		if (n < 0 || net_waits(rt, (size_t)n) ||
 		    !stmt_here(rt, st, n) ||
@@ -9589,7 +9960,9 @@ static int pass(const struct pcb_run *r)
 	stmt_tracks(rt);
 	stage[2] = cpu();
 	rt->stage = "free connections";
+	zone_joins(rt);
 	left = route_all(rt, order);
+	zone_recheck(rt);
 	plane_vias(rt, order, 1);
 	reshape(rt);
 	tidy(rt);
@@ -9615,10 +9988,10 @@ static int pass(const struct pcb_run *r)
 		(void)fprintf(stderr,
 			      "%s: its stages: keep %.3f s, vias %.3f s, "
 			      "statement tracks %.3f s, free connections "
-			      "%.3f s\n",
+			      "%.3f s, of it areas poured %.3f s\n",
 			      rt->b.file, stage[0] - rt->t0,
 			      stage[1] - stage[0], stage[2] - stage[1],
-			      stage[3] - stage[2]);
+			      stage[3] - stage[2], rt->poured);
 	}
 	pcb_write_lock(&rt->b, r->out);
 	status = rt->b.failed;
@@ -9643,6 +10016,11 @@ static int pass(const struct pcb_run *r)
 	free(rt->homed);
 	free(rt->done);
 	free(rt->slost);
+	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
+		free(rt->zg[n]);
+	}
+	free((void *)rt->zg);
+	free(rt->zneed);
 	pcb_free_on_table(&rt->b, rt->onfrom);
 	free((void *)rt->by);
 	free(rt->line);
