@@ -2418,15 +2418,18 @@ struct place {
 	int rot;
 };
 
-static char *free_text(const struct pcb_stmt *st, struct place *at,
-		       int *bottom);
+static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom,
+		       const char **of);
+static int silk_words(const struct pcb_stmt *st, int *npt, const char **of,
+		      int *bottom);
 
 // Whether a text statement is as pcb(5) says.
 static int text_ok(const struct pcb_stmt *st)
 {
 	struct place at;
 	int bottom = 0;
-	char *t = free_text(st, &at, &bottom);
+	const char *of = NULL;
+	char *t = free_text(st, &at, &bottom, &of);
 
 	free(t);
 	return t != NULL;
@@ -2995,7 +2998,12 @@ static void statement(struct pcb *b, const struct pcb_stmt *st,
 	} else if (!strcmp(w[0], "row") || !strcmp(w[0], "column")) {
 		st_row(b, st);
 	} else if (!strcmp(w[0], "text") && !text_ok(st)) {
-		pcb_error(b, st->line, "text TEXT at X Y [size H] [bottom]");
+		pcb_error(b, st->line,
+			  "text TEXT at X Y [size H] [of PART] [bottom]");
+	} else if (!strcmp(w[0], "silk") && !silk_words(st, NULL, NULL, NULL)) {
+		pcb_error(b, st->line,
+			  "silk W X Y X Y... [of PART] [bottom]: W over 0, "
+			  "two points or more");
 	} else if (!strcmp(w[0], "ref") && !ref_words(w, n)) {
 		pcb_error(
 			b, st->line,
@@ -6945,6 +6953,28 @@ static void read_solids(struct pcb *b)
 	}
 }
 
+// Checks the frames of the text and silk statements (of PART), the
+// source's own told their faults: a word that is no part.
+static void read_frames(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nown && i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		const char *of = NULL;
+		struct place at;
+		int bottom = 0;
+
+		if (!strcmp(st->w[0], "text")) {
+			free(free_text(st, &at, &bottom, &of));
+		} else if (!strcmp(st->w[0], "silk")) {
+			(void)silk_words(st, NULL, &of, NULL);
+		}
+		if (of && part_named(b, of) < 0) {
+			pcb_error(b, st->line, "%s ... of %s: no part %s",
+				  st->w[0], of, of);
+		}
+	}
+}
+
 // Checks the anew statements (anew NET...), the source's own told their
 // faults: a word that is no net.  They do nothing else: each is one of
 // the statements of the nets it names (pcb_net_words).
@@ -7161,6 +7191,7 @@ void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
 	read_probes(b);
 	read_solids(b);
 	read_anews(b);
+	read_frames(b);
 	read_rooted(b);
 	net_widths(b);
 	read_widths(b);
@@ -7939,10 +7970,12 @@ static struct pcb_text ref_text(const char *text, const struct place *at,
 	return t;
 }
 
-// The words of a text statement: text TEXT at X Y [size H] [bottom];
-// its place goes to at, its side to bottom, and its text to the caller
-// to free.  Returns NULL if they are not so.
-static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom)
+// The words of a text statement: text TEXT at X Y [size H] [of PART]
+// [bottom]; its place goes to at (X Y as said, in PART's frame with of),
+// its side to bottom, the word PART to of (NULL without), and its text
+// to the caller to free.  Returns NULL if they are not so.
+static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom,
+		       const char **of)
 {
 	int k = st->n - 1;
 	int a = 0;
@@ -7951,6 +7984,11 @@ static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom)
 
 	*bottom = k >= 0 && !strcmp(st->w[k], "bottom");
 	k -= *bottom;
+	*of = NULL;
+	if (k >= 1 && !strcmp(st->w[k - 1], "of")) {
+		*of = st->w[k];
+		k -= 2;
+	}
 	at->size = SILK_H;
 	if (k >= 1 && !strcmp(st->w[k - 1], "size")) {
 		if (!number(st->w[k], &v[2]) || !(v[2] > 0)) {
@@ -7970,6 +8008,45 @@ static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom)
 	place_dims(at, t);
 	at->y = v[1] - (stroke_descends(t) ? at->size / 3 : 0);
 	return t;
+}
+
+// The words of a silk statement: silk W X Y X Y... [of PART] [bottom];
+// the number of its points to *npt, the word PART to *of (NULL without)
+// and its side to *bottom, each unless NULL.  Returns 0 if they are not
+// so: W over 0, two points or more.
+static int silk_words(const struct pcb_stmt *st, int *npt, const char **of,
+		      int *bottom)
+{
+	int k = st->n - 1;
+	int down = k >= 0 && !strcmp(st->w[k], "bottom");
+	const char *part = NULL;
+	double v = 0;
+
+	k -= down;
+	if (k >= 1 && !strcmp(st->w[k - 1], "of")) {
+		part = st->w[k];
+		k -= 2;
+	}
+	// The width and the points: words 1 to k.
+	if (k < 1 + 4 || (k - 1) % 2 != 0 || !number(st->w[1], &v) ||
+	    !(v > 0)) {
+		return 0;
+	}
+	for (int i = 2; i <= k; i++) {
+		if (!number(st->w[i], &v)) {
+			return 0;
+		}
+	}
+	if (npt) {
+		*npt = (k - 1) / 2;
+	}
+	if (of) {
+		*of = part;
+	}
+	if (bottom) {
+		*bottom = down;
+	}
+	return 1;
 }
 
 // The silkscreen under way: of board b, the boxes of the designators
@@ -8155,10 +8232,27 @@ static void free_texts(struct silk *sk)
 		int bottom = 0;
 		char *t = NULL;
 
+		const char *of = NULL;
+		long q = -1;
+
 		if (strcmp(b->stmt[i].w[0], "text") != 0) {
 			continue;
 		}
-		t = free_text(&b->stmt[i], &ta, &bottom);
+		t = free_text(&b->stmt[i], &ta, &bottom, &of);
+		q = of ? part_named(b, of) : -1;
+		if (t && of && (q < 0 || !b->part[q].placed)) {
+			free(t);
+			t = NULL;
+		}
+		if (t && of) {
+			// The baseline's left end, X Y in PART's frame.
+			double dn = stroke_descends(t) ? ta.size / 3 : 0;
+			struct pcb_pt c =
+				pcb_part_pt(&b->part[q], ta.x, ta.y + dn);
+
+			ta.x = c.x;
+			ta.y = c.y - dn;
+		}
 		if (t) {
 			struct pcb_stroke pen = { 0, 0,	    0,
 						  0, 0,	    b->npart + i,
@@ -8166,6 +8260,51 @@ static void free_texts(struct silk *sk)
 
 			text_strokes(&sk->out, &pen, t, &ta);
 			free(t);
+		}
+	}
+}
+
+// The strokes of the silk statements of the source, of no part: each
+// line W wide through the points, in PART's frame with of.
+static void free_lines(struct silk *sk)
+{
+	const struct pcb *b = sk->b;
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		const char *of = NULL;
+		int bottom = 0;
+		int npt = 0;
+		long q = -1;
+		struct pcb_pt e[2];
+
+		if (strcmp(st->w[0], "silk") != 0 ||
+		    !silk_words(st, &npt, &of, &bottom)) {
+			continue;
+		}
+		q = of ? part_named(b, of) : -1;
+		if (of && (q < 0 || !b->part[q].placed)) {
+			continue;
+		}
+		for (int j = 0; j < npt; j++) {
+			double x = strtod(st->w[2 + (2 * j)], NULL);
+			double y = strtod(st->w[3 + (2 * j)], NULL);
+
+			e[j > 0] = of ? pcb_part_pt(&b->part[q], x, y) :
+					(struct pcb_pt){ x, y };
+			if (j > 0) {
+				struct pcb_stroke pen = { strtod(st->w[1], NULL),
+							  e[0].x,
+							  e[0].y,
+							  e[1].x,
+							  e[1].y,
+							  b->npart + i,
+							  0,
+							  bottom };
+
+				stroke(&sk->out, pen);
+				e[0] = e[1];
+			}
 		}
 	}
 }
@@ -8210,6 +8349,7 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 		}
 	}
 	free_texts(&sk);
+	free_lines(&sk);
 	free((void *)box);
 	free(side);
 	free(at);

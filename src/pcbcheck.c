@@ -505,6 +505,11 @@ static const char *silk_of(struct check *ck, const struct pcb_stroke *s)
 		return label(ck, &ck->b.part[s->part]);
 	}
 	st = &ck->b.stmt[s->part - ck->b.npart];
+	if (!strcmp(st->w[0], "silk")) {
+		(void)snprintf(buf, sizeof buf, "the silk line of line %d",
+			       st->line);
+		return buf;
+	}
 	t = pcb_words(st->w + 1, st->n - 1);
 	(void)snprintf(buf, sizeof buf, "the text %s", t);
 	free(t);
@@ -849,9 +854,10 @@ static void check_ref_edge(struct check *ck, const struct pcb_strokes *ss)
 
 // The things of the silkscreen, each of its strokes: the lines of a
 // part's footprint (its graphics), its designator, or a text statement's
-// writing.  owner gives each stroke's thing: a part's graphics q, its
-// designator npart + q, the text of statement t 2 npart + t.
-enum { INK_GRAPHICS, INK_REF, INK_TEXT };
+// writing, or a silk statement's lines.  owner gives each stroke's
+// thing: a part's graphics q, its designator npart + q, the text or
+// lines of statement t 2 npart + t.
+enum { INK_GRAPHICS, INK_REF, INK_TEXT, INK_LINE };
 struct ink {
 	size_t nown;
 	size_t *first, *next; // The strokes of each thing, in a list.
@@ -875,7 +881,11 @@ static int ink_kind(const struct check *ck, size_t o)
 {
 	size_t np = ck->b.npart;
 
-	return o < np ? INK_GRAPHICS : o < 2 * np ? INK_REF : INK_TEXT;
+	if (o < 2 * np) {
+		return o < np ? INK_GRAPHICS : INK_REF;
+	}
+	return !strcmp(ck->b.stmt[o - (2 * np)].w[0], "silk") ? INK_LINE :
+								INK_TEXT;
 }
 
 // Gathers the strokes of ss by thing.
@@ -1027,7 +1037,9 @@ static void tell_cross(struct check *ck, const struct pcb_strokes *ss,
 
 // Whether the ink of things of kinds a and c may not cross: graphics of
 // two parts, a designator and any graphics, a text and a designator,
-// graphics or another text.  Two designators are check_refs'.
+// graphics or another text; the lines of a silk statement as graphics,
+// but that they may cross other such lines.  Two designators are
+// check_refs'.
 static int must_not_cross(int a, int c)
 {
 	if (a > c) {
@@ -1036,7 +1048,8 @@ static int must_not_cross(int a, int c)
 		a = c;
 		c = t;
 	}
-	return !(a == INK_REF && c == INK_REF);
+	return !(a == INK_REF && c == INK_REF) &&
+	       !(a == INK_LINE && c == INK_LINE);
 }
 
 // No two things of the silkscreen of a side run over each other: the
@@ -1146,14 +1159,15 @@ static void check_silk_size(struct check *ck, const struct pcb_strokes *ss,
 				       "silktext %.2f",
 				       name, h, ck->b.silktext);
 		} else if (ss->s[at].w < ck->b.silkwidth - SLACK) {
-			(void)snprintf(msg, sizeof msg,
-				       "%s %s %.3f mm wide, under rule "
-				       "silkwidth %.3f",
-				       name,
-				       ink_kind(ck, o) == INK_GRAPHICS ?
-					       "are" :
-					       "is stroked",
-				       ss->s[at].w, ck->b.silkwidth);
+			(void)snprintf(
+				msg, sizeof msg,
+				"%s %s %.3f mm wide, under rule "
+				"silkwidth %.3f",
+				name,
+				ink_kind(ck, o) == INK_GRAPHICS ? "are" :
+				ink_kind(ck, o) == INK_LINE	? "is" :
+								  "is stroked",
+				ss->s[at].w, ck->b.silkwidth);
 		} else {
 			continue;
 		}

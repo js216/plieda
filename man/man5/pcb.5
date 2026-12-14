@@ -85,7 +85,8 @@ ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
 ref PART|GROUP [top|bottom]
 ref PART|GROUP off
 ref PART at DX DY [rot R] [size H] of PART [top|bottom]
-text TEXT at X Y [size H] [bottom]
+text TEXT at X Y [size H] [of PART] [bottom]
+silk W X Y X Y... [of PART] [bottom]
 note TEXT                            for the readers
 .fi
 .RE
@@ -196,8 +197,8 @@ the narrowest silkscreen line (0.15);
 the lowest designator or text (1.0);
 .B silkgap
 silkscreen ink to a mask opening or an unplated hole (0.15).
-Silkscreen past these three is a fault, from a footprint, a designator
-or a text alike; the defaults are JLCPCB's least.
+Silkscreen past these three is a fault, from a footprint, a designator,
+a text or a silk statement alike; the defaults are JLCPCB's least.
 .PP
 class CLASS clearance D keeps the pads, tracks and vias of the nets of
 the class (from the netlist) D from copper of other nets, on a layer
@@ -496,10 +497,18 @@ openings and unplated holes;
 tells one with no room or shrunk.
 .B text
 writes on the top (or bottom) silkscreen, baseline from X Y, H tall
-(1.0).
+(1.0), reading left to right.
 Both use the stroke font of
 .IR vec (5),
 stroked 0.15 of their height (0.15 mm at 1.0).
+.B silk
+draws on the top (or bottom) silkscreen a line W wide through the
+points, two or more, as a footprint's silk record does.
+With of PART, the points of a text or silk statement are in PART's
+frame: from its origin, turned and mirrored with it as its pads are;
+with PART not placed it is not drawn, and naming no part is a fault.
+Lines of silk statements may cross each other, but no other
+silkscreen.
 .B unplaced
 leaves a group off the board, and out of any block holding it: its
 nets wait unrouted, plane vias aside.
