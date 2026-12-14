@@ -1781,6 +1781,32 @@ static void sort_groups(struct draw *dr, size_t *order)
 	}
 }
 
+// Warns of each wire said with a side that one of its pins points away
+// from: its wire leaves the pin on the other side, so the side cannot
+// be kept.
+static void warn_sides(const struct draw *dr)
+{
+	static const char *const way[4] = { "right", "up", "left", "down" };
+
+	for (size_t h = 0; h < dr->sch.nhint; h++) {
+		const struct sch_hint *hn = &dr->sch.hint[h];
+
+		for (int i = 0; hn->line && hn->side >= 0 && i < 2; i++) {
+			const struct sch_part *q = &dr->sch.part[hn->part[i]];
+			struct sch_at a = sch_pin_at(q, hn->pin[i]);
+
+			if (a.dir == (hn->side + 2) % 4) {
+				sch_warn("%s:%d: warning: pin %s.%s points %s, "
+					 "so its wire cannot keep %s",
+					 dr->sch.file, hn->line, q->name,
+					 q->dev->shape->pin[hn->pin[i]].name,
+					 way[a.dir], way[hn->side]);
+				break;
+			}
+		}
+	}
+}
+
 // Routes the groups in order, the one that fails put first and all
 // again, TRIES times at the most; returns whether all found a way.
 static int route_tries(struct draw *dr, size_t *order)
@@ -2226,6 +2252,7 @@ static void route_all(struct draw *dr)
 	dr->heap = sch_alloc((size_t)n * 4 * sizeof *dr->heap);
 	dr->cost = sch_alloc((size_t)n * sizeof *dr->cost);
 	dr->from = sch_alloc((size_t)n * sizeof *dr->from);
+	warn_sides(dr);
 	sort_groups(dr, order);
 	if (!route_tries(dr, order)) {
 		// The rest is drawn, the groups with no way without wires.

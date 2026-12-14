@@ -163,6 +163,7 @@ struct sch_hint {
 	int side;
 	int near;
 	int straight; // Said straight: one turn at the most.
+	int line; // Of the wire statement; 0 for a hint of the program.
 };
 
 // Two pins a statement joins (a wire, a flag, a part placed from,

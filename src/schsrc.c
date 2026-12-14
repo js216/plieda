@@ -5629,9 +5629,12 @@ static void bar_hints(struct reader *rd, size_t b, const struct row *rw)
 {
 	for (size_t i = 0; i + 1 < rw->n; i++) {
 		for (size_t p = 0; p < rd->s->part[b].dev->shape->npin; p++) {
-			struct sch_hint h = {
-				{ rw->k[i], rw->k[i + 1] }, { p, p }, -1, 0, 0
-			};
+			struct sch_hint h = { { rw->k[i], rw->k[i + 1] },
+					      { p, p },
+					      -1,
+					      0,
+					      0,
+					      0 };
 
 			rd->s->hint = grow(rd->s->hint, rd->s->nhint,
 					   sizeof *rd->s->hint);
@@ -6365,7 +6368,7 @@ static void near_leads(struct reader *rd)
 	for (size_t k = 0; k < rd->s->npart; k++) {
 		const struct place *pl = &rd->places[k];
 		const struct pinrec *a = NULL;
-		struct sch_hint h = { { 0, k }, { 0, 0 }, -1, 1, 0 };
+		struct sch_hint h = { { 0, k }, { 0, 0 }, -1, 1, 0, 0 };
 
 		if (!rd->placed[k] || pl->kind != FROM || !pl->near) {
 			continue;
@@ -6768,7 +6771,7 @@ static int straight_wire(struct reader *rd, size_t pid, size_t k)
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		if (root(rd, rd->base[k] + p) == root(rd, pid)) {
 			struct sch_hint h = {
-				{ a->part, k }, { a->pin, p }, -1, 0, 1
+				{ a->part, k }, { a->pin, p }, -1, 0, 1, 0
 			};
 
 			rd->s->hint = grow(rd->s->hint, rd->s->nhint,
@@ -8466,6 +8469,7 @@ static void resolve_later(struct reader *rd, size_t i)
 		h.side = l->side;
 		h.near = 0;
 		h.straight = l->straight;
+		h.line = l->line;
 		rd->s->hint =
 			grow(rd->s->hint, rd->s->nhint, sizeof *rd->s->hint);
 		rd->s->hint[rd->s->nhint++] = h;

@@ -321,6 +321,12 @@ own block and those after it.
 .B wire
 joins two pins, on side WAY if given; within one group it keeps its
 loop clear of other nets.
+On side WAY, the wire keeps as much of itself as it can WAY of the line
+through the pin further WAY, along that line, as a tie runs right of a
+column of pins pointing right; WAY says nothing of which way round
+other wires it goes.
+A pin that points the other way leaves its wire on the wrong side, and
+is warned of.
 .B straight
 runs it out the way its pin points and turns at most once, crossing
 other wires if it must, where such a path exists.
