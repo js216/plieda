@@ -78,6 +78,11 @@ sch(5), schsym(5), vec(5), schnet(1), netdiff(1), schview(1), vecps(1)
 .SH DIAGNOSTICS
 FILE:LINE: and the fault, one a line, with where on the page; exit
 status 1 on any.
+Each fault is also written into the page it is of, as a fault record
+.RI ( vec (5)),
+so the viewers and
+.IR vecps (1)
+show the page as faulted.
 A fault leaves out what it touches.
 Faults: statements that cannot be followed, nets that cannot be routed,
 things nearer than their room, anything out of the frame or over the

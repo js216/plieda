@@ -101,6 +101,12 @@
 #define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
 #define RGB_MAX 255.0 // A component of a color, at full.
 #define HELV_CAP 0.718 // The capital height of Helvetica, by its size.
+#define FAULT_RING 6.0 // A fault's ring, its radius, in points of the
+#define FAULT_LW 1.0 // drawing, its line, and the capitals of its text;
+#define FAULT_PT 3.0
+#define STAMP_PT 14.0 // the stamp of a page with faults, its capitals,
+#define STAMP_IN 24.0 // how far in from the corner of the page it stands,
+#define STAMP_LIST 40 // and the most faults of no place it lists.
 enum {
 	DECIMAL = 10, // The base of decimal numbers.
 	LINE = 1048576, // The longest line of a file.
@@ -455,13 +461,34 @@ static const char *put_points(const char *s)
 	return s;
 }
 
+// Draws a fault record with a place: a red ring there, its text by it.
+static void put_fault(char *buf)
+{
+	double x = NAN;
+	double y = NAN;
+	int at = 0;
+	const char *r = buf;
+
+	if (scan(&r, "fault %lf %lf %n", &x, &y, &at) == 2 && at > 0) {
+		buf[strcspn(buf, "\n")] = 0;
+		printf("gsave 1 0 0 setrgbcolor %.3f setlinewidth newpath %.3f "
+		       "%.3f %.3f 0 360 arc stroke\n",
+		       FAULT_LW, x, y, FAULT_RING);
+		strokes(buf + at, FAULT_PT, 0, 0, x + FAULT_RING + 1,
+			y - (FAULT_PT / 2));
+		printf("grestore\n");
+	}
+}
+
 // Draws a text record, or a name record's name, its capitals names
-// high.
+// high; or a fault record.
 static void put_text(char *buf, double names)
 {
 	const char *r = buf;
 
-	if (starts(buf, "text ")) {
+	if (starts(buf, "fault ")) {
+		put_fault(buf);
+	} else if (starts(buf, "text ")) {
 		double size = NAN;
 		double angle = NAN;
 		double x = NAN;
@@ -1150,6 +1177,46 @@ static void draw_files(char **argv, int argc, const struct opts *o,
 	}
 }
 
+// Stamps page k of the file, if it has fault records, in the upper
+// left corner of the window w drawn at scale: FAULTS and their number,
+// and under it the text of each fault of no place.
+static void fault_stamp(const char *path, int k, const double w[4],
+			double scale)
+{
+	struct lines ls = read_lines(path, k);
+	size_t n = 0;
+	int listed = 0;
+	double x = w[0] + (STAMP_IN / scale);
+	double y = w[3] - (STAMP_IN / scale) - (STAMP_PT / scale);
+	char head[NAME_LEN];
+
+	for (size_t i = 0; i < ls.n; i++) {
+		n += starts(ls.line[i], "fault ") ? 1 : 0;
+	}
+	if (n) {
+		(void)snprintf(head, sizeof head,
+			       "FAULTS: %zu, THIS DRAWING IS NOT GOOD", n);
+		printf("gsave 1 0 0 setrgbcolor\n");
+		strokes(head, STAMP_PT / scale, 0, 0, x, y);
+		for (size_t i = 0; i < ls.n && listed < STAMP_LIST; i++) {
+			char *t = ls.line[i];
+
+			if (starts(t, "fault - - ")) {
+				t[strcspn(t, "\n")] = 0;
+				y -= 2 * FAULT_PT / scale;
+				strokes(t + strlen("fault - - "),
+					FAULT_PT / scale, 0, 0, x, y);
+				listed++;
+			}
+		}
+		printf("grestore\n");
+	}
+	for (size_t i = 0; i < ls.n; i++) {
+		free(ls.line[i]);
+	}
+	free((void *)ls.line);
+}
+
 // Names the designators of the parts in the window.
 static void name_parts(const struct parts *ps, const struct region *rg)
 {
@@ -1740,6 +1807,12 @@ int main(int argc, char **argv)
 		       -(o.win[1] + o.win[3]) / 2);
 		lk.names = o.names ? NAME_PT / scale : 0;
 		draw_files(argv, argc, &o, &lk);
+		for (int k = o.a0; k < argc; k++) {
+			char path[PATH_LEN];
+
+			path_of(path, argv[k]);
+			fault_stamp(path, page ? pg : 0, o.win, scale);
+		}
 		rg.scale = scale;
 		for (int k = o.a0; o.region && k < argc; k++) {
 			char path[PATH_LEN];

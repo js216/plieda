@@ -64,6 +64,7 @@
 #include <limits.h>
 #include <ctype.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,7 +128,8 @@ enum {
 	NOTE_STEPS = 400, // The most steps a note box goes out,
 	NOTE_WIDE_STEPS = 12, // and the most in its first pass.
 	SPREAD_MIN = 2, // The least gap between blocks spread, in grid units.
-	NAME_LEN = 512 // Room for the name of a thing of the drawing.
+	NAME_LEN = 512, // Room for the name of a thing of the drawing,
+	FAULT_LEN = 4096 // and for a fault told.
 };
 
 enum {
@@ -267,6 +269,19 @@ struct draw {
 	double frame[4];
 	double title[4];
 };
+
+// Tells a fault of the drawing on stderr, at x y of its page in points
+// (NAN for nowhere), and keeps it for the fault records of the page.
+static void draw_fault(double x, double y, const char *fmt, ...)
+{
+	va_list ap;
+	char t[FAULT_LEN];
+
+	va_start(ap, fmt);
+	(void)vsnprintf(t, sizeof t, fmt, ap);
+	va_end(ap);
+	sch_fault(x, y, "%s", t);
+}
 
 static int idx(const struct draw *dr, int x, int y)
 {
@@ -1701,8 +1716,8 @@ static void route_what_goes(struct draw *dr, const size_t *order)
 			const struct sch_net *t =
 				&dr->sch.net[dr->groups[order[o]].net];
 
-			(void)fprintf(stderr, "%s:%d: no way for net %s\n",
-				      dr->sch.file, t->line, t->name);
+			draw_fault(NAN, NAN, "%s:%d: no way for net %s",
+				   dr->sch.file, t->line, t->name);
 			rip(dr, order[o]);
 			dr->failed = 1;
 		}
@@ -2959,10 +2974,9 @@ static void place_name(struct draw *dr, size_t n)
 		return;
 	}
 	if (!name_wire(dr, n, at, in)) {
-		(void)fprintf(stderr,
-			      "%s:%d: no wire leaves the pin of name %s, page "
-			      "%d\n",
-			      dr->sch.file, nn->line, nn->text, dr->sch.page);
+		draw_fault(NAN, NAN,
+			   "%s:%d: no wire leaves the pin of name %s, page %d",
+			   dr->sch.file, nn->line, nn->text, dr->sch.page);
 		dr->failed = 1;
 		free(in);
 		return;
@@ -4936,12 +4950,17 @@ static void check_wire(struct draw *dr, const struct poly *p, const double w[4])
 	for (size_t k = 0; k < dr->sch.npart; k++) {
 		if (!part_on_net(dr, k, p->net) && body(dr, k, b) &&
 		    apart(w, b) < dr->sch.clear_body - ROOM_SLACK) {
-			(void)fprintf(stderr,
-				      "%s:%d: a wire of %s runs %.1f pt from "
-				      "%s (%s)\n",
-				      dr->sch.file, dr->sch.part[k].line,
-				      dr->sch.net[p->net].name, apart(w, b),
-				      dr->sch.part[k].name, ref_of(dr, k));
+			draw_fault(
+				dr->ox +
+					((fmax(w[0], b[0]) + fmin(w[2], b[2])) /
+					 2 * dr->sc),
+				dr->oy +
+					((fmax(w[1], b[1]) + fmin(w[3], b[3])) /
+					 2 * dr->sc),
+				"%s:%d: a wire of %s runs %.1f pt from %s (%s)",
+				dr->sch.file, dr->sch.part[k].line,
+				dr->sch.net[p->net].name, apart(w, b),
+				dr->sch.part[k].name, ref_of(dr, k));
 			dr->failed = 1;
 		}
 	}
@@ -5487,11 +5506,11 @@ static void too_near(struct draw *dr, const struct mark *a,
 	} else {
 		(void)snprintf(how, sizeof how, "is %.1f pt from", d);
 	}
-	(void)fprintf(stderr,
-		      "%s:%d: %s %s %s (line %d), at %.0f %.0f of page %d\n",
-		      dr->sch.file, mark_line(dr, a), na, how, nb,
-		      mark_line(dr, b), dr->ox + (x * dr->sc),
-		      dr->oy + (y * dr->sc), dr->sch.page);
+	draw_fault(dr->ox + (x * dr->sc), dr->oy + (y * dr->sc),
+		   "%s:%d: %s %s %s (line %d), at %.0f %.0f of page %d",
+		   dr->sch.file, mark_line(dr, a), na, how, nb,
+		   mark_line(dr, b), dr->ox + (x * dr->sc),
+		   dr->oy + (y * dr->sc), dr->sch.page);
 	dr->failed = 1;
 }
 
@@ -5672,11 +5691,11 @@ static void check_poly_text(struct draw *dr, const struct poly *p,
 	} else {
 		(void)snprintf(how, sizeof how, "runs %.1f pt from", d);
 	}
-	(void)fprintf(stderr,
-		      "%s:%d: a wire of %s %s %s, at %.0f %.0f of page %d\n",
-		      dr->sch.file, mark_line(dr, t), dr->sch.net[p->net].name,
-		      how, name, dr->ox + (at[0] * dr->sc),
-		      dr->oy + (at[1] * dr->sc), dr->sch.page);
+	draw_fault(dr->ox + (at[0] * dr->sc), dr->oy + (at[1] * dr->sc),
+		   "%s:%d: a wire of %s %s %s, at %.0f %.0f of page %d",
+		   dr->sch.file, mark_line(dr, t), dr->sch.net[p->net].name,
+		   how, name, dr->ox + (at[0] * dr->sc),
+		   dr->oy + (at[1] * dr->sc), dr->sch.page);
 	dr->failed = 1;
 }
 
@@ -5823,9 +5842,10 @@ static void check_frame(struct draw *dr, const struct marks *ms)
 			continue;
 		}
 		mark_name(dr, &ms->m[k], name, sizeof name);
-		(void)fprintf(stderr, "%s:%d: %s %s, at %.0f %.0f of page %d\n",
-			      dr->sch.file, mark_line(dr, &ms->m[k]), name,
-			      frame_fault[f], xy[0], xy[1], dr->sch.page);
+		draw_fault(xy[0], xy[1],
+			   "%s:%d: %s %s, at %.0f %.0f of page %d",
+			   dr->sch.file, mark_line(dr, &ms->m[k]), name,
+			   frame_fault[f], xy[0], xy[1], dr->sch.page);
 		dr->failed = 1;
 	}
 	for (size_t i = 0; i < dr->npolys; i++) {
@@ -5845,12 +5865,11 @@ static void check_frame(struct draw *dr, const struct marks *ms)
 			out = frame_box(dr, b, in_row(dr, 1, i), xy);
 		}
 		if (out) {
-			(void)fprintf(stderr,
-				      "%s: a wire of %s %s, at %.0f %.0f of "
-				      "page %d\n",
-				      dr->sch.file, dr->sch.net[p->net].name,
-				      frame_fault[out], xy[0], xy[1],
-				      dr->sch.page);
+			draw_fault(
+				xy[0], xy[1],
+				"%s: a wire of %s %s, at %.0f %.0f of page %d",
+				dr->sch.file, dr->sch.net[p->net].name,
+				frame_fault[out], xy[0], xy[1], dr->sch.page);
 			dr->failed = 1;
 		}
 	}
@@ -5971,10 +5990,11 @@ static int joint_line(const struct draw *dr, const struct joint *t)
 static void join_fault(struct draw *dr, const struct joint *t, const char *what,
 		       const int xy[2])
 {
-	(void)fprintf(stderr, "%s:%d: %s, at %.0f %.0f of page %d\n",
-		      dr->sch.file, joint_line(dr, t), what,
-		      dr->ox + (xy[0] * GRID * dr->sc),
-		      dr->oy + (xy[1] * GRID * dr->sc), dr->sch.page);
+	draw_fault(dr->ox + (xy[0] * GRID * dr->sc),
+		   dr->oy + (xy[1] * GRID * dr->sc),
+		   "%s:%d: %s, at %.0f %.0f of page %d", dr->sch.file,
+		   joint_line(dr, t), what, dr->ox + (xy[0] * GRID * dr->sc),
+		   dr->oy + (xy[1] * GRID * dr->sc), dr->sch.page);
 	dr->failed = 1;
 }
 
@@ -6914,12 +6934,11 @@ static void centre_blocks(struct draw *dr, const double room[4], double e[4])
 			moved += d;
 		}
 		if (!ok) {
-			(void)fprintf(
-				stderr,
-				"%s:%d: group %s cannot stand centred%s%s\n",
-				dr->sch.file, ce->line, ce->group,
-				out >= 0 ? ": wired to " : "",
-				out >= 0 ? dr->sch.part[out].name : "");
+			draw_fault(NAN, NAN,
+				   "%s:%d: group %s cannot stand centred%s%s",
+				   dr->sch.file, ce->line, ce->group,
+				   out >= 0 ? ": wired to " : "",
+				   out >= 0 ? dr->sch.part[out].name : "");
 			dr->failed = 1;
 		} else if (dr->verbose) {
 			(void)fprintf(stderr, "%s:%d: %s moved %d grid %s\n",
@@ -7162,24 +7181,24 @@ static void row_fits(struct draw *dr, size_t a, const struct span *sp, size_t n,
 		}
 	}
 	if (a && dr->row_rows > 1) {
-		(void)fprintf(stderr,
-			      "%s:%d: the row at the bottom stands %.0f pt "
-			      "tall, over the %.0f pt of the foot of the "
-			      "sheet, page %d: it wraps into %zu rows of %zu "
-			      "parts to fit the foot's %.0f pt width; a "
-			      "smaller scale, a sheet with a larger foot or "
-			      "fewer parts placed bottom fit it\n",
-			      dr->sch.file, line, tall, room, dr->sch.page,
-			      dr->row_rows, dr->row_units,
-			      foot_width(dr) * GRID * dr->sc);
+		draw_fault(NAN, NAN,
+			   "%s:%d: the row at the bottom stands %.0f pt "
+			   "tall, over the %.0f pt of the foot of the "
+			   "sheet, page %d: it wraps into %zu rows of %zu "
+			   "parts to fit the foot's %.0f pt width; a "
+			   "smaller scale, a sheet with a larger foot or "
+			   "fewer parts placed bottom fit it",
+			   dr->sch.file, line, tall, room, dr->sch.page,
+			   dr->row_rows, dr->row_units,
+			   foot_width(dr) * GRID * dr->sc);
 	} else {
-		(void)fprintf(stderr,
-			      "%s:%d: the row at the bottom stands %.0f pt "
-			      "%s, over the %.0f pt of the foot of the sheet, "
-			      "page %d: a smaller scale or a sheet with a "
-			      "larger foot fits it\n",
-			      dr->sch.file, line, tall, a ? "tall" : "wide",
-			      room, dr->sch.page);
+		draw_fault(NAN, NAN,
+			   "%s:%d: the row at the bottom stands %.0f pt "
+			   "%s, over the %.0f pt of the foot of the sheet, "
+			   "page %d: a smaller scale or a sheet with a "
+			   "larger foot fits it",
+			   dr->sch.file, line, tall, a ? "tall" : "wide", room,
+			   dr->sch.page);
 	}
 	dr->failed = 1;
 }
@@ -8663,6 +8682,23 @@ static void draw_page(struct draw *ctx, size_t k)
 	look_over(ctx);
 }
 
+// Writes a fault record of each fault told from the n-th on, after the
+// records of its page.
+static void fault_records(size_t n)
+{
+	const struct sch_said *said = NULL;
+	size_t m = sch_faults(&said);
+
+	for (; n < m; n++) {
+		if (isnan(said[n].x)) {
+			printf("fault - - %s\n", said[n].text);
+		} else {
+			printf("fault %.3f %.3f %s\n", said[n].x, said[n].y,
+			       said[n].text);
+		}
+	}
+}
+
 // What stdout and stderr write while held: files aside, and the
 // streams they stand for.
 struct held {
@@ -8753,7 +8789,10 @@ int main(int argc, char **argv)
 	printf("# vec of %s, by schdraw\n", argv[i]);
 	for (size_t k = 0; k < npage; k++) {
 		int failed = ctx.failed;
+		const struct sch_said *said = NULL;
+		size_t from = k ? sch_faults(&said) : 0;
 		int pf = k ? sch_read(&ctx.pages[k], argv[i], k, &sl) : 0;
+		size_t read = sch_faults(&said);
 		struct held h;
 
 		// Drawn once aside: if a wire runs too near a label, drawn
@@ -8772,6 +8811,7 @@ int main(int argc, char **argv)
 			hold(&h);
 			(void)sch_read(&ctx.pages[k], argv[i], k, &sl);
 			let_go(&h, 0);
+			sch_faults_keep(read);
 			draw_page(&ctx, k);
 			free(ctx.near_part);
 			free((void *)ctx.near_box);
@@ -8780,6 +8820,7 @@ int main(int argc, char **argv)
 			ctx.nnear = 0;
 		}
 		faults += pf;
+		fault_records(from);
 		note_bodies(&bodies, &ctx.sch);
 		clear_page(&ctx);
 	}

@@ -47,6 +47,7 @@ path X Y X Y ...        the points of the wire before it
 note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
+fault X Y TEXT          a fault of the drawing at X Y, or - - for none
 # TEXT                  a comment
 .fi
 .RE
@@ -90,6 +91,9 @@ to the end of the line: the value, the symbol, the footprint, the side
 (top or bottom), the rotation (rot, degrees), the place (at X Y), the
 page, dnp, bom, or a field of the source (mpn, jlc, ...); it draws
 nothing.
+A fault record, after the records of its page, is a fault the writer
+told (its text, to the end of the line, as on stderr), at its place on
+the page; a page with one is not a good drawing.
 A note gives the middle of its 10-unit box, its group path (- for
 none) and text, and a layout note alike; about names the parts its
 group's notes speak of.

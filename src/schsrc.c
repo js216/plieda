@@ -81,6 +81,44 @@ void sch_warn(const char *fmt, ...)
 	(void)fputc('\n', stderr);
 }
 
+// The faults faults_told, with their places.
+static struct sch_said *faults_told;
+static size_t nsaid;
+
+void sch_fault(double x, double y, const char *fmt, ...)
+{
+	va_list ap;
+	int n = 0;
+	char *t = NULL;
+
+	va_start(ap, fmt);
+	n = vsnprintf(NULL, 0, fmt, ap);
+	va_end(ap);
+	t = sch_alloc((size_t)(n < 0 ? 0 : n) + 1);
+	va_start(ap, fmt);
+	(void)vsnprintf(t, (size_t)(n < 0 ? 0 : n) + 1, fmt, ap);
+	va_end(ap);
+	t[strcspn(t, "\n")] = 0;
+	sch_warn("%s", t);
+	faults_told = grow(faults_told, nsaid, sizeof *faults_told);
+	faults_told[nsaid].text = t;
+	faults_told[nsaid].x = x;
+	faults_told[nsaid++].y = y;
+}
+
+size_t sch_faults(const struct sch_said **list)
+{
+	*list = faults_told;
+	return nsaid;
+}
+
+void sch_faults_keep(size_t n)
+{
+	for (; nsaid > n; nsaid--) {
+		free(faults_told[nsaid - 1].text);
+	}
+}
+
 // Whether word n of the line, its words before it w, may be quoted: a
 // name of a show statement, or, on a line that is no note, layout,
 // title or field of the title block, the name or the value of a part's
@@ -1091,7 +1129,7 @@ static const char *const way_name[4] = { "right", "up", "left", "down" };
 #define SCALE_MIN 0.1 // The least scale of a page, past it,
 #define SCALE_MAX 10.0 // and the most.
 
-#define fault(n, ...) (sch_warn(__VA_ARGS__), (n)++)
+#define fault(n, ...) (sch_fault(NAN, NAN, __VA_ARGS__), (n)++)
 
 // Room: from a pin to what continues it (FIRST) or to its first branch
 // (HANG), and the least from a branch to the next or to what continues

@@ -272,6 +272,19 @@ struct sch {
 void *sch_alloc(size_t n);
 char *sch_strdup(const char *s);
 void sch_warn(const char *fmt, ...);
+// A fault told: its text, and where on its page, in points of the page
+// (NAN for nowhere).
+struct sch_said {
+	char *text;
+	double x, y;
+};
+// Tells a fault on stderr, as sch_warn does, and keeps it with its
+// place.
+void sch_fault(double x, double y, const char *fmt, ...);
+// The faults told and kept so far, in order, into *said; their number.
+size_t sch_faults(const struct sch_said **said);
+// Forgets the faults kept but the first n.
+void sch_faults_keep(size_t n);
 // The symbols of a run: the directories of each library, the shapes
 // and devices read so far, which every page read shares, and whether to
 // tell each placement on stderr, with its line and rule.

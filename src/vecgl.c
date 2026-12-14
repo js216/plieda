@@ -22,6 +22,10 @@
 // The half widths, in pixels, of a hairline and of the rim of a polygon.
 #define HAIR (-0.75)
 #define RIM (-0.5)
+#define FAULT_RING 6.0 // A fault's ring, its radius, its line and the
+#define FAULT_LW 1.0 // capitals of its text, in the file's units,
+#define FAULT_PT 3.0
+#define FAULT_SIDES 32 // and the sides of the ring.
 
 enum {
 	HALF_TURN = 180, // Degrees.
@@ -285,7 +289,8 @@ static void run(struct vg *vg)
 	    vg->state.part == vg->cur.part && vg->state.net == vg->cur.net &&
 	    vg->state.text == vg->cur.text &&
 	    vg->state.frame == vg->cur.frame &&
-	    vg->state.gray == vg->cur.gray) {
+	    vg->state.gray == vg->cur.gray &&
+	    vg->state.fault == vg->cur.fault) {
 		return;
 	}
 	vg->cur.count = (int)(vg->npt / 2) - vg->cur.first;
@@ -446,6 +451,10 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	}
 	free((void *)f->ref);
 	free((void *)f->about);
+	for (size_t i = 0; i < f->nfree; i++) {
+		free(f->free_fault[i]);
+	}
+	free((void *)f->free_fault);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -552,6 +561,44 @@ void vg_about(const struct vg *vg, int part, const char **ref,
 	}
 }
 
+// A fault record: of a place, a ring there and its text by it; of
+// none, its text kept for the viewer to tell.
+static void fault_record(struct vg *vg, char *line)
+{
+	struct vg_file *f = vg->file;
+	double at[2] = { NAN, NAN };
+	const char *r = line;
+	int n = 0;
+
+	f->nfault++;
+	if (starts(line, "fault - - ")) {
+		f->free_fault = more((void *)f->free_fault,
+				     (f->nfree + 1) * sizeof *f->free_fault);
+		f->free_fault[f->nfree++] =
+			xstrdup(line + strlen("fault - - "));
+		return;
+	}
+	if (scan(&r, "fault %lf %lf %n", &at[0], &at[1], &n) != 2 || !n) {
+		return;
+	}
+	vg->state.fault = 1;
+	run(vg);
+	for (int k = 0; k < FAULT_SIDES; k++) {
+		double a = 2 * PI * k / FAULT_SIDES;
+		double b = 2 * PI * (k + 1) / FAULT_SIDES;
+		double p[2] = { at[0] + (FAULT_RING * cos(a)),
+				at[1] + (FAULT_RING * sin(a)) };
+		double q[2] = { at[0] + (FAULT_RING * cos(b)),
+				at[1] + (FAULT_RING * sin(b)) };
+
+		segment(vg, p, q, FAULT_LW / 2);
+	}
+	at[0] += FAULT_RING + 1;
+	at[1] -= FAULT_PT / 2;
+	strokes(vg, line + n, FAULT_PT, STROKE_PEN, at, 0, 0);
+	vg->state.fault = 0;
+}
+
 // A record that sets the state (or a text, drawn as it is read).
 static void state_record(struct vg *vg, char *line)
 {
@@ -576,6 +623,8 @@ static void state_record(struct vg *vg, char *line)
 	} else if (starts(line, "net") && (!line[3] || line[3] == ' ')) {
 		vg->state.net = line[3] ? vg_net_record(vg, line + 4) : -1;
 		vg->state.frame = 0;
+	} else if (starts(line, "fault ")) {
+		fault_record(vg, line);
 	} else if (starts(line, "text ")) {
 		vg->state.text = 1;
 		vg->rec_seg = vg->nsv / SEG_CORNERS;

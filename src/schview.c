@@ -72,7 +72,8 @@ enum {
 		24, // A line of a note is narrower than the window by this.
 	PAD_X = 8, // The margin of text in a box, left of it,
 	PAD_Y = 6, // and above its capitals.
-	GO_LEN = 64 // Room for the page number typed.
+	GO_LEN = 64, // Room for the page number typed,
+	STAMP_LEN = 64 // and for the stamp of faults.
 };
 #define LEAD (VG_CAP * 5 / 3) // The lines of text a capital and 2/3 apart.
 #define FAR 1e300 // Past any box.
@@ -304,6 +305,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 	} else if (vg_selected(&sv->vg, r->part) ||
 		   (r->net >= 0 && r->net == sv->sel_net)) {
 		c = lt ? blue : cyan;
+	} else if (r->fault) {
+		c = red;
 	} else if (r->gray) {
 		c = mid_gray;
 	} else if ((r->text || r->frame) && !lt) {
@@ -566,6 +569,28 @@ static void note_text(struct schv *sv, const char *t)
 	}
 }
 
+// The faults of the page shown, if it has fault records: in red at
+// the top left, under the page number typed, their number and the text
+// of each of no place.
+static void fault_stamp(struct schv *sv)
+{
+	const struct vg_file *f = sv->pages[sv->now];
+	double y = sv->vg.h - (2 * (PAD_Y + VG_CAP));
+	char t[STAMP_LEN];
+
+	if (!f->nfault) {
+		return;
+	}
+	(void)snprintf(t, sizeof t, "FAULTS: %zu, THIS DRAWING IS NOT GOOD",
+		       f->nfault);
+	glColor3d(1, 0, 0);
+	vg_stroke(&sv->vg, PAD_X, y, t);
+	for (size_t i = 0; i < f->nfree; i++) {
+		y -= 2 * VG_CAP;
+		vg_stroke(&sv->vg, PAD_X, y, f->free_fault[i]);
+	}
+}
+
 // The page number being typed after g, at the top left, and the name of
 // the net selected at the top right.
 static void overlay(struct vg *vg)
@@ -604,6 +629,7 @@ static void overlay(struct vg *vg)
 			free(name);
 		}
 	}
+	fault_stamp(sv);
 	if (sv->hover >= 0) {
 		note_text(sv, sv->notes[sv->hover].text);
 	}

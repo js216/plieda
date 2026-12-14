@@ -23,11 +23,12 @@
 // A run: its triangles and segments in the buffers; dark or clear, of a
 // zone's fill, the outline of a zone, a via's hole, the part (-1 none),
 // the net (-1 none, vg_net), of a text record, of a sheet's frame
-// (the records from a page record to its first part or net), and gray
-// (a mark over the drawing, from a gray record to an ink one).
+// (the records from a page record to its first part or net), gray
+// (a mark over the drawing, from a gray record to an ink one), and of a
+// fault record (its ring and text).
 struct vg_run {
 	int first, count, sfirst, scount;
-	int dark, zone, edge, via, part, net, text, frame, gray;
+	int dark, zone, edge, via, part, net, text, frame, gray, fault;
 };
 
 // An element of a part, for picking: the box of what it draws (a body,
@@ -57,6 +58,10 @@ struct vg_file {
 	// "KEY TEXT" each; NULL for none.
 	char **ref, **about;
 	size_t nabout;
+	// Its fault records: their number, and the text of those of no
+	// place, nfree of them.
+	size_t nfault, nfree;
+	char **free_fault;
 };
 
 struct vg;
