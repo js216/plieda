@@ -2740,6 +2740,8 @@ static void search_update(struct vg *vg)
 // /: a search begins, the selection and the view kept for Esc.
 static void search_start(struct vg *vg)
 {
+	const char *net = NULL;
+
 	vg->before = xrealloc(vg->before, vg->nchosen + 1);
 	if (vg->nchosen) {
 		memcpy(vg->before, vg->chosen, vg->nchosen);
@@ -2750,7 +2752,8 @@ static void search_start(struct vg *vg)
 	vg->was[2] = vg->zoom;
 	vg->was_page = vg->viewer->page ? vg->viewer->page(vg, -1) : 0;
 	free(vg->was_net);
-	vg->was_net = own_net(vg) ? xstrdup(own_net(vg)) : NULL;
+	net = own_net(vg);
+	vg->was_net = net ? xstrdup(net) : NULL;
 	vg->searching = 1;
 	*vg->find = 0;
 	*vg->said = 0;
@@ -3241,8 +3244,12 @@ static void sel_keep(struct vg *vg)
 		}
 		if (vg->viewer->retell) {
 			vg->viewer->retell(vg);
-		} else if (own_net(vg)) {
-			vg_report_net(vg, own_net(vg));
+		} else {
+			const char *net = own_net(vg);
+
+			if (net) {
+				vg_report_net(vg, net);
+			}
 		}
 		vg->quiet = 0;
 	}
