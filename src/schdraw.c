@@ -68,6 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define GRID SCH_GRID
 #define LW SCH_LW
@@ -211,6 +212,13 @@ struct draw {
 	double *descent;
 	int failed;
 	int verbose; // Whether -v tells the routes too.
+	// The labels a wire ran too near, of a drawing of the page tried
+	// before: each its part and its box, in points from the part's
+	// place; the router keeps off them as off text known before.
+	size_t *near_part;
+	double (*near_box)[4];
+	size_t nnear;
+	int seek_near; // Whether to gather them, of the drawing tried.
 	// The grid of the router: the bodies, the pins (the net of each, -1
 	// none, -2 a pin on no net) and the edges (the group whose wire
 	// takes each, -1 none): edge 2a runs right from point a, edge 2a+1
@@ -5148,6 +5156,18 @@ static void text_edges(struct draw *dr)
 		if (q->text_slid && dr->labels[i].nline) {
 			said_label_edges(dr, i);
 		}
+		for (size_t k = 0; !dr->seek_near && k < dr->nnear; k++) {
+			const double *o = dr->near_box[k];
+			const struct sch_at none = { INT_MIN, INT_MIN, 0 };
+			double nb[4] = { o[0] + (q->x * GRID),
+					 o[1] + (q->y * GRID),
+					 o[2] + (q->x * GRID),
+					 o[3] + (q->y * GRID) };
+
+			if (dr->near_part[k] == i) {
+				text_box_edges(dr, nb, none);
+			}
+		}
 
 		if (q->dev->shape->flag && flag_box(dr, q, b, &ta)) {
 			text_box_edges(dr, b, sch_pin_at(q, 0));
@@ -5630,6 +5650,21 @@ static void check_poly_text(struct draw *dr, const struct poly *p,
 
 	if (!poly_text_near(dr, p, t, &d, at)) {
 		return;
+	}
+	if (t->kind == MARK_LABEL && dr->seek_near) {
+		const struct sch_part *q = &dr->sch.part[t->i];
+		double *b = NULL;
+
+		dr->near_part = xrealloc(
+			dr->near_part, (dr->nnear + 1) * sizeof *dr->near_part);
+		dr->near_box = xrealloc((void *)dr->near_box,
+					(dr->nnear + 1) * sizeof *dr->near_box);
+		dr->near_part[dr->nnear] = t->i;
+		b = dr->near_box[dr->nnear++];
+		b[0] = t->b[0] - (q->x * GRID);
+		b[1] = t->b[1] - (q->y * GRID);
+		b[2] = t->b[2] - (q->x * GRID);
+		b[3] = t->b[3] - (q->y * GRID);
 	}
 	mark_name(dr, t, name, sizeof name);
 	if (d <= 0) {
@@ -8604,6 +8639,76 @@ static void look_over(struct draw *dr)
 	free(ms.m);
 }
 
+// Draws page k of the source read into ctx->pages[k].
+static void draw_page(struct draw *ctx, size_t k)
+{
+	ctx->sch = ctx->pages[k];
+	cross_refs(ctx);
+	drop_unplaced(ctx);
+	grid(ctx);
+	make_labels(ctx);
+	text_edges(ctx);
+	make_groups(ctx);
+	route_all(ctx);
+	trace(ctx);
+	hang_flags(ctx);
+	names_all(ctx);
+	labels_all(ctx);
+	find_row(ctx);
+	spread(ctx, 0);
+	spread(ctx, 1);
+	write_vec(ctx);
+	check_joins(ctx);
+	check_room(ctx);
+	look_over(ctx);
+}
+
+// What stdout and stderr write while held: files aside, and the
+// streams they stand for.
+struct held {
+	FILE *f[2];
+	int fd[2];
+};
+
+// Holds what stdout and stderr write, aside, until let go.
+static void hold(struct held *h)
+{
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+	for (int k = 0; k < 2; k++) {
+		h->f[k] = tmpfile();
+		h->fd[k] = dup(k + 1);
+		if (!h->f[k] || h->fd[k] < 0 ||
+		    dup2(fileno(h->f[k]), k + 1) < 0) {
+			sch_die("schdraw: cannot hold its output");
+		}
+	}
+}
+
+// Lets go what was held: written on, if keep, else dropped.
+static void let_go(struct held *h, int keep)
+{
+	char buf[BUFSIZ];
+
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+	for (int k = 0; k < 2; k++) {
+		size_t n = 0;
+
+		if (dup2(h->fd[k], k + 1) < 0) {
+			sch_die("schdraw: cannot let go its output");
+		}
+		(void)close(h->fd[k]);
+		rewind(h->f[k]);
+		while (keep && (n = fread(buf, 1, sizeof buf, h->f[k])) > 0) {
+			(void)fwrite(buf, 1, n, k ? stderr : stdout);
+		}
+		(void)fclose(h->f[k]);
+	}
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+}
+
 int main(int argc, char **argv)
 {
 	struct bodies bodies = { NULL, NULL, 0 };
@@ -8647,28 +8752,34 @@ int main(int argc, char **argv)
 	ctx.pages = xrealloc(ctx.pages, npage * sizeof *ctx.pages);
 	printf("# vec of %s, by schdraw\n", argv[i]);
 	for (size_t k = 0; k < npage; k++) {
-		if (k) {
-			faults += sch_read(&ctx.pages[k], argv[i], k, &sl);
+		int failed = ctx.failed;
+		int pf = k ? sch_read(&ctx.pages[k], argv[i], k, &sl) : 0;
+		struct held h;
+
+		// Drawn once aside: if a wire runs too near a label, drawn
+		// anew with the router keeping off those labels.
+		hold(&h);
+		ctx.seek_near = 1;
+		draw_page(&ctx, k);
+		ctx.seek_near = 0;
+		if (!ctx.nnear) {
+			let_go(&h, 1);
+		} else {
+			let_go(&h, 0);
+			clear_page(&ctx);
+			ctx.failed = failed;
+			// Read again, its faults told already.
+			hold(&h);
+			(void)sch_read(&ctx.pages[k], argv[i], k, &sl);
+			let_go(&h, 0);
+			draw_page(&ctx, k);
+			free(ctx.near_part);
+			free((void *)ctx.near_box);
+			ctx.near_part = NULL;
+			ctx.near_box = NULL;
+			ctx.nnear = 0;
 		}
-		ctx.sch = ctx.pages[k];
-		cross_refs(&ctx);
-		drop_unplaced(&ctx);
-		grid(&ctx);
-		make_labels(&ctx);
-		text_edges(&ctx);
-		make_groups(&ctx);
-		route_all(&ctx);
-		trace(&ctx);
-		hang_flags(&ctx);
-		names_all(&ctx);
-		labels_all(&ctx);
-		find_row(&ctx);
-		spread(&ctx, 0);
-		spread(&ctx, 1);
-		write_vec(&ctx);
-		check_joins(&ctx);
-		check_room(&ctx);
-		look_over(&ctx);
+		faults += pf;
 		note_bodies(&bodies, &ctx.sch);
 		clear_page(&ctx);
 	}

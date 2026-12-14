@@ -41,7 +41,9 @@ one thin line weight, signal left to right, supplies up, ground down,
 dots at junctions, no four-way junctions, in the stroke font (4.5 points
 to a capital at scale 1, 4 for flags).
 Each set of joined pins is wired to its own flag, on a 0.1 in grid, at
-right angles, round text.
+right angles, round text; where a wire comes within the text room of a
+part's label, the page is drawn again with the wires keeping off that
+label where it stood.
 A pin that faces a pin of its net on one line, with nothing between
 but wires of that net, is wired along that line.
 A wire that bends between two pins or junctions is drawn straight
