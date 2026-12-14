@@ -4877,6 +4877,152 @@ static void no_room_of(struct reader *rd, const struct sch_part *q)
 	}
 }
 
+enum { UNIT_GAP = 6 }; // How far past its first unit a unit looks.
+
+// Marks in in part a and the parts placed against it, of it, beside it
+// or from one of its pins, and so on from them, but part k and flags;
+// returns 0 if one is placed between one of them and a part outside.
+static int held_by(const struct reader *rd, size_t a, size_t k, char *in)
+{
+	int more = 1;
+
+	in[a] = 1;
+	while (more) {
+		more = 0;
+		for (size_t j = 0; j < rd->s->npart; j++) {
+			const struct place *pl = &rd->places[j];
+			long on[2] = { -1, -1 };
+
+			if (in[j] || j == k || !rd->placed[j] ||
+			    rd->s->part[j].dev->shape->flag) {
+				continue;
+			}
+			if ((pl->kind == OF || pl->kind == BESIDE) &&
+			    !pl->group) {
+				on[0] = (long)pl->part;
+			} else if (pl->kind == FROM || pl->kind == BETWEEN) {
+				on[0] = (long)rd->pins[pl->pid[0]].part;
+				on[1] = pl->kind == BETWEEN ?
+						(long)rd->pins[pl->pid[1]].part :
+						on[0];
+			}
+			if (on[0] < 0 || (!in[on[0]] && !in[on[1]])) {
+				continue;
+			}
+			if (!in[on[0]] || !in[on[1]]) {
+				return 0;
+			}
+			in[j] = 1;
+			more = 1;
+		}
+	}
+	return 1;
+}
+
+// Moves the flags placed on the pins of part k, but grounds (mark), by
+// dx, dy, and marks them placed, or not (on).
+static void move_flags(struct reader *rd, size_t k, int dx, int dy, int on)
+{
+	const struct sch_part *q = &rd->s->part[k];
+
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		const struct pinrec *r = &rd->pins[rd->base[k] + p];
+		struct sch_part *f = NULL;
+
+		if (r->flagpart < 0 || grounds(rd, rd->base[k] + p) ||
+		    (!on && !rd->placed[r->flagpart]) ||
+		    (on && !rd->s->part[r->flagpart].placed)) {
+			continue;
+		}
+		f = &rd->s->part[r->flagpart];
+		f->x += dx;
+		f->y += dy;
+		rd->placed[r->flagpart] = on;
+	}
+}
+
+// Moves the parts marked in in by dx, dy, their ground flags with them;
+// returns whether all stand clear there of the parts that stay.
+static int move_held(struct reader *rd, const char *in, int dx, int dy)
+{
+	int ok = 1;
+
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		if (in[j]) {
+			move_flags(rd, j, dx, dy, 0);
+			rd->s->part[j].x += dx;
+			rd->s->part[j].y += dy;
+			mark(rd, j, 0);
+		}
+	}
+	// Each stands clear of what stays; they keep clear of each other.
+	for (size_t j = 0; ok && j < rd->s->npart; j++) {
+		ok = !in[j] || clear_unit(rd, j);
+	}
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		if (in[j]) {
+			mark(rd, j, 1);
+			move_flags(rd, j, 0, 0, 1);
+		}
+	}
+	return ok;
+}
+
+// Places unit k of a part, said of the part's first unit a, right past
+// it if it stands clear there, or else moves a, with what is placed
+// against it, on out the way a was placed, a unit at a time, till all
+// stand clear, so the units keep together; returns whether it found
+// them a place.  A unit lined up, or with a part placed between it and
+// one that stays, is not moved.
+static int fits_by_unit(struct reader *rd, size_t k, struct of_place *op,
+			const double b0[4])
+{
+	const struct place *pl = &rd->places[k];
+	struct sch_part *q = &rd->s->part[k];
+	size_t a = pl->part;
+	struct sch_part *o = &rd->s->part[a];
+	const struct place *apl = &rd->places[a];
+	char *in = NULL;
+	int dx = 0;
+	int dy = 0;
+	int n = 0;
+	double b[4] = { b0[0], b0[1], b0[2], b0[3] };
+
+	if (pl->group || q->first_unit != (long)a || a == k ||
+	    (apl->kind != OF && apl->kind != FROM && apl->kind != BESIDE) ||
+	    o->aligned >= 0) {
+		return 0;
+	}
+	in = sch_alloc(rd->s->npart + 1);
+	if (!held_by(rd, a, k, in)) {
+		free(in);
+		return 0;
+	}
+	dx = way_dx[apl->dir];
+	dy = way_dy[apl->dir];
+	for (n = 0; n <= FAR; n++) {
+		if (n && !move_held(rd, in, dx, dy)) {
+			continue;
+		}
+		sch_box(o, b);
+		op->ox = o->x;
+		op->oy = o->y;
+		// Past it as near as it fits, its own flags and text between.
+		for (int off = OF_GAP; off <= OF_GAP + UNIT_GAP; off++) {
+			place_past(q, op, b, off);
+			if (of_fits(rd, k, -1)) {
+				free(in);
+				return 1;
+			}
+		}
+	}
+	(void)move_held(rd, in, -dx * (n - 1), -dy * (n - 1));
+	free(in);
+	op->ox = o->x;
+	op->oy = o->y;
+	return 0;
+}
+
 static int place_of(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
@@ -4922,6 +5068,9 @@ static int place_of(struct reader *rd, size_t k)
 		st = -1;
 	}
 	op = st >= 0 ? op : op0;
+	if (st < 0 && fits_by_unit(rd, k, &op, b)) {
+		return 1;
+	}
 	for (int off = OF_GAP;; off++) {
 		if (off > FAR) {
 			no_room_of(rd, q);
