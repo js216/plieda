@@ -5001,6 +5001,8 @@ static int in_row(const struct draw *dr, int wire, size_t i)
 }
 
 enum { MARGIN_X = 3, MARGIN_Y = 2 }; // Round the drawing, in grid units.
+// Between a block in a corner of the sheet and the frame, in grid units.
+enum { CORNER_GAP = 2 };
 
 // The corner of the block wire i is of (find_corner), or 0.
 static int wire_corner(const struct draw *dr, size_t i)
@@ -8915,16 +8917,37 @@ static void corner_move(struct draw *dr, int c, size_t a, const char *in,
 	dr->corner_moved[c][a] += d;
 }
 
+// The box, in points of the page, the blocks in the corners of the
+// sheet stand tucked into: the frame's inner line, CORNER_GAP units
+// inside it, or with no frame the room with the drawing's margin
+// (extent) inside it; the bottom is the room's.
+static void corner_box(const struct draw *dr, const double room[4],
+		       double cb[4])
+{
+	double u = GRID * dr->sc;
+	int framed = dr->frame[2] > dr->frame[0] && dr->frame[3] > dr->frame[1];
+
+	cb[0] = framed ? dr->frame[0] + (CORNER_GAP * u) :
+			 room[0] + (MARGIN_X * u);
+	cb[1] = room[1];
+	cb[2] = framed ? dr->frame[2] - (CORNER_GAP * u) :
+			 room[2] - (MARGIN_X * u);
+	cb[3] = framed ? dr->frame[3] - (CORNER_GAP * u) :
+			 room[3] - (MARGIN_Y * u);
+}
+
 // Stands each block in a corner of the room of the sheet there, at the
-// top, its box with its margin as the drawing's (extent) flush with
-// the room's corner, unless the blocks are held.
+// top, the box of its bodies and text flush with the corner of
+// corner_box, unless the blocks are held.
 static void corner_stand(struct draw *dr, const double room[4])
 {
 	size_t np = dr->sch.npart;
 	char *in = sch_alloc(np + 1);
 	char *win = sch_alloc(dr->npolys + 1);
 	double u = GRID * dr->sc;
+	double cb[4];
 
+	corner_box(dr, room, cb);
 	for (int c = SCH_CORNER_LEFT; !dr->corner_held && c <= SCH_CORNER_RIGHT;
 	     c++) {
 		double g[4] = { FAR_GRID, FAR_GRID, -FAR_GRID, -FAR_GRID };
@@ -8949,14 +8972,12 @@ static void corner_stand(struct draw *dr, const double room[4])
 			}
 		}
 		if (c == SCH_CORNER_RIGHT) {
-			d = (int)floor(((room[2] - dr->ox) / u) -
-				       (g[2] + MARGIN_X));
+			d = (int)floor(((cb[2] - dr->ox) / u) - g[2]);
 		} else {
-			d = (int)ceil(((room[0] - dr->ox) / u) -
-				      (g[0] - MARGIN_X));
+			d = (int)ceil(((cb[0] - dr->ox) / u) - g[0]);
 		}
 		corner_move(dr, c, 0, in, win, d);
-		d = (int)floor(((room[3] - dr->oy) / u) - (g[3] + MARGIN_Y));
+		d = (int)floor(((cb[3] - dr->oy) / u) - g[3]);
 		corner_move(dr, c, 1, in, win, d);
 	}
 	free(in);
@@ -9014,7 +9035,7 @@ static void room_who(const struct draw *dr, long w, char *t, size_t n);
 // where the reader placed them, over all the rest, and the drawing
 // stands in the room again with them; then each moves up and out to
 // its corner as far as its free room lets it, short of the margin of
-// the drawing, with a warning naming what is in its way if that is
+// the drawing from what is in its way, or of corner_box, with a warning naming what is in its way if that is
 // short of the corner.
 static void corners_clear(struct draw *dr, const double room[4], double e[4])
 {
@@ -9022,6 +9043,7 @@ static void corners_clear(struct draw *dr, const double room[4], double e[4])
 	char *in = sch_alloc(np + 1);
 	char *win = sch_alloc(dr->npolys + 1);
 	double u = GRID * dr->sc;
+	double cr[4];
 	int bad = 0;
 
 	for (int c = SCH_CORNER_LEFT; c <= SCH_CORNER_RIGHT; c++) {
@@ -9041,6 +9063,10 @@ static void corners_clear(struct draw *dr, const double room[4], double e[4])
 		stand_in_room(dr, room, e);
 		keep_off_foot(dr, room, e);
 	}
+	corner_box(dr, room, cr);
+	cr[0] -= MARGIN_X * u;
+	cr[2] += MARGIN_X * u;
+	cr[3] += MARGIN_Y * u;
 	for (int c = SCH_CORNER_LEFT; bad && c <= SCH_CORNER_RIGHT; c++) {
 		int s = c == SCH_CORNER_LEFT ? 0 : 1;
 		long who[2] = { WHO_ROOM, WHO_ROOM };
@@ -9054,11 +9080,11 @@ static void corners_clear(struct draw *dr, const double room[4], double e[4])
 		if (!corner_marks(dr, c, in, win)) {
 			continue;
 		}
-		(void)free_room(dr, 1, room, in, win, r, w, way);
+		(void)free_room(dr, 1, cr, in, win, r, w, way);
 		who[1] = w[1];
 		d = (int)floor((r[1] / u) - MARGIN_Y);
 		corner_move(dr, c, 1, in, win, d > 0 ? d : 0);
-		(void)free_room(dr, 0, room, in, win, r, w, way);
+		(void)free_room(dr, 0, cr, in, win, r, w, way);
 		who[0] = w[s];
 		d = (int)floor((r[s] / u) - MARGIN_X);
 		corner_move(dr, c, 0, in, win, d <= 0 ? 0 : s ? d : -d);
