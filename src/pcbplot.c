@@ -55,12 +55,20 @@ static const struct pad_layer bottom_paste = { { "bottompaste", "Paste,Bot" },
 					       1,
 					       1 };
 
-// Flashes pad s, grown by g on each side.
+// Flashes pad s, grown by g on each side; an oval (pcb_spot_oval) is
+// a round line between the centers of its ends.
 static void pad(const struct plotter *pl, const struct pcb_spot *s, double g)
 {
 	struct plot_flash f = { s->shape != PAD_CIRCLE, s->x, s->y,
 				s->w + (2 * g), s->h + (2 * g) };
+	double xy[4];
+	double r = 0;
 
+	if (s->shape == PAD_OVAL) {
+		(void)pcb_spot_oval(s, xy, &r);
+		pl->p->line(pl->ctx, 2 * (r + g), xy, 2);
+		return;
+	}
 	pl->p->flash(pl->ctx, f);
 }
 
@@ -703,7 +711,15 @@ static void silk(const struct plotter *pl, int bottom)
 
 				pcb_spot(b, &b->part[q], k, &sp);
 				fl.rect = sp.shape != PAD_CIRCLE;
-				p->flash(pl->ctx, fl);
+				if (sp.shape == PAD_OVAL) {
+					sp.x = fl.x;
+					sp.y = fl.y;
+					sp.w = fl.w;
+					sp.h = fl.h;
+					pad(pl, &sp, 0);
+				} else {
+					p->flash(pl->ctx, fl);
+				}
 			}
 		}
 		for (size_t k = 0; b->part[q].placed && b->part[q].fp &&

@@ -358,12 +358,39 @@ static int pad_shape(const char *w)
 	if (!strcmp(w, "rect")) {
 		return PAD_RECT;
 	}
+	if (!strcmp(w, "oval")) {
+		return PAD_OVAL;
+	}
 	return !strcmp(w, "rrect") ? PAD_RRECT : PAD_CIRCLE;
 }
 
+// Reads the words of a hole record past its drill (w[0] on, n of
+// them: [rect|rrect|oval [H]] [keep K]) into hole p, its land D wide
+// and H high (D unless given); returns 0 if they are bad.
+static int hole_rest(char **w, int n, struct fp_pad *p)
+{
+	int i = 0;
+
+	p->shape = PAD_CIRCLE;
+	if (i < n && (!strcmp(w[i], "rect") || !strcmp(w[i], "rrect") ||
+		      !strcmp(w[i], "oval"))) {
+		p->shape = pad_shape(w[i++]);
+		if (i < n && strcmp(w[i], "keep") != 0) {
+			if (!number(w[i++], &p->h) || !(p->h > 0)) {
+				return 0;
+			}
+		}
+	}
+	if (i + 2 == n && !strcmp(w[i], "keep") && number(w[i + 1], &p->keep) &&
+	    p->keep > 0) {
+		i += 2;
+	}
+	return i == n;
+}
+
 // Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste]) or a hole
-// (hole NAME X Y D DRILL [keep K]) of the n words w into p; returns 0
-// if it is neither.
+// (hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]) of the n words w
+// into p; returns 0 if it is neither.
 static int pad_record(char **w, int n, struct fp_pad *p)
 {
 	double v[4];
@@ -380,16 +407,15 @@ static int pad_record(char **w, int n, struct fp_pad *p)
 		p->h = v[3];
 		return 1;
 	}
-	if (!strcmp(w[0], "hole") &&
-	    (n == HOLE_REC_WORDS ||
-	     (n == HOLE_REC_WORDS + 2 && !strcmp(w[HOLE_REC_WORDS], "keep") &&
-	      number(w[HOLE_REC_WORDS + 1], &p->keep) && p->keep > 0)) &&
+	if (!strcmp(w[0], "hole") && n >= HOLE_REC_WORDS &&
 	    numbers(w + 2, 4, v)) {
-		p->shape = PAD_CIRCLE;
+		p->w = p->h = v[2];
+		if (!hole_rest(w + HOLE_REC_WORDS, n - HOLE_REC_WORDS, p)) {
+			return 0;
+		}
 		p->hole = 1;
 		p->x = v[0];
 		p->y = v[1];
-		p->w = p->h = v[2];
 		p->drill = v[3];
 		return 1;
 	}
@@ -2118,10 +2144,41 @@ char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n)
 	return p;
 }
 
+int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r)
+{
+	double u = fabs(s->w - s->h) / 2;
+
+	if (s->shape != PAD_CIRCLE && s->shape != PAD_OVAL) {
+		return 0;
+	}
+	if (s->shape == PAD_CIRCLE) {
+		u = 0;
+	}
+	*r = (s->shape == PAD_CIRCLE ? s->w : fmin(s->w, s->h)) / 2;
+	xy[0] = s->x - (s->w > s->h ? u : 0);
+	xy[1] = s->y - (s->w > s->h ? 0 : u);
+	xy[2] = s->x + (s->w > s->h ? u : 0);
+	xy[3] = s->y + (s->w > s->h ? 0 : u);
+	return 1;
+}
+
 double pcb_spot_dist(const struct pcb_spot *s, double x, double y)
 {
-	if (s->shape == PAD_CIRCLE) {
-		return fmax(hypot(x - s->x, y - s->y) - (s->w / 2), 0);
+	double xy[4];
+	double r = 0;
+
+	if (pcb_spot_oval(s, xy, &r)) {
+		double dx = xy[2] - xy[0];
+		double dy = xy[3] - xy[1];
+		double ll = (dx * dx) + (dy * dy);
+		double t = ll > 0 ? (((x - xy[0]) * dx) + ((y - xy[1]) * dy)) /
+					    ll :
+				    0;
+
+		t = fmin(fmax(t, 0), 1);
+		return fmax(hypot(x - xy[0] - (t * dx), y - xy[1] - (t * dy)) -
+				    r,
+			    0);
 	}
 	return hypot(fmax(fabs(x - s->x) - (s->w / 2), 0),
 		     fmax(fabs(y - s->y) - (s->h / 2), 0));
@@ -5783,6 +5840,12 @@ static void pour_cuts(const struct pcb *b, const struct pcb_region *r,
 			}
 			if (sp.shape == PAD_CIRCLE) {
 				pg_disk(s, sp.x, sp.y, (sp.w / 2) + g);
+			} else if (sp.shape == PAD_OVAL) {
+				double xy[4];
+				double ro = 0;
+
+				(void)pcb_spot_oval(&sp, xy, &ro);
+				pg_stadium(s, xy, ro + g);
 			} else {
 				pg_box(s, t, g);
 			}
@@ -5858,6 +5921,12 @@ double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
 	round = s.shape == PAD_CIRCLE;
 	if (round) {
 		pg_disk(gap, s.x, s.y, (s.w / 2) + g);
+	} else if (s.shape == PAD_OVAL) {
+		double xy[4];
+		double ro = 0;
+
+		(void)pcb_spot_oval(&s, xy, &ro);
+		pg_stadium(gap, xy, ro + g);
 	} else {
 		const double c[4] = { s.x - (s.w / 2), s.y - (s.h / 2),
 				      s.x + (s.w / 2), s.y + (s.h / 2) };
@@ -6050,6 +6119,12 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	c[3] = s.y + (s.h / 2) - d;
 	if (s.shape == PAD_CIRCLE) {
 		pg_disk(&core, s.x, s.y, (s.w / 2) - d);
+	} else if (s.shape == PAD_OVAL) {
+		double xy[4];
+		double ro = 0;
+
+		(void)pcb_spot_oval(&s, xy, &ro);
+		pg_stadium(&core, xy, ro - d);
 	} else {
 		pg_box(&core, c, 0);
 	}

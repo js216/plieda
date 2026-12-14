@@ -33,6 +33,14 @@ static struct pcb_piece pad_shape(const struct pcb *b, size_t q, size_t k)
 		it.ax = it.bx = s.x;
 		it.ay = it.by = s.y;
 		it.r = s.w / 2;
+	} else if (s.shape == PAD_OVAL) {
+		double xy[4];
+
+		(void)pcb_spot_oval(&s, xy, &it.r);
+		it.ax = xy[0];
+		it.ay = xy[1];
+		it.bx = xy[2];
+		it.by = xy[3];
 	} else {
 		it.rect = 1;
 		it.ax = s.x - (s.w / 2);

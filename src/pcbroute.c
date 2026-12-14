@@ -614,6 +614,9 @@ static int inside_spot(const struct pcb_spot *s, double x, double y,
 	if (s->shape == PAD_CIRCLE) {
 		return hypot(x - s->x, y - s->y) <= s->w / 2 + grow;
 	}
+	if (s->shape == PAD_OVAL) {
+		return pcb_spot_dist(s, x, y) <= grow;
+	}
 	return fabs(x - s->x) <= s->w / 2 + grow &&
 	       fabs(y - s->y) <= s->h / 2 + grow;
 }

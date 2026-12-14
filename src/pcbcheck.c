@@ -557,9 +557,9 @@ static int boxes_apart(const double a[4], const double c[4], double d)
 }
 
 // The opening o of the mask round the pad at as a piece, to measure the
-// ink of a stroke against (opening_gap): of a round pad or a hole, a
-// disk, as wide as the pad or the drill, whichever is wider; of any
-// other pad, its box.  An unplated hole's opening is its drill
+// ink of a stroke against (opening_gap): of a round pad or hole, a
+// disk, as wide as the pad or the drill, whichever is wider; of an
+// oval, a stadium; of any other pad or hole, its box.  An unplated hole's opening is its drill
 // (silk_near_pad).
 static struct pcb_piece opening_piece(const struct check *ck, struct pcb_end at,
 				      const double o[4])
@@ -569,7 +569,16 @@ static struct pcb_piece opening_piece(const struct check *ck, struct pcb_end at,
 	struct pcb_piece op = pcb_new_piece(-1, 0, none, 0);
 
 	pcb_spot(&ck->b, &ck->b.part[at.part], at.pad, &sp);
-	if (sp.shape != PAD_CIRCLE && sp.layer >= 0 && sp.drill <= sp.w) {
+	if (sp.shape == PAD_OVAL) {
+		double xy[4];
+
+		(void)pcb_spot_oval(&sp, xy, &op.r);
+		op.ax = xy[0];
+		op.ay = xy[1];
+		op.bx = xy[2];
+		op.by = xy[3];
+		op.r += ((o[2] - o[0]) - sp.w) / 2;
+	} else if (sp.shape != PAD_CIRCLE && sp.drill <= fmin(sp.w, sp.h)) {
 		op.rect = 1;
 		op.ax = o[0];
 		op.ay = o[1];

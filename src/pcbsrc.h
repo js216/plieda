@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE }; // The shapes of pads.
+// The shapes of pads: an oval (of a hole's land) is a stadium, its
+// ends round (pcb_spot_oval).
+enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
 enum { LAYER_SIGNAL, LAYER_PLANE }; // The kinds of copper layers.
 enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 
@@ -918,6 +920,10 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4]);
 // The distance from (x, y) to the copper of a pad, 0 inside it.
 double pcb_spot_dist(const struct pcb_spot *s, double x, double y);
+// Of a round or oval pad, the line between the centers of its ends
+// (one point of a circle) into xy and their radius; returns 0 for any
+// other shape.
+int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r);
 // The points of a pad a track joins it at: its center; but for a pad at
 // least twice as long as wide (a long pad) its two ends, each a half
 // width in from the end, and any point of the line between them.
