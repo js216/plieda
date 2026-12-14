@@ -6906,6 +6906,80 @@ static int wire_in(const struct draw *dr, size_t i, const char *in)
 	return all;
 }
 
+// Whether wires i and j of one net meet end to end, as the pieces of
+// a tree do at its junctions and bends.
+static int wires_meet(const struct draw *dr, size_t i, size_t j)
+{
+	const struct poly *p = &dr->polys[i];
+	const struct poly *q = &dr->polys[j];
+
+	if (p->net != q->net || !p->n || !q->n) {
+		return 0;
+	}
+	for (int a = 0; a < 2; a++) {
+		const int *e = &p->xy[a ? 2 * (p->n - 1) : 0];
+
+		for (int b = 0; b < 2; b++) {
+			const int *f = &q->xy[b ? 2 * (q->n - 1) : 0];
+
+			if (e[0] == f[0] && e[1] == f[1]) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Marks in win the wires of the block marked in in: each wire_in, and
+// each of a tree of wires joined end to end that meets pins of parts of
+// the block and of no part outside it (flags count for neither), as a
+// piece between two junctions of the block's own net.
+static void block_wires(const struct draw *dr, const char *in, char *win)
+{
+	size_t n = dr->npolys;
+	size_t *tree = sch_alloc((n + 1) * sizeof *tree);
+	char *inside = sch_alloc(n + 1);
+	char *outside = sch_alloc(n + 1);
+
+	for (size_t i = 0; i < n; i++) {
+		tree[i] = i;
+	}
+	for (int more = 1; more;) {
+		more = 0;
+		for (size_t i = 0; i < n; i++) {
+			for (size_t j = 0; j < n; j++) {
+				if (tree[j] < tree[i] && wires_meet(dr, i, j)) {
+					tree[i] = tree[j];
+					more = 1;
+				}
+			}
+		}
+	}
+	for (size_t k = 0; k < dr->sch.npart; k++) {
+		const struct sch_part *q = &dr->sch.part[k];
+
+		for (size_t p = 0;
+		     !q->dev->shape->flag && p < q->dev->shape->npin; p++) {
+			struct sch_at at = sch_pin_at(q, p);
+
+			for (size_t i = 0; i < n; i++) {
+				if (on_poly(&dr->polys[i], at.x, at.y)) {
+					inside[tree[i]] |= (char)(in[k] != 0);
+					outside[tree[i]] |= (char)(in[k] == 0);
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		win[i] = (char)(!in_row(dr, 1, i) &&
+				(wire_in(dr, i, in) ||
+				 (inside[tree[i]] && !outside[tree[i]])));
+	}
+	free(tree);
+	free(inside);
+	free(outside);
+}
+
 // The box of wire i in points.
 static void wire_box(const struct draw *dr, size_t i, double b[4])
 {
@@ -6971,33 +7045,87 @@ static void room_end(double r[2], long who[2], int s, double v, long w)
 	}
 }
 
+// The name of thing i of any_box, into s (NAME_LEN): a part or a flag,
+// the label of a part, or a wire of a net.
+static void thing_name(const struct draw *dr, size_t i, char *s)
+{
+	size_t np = dr->sch.npart;
+
+	if (i >= 2 * np) {
+		(void)snprintf(s, NAME_LEN, "a wire of %s",
+			       dr->sch.net[dr->polys[i - (2 * np)].net].name);
+	} else if (i >= np) {
+		(void)snprintf(s, NAME_LEN, "the label of %s",
+			       dr->sch.part[i - np].name);
+	} else if (dr->sch.part[i].dev->shape->flag) {
+		(void)snprintf(s, NAME_LEN, "the %s %s",
+			       dr->sch.part[i].dev->shape->flag,
+			       dr->sch.part[i].text ? dr->sch.part[i].text :
+						      "");
+	} else {
+		(void)snprintf(s, NAME_LEN, "%s", dr->sch.part[i].name);
+	}
+}
+
 // The free room on axis a, in points of the page, before (r[0]) and
 // past (r[1]) the block of the parts marked in in and the wires marked
 // in win: the least, over the things of the block, between each and
 // the nearest thing outside it level with it on the other axis, or
 // the edge of the room of the sheet, or of the title block or the foot
 // level with it; what ends it on each side into who_out, if not NULL.
-// Returns 0 if a thing outside stands on one of the block's.
+// Returns 0 if a thing outside stands on one of the block's, and the
+// two, outside first, into way, if not NULL.
 static int free_room(struct draw *dr, size_t a, const double room[4],
 		     const char *in, const char *win, double r[2],
-		     long who_out[2])
+		     long who_out[2], size_t way[2])
 {
 	long who[2] = { WHO_ROOM, WHO_ROOM };
 	size_t o = 1 - a;
 	size_t np = dr->sch.npart;
-	size_t n = (2 * np) + dr->npolys;
+	size_t nseg = 0;
+	size_t n = 2 * np;
 	double u = GRID * dr->sc;
 	double org[2] = { dr->ox, dr->oy };
-	double *bx = sch_alloc((4 * n + 1) * sizeof *bx);
-	char *mine = sch_alloc(n + 1);
+	double *bx = NULL;
+	char *mine = NULL;
+	size_t *of = NULL; // The wire of each thing past the labels.
 	int ok = 1;
 
+	for (size_t i = 0; i < dr->npolys; i++) {
+		nseg += dr->polys[i].n ? dr->polys[i].n - 1 : 0;
+	}
+	n += nseg;
+	bx = sch_alloc((4 * n + 1) * sizeof *bx);
+	mine = sch_alloc(n + 1);
+	of = sch_alloc((nseg + 1) * sizeof *of);
+	nseg = 0;
+	for (size_t i = 0; i < dr->npolys; i++) {
+		const struct poly *p = &dr->polys[i];
+
+		// Each piece of a wire is a thing of its own, so what
+		// stands in a bend of it does not stand on it.
+		for (size_t j = 0; j + 1 < p->n; j++) {
+			double *b = &bx[4 * ((2 * np) + nseg)];
+
+			for (size_t x = 0; x < 2; x++) {
+				b[x] = fmin(p->xy[(2 * j) + x],
+					    p->xy[(2 * j) + 2 + x]) *
+				       GRID;
+				b[x + 2] = fmax(p->xy[(2 * j) + x],
+						p->xy[(2 * j) + 2 + x]) *
+					   GRID;
+			}
+			of[nseg++] = i;
+		}
+	}
 	r[0] = r[1] = FAR_PT;
 	for (size_t i = 0; i < n; i++) {
 		int wire = i >= 2 * np;
-		size_t k = wire ? i - (2 * np) : i % np;
+		size_t k = wire ? of[i - (2 * np)] : i % np;
 
-		any_box(dr, i, &bx[4 * i]);
+		if (!wire) {
+			any_box(dr, i, &bx[4 * i]);
+		}
 		for (size_t x = 0; x < 4; x++) {
 			bx[(4 * i) + x] =
 				org[x % 2] + (bx[(4 * i) + x] / GRID * u);
@@ -7031,21 +7159,45 @@ static int free_room(struct draw *dr, size_t a, const double room[4],
 			int wire = j >= 2 * np;
 
 			if (mine[j] || c[2] < c[0] ||
-			    in_row(dr, wire, wire ? j - (2 * np) : j % np) ||
+			    in_row(dr, wire,
+				   wire ? of[j - (2 * np)] : j % np) ||
 			    c[o] >= m[o + 2] || c[o + 2] <= m[o]) {
 				continue;
 			}
 			if (c[a + 2] <= m[a]) {
-				room_end(r, who, 0, m[a] - c[a + 2], (long)j);
+				room_end(
+					r, who, 0, m[a] - c[a + 2],
+					(long)(j < 2 * np ?
+						       j :
+						       (2 *
+							np) + of[j - (2 * np)]));
 			} else if (c[a] >= m[a + 2]) {
-				room_end(r, who, 1, c[a] - m[a + 2], (long)j);
+				room_end(
+					r, who, 1, c[a] - m[a + 2],
+					(long)(j < 2 * np ?
+						       j :
+						       (2 *
+							np) + of[j - (2 * np)]));
 			} else {
 				ok = 0;
+				if (way) {
+					way[0] =
+						j < 2 * np ?
+							j :
+							(2 *
+							 np) + of[j - (2 * np)];
+					way[1] =
+						i < 2 * np ?
+							i :
+							(2 *
+							 np) + of[i - (2 * np)];
+				}
 			}
 		}
 	}
 	free(bx);
 	free(mine);
+	free(of);
 	if (who_out) {
 		who_out[0] = who[0];
 		who_out[1] = who[1];
@@ -7192,13 +7344,14 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 	int short_by = -1;
 	int ok = 1;
 
+	size_t way[2] = { SIZE_MAX, SIZE_MAX };
+	char what[2][NAME_LEN];
+
 	centre_parts(dr, ce, in);
 	out = wired_out(dr, in);
 	centre_flags(dr, in);
-	for (size_t i = 0; i < dr->npolys; i++) {
-		win[i] = (char)(!in_row(dr, 1, i) && wire_in(dr, i, in));
-	}
-	ok = out < 0 && free_room(dr, a, room, in, win, r, who);
+	block_wires(dr, in, win);
+	ok = out < 0 && free_room(dr, a, room, in, win, r, who, way);
 	for (int k = 0; ok && k < CENTRE_TRIES; k++) {
 		int d = centre_step(dr, ce, r, in, win, tin, &short_by);
 
@@ -7207,10 +7360,10 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 		}
 		move_marked(dr, a, in, win, d);
 		stand_in_room(dr, room, e);
-		if (!free_room(dr, a, room, in, win, r, who)) {
+		if (!free_room(dr, a, room, in, win, r, who, NULL)) {
 			move_marked(dr, a, in, win, -d);
 			stand_in_room(dr, room, e);
-			(void)free_room(dr, a, room, in, win, r, who);
+			(void)free_room(dr, a, room, in, win, r, who, NULL);
 			break;
 		}
 		moved += d;
@@ -7219,13 +7372,25 @@ static void centre_block(struct draw *dr, const struct sch_centre *ce,
 		(void)centre_step(dr, ce, r, in, win, tin, &short_by);
 	}
 	if (!ok) {
-		draw_fault(NAN, NAN, "%s:%d: group %s cannot stand %s%s%s",
-			   dr->sch.file, ce->line, ce->group,
-			   ce->low  ? "low" :
-			   ce->over ? "over another" :
-				      "centred",
-			   out >= 0 ? ": wired to " : "",
-			   out >= 0 ? dr->sch.part[out].name : "");
+		const char *how = ce->low  ? "low" :
+				  ce->over ? "over another" :
+					     "centred";
+
+		if (out >= 0) {
+			draw_fault(NAN, NAN,
+				   "%s:%d: group %s cannot stand %s: %s is "
+				   "wired to a part outside it",
+				   dr->sch.file, ce->line, ce->group, how,
+				   dr->sch.part[out].name);
+		} else {
+			thing_name(dr, way[0], what[0]);
+			thing_name(dr, way[1], what[1]);
+			draw_fault(NAN, NAN,
+				   "%s:%d: group %s cannot stand %s: %s "
+				   "stands on %s of its block",
+				   dr->sch.file, ce->line, ce->group, how,
+				   what[0], what[1]);
+		}
 		dr->failed = 1;
 		return;
 	}
