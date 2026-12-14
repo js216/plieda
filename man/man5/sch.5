@@ -67,6 +67,7 @@ between PIN and PIN WAY [by PIN]
 across PIN and PIN [by PIN]
                         standing across the lines of both pins
 bottom                  in the row at the bottom of the sheet
+top left|right          its block in that corner of the sheet
 .fi
 .RE
 .PP
@@ -333,12 +334,28 @@ it hangs.
 A row wider than the foot wraps into as few rows as fit it, each under
 the one before: its parts in source order, each with what is placed
 from it, left to right, as many in each row but the last.
+.TP
+.B top
+in the corner of the room of the sheet at the top, on the left or the
+right, the part's block with it (a row of mounting holes placed of one
+another), joined by flags only: its bodies, text and wires, with the
+margin the drawing keeps from the edge of the room, flush with the
+corner.
+The rest of the drawing stands in the room as if the block were not
+there; where it would then not keep that margin from the block, it
+stands lower, the block over all of it, and the block moves up and out
+as far as its room lets it, with a warning naming what is in its way
+if that is short of the corner.
+A block in a corner wired to a part out of it is a fault, and stays
+over the drawing; so is top said of a part of a block another part
+places.
 .PP
 A part placed against nothing stands right of all.
 .B flat
 (pins left and right) or
 .B upright
-turns a two-pin part placed of, at the bottom or against nothing; a word
+turns a two-pin part placed of, at the bottom, at the top or against
+nothing; a word
 contradicting a placement is a fault.
 Such a part standing upright with a ground or chassis flag on its
 upper pin, and none on its lower, is turned half round.

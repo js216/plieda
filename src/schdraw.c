@@ -306,6 +306,15 @@ struct draw {
 	// row in grid units, NO_ROW for none.
 	double foot[4];
 	double row_top;
+	// Whether the blocks in the corners of the room of the sheet count
+	// in the extent of the drawing and stay where they stand, and how
+	// far each has moved, in grid units, on each axis.
+	int corner_held;
+	int corner_moved[3][2];
+	// The corner of the block each wire then known is of, or 0
+	// (find_corner).
+	int *wire_corner;
+	size_t nwire_corner;
 	// The rows the row at the bottom wraps into, and its units (parts
 	// placed bottom) in each but the last; 1 and 0 unwrapped.
 	size_t row_rows, row_units;
@@ -4991,8 +5000,24 @@ static int in_row(const struct draw *dr, int wire, size_t i)
 	return in && (wire ? dr->polys[i].row : dr->sch.part[i].bottom);
 }
 
-// The extent of the drawing in grid units, the row at the bottom left
-// out.
+enum { MARGIN_X = 3, MARGIN_Y = 2 }; // Round the drawing, in grid units.
+
+// The corner of the block wire i is of (find_corner), or 0.
+static int wire_corner(const struct draw *dr, size_t i)
+{
+	return i < dr->nwire_corner ? dr->wire_corner[i] : 0;
+}
+
+// Whether part i, or wire i, is of a block in a corner of the room of
+// the sheet, which moves there apart from the rest (corner_stand).
+static int in_corner(const struct draw *dr, int wire, size_t i)
+{
+	return !dr->corner_held &&
+	       (wire ? wire_corner(dr, i) : dr->sch.part[i].corner) != 0;
+}
+
+// The extent of the drawing in grid units, the row at the bottom and
+// the blocks in the corners left out.
 static void extent(struct draw *dr, double e[4])
 {
 	e[0] = e[1] = FAR_GRID;
@@ -5000,7 +5025,7 @@ static void extent(struct draw *dr, double e[4])
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		double b[4];
 
-		if (in_row(dr, 0, i)) {
+		if (in_row(dr, 0, i) || in_corner(dr, 0, i)) {
 			continue;
 		}
 		sch_box(&dr->sch.part[i], b);
@@ -5021,6 +5046,7 @@ static void extent(struct draw *dr, double e[4])
 		double b[4];
 
 		if (!in_row(dr, 0, dr->sch.netname[n].part) &&
+		    !in_corner(dr, 0, dr->sch.netname[n].part) &&
 		    name_box(dr, n, b)) {
 			for (int k = 0; k < 4; k++) {
 				e[k] = k < 2 ? fmin(e[k], b[k] / GRID) :
@@ -5029,7 +5055,8 @@ static void extent(struct draw *dr, double e[4])
 		}
 	}
 	for (size_t i = 0; i < dr->npolys; i++) {
-		for (size_t j = 0; !in_row(dr, 1, i) && j < dr->polys[i].n;
+		for (size_t j = 0; !in_row(dr, 1, i) && !in_corner(dr, 1, i) &&
+				   j < dr->polys[i].n;
 		     j++) {
 			e[0] = fmin(e[0], dr->polys[i].xy[2 * j]);
 			e[1] = fmin(e[1], dr->polys[i].xy[(2 * j) + 1]);
@@ -5037,10 +5064,10 @@ static void extent(struct draw *dr, double e[4])
 			e[3] = fmax(e[3], dr->polys[i].xy[(2 * j) + 1]);
 		}
 	}
-	e[0] -= 3;
-	e[2] += 3;
-	e[1] -= 2;
-	e[3] += 2;
+	e[0] -= MARGIN_X;
+	e[2] += MARGIN_X;
+	e[1] -= MARGIN_Y;
+	e[3] += MARGIN_Y;
 }
 
 // The text of a flag: the name of its net beyond its end; of a port,
@@ -6370,6 +6397,7 @@ static void write_part(struct draw *dr, const struct sch_part *q,
 }
 
 static void to_foot(struct draw *dr);
+static void find_corner(struct draw *dr);
 static void clear_title(struct draw *dr, const double room[4],
 			const double e[4]);
 
@@ -6403,6 +6431,7 @@ static void over_room(const struct draw *dr, size_t a, double len, double room)
 static void stand_in_room(struct draw *dr, const double room[4], double e[4]);
 static void keep_off_foot(struct draw *dr, const double room[4], double e[4]);
 static void centre_blocks(struct draw *dr, const double room[4], double e[4]);
+static void corners_clear(struct draw *dr, const double room[4], double e[4]);
 
 static void write_vec(struct draw *dr)
 {
@@ -6416,6 +6445,7 @@ static void write_vec(struct draw *dr)
 	stand_in_room(dr, room, e);
 	keep_off_foot(dr, room, e);
 	centre_blocks(dr, room, e);
+	corners_clear(dr, room, e);
 	for (size_t a = 0; a < 2; a++) {
 		over_room(dr, a, (e[a + 2] - e[a]) * GRID * dr->sc,
 			  room[a + 2] - room[a]);
@@ -8256,14 +8286,16 @@ static void move_blocks(struct draw *dr, size_t a, const struct span *sp,
 	free(shift);
 }
 
-// Leaves the row at the bottom out of the spans sp[0] .. sp[n-1], which
-// keep their order; their number comes back.
+// Leaves the row at the bottom and the blocks in the corners out of the
+// spans sp[0] .. sp[n-1], which keep their order; their number comes
+// back.
 static size_t row_out(const struct draw *dr, struct span *sp, size_t n)
 {
 	size_t m = 0;
 
 	for (size_t k = 0; k < n; k++) {
-		if (!in_row(dr, sp[k].wire, sp[k].i)) {
+		if (!in_row(dr, sp[k].wire, sp[k].i) &&
+		    !in_corner(dr, sp[k].wire, sp[k].i)) {
 			sp[m++] = sp[k];
 		}
 	}
@@ -8857,14 +8889,211 @@ static void move_marked(struct draw *dr, size_t a, const char *in,
 	}
 }
 
+// Marks in in the parts of the block in corner c of the room of the
+// sheet (SCH_CORNER_LEFT or SCH_CORNER_RIGHT), and in win its wires;
+// returns whether it has any.
+static int corner_marks(const struct draw *dr, int c, char *in, char *win)
+{
+	int any = 0;
+
+	for (size_t i = 0; i < dr->sch.npart; i++) {
+		in[i] = (char)(dr->sch.part[i].corner == c);
+		any |= in[i];
+	}
+	for (size_t i = 0; i < dr->npolys; i++) {
+		win[i] = (char)(wire_corner(dr, i) == c);
+	}
+	return any;
+}
+
+// Moves the things marked in in and win by d grid units on axis a, as
+// the block in corner c, and counts it.
+static void corner_move(struct draw *dr, int c, size_t a, const char *in,
+			const char *win, int d)
+{
+	move_marked(dr, a, in, win, d);
+	dr->corner_moved[c][a] += d;
+}
+
+// Stands each block in a corner of the room of the sheet there, at the
+// top, its box with its margin as the drawing's (extent) flush with
+// the room's corner, unless the blocks are held.
+static void corner_stand(struct draw *dr, const double room[4])
+{
+	size_t np = dr->sch.npart;
+	char *in = sch_alloc(np + 1);
+	char *win = sch_alloc(dr->npolys + 1);
+	double u = GRID * dr->sc;
+
+	for (int c = SCH_CORNER_LEFT; !dr->corner_held && c <= SCH_CORNER_RIGHT;
+	     c++) {
+		double g[4] = { FAR_GRID, FAR_GRID, -FAR_GRID, -FAR_GRID };
+		int d = 0;
+
+		if (!corner_marks(dr, c, in, win)) {
+			continue;
+		}
+		for (size_t i = 0; i < (2 * np) + dr->npolys; i++) {
+			double b[4];
+
+			if (i < 2 * np ? !in[i % np] : !win[i - (2 * np)]) {
+				continue;
+			}
+			any_box(dr, i, b);
+			if (b[2] < b[0]) {
+				continue;
+			}
+			for (int k = 0; k < 4; k++) {
+				g[k] = k < 2 ? fmin(g[k], b[k] / GRID) :
+					       fmax(g[k], b[k] / GRID);
+			}
+		}
+		if (c == SCH_CORNER_RIGHT) {
+			d = (int)floor(((room[2] - dr->ox) / u) -
+				       (g[2] + MARGIN_X));
+		} else {
+			d = (int)ceil(((room[0] - dr->ox) / u) -
+				      (g[0] - MARGIN_X));
+		}
+		corner_move(dr, c, 0, in, win, d);
+		d = (int)floor(((room[3] - dr->oy) / u) - (g[3] + MARGIN_Y));
+		corner_move(dr, c, 1, in, win, d);
+	}
+	free(in);
+	free(win);
+}
+
+// Marks the wires of the blocks in the corners of the room of the
+// sheet, those wholly of their parts (block_wires).
+static void find_corner(struct draw *dr)
+{
+	char *in = sch_alloc(dr->sch.npart + 1);
+	char *win = sch_alloc(dr->npolys + 1);
+
+	free(dr->wire_corner);
+	dr->wire_corner = sch_alloc((dr->npolys + 1) * sizeof *dr->wire_corner);
+	dr->nwire_corner = dr->npolys;
+	for (int c = SCH_CORNER_LEFT; c <= SCH_CORNER_RIGHT; c++) {
+		for (size_t i = 0; i < dr->sch.npart; i++) {
+			in[i] = (char)(dr->sch.part[i].corner == c);
+		}
+		block_wires(dr, in, win);
+		for (size_t i = 0; i < dr->npolys; i++) {
+			if (win[i]) {
+				dr->wire_corner[i] = c;
+			}
+		}
+	}
+	free(in);
+	free(win);
+}
+
+// Whether the block in corner c, marked in in and win, keeps the
+// margin of the drawing (extent) from the rest: below it, and toward
+// the middle of the sheet.
+static int corner_clear(struct draw *dr, int c, const double room[4],
+			const char *in, const char *win)
+{
+	double u = GRID * dr->sc;
+	double r[2];
+	long who[2];
+	size_t way[2];
+
+	if (!free_room(dr, 1, room, in, win, r, who, way) ||
+	    r[0] < (MARGIN_Y * u) - (u / 20)) {
+		return 0;
+	}
+	return free_room(dr, 0, room, in, win, r, who, way) &&
+	       r[c == SCH_CORNER_LEFT ? 1 : 0] >= (MARGIN_X * u) - (u / 20);
+}
+
+static void room_who(const struct draw *dr, long w, char *t, size_t n);
+
+// Once all stands, if a block in a corner of the room of the sheet does
+// not stand clear of the rest there (corner_clear), the blocks are held
+// where the reader placed them, over all the rest, and the drawing
+// stands in the room again with them; then each moves up and out to
+// its corner as far as its free room lets it, short of the margin of
+// the drawing, with a warning naming what is in its way if that is
+// short of the corner.
+static void corners_clear(struct draw *dr, const double room[4], double e[4])
+{
+	size_t np = dr->sch.npart;
+	char *in = sch_alloc(np + 1);
+	char *win = sch_alloc(dr->npolys + 1);
+	double u = GRID * dr->sc;
+	int bad = 0;
+
+	for (int c = SCH_CORNER_LEFT; c <= SCH_CORNER_RIGHT; c++) {
+		bad |= corner_marks(dr, c, in, win) &&
+		       !corner_clear(dr, c, room, in, win);
+	}
+	for (int c = SCH_CORNER_LEFT; bad && c <= SCH_CORNER_RIGHT; c++) {
+		if (corner_marks(dr, c, in, win)) {
+			for (size_t a = 0; a < 2; a++) {
+				corner_move(dr, c, a, in, win,
+					    -dr->corner_moved[c][a]);
+			}
+		}
+	}
+	if (bad) {
+		dr->corner_held = 1;
+		stand_in_room(dr, room, e);
+		keep_off_foot(dr, room, e);
+	}
+	for (int c = SCH_CORNER_LEFT; bad && c <= SCH_CORNER_RIGHT; c++) {
+		int s = c == SCH_CORNER_LEFT ? 0 : 1;
+		long who[2] = { WHO_ROOM, WHO_ROOM };
+		long w[2] = { WHO_ROOM, WHO_ROOM };
+		double r[2];
+		size_t way[2];
+		int d = 0;
+		size_t k = 0;
+		char t[NAME_LEN];
+
+		if (!corner_marks(dr, c, in, win)) {
+			continue;
+		}
+		(void)free_room(dr, 1, room, in, win, r, w, way);
+		who[1] = w[1];
+		d = (int)floor((r[1] / u) - MARGIN_Y);
+		corner_move(dr, c, 1, in, win, d > 0 ? d : 0);
+		(void)free_room(dr, 0, room, in, win, r, w, way);
+		who[0] = w[s];
+		d = (int)floor((r[s] / u) - MARGIN_X);
+		corner_move(dr, c, 0, in, win, d <= 0 ? 0 : s ? d : -d);
+		for (int a = 1; a >= 0; a--) {
+			if (who[a] == WHO_ROOM) {
+				continue;
+			}
+			while (!in[k]) {
+				k++;
+			}
+			room_who(dr, who[a], t, sizeof t);
+			(void)fprintf(
+				stderr,
+				"%s:%d: warning: the block of %s stands "
+				"short of the top %s corner of the room of "
+				"the sheet: %s is in its way\n",
+				dr->sch.file, dr->sch.part[k].line,
+				dr->sch.part[k].name, s ? "right" : "left", t);
+			break;
+		}
+	}
+	free(in);
+	free(win);
+}
+
 // Stands the drawing in the room: its middle on the room's, then off
-// the title block (clear_title); its extent into e.
+// the title block (clear_title), and the blocks in the corners of the
+// room there (corner_stand); its extent into e.
 static void stand_in_room(struct draw *dr, const double room[4], double e[4])
 {
 	extent(dr, e);
 	dr->ox = (room[0] + room[2]) / 2 - (e[0] + e[2]) / 2 * GRID * dr->sc;
 	dr->oy = (room[1] + room[3]) / 2 - (e[1] + e[3]) / 2 * GRID * dr->sc;
 	clear_title(dr, room, e);
+	corner_stand(dr, room);
 }
 
 // The middle on axis a, in points of the page, of the things marked in
@@ -8991,6 +9220,7 @@ static void restand(struct draw *dr, const double room[4], double e[4],
 	}
 	extent(dr, e);
 	clear_title(dr, room, e);
+	corner_stand(dr, room);
 }
 
 static int centre_block(struct draw *dr, const struct sch_centre *ce,
@@ -9846,6 +10076,9 @@ static void clear_page(struct draw *dr)
 		}
 	}
 	free(dr->polys);
+	free(dr->wire_corner);
+	dr->wire_corner = NULL;
+	dr->nwire_corner = 0;
 	free(dr->groups);
 	free(dr->labels);
 	free(dr->names);
@@ -11528,6 +11761,8 @@ static void regrid(struct draw *dr)
 static void draw_page(struct draw *ctx, size_t k)
 {
 	ctx->sch = ctx->pages[k];
+	ctx->corner_held = 0;
+	memset(ctx->corner_moved, 0, sizeof ctx->corner_moved);
 	cross_refs(ctx);
 	drop_unplaced(ctx);
 	grid(ctx);
@@ -11545,6 +11780,7 @@ static void draw_page(struct draw *ctx, size_t k)
 	names_all(ctx);
 	labels_all(ctx);
 	find_row(ctx);
+	find_corner(ctx);
 	spread(ctx, 0);
 	spread(ctx, 1);
 	write_vec(ctx);

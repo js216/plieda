@@ -1217,7 +1217,7 @@ struct sch_dims sch_label_size(const struct sch_part *q)
 // The statements are read first and carried out after: names are
 // looked up once all are known, and the parts are placed in the order
 // their anchors allow, not the order they were written.
-enum { ROOT, FROM, BESIDE, OF, BETWEEN, BOTTOM }; // How a part is placed.
+enum { ROOT, FROM, BESIDE, OF, BETWEEN, BOTTOM, CORNER }; // How placed.
 enum { FLAT = 1, UPRIGHT }; // How a part of two pins is said to lie.
 
 struct place {
@@ -2806,7 +2806,8 @@ static void commit(struct reader *rd, size_t k)
 					   "beside its twin",
 					   "next to its anchor",
 					   "past what stands between the pins",
-					   "in the row at the bottom" };
+					   "in the row at the bottom",
+					   "in a corner at the top" };
 
 	if (side < 0) {
 		side = label_side(rd, &rd->s->part[k], -1);
@@ -7093,6 +7094,93 @@ static size_t flag_owner(const struct reader *rd, long f)
 	return (size_t)f;
 }
 
+// Stands the block of unit u, placed in the corner of the room of the
+// sheet at the top on side dir, above all that stands, ROOT_GAP over
+// it, its side flush with that side of all; the drawing moves it into
+// the corner.
+static void corner_start(struct reader *rd, size_t u, int dir)
+{
+	double a[4] = { EMPTY_BOX, EMPTY_BOX, -EMPTY_BOX, -EMPTY_BOX };
+	double b[4] = { EMPTY_BOX, EMPTY_BOX, -EMPTY_BOX, -EMPTY_BOX };
+
+	for (size_t i = 0; i < rd->s->npart; i++) {
+		double c[4];
+
+		if (!in_units(rd, i)) {
+			continue;
+		}
+		sch_box(&rd->s->part[i], c);
+		grow_box(unit_of(rd, i) == u ? b : a, c);
+		if (label_box(rd->s, &rd->s->part[i], c)) {
+			grow_box(unit_of(rd, i) == u ? b : a, c);
+		}
+	}
+	if (a[2] < a[0] || b[2] < b[0]) {
+		return;
+	}
+	shift_unit(rd, u,
+		   dir == SCH_R ? down_int(a[2] - b[2]) : up_int(a[0] - b[0]),
+		   up_int(a[3] - b[1]) + ROOT_GAP);
+}
+
+// Marks the block part k started, if its statement places it in a
+// corner of the room of the sheet, for the drawing to move there: it is
+// joined to the drawing by its flags alone, or it is a fault, naming
+// what is wired to it, and the block stays.  Top WAY said of another
+// part of the block is a fault: the first part of a block places it.
+static void to_corner(struct reader *rd, size_t k)
+{
+	size_t u = unit_of(rd, k);
+	size_t n = rd->s->npart;
+	int c = rd->places[k].dir == SCH_L ? SCH_CORNER_LEFT : SCH_CORNER_RIGHT;
+
+	for (size_t i = 0; i < n; i++) {
+		if (i != k && !rd->dead[i] && rd->places[i].kind == CORNER &&
+		    unit_of(rd, i) == u) {
+			at_line(rd, rd->places[i].line);
+			fault(rd->faults,
+			      "%s: %s cannot place its block: %s (line %d) "
+			      "places it",
+			      rd->where, rd->s->part[i].name,
+			      rd->s->part[k].name, rd->s->part[k].line);
+		}
+	}
+	if (rd->places[k].kind != CORNER) {
+		return;
+	}
+	for (size_t m = 0; m < n * rd->npins; m++) {
+		size_t i = m / rd->npins;
+		size_t j = m % rd->npins;
+		size_t o = rd->pins[j].part;
+		const struct sch_part *q = &rd->s->part[i];
+
+		if (!in_units(rd, i) || unit_of(rd, i) != u ||
+		    q->dev->shape->flag) {
+			continue;
+		}
+		for (size_t p = rd->base[i];
+		     p < rd->base[i] + q->dev->shape->npin; p++) {
+			if (set_of(rd, j) != set_of(rd, p) ||
+			    rd->s->part[o].dev->shape->flag || rd->dead[o] ||
+			    (in_units(rd, o) && unit_of(rd, o) == u)) {
+				continue;
+			}
+			at_line(rd, rd->places[k].line);
+			fault(rd->faults,
+			      "%s: a block in a corner of the sheet is joined "
+			      "to the drawing by its flags alone, and %s is "
+			      "wired to %s",
+			      rd->where, q->name, rd->s->part[o].name);
+			return;
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (in_units(rd, i) && unit_of(rd, i) == u) {
+			rd->s->part[i].corner = c;
+		}
+	}
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -7111,7 +7199,7 @@ static void place_block(struct reader *rd, size_t k)
 	const struct sch_part *q = &rd->s->part[k];
 	size_t u = unit_of(rd, k);
 	int of = pl->kind == OF;
-	int d = of ? pl->dir : SCH_R;
+	int d = of ? pl->dir : pl->kind == CORNER ? SCH_U : SCH_R;
 	int at[2] = { q->x, q->y };
 	int any = 0;
 	int steps = 0;
@@ -7132,11 +7220,14 @@ static void place_block(struct reader *rd, size_t k)
 		rd->dead[k] = 1;
 		return;
 	}
-	if (!of && any) {
+	if (!of && any && pl->kind != CORNER) {
 		at[0] = right_edge(rd) + ROOT_GAP;
 	}
 	show_unit(rd, u, 1);
 	shift_unit(rd, u, at[0] - q->x, at[1] - q->y);
+	if (pl->kind == CORNER && any) {
+		corner_start(rd, u, pl->dir);
+	}
 	if (placed_apart(rd, k)) {
 		t = (long)target_unit(rd, k);
 		if (!pl->group) {
@@ -7201,6 +7292,7 @@ static void place_block(struct reader *rd, size_t k)
 			       steps, way_name[d]);
 		trace(rd, k, text, 0);
 	}
+	to_corner(rd, k);
 }
 
 // The part that started the next block to place: the first in the
@@ -8294,12 +8386,12 @@ static int lacks_word(char **w, int n, int i)
 		 !strcmp(w[i], "by") || !strcmp(w[i], "hide") ||
 		 !strcmp(w[i], "side") || !strcmp(w[i], "beside") ||
 		 !strcmp(w[i], "between") || !strcmp(w[i], "across") ||
-		 !strcmp(w[i], "bom")));
+		 !strcmp(w[i], "bom") || !strcmp(w[i], "top")));
 }
 
 // Reads the words of a placement of a part statement from w[*i] on,
 // into pl: WAY from PIN, WAY of PART[.PIN], beside PART [WAY], between PIN
-// and PIN WAY, across PIN and PIN or bottom; *i is set to its last
+// and PIN WAY, across PIN and PIN, bottom or top WAY; *i is set to its last
 // word.  Returns 1 if it is one, 0 if not, -1 on a fault.
 static int read_placement(struct reader *rd, char **w, int n, int *i,
 			  struct place *pl)
@@ -8322,6 +8414,15 @@ static int read_placement(struct reader *rd, char **w, int n, int *i,
 		}
 	} else if (!strcmp(w[k], "bottom")) {
 		pl->kind = BOTTOM;
+	} else if (!strcmp(w[k], "top")) {
+		pl->dir = dir_word(w[k + 1]);
+		if (pl->dir != SCH_L && pl->dir != SCH_R) {
+			fault(rd->faults, "%s: top left or top right",
+			      rd->where);
+			return -1;
+		}
+		pl->kind = CORNER;
+		k++;
 	} else if (!strcmp(w[k], "beside")) {
 		pl->kind = BESIDE;
 		free(pl->ref[0]);

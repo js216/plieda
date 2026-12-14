@@ -11,6 +11,7 @@
 #include <stdlib.h>
 
 enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
+enum { SCH_CORNER_LEFT = 1, SCH_CORNER_RIGHT }; // Top corners of a sheet.
 
 #define SCH_GRID 7.2 // Points to a unit of the grid at scale 1.
 // The text is in the stroke font (stroke.h), its size the capital
@@ -115,6 +116,9 @@ struct sch_part {
 	// Whether it stands in the row at the bottom of the sheet: 0, or
 	// the number from 1 of the part placed bottom it came with there.
 	int bottom;
+	// Whether its block stands in a corner of the room of the sheet:
+	// 0, else SCH_CORNER_LEFT or SCH_CORNER_RIGHT, at the top.
+	int corner;
 	// Whether the source says the side of its text, and whether the
 	// part was slid along its lead so that its text fits on that side,
 	// where the wires then keep off it.
