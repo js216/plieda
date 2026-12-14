@@ -6166,16 +6166,26 @@ struct pcb_area *pcb_areas_of(const struct pcb *b, int planes, const char *need)
 	char *lay = pcb_alloc(b->nregion + 1);
 
 	memset(a, 0, (b->nregion + 1) * sizeof *a);
-	// An area is laid round those before it on its layer (pour): each
-	// of them is laid too.
+	// An area is laid round those before it on its layer, of another
+	// net, that come near it (pour): each of them is laid too.  What
+	// pour takes for its box lies within the area's own, to the units
+	// it rounds to.
 	for (size_t i = b->nregion; i-- > 0;) {
 		const struct pcb_region *r = &b->region[i];
 
 		lay[i] = (char)(!need || need[i]);
 		for (size_t j = i + 1; !lay[i] && r->area && j < b->nregion;
 		     j++) {
-			lay[i] = (char)(lay[j] && b->region[j].area &&
-					b->region[j].layer == r->layer);
+			const struct pcb_region *o = &b->region[j];
+
+			lay[i] = (char)(lay[j] && o->area &&
+					o->layer == r->layer &&
+					strcmp(o->name, r->name) != 0 &&
+					boxes_meet(
+						r->box,
+						(2 * pcb_zonegap(b, o->layer)) +
+							PG_UNIT,
+						o->box));
 		}
 	}
 	for (size_t i = 0; i < b->nregion; i++) {
