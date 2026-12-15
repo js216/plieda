@@ -1001,6 +1001,10 @@ static void real_lit(struct pcbv *pv, const struct vg_file *f)
 // tracks, vias, zones and silk items selected.
 static void real_selected(struct pcbv *pv)
 {
+	// Over all, whatever test the stencil was left with: that of the
+	// last layer of the board as made (real_layers) passes nowhere
+	// once its bits are cleared.
+	glDisable(GL_STENCIL_TEST);
 	for (size_t i = 0; i < pv->nls; i++) {
 		int k = pv->ls[i].key;
 
