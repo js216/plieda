@@ -665,8 +665,42 @@ static void ref_text(const struct plotter *pl, const struct pcb_strokes *ss,
 	}
 }
 
-// The silkscreen of one side, cut rule silkgap clear of where the mask
-// opens (round about a round pad) and of the unplated holes.
+// The filled polygons of the silkscreen of the parts of one side, each
+// piece a region of its outline with its holes joined in
+// (pcb_fill_outline), so no hole clears what else is drawn.
+static void silk_fills(const struct plotter *pl, int bottom)
+{
+	const struct pcb *b = pl->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		for (size_t i = 0; pt->placed && pt->fp &&
+				   pt->bottom == bottom && i < pt->fp->nfill;
+		     i++) {
+			struct pg_set s = pcb_fill_set(pt, i);
+
+			pl->p->part(pl->ctx, pt->name);
+			for (size_t r = 0; r < s.n; r++) {
+				size_t n = 0;
+				double *xy = NULL;
+
+				if (s.r[r].hole) {
+					continue;
+				}
+				xy = pcb_fill_outline(&s, r, &n);
+				pl->p->region(pl->ctx, xy, n);
+				free(xy);
+			}
+			pl->p->part(pl->ctx, NULL);
+			pg_free(&s);
+		}
+	}
+}
+
+// The silkscreen of one side, its lines and its fills, cut rule
+// silkgap clear of where the mask opens (round about a round pad) and
+// of the unplated holes.
 static void silk(const struct plotter *pl, int bottom)
 {
 	const struct pcb *b = pl->b;
@@ -710,6 +744,7 @@ static void silk(const struct plotter *pl, int bottom)
 			p->source(pl->ctx, NULL, 0);
 		}
 	}
+	silk_fills(pl, bottom);
 	p->dark(pl->ctx, 0);
 	for (size_t q = 0; q < b->npart; q++) {
 		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;

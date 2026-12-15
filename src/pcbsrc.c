@@ -496,6 +496,39 @@ static int silk_record(struct fp *f, char **w, int n)
 	return 1;
 }
 
+// Reads a filled silk record (silk fill X Y... [hole X Y...]...) of the
+// n words w, line line of the file, into f; returns 0 if it is bad: a
+// ring of fewer than POLY_LEAST points.
+static int fill_record(struct fp *f, char **w, int n, int line)
+{
+	struct fp_fill fl = { NULL, NULL, 0, line };
+	size_t np = 0;
+	int ok = 1;
+
+	fl.xy = pcb_alloc((size_t)n * sizeof *fl.xy);
+	fl.at = pcb_alloc((size_t)n * sizeof *fl.at);
+	for (int i = 2; ok && i <= n; i++) {
+		if (i == n || !strcmp(w[i], "hole")) {
+			ok = np - fl.at[fl.nring] >= POLY_LEAST;
+			fl.at[++fl.nring] = np;
+		} else if (i + 1 < n && number(w[i], &fl.xy[2 * np]) &&
+			   number(w[i + 1], &fl.xy[(2 * np) + 1])) {
+			np++;
+			i++;
+		} else {
+			ok = 0;
+		}
+	}
+	if (!ok) {
+		free(fl.xy);
+		free(fl.at);
+		return 0;
+	}
+	f->fill = pcb_grow(f->fill, f->nfill, sizeof *f->fill);
+	f->fill[f->nfill++] = fl;
+	return 1;
+}
+
 // Reads a court record (court X0 Y0 X1 Y1, or court circle X Y R) of
 // the n words w into f, a piece more of its courtyard, and grows the
 // box of it; returns 0 if it is bad.
@@ -683,7 +716,8 @@ static void box_grow(double c[4], double x0, double y0, double x1, double y1)
 }
 
 // The box of a footprint of no courtyard (court none) into its court:
-// of its pads and its silk lines, the origin's point for none.
+// of its pads, its silk lines and its silk fills, the origin's point
+// for none.
 static void extent(struct fp *f)
 {
 	double c[4] = { 1, 0, 0, 0 };
@@ -704,6 +738,16 @@ static void extent(struct fp *f)
 			double y = l->xy[(2 * k) + 1];
 
 			box_grow(c, x - h, y - h, x + h, y + h);
+		}
+	}
+	for (size_t i = 0; i < f->nfill; i++) {
+		const struct fp_fill *l = &f->fill[i];
+
+		for (size_t k = 0; k < l->at[1]; k++) {
+			double x = l->xy[2 * k];
+			double y = l->xy[(2 * k) + 1];
+
+			box_grow(c, x, y, x, y);
 		}
 	}
 	if (c[0] > c[2]) {
@@ -733,6 +777,15 @@ static void read_fp(struct pcb *b, int line, FILE *in, struct fp *f)
 			p.name = pcb_strdup(w[1]);
 			f->pad = pcb_grow(f->pad, f->npad, sizeof *f->pad);
 			f->pad[f->npad++] = p;
+		} else if (n >= 2 && !strcmp(w[0], "silk") &&
+			   !strcmp(w[1], "fill")) {
+			if (!fill_record(f, w, n, at)) {
+				pcb_error(b, line,
+					  "%s: a bad silk fill line %d (silk "
+					  "fill X Y X Y X Y... [hole X Y X Y "
+					  "X Y...]...)",
+					  f->name, at);
+			}
 		} else if (!strcmp(w[0], "silk") && n >= SILK_REC_WORDS &&
 			   n % 2 == 0) {
 			if (!silk_record(f, w, n)) {
@@ -1385,6 +1438,126 @@ void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d)
 	d->x = q->x + p.x;
 	d->y = q->y + p.y;
 	d->r = h->drill / 2;
+}
+
+struct pg_set pcb_fill_set(const struct pcb_part *q, size_t i)
+{
+	const struct fp_fill *fl = &q->fp->fill[i];
+	struct pg_set outline = { NULL, 0, 0 };
+	struct pg_set holes = { NULL, 0, 0 };
+	struct pg_set s;
+
+	for (size_t r = 0; r < fl->nring; r++) {
+		size_t n = fl->at[r + 1] - fl->at[r];
+		double *xy = pcb_alloc(2 * n * sizeof *xy);
+
+		for (size_t k = 0; k < n; k++) {
+			const double *v = &fl->xy[2 * (fl->at[r] + k)];
+			struct pcb_pt p =
+				fp_at(q, (struct pcb_pt){ v[0], v[1] });
+
+			xy[2 * k] = q->x + p.x;
+			xy[(2 * k) + 1] = q->y + p.y;
+		}
+		pg_poly(r ? &holes : &outline, xy, n);
+		free(xy);
+	}
+	s = pg_op(&outline, &holes, PG_DIFF);
+	pg_free(&outline);
+	pg_free(&holes);
+	return s;
+}
+
+// Puts the point p of a ring, in units, as point m of xy.
+static void fill_pt(double *xy, size_t m, struct pg_pt p)
+{
+	xy[2 * m] = (double)p.x;
+	xy[(2 * m) + 1] = (double)p.y;
+}
+
+double *pcb_fill_outline(const struct pg_set *s, size_t r, size_t *n)
+{
+	const struct pg_ring *o = &s->r[r];
+	size_t nh = 0;
+	size_t room = o->n + 1;
+	size_t m = 0;
+	size_t *h = NULL;
+	double *xy = NULL;
+
+	while (r + 1 + nh < s->n && s->r[r + 1 + nh].hole) {
+		room += s->r[r + 1 + nh].n + 3;
+		nh++;
+	}
+	xy = pcb_alloc(2 * room * sizeof *xy);
+	h = pcb_alloc((nh + 1) * sizeof *h);
+	for (size_t k = 0; k < o->n; k++) {
+		fill_pt(xy, m++, o->p[k]);
+	}
+	// The holes from the left, by their leftmost corners.
+	for (size_t k = 0; k < nh; k++) {
+		size_t j = k;
+
+		while (j > 0 &&
+		       s->r[h[j - 1]].box[0] > s->r[r + 1 + k].box[0]) {
+			h[j] = h[j - 1];
+			j--;
+		}
+		h[j] = r + 1 + k;
+	}
+	for (size_t k = 0; k < nh; k++) {
+		const struct pg_ring *g = &s->r[h[k]];
+		size_t lm = 0;
+		size_t best = m;
+		double mx = 0;
+		double my = 0;
+		double bx = 0;
+
+		for (size_t j = 1; j < g->n; j++) {
+			lm = g->p[j].x < g->p[lm].x ? j : lm;
+		}
+		mx = (double)g->p[lm].x;
+		my = (double)g->p[lm].y;
+		// The first edge to the left of the corner, along x.
+		for (size_t e = 0; e < m; e++) {
+			const double *a = &xy[2 * e];
+			const double *c = &xy[2 * ((e + 1) % m)];
+			double x = 0;
+
+			if ((a[1] > my) == (c[1] > my)) {
+				continue;
+			}
+			x = a[0] +
+			    ((c[0] - a[0]) * (my - a[1]) / (c[1] - a[1]));
+			if (x <= mx && (best == m || x > bx)) {
+				best = e;
+				bx = x;
+			}
+		}
+		if (best == m) {
+			continue;
+		}
+		// After corner best: the point on its edge, the hole from
+		// its leftmost corner round to it again, the point again.
+		memmove(&xy[2 * (best + 1 + g->n + 3)], &xy[2 * (best + 1)],
+			2 * (m - best - 1) * sizeof *xy);
+		xy[2 * (best + 1)] = bx;
+		xy[(2 * (best + 1)) + 1] = my;
+		for (size_t j = 0; j <= g->n; j++) {
+			fill_pt(xy, best + 2 + j, g->p[(lm + j) % g->n]);
+		}
+		xy[2 * (best + g->n + 3)] = bx;
+		xy[(2 * (best + g->n + 3)) + 1] = my;
+		m += g->n + 3;
+	}
+	xy[2 * m] = xy[0];
+	xy[(2 * m) + 1] = xy[1];
+	m++;
+	for (size_t k = 0; k < 2 * m; k++) {
+		xy[k] *= PG_UNIT;
+	}
+	free(h);
+	*n = m;
+	return xy;
 }
 
 int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d)
@@ -8983,13 +9156,82 @@ static int seg_meets_box(struct pcb_pt a, struct pcb_pt e, double w,
 	return lo <= hi;
 }
 
-// The part but q whose footprint's silkscreen lines on a side (bottom
-// or not) meet box t, or -1.
+// How many times the ring of the n points xy winds round (x, y),
+// counterclockwise.
+static int winds(const double *xy, size_t n, double x, double y)
+{
+	int k = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		const double *u = &xy[2 * i];
+		const double *v = &xy[2 * ((i + 1) % n)];
+		double c = ((v[0] - u[0]) * (y - u[1])) -
+			   ((x - u[0]) * (v[1] - u[1]));
+
+		if (u[1] <= y && v[1] > y && c > 0) {
+			k++;
+		} else if (u[1] > y && v[1] <= y && c < 0) {
+			k--;
+		}
+	}
+	return k;
+}
+
+// Whether filled polygon i of the silkscreen of part o meets box t:
+// an edge of a ring of it meets the box, or a corner of the box is
+// inside it (inside its outline and no hole, pcbfp(5)).
+static int fill_meets_box(const struct pcb_part *o, size_t i, const double t[4])
+{
+	const struct fp_fill *fl = &o->fp->fill[i];
+	int in = 0;
+
+	for (size_t r = 0; r < fl->nring; r++) {
+		size_t n = fl->at[r + 1] - fl->at[r];
+		double *xy = pcb_alloc(2 * n * sizeof *xy);
+		int meets = 0;
+		int w = 0;
+
+		for (size_t k = 0; k < n; k++) {
+			const double *v = &fl->xy[2 * (fl->at[r] + k)];
+			struct pcb_pt a =
+				fp_at(o, (struct pcb_pt){ v[0], v[1] });
+
+			xy[2 * k] = o->x + a.x;
+			xy[(2 * k) + 1] = o->y + a.y;
+		}
+		for (size_t k = 0; !meets && k < n; k++) {
+			const double *u = &xy[2 * k];
+			const double *v = &xy[2 * ((k + 1) % n)];
+
+			meets = seg_meets_box((struct pcb_pt){ u[0], u[1] },
+					      (struct pcb_pt){ v[0], v[1] }, 0,
+					      t);
+		}
+		w = winds(xy, n, t[0], t[1]);
+		in = r == 0 ? w != 0 : in && w == 0;
+		free(xy);
+		if (meets) {
+			return 1;
+		}
+	}
+	return in;
+}
+
+// The part but q whose footprint's silkscreen lines or fills on a side
+// (bottom or not) meet box t, or -1.
 static long graphics_in_way(const struct pcb *b, size_t q, int bottom,
 			    const double t[4])
 {
 	for (size_t p = 0; p < b->npart; p++) {
 		const struct pcb_part *o = &b->part[p];
+
+		for (size_t i = 0; p != q && o->placed && o->fp &&
+				   o->bottom == bottom && i < o->fp->nfill;
+		     i++) {
+			if (fill_meets_box(o, i, t)) {
+				return (long)p;
+			}
+		}
 
 		for (size_t i = 0; p != q && o->placed && o->fp &&
 				   o->bottom == bottom && i < o->fp->nsilk;
@@ -9179,7 +9421,8 @@ static double aligned(int a, double lo, double hi, double len)
 }
 
 // The box a designator stands by: of the courtyard of part p and its
-// own silkscreen graphics together, so it stands outside both.
+// own silkscreen graphics (lines and fills) together, so it stands
+// outside both.
 static void ref_frame(const struct pcb_part *p, double c[4])
 {
 	pcb_court(p, c);
@@ -9196,6 +9439,20 @@ static void ref_frame(const struct pcb_part *p, double c[4])
 			c[1] = fmin(c[1], p->y + a.y - h);
 			c[2] = fmax(c[2], p->x + a.x + h);
 			c[3] = fmax(c[3], p->y + a.y + h);
+		}
+	}
+	for (size_t i = 0; i < p->fp->nfill; i++) {
+		const struct fp_fill *l = &p->fp->fill[i];
+
+		for (size_t k = 0; k < l->at[1]; k++) {
+			struct pcb_pt a =
+				fp_at(p, (struct pcb_pt){ l->xy[2 * k],
+							  l->xy[(2 * k) + 1] });
+
+			c[0] = fmin(c[0], p->x + a.x);
+			c[1] = fmin(c[1], p->y + a.y);
+			c[2] = fmax(c[2], p->x + a.x);
+			c[3] = fmax(c[3], p->y + a.y);
 		}
 	}
 }

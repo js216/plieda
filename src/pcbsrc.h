@@ -52,6 +52,18 @@ struct fp_line {
 	size_t n;
 };
 
+// A filled polygon of the silkscreen of a footprint (silk fill X Y...
+// [hole X Y...]...): its rings, from the origin of the footprint as
+// seen from the top, ring i the points at[i] to at[i + 1] - 1 of xy (x
+// and y by turns), the first its outline, each after it a hole; and
+// the line of its record in the footprint file.
+struct fp_fill {
+	double *xy;
+	size_t *at;
+	size_t nring;
+	int line;
+};
+
 // What a rule area forbids: tracks, vias, the copper of pours.
 enum { PCB_KEEP_TRACKS = 1, PCB_KEEP_VIAS = 2, PCB_KEEP_POURS = 4 };
 
@@ -86,6 +98,8 @@ struct fp {
 	double court[4];
 	struct fp_line *silk;
 	size_t nsilk;
+	struct fp_fill *fill; // Its filled polygons of the silkscreen.
+	size_t nfill;
 	// The body for assembly (assembly at DX DY rot R): its centre and
 	// zero turned from the origin and zero; has_asm 0 for none.
 	int has_asm;
@@ -97,7 +111,7 @@ struct fp {
 	struct fp_keep *keep; // Its rule areas.
 	size_t nkeep;
 	// No courtyard (court none): a part standing over others, of no
-	// court pieces, its court the box of its pads and silk lines.
+	// court pieces, its court the box of its pads and silkscreen.
 	int nocourt;
 };
 
@@ -609,7 +623,7 @@ void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
 // The courtyard of a placed part, on the board, mirrored and turned as
 // its pads are (pcb_spot): the box of it; of a footprint of court none,
-// the box of its pads and silk lines, its extent.
+// the box of its pads and silkscreen, its extent.
 void pcb_court(const struct pcb_part *q, double c[4]);
 // The pieces of the courtyard of a placed part, on the board as
 // pcb_court: how many, and piece i (one, the box, for a footprint of no
@@ -811,6 +825,17 @@ int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
 // center and radius on the board; returns 0 if it has none.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 		struct pcb_disk *d);
+// Filled polygon i of the silkscreen of placed part q as it stands on
+// the board, turned and mirrored as its pads are (pcb_spot): its
+// outline less its holes, a clean set (pgon.h), freed by the caller.
+struct pg_set pcb_fill_set(const struct pcb_part *q, size_t i);
+// The points of the outline of the piece of the clean set s whose
+// outline is ring r, its holes joined into it (as KiCad fractures a
+// polygon for a Gerber region): from the leftmost corner of each hole,
+// in turn from the left, along x to the left to the first edge, round
+// the hole and back; closed, x and y by turns in mm, their number into
+// *n; freed by the caller.
+double *pcb_fill_outline(const struct pg_set *s, size_t r, size_t *n);
 // Unplated hole k of part q as it stands on the board: its center and
 // radius, the drill's.
 void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
@@ -976,6 +1001,7 @@ struct pcb_strokes {
 // long side (turned for a part taller than wide), then the other way;
 // as near the courtyard as fits.  Room is clear of the mask openings and the
 // courtyards of the other parts of its side, of their silkscreen lines
+// and fills
 // and the text and silk statements' strokes of its side, of the
 // designators of its side placed before it, and inside the board by the
 // edge rule; the

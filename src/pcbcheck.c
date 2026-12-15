@@ -49,7 +49,8 @@
 //   it would be cut; the rule makes no designator smaller than full
 //   size (a ref statement may); no designator is off the board or within
 //   the edge rule, no graphics past the outline or in a cutout (but a
-//   part's rule edge excepts), no text off the board;
+//   part's rule edge excepts), no text off the board; a silk fill
+//   (pcbfp(5)) is graphics alike, and no narrower than rule silkwidth;
 //   on a board with inner layers a rail (a net of class power) is a
 //   plane, a region or an area: no connection of it has more track than
 //   rule railtrack, and one with no plane, region or area has few pads
@@ -1213,6 +1214,358 @@ static void check_silk_size(struct check *ck, const struct pcb_strokes *ss,
 	}
 }
 
+// The gap from the filled polygon s (a clean set) to the piece op, 0
+// where they meet: from the edges of its rings, or 0 with the point
+// (x, y) of the piece inside it.
+static double fill_gap(const struct pg_set *s, const struct pcb_piece *op,
+		       double x, double y)
+{
+	double gap = FAR;
+
+	if (pg_piece_at(s, x, y) >= 0) {
+		return 0;
+	}
+	for (size_t r = 0; r < s->n; r++) {
+		double *xy = pg_ring_xy(&s->r[r]);
+
+		for (size_t k = 0; k < s->r[r].n; k++) {
+			const double *u = &xy[2 * k];
+			const struct pcb_seg g = { { u[0], u[1] },
+						   { u[2], u[3] } };
+			struct pcb_piece e = pcb_new_piece(-1, 0, g, 0);
+
+			gap = fmin(gap, pcb_gap(&e, op));
+		}
+		free(xy);
+	}
+	return gap;
+}
+
+// Tells that the silkscreen fills of part q run over thing (a pad, an
+// unplated hole) at (x, y), or are gap from it under rule silkgap.
+static void tell_fill_near(struct check *ck, size_t q, const char *thing,
+			   double gap, double x, double y)
+{
+	char msg[LONG_MSG_LEN];
+	const char *name = label(ck, &ck->b.part[q]);
+
+	if (gap <= TOUCH) {
+		(void)snprintf(msg, sizeof msg,
+			       "the silkscreen graphics of %s run over %s",
+			       name, thing);
+	} else {
+		(void)snprintf(msg, sizeof msg,
+			       "the silkscreen graphics of %s are %.3f mm "
+			       "from %s, under rule silkgap %.3f",
+			       name, gap, thing, ck->b.silkgap);
+	}
+	fault(ck, msg, x, y);
+}
+
+// Whether the filled polygon s of part q, of box fb, comes within rule
+// silkgap of the mask opening of a pad of its side, or of an unplated
+// hole, as silk_near_pad measures a stroke; if so, tells it.
+static int fill_near_pad(struct check *ck, size_t q, const struct pg_set *s,
+			 const double fb[4], const struct openings *os)
+{
+	const struct pcb *b = &ck->b;
+	int side = b->part[q].bottom ? 1 : 0;
+	double lim = b->silkgap - SLACK;
+	double reach = fmax(lim, TOUCH) + SLACK;
+
+	for (size_t o = 0; o < b->npart; o++) {
+		for (size_t k = 0; b->part[o].placed && k < b->part[o].fp->npad;
+		     k++) {
+			size_t j = os->base[o] + k;
+			const struct pcb_piece *op = &os->op[side][j];
+			const double *ob = os->box[side][j];
+			char pad[NAME_LEN];
+			double gap = NAN;
+
+			if (!os->open[side][j] || boxes_apart(fb, ob, reach)) {
+				continue;
+			}
+			gap = fill_gap(s, op,
+				       op->rect ? (ob[0] + ob[2]) / 2 : op->ax,
+				       op->rect ? (ob[1] + ob[3]) / 2 : op->ay);
+			if (!(gap < lim || gap <= TOUCH)) {
+				continue;
+			}
+			(void)snprintf(pad, sizeof pad, "pad %s",
+				       pad_name(ck, o, k));
+			tell_fill_near(ck, q, pad, gap, (ob[0] + ob[2]) / 2,
+				       (ob[1] + ob[3]) / 2);
+			return 1;
+		}
+		for (size_t k = 0;
+		     b->part[o].placed && k < b->part[o].fp->nnpth; k++) {
+			struct pcb_disk d;
+			const struct pcb_seg g = { { 0, 0 }, { 0, 0 } };
+			struct pcb_piece op = pcb_new_piece(-1, 0, g, 0);
+			char hole[NAME_LEN];
+			double gap = NAN;
+
+			pcb_npth_at(&b->part[o], k, &d);
+			op.ax = op.bx = d.x;
+			op.ay = op.by = d.y;
+			op.r = d.r;
+			gap = fill_gap(s, &op, d.x, d.y);
+			if (!(gap < lim || gap <= TOUCH)) {
+				continue;
+			}
+			pcb_npth_name(&b->part[o], hole, sizeof hole);
+			tell_fill_near(ck, q, hole, gap, d.x, d.y);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the filled polygon s of part q runs past the outline or into
+// a cutout (an edge of it, as check_ink_edge measures a stroke, or a
+// cutout's middle inside it); if so, tells it.
+static int fill_edge(struct check *ck, size_t q, const struct pg_set *s)
+{
+	const double *o = ck->b.board;
+	char msg[MSG_LEN];
+	double at[2] = { 0, 0 };
+	int out = -1;
+
+	for (size_t r = 0; out < 0 && r < s->n; r++) {
+		double *xy = pg_ring_xy(&s->r[r]);
+
+		for (size_t k = 0; out < 0 && k < s->r[r].n; k++) {
+			const double *seg = &xy[2 * k];
+
+			if (pcb_edge_dist(&ck->b, 0, seg, 0, at) >= -SLACK) {
+				continue;
+			}
+			out = fmin(seg[0], seg[2]) < o[0] - SLACK ||
+			      fmax(seg[0], seg[2]) > o[2] + SLACK ||
+			      fmin(seg[1], seg[3]) < o[1] - SLACK ||
+			      fmax(seg[1], seg[3]) > o[3] + SLACK;
+		}
+		free(xy);
+	}
+	for (size_t i = 0; out < 0 && i < ck->b.ncut; i++) {
+		const double *c = ck->b.cut[i];
+
+		at[0] = (c[0] + c[2]) / 2;
+		at[1] = (c[1] + c[3]) / 2;
+		out = pg_piece_at(s, at[0], at[1]) >= 0 ? 0 : -1;
+	}
+	if (out < 0) {
+		return 0;
+	}
+	(void)snprintf(msg, sizeof msg, "the silkscreen graphics of %s run %s",
+		       label(ck, &ck->b.part[q]),
+		       out ? "past the board's outline" : "into a cutout");
+	fault(ck, msg, at[0], at[1]);
+	return 1;
+}
+
+// Filled polygon i of the silkscreen of part q, s, no narrower than
+// rule silkwidth: what a disk of the rule's width inside it does not
+// cover (pg_thin), as check_fillwidth measures the copper of an area;
+// one fault, of its longest part of it.
+static void fill_width(struct check *ck, size_t q, size_t i,
+		       const struct pg_set *s)
+{
+	const struct pcb_part *p = &ck->b.part[q];
+	double w = ck->b.silkwidth;
+	double best = 0;
+	double wide = 0;
+	double at[2] = { 0, 0 };
+	char msg[LONG_MSG_LEN];
+
+	if (!(w > 2 * PG_CHORD)) {
+		return;
+	}
+	struct pg_set thin = pg_thin(s, (w / 2) - PG_CHORD, w * PG_CHORD);
+
+	for (size_t k = 0; k < thin.n; k++) {
+		const struct pg_ring *g = &thin.r[k];
+		double *xy = NULL;
+		double len = 0;
+		double twice = 0;
+		double most = -1;
+		double mid[2] = { 0, 0 };
+
+		if (g->hole) {
+			continue;
+		}
+		xy = pg_ring_xy(g);
+		for (size_t j = 0; j < g->n; j++) {
+			const double *u = &xy[2 * j];
+			double e = hypot(u[2] - u[0], u[3] - u[1]);
+
+			len += e;
+			twice += (u[0] * u[3]) - (u[2] * u[1]);
+			if (e > most) {
+				most = e;
+				mid[0] = (u[0] + u[2]) / 2;
+				mid[1] = (u[1] + u[3]) / 2;
+			}
+		}
+		free(xy);
+		if (len <= 2 * w || fabs(twice) / len < PG_CHORD ||
+		    len <= best) {
+			continue;
+		}
+		best = len;
+		wide = fabs(twice) / len;
+		at[0] = mid[0];
+		at[1] = mid[1];
+	}
+	pg_free(&thin);
+	if (!(best > 0)) {
+		return;
+	}
+	(void)snprintf(msg, sizeof msg,
+		       "the silk fill of line %d of footprint %s of %s is "
+		       "about %.3f mm wide for %.3f mm, narrower than rule "
+		       "silkwidth %.3f",
+		       p->fp->fill[i].line, p->fp->name, label(ck, p), wide,
+		       best / 2, w);
+	fault(ck, msg, at[0], at[1]);
+}
+
+// Tells that the ink of things a and c of the silkscreen of a side (as
+// struct ink numbers them) overlaps at at: a text first, then a
+// designator, then graphics.
+static void tell_fill_cross(struct check *ck, int bottom, size_t a, size_t c,
+			    const double at[2])
+{
+	char na[NAME_LEN];
+	char nc[NAME_LEN];
+	char msg[LONG_MSG_LEN];
+	int swap = ink_kind(ck, a) < ink_kind(ck, c);
+
+	ink_name(ck, swap ? c : a, na, sizeof na);
+	ink_name(ck, swap ? a : c, nc, sizeof nc);
+	(void)snprintf(msg, sizeof msg,
+		       "on the %s silkscreen, %s and %s overlap",
+		       bottom ? "bottom" : "top", na, nc);
+	fault(ck, msg, at[0], at[1]);
+}
+
+// No ink of another thing of the silkscreen of its side over the filled
+// polygon s of part q, of box fb, as check_ink tells strokes: a stroke
+// of another part's graphics, a designator (its own part's too) or a
+// text statement's writing, nearer it than half its width by more than
+// INK_TOUCH; or a later part's fill (sets[o][i] filled polygon i
+// of part o).  One fault for each two things, told marking the things
+// told.
+static void fill_cross(struct check *ck, size_t q, const struct pg_set *s,
+		       const double fb[4], const struct pcb_strokes *ss,
+		       char *told, struct pg_set *const *sets)
+{
+	const struct pcb *b = &ck->b;
+	int bottom = b->part[q].bottom;
+
+	for (size_t i = 0; i < ss->n; i++) {
+		const struct pcb_stroke *t = &ss->s[i];
+		size_t o = ink_owner(ck, t);
+		const struct pcb_seg g = { { t->x0, t->y0 }, { t->x1, t->y1 } };
+		struct pcb_piece ink = pcb_new_piece(
+			-1, 0, g, fmax(t->w - (2 * INK_TOUCH), 0));
+		double tb[4];
+		double at[2];
+
+		piece_box(&ink, tb);
+		if (t->bottom != bottom || t->ref == 2 || o == q || told[o] ||
+		    boxes_apart(fb, tb, 0) ||
+		    fill_gap(s, &ink, t->x0, t->y0) > 0) {
+			continue;
+		}
+		told[o] = 1;
+		at[0] = t->x0;
+		at[1] = t->y0;
+		tell_fill_cross(ck, bottom, q, o, at);
+	}
+	for (size_t o = 0; o < b->npart; o++) {
+		const struct pcb_part *p = &b->part[o];
+
+		for (size_t i = 0; o > q && !told[o] && sets[o] &&
+				   p->bottom == bottom && i < p->fp->nfill;
+		     i++) {
+			struct pg_set c = pg_op(s, &sets[o][i], PG_COMMON);
+
+			if (c.n) {
+				const double at[2] = {
+					(double)c.r[0].p[0].x * PG_UNIT,
+					(double)c.r[0].p[0].y * PG_UNIT
+				};
+
+				told[o] = 1;
+				tell_fill_cross(ck, bottom, q, o, at);
+			}
+			pg_free(&c);
+		}
+	}
+}
+
+// The filled polygons of the silkscreen of each part: none past the
+// outline or in a cutout but of a part rule edge excepts, none within
+// rule silkgap of a mask opening or an unplated hole (one fault a part
+// for each), none under the ink of another thing of its side
+// (fill_cross), none narrower than rule silkwidth.
+static void check_silk_fills(struct check *ck, const struct openings *os,
+			     const struct pcb_strokes *ss, const struct ink *k)
+{
+	size_t np = ck->b.npart;
+	struct pg_set **sets = pcb_alloc((np + 1) * sizeof *sets);
+	char *told = pcb_alloc(k->nown + 1);
+
+	for (size_t q = 0; q < np; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+
+		for (size_t i = 0; p->placed && p->fp && i < p->fp->nfill;
+		     i++) {
+			if (!sets[q]) {
+				sets[q] = pcb_alloc(p->fp->nfill *
+						    sizeof *sets[q]);
+			}
+			sets[q][i] = pcb_fill_set(p, i);
+		}
+	}
+
+	for (size_t q = 0; q < np; q++) {
+		const struct pcb_part *p = &ck->b.part[q];
+		int edge = is_except(ck, p->name);
+		int near = 0;
+
+		memset(told, 0, k->nown + 1);
+		for (size_t i = 0; sets[q] && i < p->fp->nfill; i++) {
+			const struct pg_set *s = &sets[q][i];
+			double fb[4] = { FAR, FAR, -FAR, -FAR };
+
+			for (size_t r = 0; r < s->n; r++) {
+				for (int j = 0; j < 4; j++) {
+					double v = (double)s->r[r].box[j] *
+						   PG_UNIT;
+
+					fb[j] = j < 2 ? fmin(fb[j], v) :
+							fmax(fb[j], v);
+				}
+			}
+			edge = edge || fill_edge(ck, q, s);
+			near = near || fill_near_pad(ck, q, s, fb, os);
+			fill_cross(ck, q, s, fb, ss, told, sets);
+			fill_width(ck, q, i, s);
+		}
+	}
+	for (size_t q = 0; q < np; q++) {
+		for (size_t i = 0; sets[q] && i < ck->b.part[q].fp->nfill;
+		     i++) {
+			pg_free(&sets[q][i]);
+		}
+		free(sets[q]);
+	}
+	free((void *)sets);
+	free(told);
+}
+
 // The silkscreen against the openings of the mask: one fault a part.
 static void check_silk(struct check *ck)
 {
@@ -1240,6 +1593,7 @@ static void check_silk(struct check *ck)
 	check_silk_size(ck, &ss, &k);
 	check_ink(ck, &ss, &k);
 	check_ink_edge(ck, &ss, &k);
+	check_silk_fills(ck, &os, &ss, &k);
 	free_ink(&k);
 	for (size_t i = 0; i < ss.n; i++) {
 		const double seg[4] = { s[i].x0, s[i].y0, s[i].x1, s[i].y1 };

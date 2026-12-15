@@ -60,7 +60,9 @@ struct pcb_plot {
 // region of its outline and a clear region of each hole; no copper at
 // an unplated hole), the outline, and the mask (open over an unplated
 // hole as wide as its drill), the paste, the courtyards and the
-// silkscreen of each side, by the primitives of p with ctx.
+// silkscreen of each side (its lines, and each piece of a fill a region,
+// its holes joined in, pcb_fill_outline), by the primitives of p with
+// ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
 #endif

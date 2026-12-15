@@ -20,6 +20,7 @@ court X0 Y0 X1 Y1
 court circle X Y R
 court none
 silk W X Y X Y ...
+silk fill X Y X Y X Y ... [hole X Y X Y X Y ...]...
 keepout [tracks] [vias] [pours] [top|bottom] rect X0 Y0 X1 Y1
 keepout [tracks] [vias] [pours] [top|bottom] poly X Y X Y X Y ...
 joined NAME...
@@ -71,6 +72,23 @@ Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault
 .RI ( pcb (5)).
+silk fill fills a polygon on the silkscreen, as KiCad's filled
+footprint graphic: its first ring is its outline, and each ring after
+hole a hole in it, each ring of three points or more, closed from its
+last point to its first.
+The filled area is what the outline winds round (other than zero
+times) less what any hole winds round; the holes are left open, and
+what else the silkscreen draws there shows.
+It is turned and mirrored with the part as its pads are, cut clear of
+the mask openings and unplated holes as silk lines are, and in the
+Gerbers a region, each hole joined into the outline by a cut.
+A fill past the outline or in a cutout, within rule silkgap of a mask
+opening or an unplated hole, overlapping other silkscreen of its side
+(but its own part's lines and fills), or narrower anywhere than rule
+silkwidth (a disk that wide inside it does not reach all of it) is a
+fault
+.RI ( pcbcheck (1));
+designators keep clear of it as of silk lines.
 A keepout record is a rule area, as KiCad's: a box, or a polygon of
 three points or more whose edges do not cross, where no track, via or
 pour (area or region of a plane) of any net may come, of those it
@@ -97,7 +115,8 @@ court none, alone of court records, gives a part that stands over
 others (a heat sink, a shield can, a bracket) no courtyard, as KiCad's
 allow missing courtyard: it overlaps no courtyard, and the parts under
 it are kept apart by their own; its extent, by which it is placed and
-kept inside the edge rule, is the box of its pads and silk lines.
+kept inside the edge rule, is the box of its pads, silk lines and
+silk fills.
 The assembly record gives the body for pick and place: its centre
 (DX, DY) and its zero, turned R degrees counterclockwise from the
 footprint's.
@@ -180,6 +199,16 @@ A body outline with a mark at pin 1:
 .nf
 silk 0.15 -3.4 2.55 1.95 2.55
 silk 0.15 -1.95 -2.55 1.95 -2.55
+.fi
+.PP
+A logo, a filled square 4 mm across with a square hole 2 mm across,
+off the bill of materials and the placement list:
+.PP
+.nf
+silk fill -2 -2 2 -2 2 2 -2 2 hole -1 -1 1 -1 1 1 -1 1
+court none
+bom no
+cpl no
 .fi
 .SH SEE ALSO
 pcb(5), pcbcheck(1), pcbroute(1)
