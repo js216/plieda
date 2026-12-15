@@ -1241,10 +1241,42 @@ int named(char **list, size_t n, const char *name)
 // The first word a hint the round lays its net without is given.
 static char hint_off_word[] = "unmet";
 
+// Whether the round lays hint st of net k: a path or on LAYER PIN PIN
+// in the round of its tracks (stmt_here), a pass or on LAYER NET in any
+// of its net.
+static int hint_here(struct router *rt, const struct pcb_stmt *st, long k)
+{
+	const char *home = NULL;
+
+	if (stmt_net(rt, st) < 0) {
+		return 1;
+	}
+	home = pcb_stmt_home(&rt->b, st);
+	return home ? rt->scope && !strcmp(home, rt->scope) :
+		      net_in_scope(rt, (size_t)k);
+}
+
+// Whether the layout's unmet mark of hint st of net k (pcb_unmet)
+// stands: made by this round, which lays the hint, with the net's
+// statements as they are (pcb_net_restated, words the words of each
+// net now) and no anew statement of it not acted on, its pads where
+// they were (pcb_net_moved).  Else the hint is tried again.
+static int unmet_stands(struct router *rt, const struct pcb_stmt *st, long k,
+			char **words)
+{
+	const char *by = rt->b.netby[k];
+
+	return pcb_unmet(&rt->b, st) && hint_here(rt, st, k) &&
+	       !pcb_net_restated(by, words[k]) &&
+	       !pcb_net_anew(&rt->b, (size_t)k, by) &&
+	       !pcb_net_moved(&rt->b, (size_t)k);
+}
+
 // Takes off the hints (pass, path, on) of each net a try lays without
-// them (tries), and those the layout marks unmet (pcb_net_unmet): the
-// round lays the net as if they were not there.
-static void hints_off(struct router *rt)
+// them (tries), and those the layout marks unmet where the mark stands
+// (unmet_stands, words the words of each net now): the round lays the
+// net as if they were not there.
+static void hints_off(struct router *rt, char **words)
 {
 	rt->hint_w0 =
 		(char **)pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->hint_w0);
@@ -1255,7 +1287,7 @@ static void hints_off(struct router *rt)
 
 		(void)snprintf(line, sizeof line, "%d", st->line);
 		if (k >= 0 && (named(rt->all->loose, rt->all->nloose, line) ||
-			       pcb_unmet(&rt->b, st))) {
+			       unmet_stands(rt, st, k, words))) {
 			rt->hint_w0[i] = st->w[0];
 			st->w[0] = hint_off_word;
 		}
@@ -1490,8 +1522,9 @@ static void layer_hints(struct router *rt)
 }
 
 // Puts back the hints the round laid without (hints_off), and tells
-// each its net's copper breaks: a warning, and its mark in the words of
-// the net (pcb_net_unmet), so the next round lays the net without it.
+// each it lays (hint_here) that its net's copper breaks: a warning, and
+// its mark in the words of the net (pcb_net_unmet), so the next round
+// lays the net without it.
 static void hints_told(struct router *rt, char **words)
 {
 	for (size_t i = 0; i < rt->b.nstmt; i++) {
@@ -1505,7 +1538,7 @@ static void hints_told(struct router *rt, char **words)
 		st->w[0] = rt->hint_w0[i];
 		k = pcb_hint_net(&rt->b, st);
 		if (k < 0 || !net_here(rt, (size_t)k) ||
-		    !hint_broken(rt, st, (int)k)) {
+		    !hint_here(rt, st, k) || !hint_broken(rt, st, (int)k)) {
 			continue;
 		}
 		w = pcb_words(st->w, st->n);
@@ -1560,7 +1593,7 @@ static int pass(const struct pcb_run *r)
 	for (size_t k = 0; k < rt->b.nnet; k++) {
 		words[k] = pcb_net_words(&rt->b, k);
 	}
-	hints_off(rt);
+	hints_off(rt, words);
 	no_place(rt);
 	rt->onfrom = pcb_on_table(&rt->b);
 	stmt_lines(rt);

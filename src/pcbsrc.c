@@ -7996,6 +7996,30 @@ static int record_moved(const struct pcb *b, int n, const char *key)
 	return 0;
 }
 
+int pcb_net_moved(const struct pcb *b, size_t k)
+{
+	static const double none[2] = { 0, 0 };
+
+	for (size_t i = 0; b->netpad && i < b->nnetpad[k]; i++) {
+		const char *p = b->netpad[k][i];
+		size_t len = strcspn(p, " ");
+		char *key = pcb_alloc(len + 1);
+		char *e = NULL;
+		double x = strtod(p + len, &e);
+		double y = strtod(e, NULL);
+		int off = 0;
+
+		memcpy(key, p, len);
+		key[len] = 0;
+		off = pad_moved(b, key, x, y, none);
+		free(key);
+		if (off) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int pcb_link_anew(const struct pcb *b, int l)
 {
 	const struct pcb_link *k = l >= 0 ? &b->link[l] : NULL;

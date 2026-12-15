@@ -579,6 +579,9 @@ void pcb_round_args(struct pcb_run *r, int argc, char **argv, int i,
 // when its copper was made, by its net's record of its pads: the router
 // makes it anew, so its copper is no obstacle to placing.
 int pcb_link_anew(const struct pcb *b, int l);
+// Whether a pad of net k stands elsewhere than when its copper was
+// made, by its record of its pads.
+int pcb_net_moved(const struct pcb *b, size_t k);
 // Puts each part where the newest section of the layout holding it
 // has it, if that differs from the board's section, as when a block was
 // laid out anew since the board's round ran: the deepest block's section

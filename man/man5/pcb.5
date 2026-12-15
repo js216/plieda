@@ -486,9 +486,12 @@ side.
 .PP
 A kept connection a pass, clear or on now forbids is made anew.
 A pass, path or on with which its net finds no way is a hint: a round
-that lays the net without it warns, naming it, and the layout marks it
-(net NAME by ... ; unmet: STATEMENT); while it stands as it is, the
-next rounds lay the net without it, and changing it tries it again.
+that lays the net without it, and lays the hint (a path or on LAYER
+PIN PIN in the round of its tracks), warns, naming it, and the layout
+marks it (net NAME by ... ; unmet: STATEMENT); while the net's
+statements and its pads stand as they are and no anew names it, that
+round lays the net without it; else, and in any other round, the hint
+is tried again.
 .PP
 .nf
 pass ref10m.ocxo.ref up of cutout
