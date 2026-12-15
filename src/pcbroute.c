@@ -156,6 +156,9 @@
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
 #define TEE_COST 1.0
+// What a step along a track a connection may end on, its copper on that
+// track's, costs more, in cells: so it comes into the track, not along.
+#define HUG_COST 1.0
 // What a hop's way pays for each cell it takes on a track it crosses,
 // in cells: so it crosses them square, and runs beside them no more
 // than it must.
@@ -376,6 +379,10 @@ struct router {
 	// second: a point, or along a long pad.
 	unsigned char ga[WIN * WIN];
 	unsigned char gb[WIN * WIN];
+	// Of a connection to its net's copper, the cells whose track would
+	// lie on a track it may end on: the ways along that track, a bit
+	// each (aim_seg), which cost HUG_COST more.
+	unsigned char hug[WIN * WIN];
 	// Of a connection to its net's copper: its aims (NULL for a pad),
 	// the aim each cell of gb ends on, the aim the search ended on, and
 	// room to mark a pad's cells.
@@ -1650,18 +1657,32 @@ static void aim_pad(struct router *rt, int k, double w)
 // Marks 3 in gb the cells on the segment of aim k, a track's, not
 // marked yet nor bad nor in a pad of the aims, whose nearest point of it
 // keeps the edge rule for a track of width w and lies square of the
-// cell (a run along x or y or at 45 degrees to it).
+// cell (a run along x or y or at 45 degrees to it); and in hug the ways
+// along it of the cells nearer it than w, where a track w wide would
+// lie on it.
 static void aim_seg(struct router *rt, int k, double w)
 {
 	struct pcb_seg g = rt->aims->a[k].g;
 	double r = rt->cell * HALF_DIAG;
-	int i0 =
-		down_int((fmin(g.a.x, g.b.x) - r - rt->ox) / rt->cell) - rt->x0;
-	int i1 = up_int((fmax(g.a.x, g.b.x) + r - rt->ox) / rt->cell) - rt->x0;
-	int j0 =
-		down_int((fmin(g.a.y, g.b.y) - r - rt->oy) / rt->cell) - rt->y0;
-	int j1 = up_int((fmax(g.a.y, g.b.y) + r - rt->oy) / rt->cell) - rt->y0;
+	double box = fmax(r, w);
+	int i0 = down_int((fmin(g.a.x, g.b.x) - box - rt->ox) / rt->cell) -
+		 rt->x0;
+	int i1 =
+		up_int((fmax(g.a.x, g.b.x) + box - rt->ox) / rt->cell) - rt->x0;
+	int j0 = down_int((fmin(g.a.y, g.b.y) - box - rt->oy) / rt->cell) -
+		 rt->y0;
+	int j1 =
+		up_int((fmax(g.a.y, g.b.y) + box - rt->oy) / rt->cell) - rt->y0;
+	unsigned along = 0;
 
+	for (int d = 0; d < WAYS; d++) {
+		double cr = ((g.b.x - g.a.x) * way_dj[d]) -
+			    ((g.b.y - g.a.y) * way_di[d]);
+
+		if (fabs(cr) < SAME * hypot(g.b.x - g.a.x, g.b.y - g.a.y)) {
+			along |= 1U << d;
+		}
+	}
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
 			int c = (j * WIN) + i;
@@ -1669,6 +1690,9 @@ static void aim_seg(struct router *rt, int k, double w)
 			struct pcb_pt pt = { cp[0], cp[1] };
 			double q[2];
 
+			if (pcb_seg_dist(pt, g) < w - TOUCH) {
+				rt->hug[c] |= (unsigned char)along;
+			}
 			if (rt->gb[c] || rt->bad[c] ||
 			    pcb_seg_dist(pt, g) > r + TOUCH) {
 				continue;
@@ -1778,6 +1802,7 @@ static void new_search(struct router *rt)
 	memset(rt->inq, 0, sizeof rt->inq);
 	memset(rt->ga, 0, sizeof rt->ga);
 	memset(rt->gb, 0, sizeof rt->gb);
+	memset(rt->hug, 0, sizeof rt->hug);
 	memset(rt->okway, 0, sizeof rt->okway);
 	memset(rt->side, 0, sizeof rt->side);
 	memset(rt->stub, 0, sizeof rt->stub);
@@ -1897,6 +1922,56 @@ static int straight(struct router *rt, const struct sect *sc, const int ce[2],
 	return 1;
 }
 
+// Where the line through o along u meets segment g: the point into m
+// and its place along the line (o + t u) into t; returns 0 where it
+// meets none of g (the line along g).
+static int line_meets(const double o[2], double ux, double uy, struct pcb_seg g,
+		      double m[2], double *t)
+{
+	double vx = g.b.x - g.a.x;
+	double vy = g.b.y - g.a.y;
+	double den = (ux * vy) - (uy * vx);
+	double s = 0;
+
+	if (fabs(den) < SAME * hypot(ux, uy) * hypot(vx, vy) ||
+	    fabs(den) < TOUCH) {
+		return 0;
+	}
+	*t = (((g.a.x - o[0]) * vy) - ((g.a.y - o[1]) * vx)) / den;
+	s = (((g.a.x - o[0]) * uy) - ((g.a.y - o[1]) * ux)) / den;
+	if (s < -TOUCH || s > 1 + TOUCH) {
+		return 0;
+	}
+	m[0] = o[0] + (*t * ux);
+	m[1] = o[1] + (*t * uy);
+	return 1;
+}
+
+// The most a run into a track is laid on or back to meet it (seg_meet),
+// in cells.
+#define MEET_CELLS (2 * HALF_DIAG)
+
+// Whether a track coming into cell c of gb by way d may end there: on
+// a track (aim_seg, or the point of one), only where its run, on or
+// back by no more than MEET_CELLS, meets it.
+static int meets(const struct router *rt, int c, int d)
+{
+	const struct aim *a = NULL;
+	const double o[2] = { cx(rt, c % WIN), cy(rt, c / WIN) };
+	double m[2];
+	double t = 0;
+
+	if (!rt->aims || !rt->gb[c] || rt->gb[c] == 2) {
+		return 1;
+	}
+	a = &rt->aims->a[rt->aim_of[c]];
+	if (a->kind != AIM_SEG) {
+		return 1;
+	}
+	return line_meets(o, way_di[d], way_dj[d], a->g, m, &t) &&
+	       fabs(t) * hypot(way_di[d], way_dj[d]) <= MEET_CELLS * rt->cell;
+}
+
 // What ending in cell c costs more than a step: TEE_COST at an end on a
 // track or via, none elsewhere.
 static double tee_cost(const struct router *rt, int c)
@@ -1951,6 +2026,9 @@ static void expand(struct router *rt, int s)
 		       tee_cost(rt, nc);
 		if (rt->cross[nc]) {
 			to.c += CROSS_COST;
+		}
+		if (((unsigned)rt->hug[nc] & (1U << nd)) != 0) {
+			to.c += HUG_COST;
 		}
 		// A right angle with no room for its cut (nocut): as dear
 		// as the way round by legs that fit.
@@ -2043,7 +2121,7 @@ static int search_to(struct router *rt, int *best)
 		if (!(++rt->steps & 0xfffUL) && spent(rt)) {
 			return -1;
 		}
-		if (rt->gb[c] && rt->cost[s] > 0) {
+		if (rt->gb[c] && rt->cost[s] > 0 && meets(rt, c, s % WAYS)) {
 			return s;
 		}
 		if (e < near) {
@@ -2135,6 +2213,27 @@ static void end_legs(struct path *p, const double q[2])
 	p->n += k;
 }
 
+// Of a track ending on the segment g of an aim (meets): the point where
+// the line of the last run of p (from b, its first corner) meets g,
+// into q, where it is past the run's other end and at most MEET_CELLS
+// from its own; returns 0 where there is none, q left alone.
+static int seg_meet(const struct router *rt, const struct path *p,
+		    struct pcb_seg g, double q[2])
+{
+	const double *xy = p->xy;
+	double m[2];
+	double t = 0;
+
+	if (p->n < 2 ||
+	    !line_meets(xy + 2, xy[0] - xy[2], xy[1] - xy[3], g, m, &t) ||
+	    t <= 0 ||
+	    hypot(m[0] - xy[0], m[1] - xy[1]) > MEET_CELLS * rt->cell) {
+		return 0;
+	}
+	memcpy(q, m, sizeof m);
+	return 1;
+}
+
 // Puts the ends of the corners of out, from b to a, where they join
 // (qb, qa) by legs (end_legs), then turns them round, from a to b.
 static void exact_ends(struct path *out, const double qa[2], const double qb[2])
@@ -2193,8 +2292,16 @@ static int section(struct router *rt, const struct conn *cn,
 	}
 	start = trace(rt, goal, out);
 	if (sc->aims) {
+		int k = rt->aim_of[goal / WAYS];
+
 		aim_end(rt, goal / WAYS, qb);
-		rt->hit = rt->aim_of[goal / WAYS];
+		rt->hit = k;
+		// On a track the last run goes on, or back, to meet it.
+		if (rt->aims->a[k].kind == AIM_SEG &&
+		    seg_meet(rt, out, rt->aims->a[k].g, qb)) {
+			out->xy[0] = qb[0];
+			out->xy[1] = qb[1];
+		}
 	} else {
 		end_at(rt, rt->gb, sc->sb, sc->b, goal / WAYS, qb);
 	}
@@ -3980,6 +4087,9 @@ static size_t end_of(const struct router *rt, const char *pin,
 	return ne->m;
 }
 
+static int connect_pin(struct router *rt, const struct conn *cn,
+		       const struct pcb_end *a, const struct pcb_end *b);
+
 // Joins ends i and j of ne, if not joined yet.
 static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 {
@@ -3997,7 +4107,7 @@ static int join(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
 	free(ka);
 	free(kb);
-	ok = told_way(rt, ne, connect(rt, &cn, &ne->e[i], &ne->e[j], NULL));
+	ok = told_way(rt, ne, connect_pin(rt, &cn, &ne->e[i], &ne->e[j]));
 	if (ok) {
 		groups(rt, ne);
 	}
@@ -11314,6 +11424,114 @@ static size_t route_all(struct router *rt, const int *order)
 		}
 	}
 	return left;
+}
+
+// The step, in mm, a run of a track is walked in by clip_aims.
+#define CLIP_STEP 0.01
+
+// Of the aims of am from had on, the runs of the track of connection k:
+// each cut to the part of it a track of cn could end on square, its
+// width or more off the pad k leaves, not into that pad's stub; one with
+// no such part dropped.
+static void clip_aims(const struct router *rt, const struct pcb_link *k,
+		      struct aims *am, size_t had, const struct conn *cn)
+{
+	size_t pad = 0;
+	long q = part_of_key(rt, k->net, k->a, &pad);
+	struct pcb_spot s;
+	size_t m = had;
+
+	if (q < 0) {
+		return;
+	}
+	pcb_spot(&rt->b, &rt->b.part[q], pad, &s);
+	for (size_t i = had; i < am->n; i++) {
+		struct aim a = am->a[i];
+		double dx = a.g.b.x - a.g.a.x;
+		double dy = a.g.b.y - a.g.a.y;
+		int n = steps_upto(hypot(dx, dy), CLIP_STEP);
+		int t0 = -1;
+		int t1 = -1;
+
+		if (a.kind != AIM_SEG ||
+		    (s.layer >= 0 && s.layer != cn->layer)) {
+			am->a[m++] = a;
+			continue;
+		}
+		for (int j = 0; j <= n; j++) {
+			double t = n ? (double)j / n : 0;
+
+			if (pcb_spot_dist(&s, a.g.a.x + (t * dx),
+					  a.g.a.y + (t * dy)) >= cn->w) {
+				t0 = t0 < 0 ? j : t0;
+				t1 = j;
+			}
+		}
+		if (t0 < 0) {
+			continue;
+		}
+		a.g.a.x = am->a[i].g.a.x + ((n ? (double)t0 / n : 0) * dx);
+		a.g.a.y = am->a[i].g.a.y + ((n ? (double)t0 / n : 0) * dy);
+		a.g.b.x = am->a[i].g.a.x + ((n ? (double)t1 / n : 0) * dx);
+		a.g.b.y = am->a[i].g.a.y + ((n ? (double)t1 / n : 0) * dy);
+		am->a[m++] = a;
+	}
+	am->n = m;
+}
+
+// Joins pad a to pad b, as connect, but ending on the first copper of
+// b's it meets on the layer of cn: the pad, or the track of another
+// connection that ends in it (another capacitor's to the same pin, a
+// pad's that shares its via), its width or more past the pad that
+// track leaves (clip_aims).  A track ending on that track is of a
+// connection from a to b all the same, a tee there; with no way so,
+// one from pad to pad.
+static int connect_pin(struct router *rt, const struct conn *cn,
+		       const struct pcb_end *a, const struct pcb_end *b)
+{
+	char *ka = pcb_pad_key(&rt->b, a->part, a->pad);
+	char *kb = pcb_pad_key(&rt->b, b->part, b->pad);
+	struct aims am = { NULL, 0, 0, b };
+	struct aim p = new_aim(AIM_PAD, -1);
+	size_t first = rt->b.nlink;
+	int copper = 0;
+	int ok = 0;
+
+	p.e = *b;
+	pcb_spot(&rt->b, &rt->b.part[b->part], b->pad, &p.s);
+	if (p.s.layer < 0 || p.s.layer == cn->layer) {
+		add_aim(&am, p);
+	}
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+		size_t had = am.n;
+
+		if (k->net != cn->net || !strcmp(k->a, ka) ||
+		    strcmp(k->b, kb) != 0) {
+			continue;
+		}
+		link_aims(rt, (long)l, &am, cn->layer);
+		clip_aims(rt, k, &am, had, cn);
+		copper |= am.n > had;
+	}
+	if (copper) {
+		ok = connect_to(rt, cn, a, &am);
+		for (size_t l = first; ok && l < rt->b.nlink; l++) {
+			struct pcb_link *k = &rt->b.link[l];
+
+			if (!strcmp(k->a, ka) && strcmp(k->b, kb) != 0) {
+				free(k->b);
+				k->b = pcb_strdup(kb);
+			}
+		}
+	}
+	if (!ok) {
+		ok = connect(rt, cn, a, b, NULL);
+	}
+	free(am.a);
+	free(ka);
+	free(kb);
+	return ok;
 }
 
 // Joins each decoupling capacitor that stands at its supply pin, of a
