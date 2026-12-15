@@ -915,6 +915,10 @@ struct leg {
 	int free;
 	int straight; // Said straight: one turn at the most, if it may.
 	int only; // To the pin t alone, through no point of the tree.
+	// Of a leg said straight to the tree from s, the other pin of the
+	// wire said, in the tree already, whose line out the leg ends on;
+	// NULL if none.
+	const struct sch_at *on;
 };
 
 // Whether a wire of group g may pass the point a the way d: no body
@@ -1163,6 +1167,18 @@ struct ell_cost {
 // one turn at the most, to *ec, as step_cost has it; returns -1 if the
 // step may not be taken, else 0.  *end is set if p is where the leg
 // ends: its pin, or a point of its tree where it makes a T.
+// Whether the point p lies where a leg said straight may end: on the
+// line out of the other pin of its wire (lg->on), if it has one, so the
+// whole wire from pin to pin turns at most once.
+static int on_line(const struct leg *lg, struct gpt p)
+{
+	const struct sch_at *o = lg->on;
+
+	return !o || (o->dir % 2 == 0 ?
+			      p.y == o->y && (p.x - o->x) * way_dx[o->dir] > 0 :
+			      p.x == o->x && (p.y - o->y) * way_dy[o->dir] > 0);
+}
+
 static int ell_step(const struct draw *dr, const struct leg *lg, struct gpt p,
 		    int d, struct ell_cost *ec, int *end)
 {
@@ -1197,7 +1213,7 @@ static int ell_step(const struct draw *dr, const struct leg *lg, struct gpt p,
 	}
 	if (mine) {
 		*end = lg->t.x == INT_MIN && bits(mine) <= 2 &&
-		       !(mine & way_bit((d + 2) % 4));
+		       !(mine & way_bit((d + 2) % 4)) && on_line(lg, p);
 		ec->pen += next_to_dot(dr, p) ||
 					   next_to_pin(dr, lg->g, lg->s, p) ?
 				   CROWD :
@@ -1491,7 +1507,7 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 		long b = hint_pin(dr, gr, hn, 1);
 		struct keep k = { 0, { 0, 0 }, { 0, 0 }, 0 };
 		struct leg lg = { (int)g,   to_tree,	  to_tree, &k,
-				  hn->near, hn->straight, 0 };
+				  hn->near, hn->straight, 0,	   NULL };
 		int both = 0;
 
 		if (a < 0 || b < 0 || (gp->done[a] && gp->done[b]) ||
@@ -1507,6 +1523,7 @@ static int route_hints(struct draw *dr, size_t g, struct group_pins *gp,
 			lg.t = p[a];
 		} else if (gp->done[b]) {
 			lg.s = p[a];
+			lg.on = &p[b];
 		} else {
 			both = !gp->done[a];
 		}
@@ -1549,7 +1566,7 @@ static void route_spine(struct draw *dr, size_t g, struct group_pins *gp,
 		}
 	}
 	if (far > 0) {
-		struct leg lg = { (int)g, p[sj], p[si], NULL, 0, 0, 0 };
+		struct leg lg = { (int)g, p[sj], p[si], NULL, 0, 0, 0, NULL };
 
 		if (route(dr, &lg)) {
 			gp->done[si] = gp->done[sj] = 1;
@@ -1683,7 +1700,9 @@ static int route_rest(struct draw *dr, size_t g, struct group_pins *gp,
 {
 	for (;;) {
 		size_t best = nearest_pin(gp);
-		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0, 0 };
+		struct leg lg = {
+			(int)g, to_tree, to_tree, NULL, 0, 0, 0, NULL
+		};
 
 		if (best == gp->m) {
 			return 1;
@@ -2266,7 +2285,9 @@ static int bus_drops(struct draw *dr, size_t g, struct group_pins *gp, int y,
 	}
 	for (;;) {
 		size_t best = gp->m;
-		struct leg lg = { (int)g, to_tree, to_tree, NULL, 0, 0, 0 };
+		struct leg lg = {
+			(int)g, to_tree, to_tree, NULL, 0, 0, 0, NULL
+		};
 
 		for (size_t j = 0; j < gp->m; j++) {
 			if (!gp->done[j] &&
@@ -3277,8 +3298,8 @@ static int reroute_at(struct draw *dr, size_t g, int a, int d0,
 	best = plain_cost(dr, g, old, n - 1);
 	own_piece(dr, st, n, -1);
 	for (int t = 0; t < 2; t++) {
-		struct leg lg = { (int)g, t ? pb : pa, t ? pa : pb, NULL, 0, 0,
-				  1 };
+		struct leg lg = { (int)g, t ? pb : pa, t ? pa : pb, NULL,
+				  0,	  0,	       1,	    NULL };
 
 		if (route(dr, &lg)) {
 			int c = plain_cost(dr, g, &gr->edge[n0],
@@ -3297,7 +3318,7 @@ static int reroute_at(struct draw *dr, size_t g, int a, int d0,
 	}
 	if (bi >= 0) {
 		struct leg lg = {
-			(int)g, bi ? pb : pa, bi ? pa : pb, NULL, 0, 0, 1
+			(int)g, bi ? pb : pa, bi ? pa : pb, NULL, 0, 0, 1, NULL
 		};
 
 		(void)route(dr, &lg);
@@ -6340,16 +6361,17 @@ static void free_wire_graph(struct wire_graph *g)
 	free(g->adj);
 }
 
-// Writes the points of the way along the wires of g from (ax, ay) to
-// (bx, by), the fewest steps, its corners alone; the first point alone
-// if no way joins them.
-static void wire_way(const struct draw *dr, const struct wire_graph *g,
-		     struct gpt from, struct gpt to)
+// The corners of the way along the wires of g from from to to, the
+// fewest steps, its ends with them, into a new array; their number into
+// *n, the first point alone if no way joins them.
+static struct gpt *way_corners(const struct wire_graph *g, struct gpt from,
+			       struct gpt to, size_t *n)
 {
 	size_t a = gpt_find(g, from.x, from.y);
 	size_t b = gpt_find(g, to.x, to.y);
 	size_t *prev = xmalloc((g->npt + 1) * sizeof *prev);
 	size_t *queue = xmalloc((g->npt + 1) * sizeof *queue);
+	struct gpt *c = xmalloc((g->npt + 2) * sizeof *c);
 	size_t head = 0;
 	size_t tail = 0;
 	struct gpt last = from;
@@ -6372,25 +6394,172 @@ static void wire_way(const struct draw *dr, const struct wire_graph *g,
 			}
 		}
 	}
-	printf("path %.3f %.3f", dr->ox + (from.x * GRID * dr->sc),
-	       dr->oy + (from.y * GRID * dr->sc));
+	*n = 0;
+	c[(*n)++] = from;
 	for (size_t i = a; a < g->npt && prev[a] != g->npt && i != b;) {
-		size_t n = prev[i];
-		struct gpt p = g->pt[n];
-		struct gpt q = n == b ? p : g->pt[prev[n]];
+		size_t m = prev[i];
+		struct gpt p = g->pt[m];
+		struct gpt q = m == b ? p : g->pt[prev[m]];
 		long turn = ((long)(p.x - last.x) * (q.y - p.y)) -
 			    ((long)(p.y - last.y) * (q.x - p.x));
 
-		if (n == b || turn) {
-			printf(" %.3f %.3f", dr->ox + (p.x * GRID * dr->sc),
-			       dr->oy + (p.y * GRID * dr->sc));
+		if (m == b || turn) {
+			c[(*n)++] = p;
 			last = p;
 		}
-		i = n;
+		i = m;
 	}
-	printf("\n");
 	free(prev);
 	free(queue);
+	return c;
+}
+
+// Writes the points of the way along the wires of g from from to to,
+// the fewest steps, its corners alone; the first point alone if no way
+// joins them.
+static void wire_way(const struct draw *dr, const struct wire_graph *g,
+		     struct gpt from, struct gpt to)
+{
+	size_t n = 0;
+	struct gpt *c = way_corners(g, from, to, &n);
+
+	printf("path");
+	for (size_t i = 0; i < n; i++) {
+		printf(" %.3f %.3f", dr->ox + (c[i].x * GRID * dr->sc),
+		       dr->oy + (c[i].y * GRID * dr->sc));
+	}
+	printf("\n");
+	free(c);
+}
+
+static const char *ref_of(struct draw *dr, size_t k);
+
+// The state of least_turns at (x, y), come the way d, on a grid w wide.
+static size_t turn_state(int x, int y, int w, int d)
+{
+	return (size_t)((((y * w) + x) * 4) + d);
+}
+
+// The fewest turns of a path on the grid, nothing in its way, out of
+// pin a the way it points and into pin b from the way b points.
+static int least_turns(struct sch_at a, struct sch_at b)
+{
+	int x0 = (a.x < b.x ? a.x : b.x) - 2;
+	int y0 = (a.y < b.y ? a.y : b.y) - 2;
+	int w = abs(a.x - b.x) + 5;
+	int h = abs(a.y - b.y) + 5;
+	size_t n = (size_t)w * (size_t)h * 4;
+	int *cost = xmalloc(n * sizeof *cost);
+	size_t *dq = xmalloc((2 * n + 1) * sizeof *dq);
+	size_t head = n;
+	size_t tail = n;
+	int best = INT_MAX;
+
+	for (size_t i = 0; i < n; i++) {
+		cost[i] = INT_MAX;
+	}
+	// A state: its point and the way it came, (y * w + x) * 4 + d.
+	cost[turn_state(a.x - x0, a.y - y0, w, a.dir)] = 0;
+	dq[tail++] = turn_state(a.x - x0, a.y - y0, w, a.dir);
+	while (head < tail) {
+		size_t i = dq[head++];
+		int d = (int)(i % 4);
+		int x = (int)((i / 4) % (size_t)w);
+		int y = (int)((i / 4) / (size_t)w);
+
+		if (x + x0 == b.x && y + y0 == b.y && cost[i] < best &&
+		    d == (b.dir + 2) % 4 && (x + x0 != a.x || y + y0 != a.y)) {
+			best = cost[i];
+		}
+		for (int t = 0; t < 4; t++) {
+			int nd = (d + t) % 4;
+			int nx = x + way_dx[nd];
+			int ny = y + way_dy[nd];
+			int c = cost[i] + (t != 0);
+			size_t j = 0;
+
+			if (t == 2 || nx < 0 || ny < 0 || nx >= w || ny >= h) {
+				continue;
+			}
+			j = turn_state(nx, ny, w, nd);
+			if (c < cost[j]) {
+				cost[j] = c;
+				// A turn goes to the back, a step on to the
+				// front (a 0-1 search).
+				if (t) {
+					dq[tail++] = j;
+				} else {
+					dq[--head] = j;
+				}
+			}
+		}
+	}
+	free(cost);
+	free(dq);
+	return best;
+}
+
+// Warns of each wire said straight that, as drawn, leaves either of its
+// pins off the way the pin points, or turns more than the fewest turns
+// a path between them may (least_turns).
+static void look_said_straight(struct draw *dr)
+{
+	for (size_t h = 0; h < dr->sch.nhint; h++) {
+		const struct sch_hint *hn = &dr->sch.hint[h];
+		int k = net_of(dr, hn->part[0], hn->pin[0]);
+		struct sch_at at[2];
+		struct wire_graph g = { NULL, 0, NULL, NULL };
+		struct gpt *c = NULL;
+		size_t n = 0;
+		int off = -1;
+
+		if (hn->line <= 0 || !hn->straight || k < 0) {
+			continue;
+		}
+		for (int e = 0; e < 2; e++) {
+			at[e] = sch_pin_at(&dr->sch.part[hn->part[e]],
+					   hn->pin[e]);
+		}
+		wire_graph(dr, (size_t)k, &g);
+		c = way_corners(&g, (struct gpt){ at[0].x, at[0].y },
+				(struct gpt){ at[1].x, at[1].y }, &n);
+		for (int e = 0; n >= 2 && off < 0 && e < 2; e++) {
+			struct gpt p = c[e ? n - 1 : 0];
+			struct gpt q = c[e ? n - 2 : 1];
+
+			if ((q.x - p.x) * way_dx[at[e].dir] <= 0 &&
+			    (q.y - p.y) * way_dy[at[e].dir] <= 0) {
+				off = e;
+			}
+		}
+		if (n >= 2 &&
+		    (off >= 0 || (int)n - 2 > least_turns(at[0], at[1]))) {
+			char pin[2][NAME_LEN];
+
+			for (int e = 0; e < 2; e++) {
+				(void)snprintf(
+					pin[e], sizeof pin[e], "%s.%s",
+					ref_of(dr, hn->part[e]),
+					sch_pnum(dr->sch.part[hn->part[e]].dev,
+						 hn->pin[e]));
+			}
+			if (off >= 0) {
+				sch_warn("%s:%d: warning: page %d: the wire "
+					 "said straight from %s to %s leaves "
+					 "%s off the way it points",
+					 dr->sch.file, hn->line, dr->sch.page,
+					 pin[0], pin[1], pin[off]);
+			} else {
+				sch_warn("%s:%d: warning: page %d: the wire "
+					 "said straight from %s to %s turns "
+					 "%zu times",
+					 dr->sch.file, hn->line, dr->sch.page,
+					 pin[0], pin[1], n - 2);
+			}
+		}
+		free(c);
+		free_wire_graph(&g);
+	}
 }
 
 // The name of pin p of part q as a wire's end: REF.PIN, a flag as its
@@ -12045,6 +12214,7 @@ static void look_over(struct draw *dr)
 	look_crowd(dr, &ts);
 	look_bends(dr, &ms);
 	look_notches(dr, &ms);
+	look_said_straight(dr);
 	look_ends(dr);
 	look_obs(dr, &ms, &os);
 	look_groups(dr, &ms, &os);

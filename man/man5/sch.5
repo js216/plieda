@@ -464,6 +464,9 @@ is warned of; the rest of the wire keeps WAY as it can.
 .B straight
 runs it out the way its pin points and turns at most once, crossing
 other wires if it must, where such a path exists.
+Its wire runs on the line out of each of its pins to its turn, even
+where it joins wires of its net on the way; one drawn otherwise, or
+with more turns than a path between its pins needs, is warned of.
 It is drawn from pin to pin though both pins have flags of the net;
 one that cannot be is a fault.
 .B bus

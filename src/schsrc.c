@@ -5116,9 +5116,10 @@ static const char *under_name(const struct reader *rd, size_t pid)
 // first (above a wire across, left of one up) and a space, by the name
 // and its room at both ends; and, if a supply's name lies on its run,
 // at the first unit past the end of the name's underline, where the
-// run ends.
+// run ends, or a unit past that if the pin of the part points back
+// along the run (back), so its wire turns there, past the name.
 static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
-		     int dir)
+		     int dir, int back)
 {
 	const struct sch_part *p = &rd->s->part[o];
 	const char *name = rd->pins[rd->base[o] + pin].named;
@@ -5165,7 +5166,7 @@ static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
 			run = fmax(run,
 				   floor(abs(fa.x - b.x) +
 					 (fabs(ul[2] - ul[0]) / SCH_GRID)) +
-					   1);
+					   1 + back);
 		}
 	}
 	return (int)ceil(run);
@@ -5266,7 +5267,8 @@ static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 	op->ox = b.x - a.x;
 	op->oy = b.y - a.y;
 	if (turns_to(rd, k, o, pr) || name_turns(rd, k, o, pr)) {
-		int t = turn_room(rd, o, pr[1], b, dir);
+		int t = turn_room(rd, o, pr[1], b, dir,
+				  a.dir == (b.dir + 2) % 4);
 
 		op->ox += t * way_dx[b.dir];
 		op->oy += t * way_dy[b.dir];
