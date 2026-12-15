@@ -54,9 +54,17 @@ check: format cppcheck analyze
 
 analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
 
+# Without the sanitizer: its checks of the arguments, inserted after
+# the code has used them, read to the analyzer as checks for NULL too
+# late.
+ANALYZE_CFLAGS = $(filter-out -fsanitize%,$(CFLAGS)) -fanalyzer
+
+build/analyze/pcbgerber.o build/analyze/vecps.o: build/version.h
+build/analyze/pcbgerber.o build/analyze/vecps.o: CFLAGS += -iquote build
+
 build/analyze/%.o: src/%.c
 	@mkdir -p build/analyze
-	$(CC) $(CFLAGS) -fanalyzer -c $< -o $@
+	$(CC) $(ANALYZE_CFLAGS) -c $< -o $@
 
 format:
 	clang-format --dry-run -Werror $(SRCS) $(HDRS)
