@@ -106,14 +106,11 @@ is not laid: for the rest of the round that pad's relief, grown by
 twice rule spokewidth, is closed to the tracks of other nets, and the
 connection is searched again, eight times at most; tidying lays no
 such copper either.
-Between a decoupling capacitor no farther from its pin than rule decap
+Of a signal net, each decoupling capacitor no farther from its pin
+than rule decap
 .RI ( pcb (5))
-and that pin, both on one layer, the box spanned by the centers of the
-capacitor's supply pad and the pin's pad, grown by half the narrower
-side of the capacitor's pad, takes no track of a net but the
-capacitor's own and those with a pad reaching into it; and of a signal
-net, each such capacitor is joined pad to pad to its pin before the
-net's other pads join, where a way is found.
+is joined pad to pad to that pin before the net's other pads join,
+where a way is found.
 Long connections are searched on coarse cells, so a gap with less room
 to spare than a cell (the fault tells it) may be missed.
 The router never chooses a layer or hops by itself; but of a signal
