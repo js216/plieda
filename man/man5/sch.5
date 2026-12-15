@@ -75,9 +75,9 @@ Rev is the board's revision: every page has the same.
 show draws the named fields of every part, a line each under the
 value; require names fields every part but one dnp or nobom must have,
 for schcheck(1).
-class gives the nets of those names a class (letters, digits, \- and
-_), for the board; a net of a flag of ground, chassis or supply is of
-class power.
+class gives each NET a class (letters, digits, \- and _), for the
+board: NET is the net's name, or a pin on it, NAME.PIN; a net of a flag
+of ground, chassis or supply is of class power.
 .SS Parts
 part places a part, or one unit of one, with its origin at X Y.
 SYMBOL is a file symbols/SYMBOL.sym beside the source or in a library
@@ -149,8 +149,8 @@ into the netlist; each of GROUP (\- for none), its marker at X Y.
 A fault names the line: a statement that cannot be read, a symbol or
 pin table not found, a REF or NAME said twice, a wire's end, a label
 or a flag that meets nothing, an nc mark on no pin's end or on a pin
-that is joined, two names on one net, two classes on one net,
-anything off the paper.
+that is joined, two names on one net, two classes on one net, a class
+of no net or of a pin on none, anything off the paper.
 .SH EXAMPLES
 .nf
 sheet sch_a

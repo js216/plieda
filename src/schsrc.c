@@ -1496,7 +1496,36 @@ static size_t net_of(struct sch *s, const struct nodes *nd, size_t *net,
 	return s->nnet++;
 }
 
-// Gives the nets their classes by the class statements.
+// The net of the pin named w, PART.PIN, or NULL with a fault.
+static struct sch_net *pin_net(struct sch *s, const char *w, int line)
+{
+	const char *dot = strrchr(w, '.');
+	size_t len = dot ? (size_t)(dot - w) : 0;
+
+	for (size_t j = 0; dot && j < s->npart; j++) {
+		const struct sch_part *q = &s->part[j];
+
+		if (strlen(q->name) != len || strncmp(q->name, w, len) != 0) {
+			continue;
+		}
+		for (size_t p = 0; p < q->sym->npin; p++) {
+			if (strcmp(q->sym->pin[p].name, dot + 1) != 0) {
+				continue;
+			}
+			if (q->net[p] == SIZE_MAX) {
+				sch_fault(s, line, SIZE_MAX, 0, 0,
+					  "pin %s is on no net", w);
+				return NULL;
+			}
+			return &s->net[q->net[p]];
+		}
+	}
+	sch_fault(s, line, SIZE_MAX, 0, 0, "no net nor pin is named %s", w);
+	return NULL;
+}
+
+// Gives the nets their classes by the class statements, each net named
+// by its name or a pin on it.
 static void classes(struct sch *s, const struct klass *c, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
@@ -1508,8 +1537,10 @@ static void classes(struct sch *s, const struct klass *c, size_t n)
 			}
 		}
 		if (!t) {
-			sch_fault(s, c[i].line, SIZE_MAX, 0, 0,
-				  "no net is named %s", c[i].net);
+			t = pin_net(s, c[i].net, c[i].line);
+		}
+		if (!t) {
+			continue;
 		} else if (t->klass && strcmp(t->klass, c[i].klass) != 0) {
 			sch_fault(s, c[i].line, SIZE_MAX, 0, 0,
 				  "net %s is of class %s and of class %s",
