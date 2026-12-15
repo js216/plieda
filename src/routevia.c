@@ -1061,6 +1061,86 @@ int heats_alike(const struct router *rt, int n, const char *key, double w)
 	       w <= pcb_neck_width(&rt->b, (size_t)q, k, n) + SNAP;
 }
 
+// The root of node i of the joins up (union-find, its paths halved).
+static size_t up_root(size_t *up, size_t i)
+{
+	while (up[i] != i) {
+		up[i] = up[up[i]];
+		i = up[i];
+	}
+	return i;
+}
+
+// The node of key among keys, the n pad keys of a net, or the plane's,
+// n, for a via or the plane; n + 1 for none.
+static size_t key_node(char **keys, size_t n, const char *key)
+{
+	if (!strcmp(key, "via") || !strcmp(key, "plane")) {
+		return n;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (!strcmp(keys[i], key)) {
+			return i;
+		}
+	}
+	return n + 1;
+}
+
+// Of net n, whose copper reaches its plane, into a new array: of each
+// pad (its ends in order), then of each connection (by its first pad),
+// 1 if it is joined through connections, either way, to a via or the
+// plane, a hole or a pad in a region of its plane on its layer being
+// on it.
+static unsigned char *plane_joins(const struct router *rt, int n)
+{
+	size_t m = rt->b.net[n].nend;
+	char **keys = (char **)pcb_alloc((m + 1) * sizeof *keys);
+	size_t *up = pcb_alloc((m + 1) * sizeof *up);
+	size_t *node = pcb_alloc((rt->b.nlink + 1) * sizeof *node);
+	unsigned char *at = pcb_alloc(m + rt->b.nlink + 1);
+
+	for (size_t j = 0; j <= m; j++) {
+		up[j] = j;
+	}
+	for (size_t j = 0; j < m; j++) {
+		const struct pcb_end *e = &rt->b.net[n].end[j];
+		struct pcb_spot sp;
+
+		keys[j] = pcb_pad_key(&rt->b, e->part, e->pad);
+		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &sp);
+		if (rt->b.part[e->part].placed &&
+		    (sp.layer < 0 ||
+		     pcb_region_at(&rt->b, n, sp.layer, sp.x, sp.y, 0))) {
+			up[up_root(up, j)] = up_root(up, m);
+		}
+	}
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		const struct pcb_link *k = &rt->b.link[l];
+		size_t y = m + 1;
+
+		node[l] = m + 1;
+		if (k->net == n) {
+			node[l] = key_node(keys, m, k->a);
+			y = key_node(keys, m, k->b);
+		}
+		if (node[l] <= m && y <= m) {
+			up[up_root(up, node[l])] = up_root(up, y);
+		}
+	}
+	for (size_t j = 0; j < m; j++) {
+		at[j] = up_root(up, j) == up_root(up, m);
+		free(keys[j]);
+	}
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		at[m + l] = node[l] <= m &&
+			    up_root(up, node[l]) == up_root(up, m);
+	}
+	free((void *)keys);
+	free(up);
+	free(node);
+	return at;
+}
+
 // Joins the pad of vp, of key, on its layer, by a track as wide as its
 // neck, to the nearest copper of its net that reaches the plane: a pad
 // with a via or a hole, or the copper of a via's connection, as a
@@ -1072,9 +1152,16 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 	int n = vp->net;
 	struct aims am = { NULL, 0, 0, vp->e };
 	struct conn cn = { n, vp->w, vp->s.layer };
+	size_t m = rt->b.net[n].nend;
+	unsigned char *at = plane_joins(rt, n);
+	int own = 0;
 	int ok = 0;
 
-	for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+	for (size_t j = 0; j < m; j++) {
+		own |= rt->b.net[n].end[j].part == vp->e->part &&
+		       rt->b.net[n].end[j].pad == vp->e->pad && at[j];
+	}
+	for (size_t j = 0; !own && j < m; j++) {
 		const struct pcb_end *e = &rt->b.net[n].end[j];
 		struct aim a = new_aim(AIM_PAD, -1);
 		char *k = NULL;
@@ -1089,21 +1176,25 @@ static int join_plane(struct router *rt, const struct via_pad *vp,
 		a.e = *e;
 		pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &a.s);
 		if (strcmp(k, key) != 0 && heats_alike(rt, n, k, cn.w) &&
+		    at[j] &&
 		    (a.s.layer < 0 ||
 		     (a.s.layer == cn.layer && has_link(rt, n, k, 0)))) {
 			add_aim(&am, a);
 		}
 		free(k);
 	}
-	for (size_t l = 0; l < rt->b.nlink; l++) {
-		if (rt->b.link[l].net == n && !decap_link(rt, l) &&
+	for (size_t l = 0; !own && l < rt->b.nlink; l++) {
+		if (at[m + l] && !decap_link(rt, l) &&
 		    heats_alike(rt, n, rt->b.link[l].a, cn.w)) {
 			link_aims(rt, (long)l, &am, cn.layer);
 		}
 	}
+	// Its copper reaching the plane already, it is joined.
+	ok = own;
 	if (am.n) {
 		ok = connect_to(rt, &cn, vp->e, &am);
 	}
+	free(at);
 	free(am.a);
 	return ok;
 }

@@ -53,7 +53,8 @@ track statements, then the tracks of fork,
 path, width PIN PIN and on LAYER PIN PIN in source order, each with
 the vias of its pads off its layer, then the
 other connections net by net; last, pads with no via room join their
-net's nearest copper.
+net's nearest copper that reaches the plane (a via, a hole, or a pad
+in a region of the plane), unless their copper reaches it already.
 Before the other connections, the areas of each net with pads apart
 yet are poured round the copper laid so far, and pads an area joins
 .RI ( pcb (5),
