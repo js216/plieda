@@ -687,7 +687,7 @@ static void print_ruler(const struct vg *vg, int px, int py)
 }
 
 // The dark runs of a file.
-static int dark_run(struct vg *vg, const struct vg_run *r)
+static int dark_run(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
 	return r->dark;

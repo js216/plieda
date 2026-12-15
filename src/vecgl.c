@@ -972,7 +972,7 @@ static void segments(struct vg *vg, const struct vg_file *f, int first,
 }
 
 void vg_draw(struct vg *vg, const struct vg_file *f,
-	     int (*want)(struct vg *vg, const struct vg_run *),
+	     int (*want)(const struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *))
 {
 	for (size_t i = 0; i < f->nrun; i++) {

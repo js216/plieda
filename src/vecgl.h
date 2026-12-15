@@ -83,7 +83,7 @@ struct vg_viewer {
 	const char *const *help;
 	void (*draw)(struct vg *vg);
 	void (*overlay)(struct vg *vg);
-	int (*pick)(struct vg *vg, double x, double y, double tol);
+	int (*pick)(const struct vg *vg, double x, double y, double tol);
 	int (*key)(struct vg *vg, KeySym k);
 	int (*command)(struct vg *vg, const char *s);
 	int (*click)(struct vg *vg, int x, int y);
@@ -135,7 +135,7 @@ struct vg_viewer {
 	int ruler;
 	// For the file of the selection: what the viewer shows, a line into
 	// s of size n ("page N", "view top"); NULL for none.
-	void (*where)(struct vg *vg, char *s, size_t n);
+	void (*where)(const struct vg *vg, char *s, size_t n);
 	// Its own selection (a net, a wire) said again by vg_say, as a
 	// click says it, when it changed unsaid (by a command); NULL: its
 	// net_of, as "net NAME".
@@ -385,7 +385,7 @@ void vg_fit(struct vg *vg, const double box[4]);
 void vg_box(struct vg *vg, const double box[4]);
 // Draws the runs of f that want takes, each in the color each sets.
 void vg_draw(struct vg *vg, const struct vg_file *f,
-	     int (*want)(struct vg *vg, const struct vg_run *),
+	     int (*want)(const struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *));
 // The part of the element of f under (x, y), the smallest, or else of
 // the nearest within tol, if it scores less than *area: it becomes *best

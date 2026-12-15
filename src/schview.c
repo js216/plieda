@@ -340,7 +340,7 @@ static void color(struct vg *vg, const struct vg_run *r)
 	vg_color(&sv->vg, c, 1);
 }
 
-static int all(struct vg *vg, const struct vg_run *r)
+static int all(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
 	return r->part >= -1;
@@ -999,7 +999,7 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 	return 0;
 }
 
-static int pick(struct vg *vg, double x, double y, double tol);
+static int pick(const struct vg *vg, double x, double y, double tol);
 
 // The note whose badge is under pixel (px, py) of the page shown, the
 // last of them; -1 for none.
@@ -1220,9 +1220,9 @@ static int key(struct vg *vg, KeySym k)
 	return 1;
 }
 
-static int pick(struct vg *vg, double x, double y, double tol)
+static int pick(const struct vg *vg, double x, double y, double tol)
 {
-	struct schv *sv = vg->user;
+	const struct schv *sv = vg->user;
 
 	int best = -1;
 	double area = FAR;
@@ -1859,7 +1859,7 @@ static void retell(struct vg *vg)
 }
 
 // The page shown, by its number, as "page N" turns to it.
-static void where(struct vg *vg, char *s, size_t n)
+static void where(const struct vg *vg, char *s, size_t n)
 {
 	const struct schv *sv = vg->user;
 

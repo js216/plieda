@@ -379,9 +379,9 @@ static void style(FILE *in, struct layer *l)
 
 // The runs drawn: those from r0 up to r1; a zone's outline only when
 // the zones are outlines, its fill only else.
-static int want(struct vg *vg, const struct vg_run *r)
+static int want(const struct vg *vg, const struct vg_run *r)
 {
-	struct pcbv *pv = vg->user;
+	const struct pcbv *pv = vg->user;
 
 	size_t i = (size_t)(r - pv->now->f.run);
 
@@ -391,7 +391,7 @@ static int want(struct vg *vg, const struct vg_run *r)
 	return i >= pv->r0 && i < pv->r1;
 }
 
-static int dark(struct vg *vg, const struct vg_run *r)
+static int dark(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
 	return r->dark;
@@ -601,7 +601,7 @@ static void via_names_of(struct pcbv *pv)
 }
 
 // The runs over a zone: the dark ones of no zone (pads, tracks, vias).
-static int over_zone(struct vg *vg, const struct vg_run *r)
+static int over_zone(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
 	return r->dark && !r->zone && !r->edge;
@@ -829,7 +829,7 @@ static void real_quad(struct pcbv *pv, const double top[3],
 	glPopMatrix();
 }
 
-static int any_run(struct vg *vg, const struct vg_run *r)
+static int any_run(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
 	return !r->edge;
@@ -947,9 +947,9 @@ static void over(const double c[3], const double u[3], double s[3])
 
 // Of what is selected: the runs of the parts selected and of the net
 // selected whole.
-static int lit_run(struct vg *vg, const struct vg_run *r)
+static int lit_run(const struct vg *vg, const struct vg_run *r)
 {
-	struct pcbv *pv = vg->user;
+	const struct pcbv *pv = vg->user;
 
 	return r->dark && !r->edge &&
 	       (vg_selected(vg, r->part) ||
@@ -1875,9 +1875,9 @@ static int first(struct vg *vg, const struct vg_file *f)
 // with the courtyards hidden if it draws on a layer shown: of those of
 // the side up first, of all if none is there.  The same in either view,
 // each by the layers it shows.
-static int pick(struct vg *vg, double x, double y, double tol)
+static int pick(const struct vg *vg, double x, double y, double tol)
 {
-	struct pcbv *pv = vg->user;
+	const struct pcbv *pv = vg->user;
 
 	int best = -1;
 	double area = NONE_YET;
@@ -2898,7 +2898,7 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 }
 
 // The side the board is seen from, as "view top" turns to it.
-static void where(struct vg *vg, char *s, size_t n)
+static void where(const struct vg *vg, char *s, size_t n)
 {
 	(void)snprintf(s, n, "view %s", vg->flip ? "bottom" : "top");
 }
