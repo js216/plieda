@@ -27,7 +27,8 @@
 // the net (-1 none, vg_net), of a text record, of a sheet's frame
 // (the records from a page record to its first part or net), gray
 // (a mark over the drawing, from a gray record to an ink one), and of a
-// fault record (its ring and text).
+// fault or warning record (its ring and text: VG_FAULT, VG_WARNING).
+enum { VG_FAULT = 1, VG_WARNING = 2 };
 struct vg_run {
 	int first, count, sfirst, scount;
 	int dark, zone, edge, via, part, net, text, frame, gray, fault;

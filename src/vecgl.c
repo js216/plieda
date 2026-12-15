@@ -553,26 +553,32 @@ void vg_about(const struct vg *vg, int part, const char **ref,
 }
 
 // A fault record: of a place, a ring there and its text by it; of
-// none, its text kept for the viewer to tell.
+// none, its text kept for the viewer to tell.  A warning record is
+// drawn alike, of its own state, and not counted.
 static void fault_record(struct vg *vg, char *line)
 {
 	struct vg_file *f = vg->file;
 	double at[2] = { NAN, NAN };
 	const char *r = line;
+	int warning = line[0] == 'w';
 	int n = 0;
 
-	f->nfault++;
-	if (starts(line, "fault - - ")) {
+	if (!warning) {
+		f->nfault++;
+	}
+	if (!warning && starts(line, "fault - - ")) {
 		f->free_fault = more((void *)f->free_fault,
 				     (f->nfree + 1) * sizeof *f->free_fault);
 		f->free_fault[f->nfree++] =
 			xstrdup(line + strlen("fault - - "));
 		return;
 	}
-	if (scan(&r, "fault %lf %lf %n", &at[0], &at[1], &n) != 2 || !n) {
+	if (scan(&r, warning ? "warning %lf %lf %n" : "fault %lf %lf %n",
+		 &at[0], &at[1], &n) != 2 ||
+	    !n) {
 		return;
 	}
-	vg->state.fault = 1;
+	vg->state.fault = warning ? VG_WARNING : VG_FAULT;
 	run(vg);
 	for (int k = 0; k < FAULT_SIDES; k++) {
 		double a = 2 * PI * k / FAULT_SIDES;
@@ -614,7 +620,7 @@ static void state_record(struct vg *vg, char *line)
 	} else if (starts(line, "net") && (!line[3] || line[3] == ' ')) {
 		vg->state.net = line[3] ? vg_net_record(vg, line + 4) : -1;
 		vg->state.frame = 0;
-	} else if (starts(line, "fault ")) {
+	} else if (starts(line, "fault ") || starts(line, "warning ")) {
 		fault_record(vg, line);
 	} else if (starts(line, "text ")) {
 		vg->state.text = 1;
@@ -716,10 +722,10 @@ static void keep(struct vg *vg, struct vg_file *f)
 static void unknown(struct vg *vg, const char *line)
 {
 	static const char *const word[] = {
-		"layer",  "dark",  "clear", "gray",  "ink",  "disk", "line",
-		"poly",	  "text",  "page",  "name",  "zone", "end",  "part",
-		"field",  "net",   "pin",   "flag",  "wire", "path", "note",
-		"layout", "about", "fault", "source"
+		"layer",  "dark",  "clear", "gray",   "ink",	"disk", "line",
+		"poly",	  "text",  "page",  "name",   "zone",	"end",	"part",
+		"field",  "net",   "pin",   "flag",   "wire",	"path", "note",
+		"layout", "about", "fault", "source", "warning"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;

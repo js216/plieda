@@ -123,6 +123,8 @@ static const double purple[3] = { 0xb0 / 255.0, 0, 0xb0 / 255.0 };
 static const double dark_orange[3] = { 0xd0 / 255.0, 0x60 / 255.0, 0 };
 static const double red[3] = { 0xe0 / 255.0, 0, 0 };
 static const double dark_red[3] = { 0x90 / 255.0, 0, 0 };
+// A warning ring amber, dark amber (#A06000) in a light view.
+static const double dark_amber[3] = { 0xa0 / 255.0, 0x60 / 255.0, 0 };
 static const double blue[3] = { 0, 0x50 / 255.0, 0xe0 / 255.0 };
 
 static const char *const help[] = {
@@ -349,8 +351,10 @@ static void color(struct vg *vg, const struct vg_run *r)
 		   (r->net >= 0 &&
 		    vg_item_find(vg, ITEM_NET, r->net, 0) >= 0)) {
 		c = lt ? blue : cyan;
-	} else if (r->fault) {
+	} else if (r->fault == VG_FAULT) {
 		c = red;
+	} else if (r->fault == VG_WARNING) {
+		c = lt ? dark_amber : amber;
 	} else if (r->gray) {
 		c = mid_gray;
 	} else if ((r->text || r->frame) && !lt) {

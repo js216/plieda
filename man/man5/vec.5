@@ -50,6 +50,7 @@ note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
 fault X Y TEXT          a fault of the drawing at X Y, or - - for none
+warning X Y TEXT        a warning of the drawing at X Y
 # TEXT                  a comment
 .fi
 .RE
@@ -105,6 +106,8 @@ bracket.
 A fault record, after the records of its page, is a fault the writer
 told (its text, to the end of the line, as on stderr), at its place on
 the page; a page with one is not a good drawing.
+A warning record is a warning the writer told alike, at its place: a
+flaw of the look of the page, which the drawing may have.
 A note gives the middle of its 10-unit box, its group path (- for
 none) and text, and a layout note alike; about names the parts its
 group's notes speak of.

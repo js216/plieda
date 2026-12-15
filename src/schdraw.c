@@ -14,6 +14,7 @@
 #include "stroke.h"
 #include "util.h"
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,11 @@
 #define NC_HALF 2.0 // Half the size of an nc mark's cross.
 #define CIRCLE_STEPS 48 // Pieces of a circle.
 #define NEAR 1e-6
+#define LINT_BODY 3.6 // Room between bodies, in points,
+#define LINT_TEXT 1.5 // and round a text,
+#define LINT_EDGE 0.01 // and how far a wire runs in a body to cross it.
+#define LINT_PEN 0.075 // Half the pen of the stroke font, of its size.
+#define LINT_STEPS 16 // Pieces of a circle, measured.
 #define LINE_LEN 4096
 
 // A sheet template: its paper and records.
@@ -477,42 +483,81 @@ static double lead_len(int way, double x, double v, const double b[4])
 	return fmax(l, 0);
 }
 
-// Writes the number of a pin pointing way, its end at x v, its lead l
-// long: above a lead across, centred on it, right of one up or down,
+// A text to draw: what it says, its size, its baseline's place in
+// points, turned angle degrees (0 or 90), aligned just (0 left, 1
+// middle, 2 right).
+struct text {
+	const char *s;
+	double size, x, y;
+	int angle, just;
+};
+
+static void put_text(const struct text *t)
+{
+	printf("text %.3f %d %d %.3f %.3f %s\n", t->size, t->angle, t->just,
+	       t->x, t->y, t->s);
+}
+
+// The number of a pin pointing way, its end at x v, its lead l long,
+// into t: above a lead across, centred on it, right of one up or down,
 // the middle of its height on it; NUM_ALONG in from the end, or less,
 // to keep NUM_CLEAR from the body.
-static void put_number(int way, double x, double v, double l, const char *num)
+static void number_text(int way, double x, double v, double l, const char *num,
+			struct text *t)
 {
 	int across = way == SCH_L || way == SCH_R;
 	double half = (across ? stroke_width(num, NUM_TEXT) : NUM_TEXT) / 2;
 	double d = l > 0 ? fmin(NUM_ALONG, l - NUM_CLEAR - half) : NUM_ALONG;
 
-	if (across) {
-		printf("text %.3f 0 1 %.3f %.3f %s\n", NUM_TEXT,
-		       x + (way == SCH_L ? d : -d), v + NUM_OFF, num);
-	} else {
-		printf("text %.3f 0 0 %.3f %.3f %s\n", NUM_TEXT, x + NUM_RIGHT,
-		       v + (way == SCH_U ? -d : d) - half, num);
-	}
+	t->s = num;
+	t->size = NUM_TEXT;
+	t->angle = 0;
+	t->just = across;
+	t->x = across ? x + (way == SCH_L ? d : -d) : x + NUM_RIGHT;
+	t->y = across ? v + NUM_OFF : v + (way == SCH_U ? -d : d) - half;
 }
 
-// Writes the name of a pin pointing way, its end at x v, inside the
+// The name of a pin pointing way, its end at x v, into t: inside the
 // body box b, NAME_IN in from the edge its lead meets, the middle of
 // its height on the line of the lead: of a lead across flat, of one
 // up or down turned to read upward.
-static void put_name(int way, double x, double v, const double b[4],
-		     const char *name)
+static void name_text(int way, double x, double v, const double b[4],
+		      const char *name, struct text *t)
 {
-	if (way == SCH_L || way == SCH_R) {
-		printf("text %.3f 0 %d %.3f %.3f %s\n", NAME_TEXT,
-		       way == SCH_L ? 0 : 2,
-		       way == SCH_L ? b[0] + NAME_IN : b[2] - NAME_IN,
-		       v - (NAME_TEXT / 2), name);
-	} else {
-		printf("text %.3f 90 %d %.3f %.3f %s\n", NAME_TEXT,
-		       way == SCH_U ? 2 : 0, x + (NAME_TEXT / 2),
-		       way == SCH_U ? b[3] - NAME_IN : b[1] + NAME_IN, name);
+	int across = way == SCH_L || way == SCH_R;
+
+	t->s = name;
+	t->size = NAME_TEXT;
+	t->angle = across ? 0 : 90;
+	t->just = way == SCH_L || way == SCH_D ? 0 : 2;
+	t->x = way == SCH_L ? b[0] + NAME_IN :
+	       way == SCH_R ? b[2] - NAME_IN :
+			      x + (NAME_TEXT / 2);
+	t->y = across	    ? v - (NAME_TEXT / 2) :
+	       way == SCH_U ? b[3] - NAME_IN :
+			      b[1] + NAME_IN;
+}
+
+// The number of pin p of pl, its body box b, into t, if the symbol
+// draws the pins' numbers, and its name into n, if it draws names; 0
+// for a pin not on the unit of pl.
+static int pin_texts(const struct sch *s, const struct sch_place *pl, size_t p,
+		     const double b[4], struct text *t, struct text *n)
+{
+	const struct sch_sym *y = s->part[pl->part].sym;
+	int way = sch_turn_way(pl, y->pin[p].way);
+	double x = 0;
+	double v = 0;
+
+	if (!sch_on_unit(s, pl, p)) {
+		return 0;
 	}
+	sch_pin_at(s, pl, p, &x, &v);
+	x *= G;
+	v *= G;
+	number_text(way, x, v, lead_len(way, x, v, b), y->pin[p].num, t);
+	name_text(way, x, v, b, y->pin[p].name, n);
+	return 1;
 }
 
 // Writes the pins of pl: their records, and their numbers by the
@@ -524,23 +569,22 @@ static void write_pins(const struct sch *s, const struct sch_place *pl,
 	const struct sch_sym *y = q->sym;
 
 	for (size_t p = 0; p < y->npin; p++) {
+		struct text t;
+		struct text n;
 		double x = 0;
 		double v = 0;
-		int way = sch_turn_way(pl, y->pin[p].way);
 
-		if (!sch_on_unit(s, pl, p)) {
+		if (!pin_texts(s, pl, p, b, &t, &n)) {
 			continue;
 		}
 		sch_pin_at(s, pl, p, &x, &v);
-		x *= G;
-		v *= G;
-		printf("pin %s.%s %.3f %.3f\n", q->ref, y->pin[p].num, x, v);
+		printf("pin %s.%s %.3f %.3f\n", q->ref, y->pin[p].num, x * G,
+		       v * G);
 		if (y->numbers) {
-			put_number(way, x, v, lead_len(way, x, v, b),
-				   y->pin[p].num);
+			put_text(&t);
 		}
 		if (y->names) {
-			put_name(way, x, v, b, y->pin[p].name);
+			put_text(&n);
 		}
 	}
 }
@@ -590,6 +634,14 @@ static void set_block(struct label_line *l, size_t n, double x, double y,
 	}
 }
 
+// Whether the text of pl has a value line, after its designator.
+static int label_value(const struct sch *s, const struct sch_place *pl)
+{
+	const struct sch_part *q = &s->part[pl->part];
+
+	return q->value || q->dnp;
+}
+
 // The lines of the text of pl into l, at most LABEL_LINES, their number
 // returned: its designator, and its value and the fields shown, a line
 // each.  The designator stands on its side of the body box b, or at its
@@ -610,7 +662,7 @@ static size_t label_lines(const struct sch *s, const struct sch_place *pl,
 	int just = side == SCH_R ? 0 : side == SCH_L ? 2 : 1;
 
 	sch_unit_ref(s, pl, l[n++].text, sizeof l[0].text);
-	if (q->value || q->dnp) {
+	if (label_value(s, pl)) {
 		xsnprintf(l[n++].text, "%s%s%s", q->value ? q->value : "",
 			  q->value && q->dnp ? " " : "", q->dnp ? "DNP" : "");
 	}
@@ -649,8 +701,11 @@ static void write_label(const struct sch *s, const struct sch_place *pl,
 	size_t n = label_lines(s, pl, b, l);
 
 	for (size_t i = 0; i < n; i++) {
-		printf("text %.3f 0 %d %.3f %.3f %s\n", TEXT, l[i].just, l[i].x,
-		       l[i].y, l[i].text);
+		struct text t = {
+			l[i].text, TEXT, l[i].x, l[i].y, 0, l[i].just
+		};
+
+		put_text(&t);
 	}
 }
 
@@ -716,56 +771,78 @@ static void write_part(const struct sch *s, const struct sch_place *pl)
 	printf("part\n");
 }
 
+// The place of the flag m as a part, its pin's end at the flag's
+// point, into pl.
+static void flag_place(const struct sch_mark *m, struct sch_place *pl)
+{
+	double px = 0;
+	double py = 0;
+
+	memset(pl, 0, sizeof *pl);
+	pl->rot = m->rot;
+	sch_turn(pl, m->sym->pin[0].x, m->sym->pin[0].y, &px, &py);
+	pl->x = m->x - px;
+	pl->y = m->y - py;
+}
+
+// The text of the label or flag m into t: a label's from its point the
+// way it is turned, a flag's out past its body the way its pin's wire
+// comes in; 0 for a ground or chassis, which draws none.
+static int flag_text(const struct sch_mark *m, struct text *t)
+{
+	t->s = m->name;
+	t->size = FLAG_TEXT;
+	if (m->kind == SCH_LABEL) {
+		int up = m->rot == 90 || m->rot == 270;
+
+		t->angle = up ? 90 : 0;
+		t->just = m->rot == 180 || m->rot == 270 ? 2 : 0;
+		t->x = (m->x * G) + (up || m->rot == 180 ? -1 : 1);
+		t->y = (m->y * G) + (m->rot == 270 ? -1 : 1);
+	} else {
+		struct sch_place pl;
+		double b[4];
+		int out = 0;
+
+		if (!strcmp(m->sym->flag, "ground") ||
+		    !strcmp(m->sym->flag, "chassis")) {
+			return 0;
+		}
+		flag_place(m, &pl);
+		body_box(m->sym, &pl, b);
+		out = (sch_turn_way(&pl, m->sym->pin[0].way) + 2) % 4;
+		t->angle = 0;
+		t->just = out == SCH_R ? 0 : out == SCH_L ? 2 : 1;
+		t->x = out == SCH_R ? b[2] + 1.5 :
+		       out == SCH_L ? b[0] - 1.5 :
+				      m->x * G;
+		t->y = out == SCH_U ? b[3] + 2 :
+		       out == SCH_D ? b[1] - 2 - FLAG_TEXT :
+				      (m->y * G) - (FLAG_TEXT / 2);
+	}
+	return 1;
+}
+
 // Writes a flag or a label in the bracket of its net.
 static void write_flag(const struct sch *s, const struct sch_mark *m)
 {
 	const char *kind = m->kind == SCH_LABEL		 ? "label" :
 			   !strcmp(m->sym->flag, "port") ? "port" :
 							   "global";
+	struct text t;
 
 	if (m->net == SIZE_MAX) {
 		return;
 	}
 	open_net(s, m->net);
-	if (m->kind == SCH_LABEL) {
-		int up = m->rot == 90 || m->rot == 270;
-
-		printf("text %.3f %d %d %.3f %.3f %s\n", FLAG_TEXT, up ? 90 : 0,
-		       m->rot == 180 || m->rot == 270 ? 2 : 0,
-		       (m->x * G) + (up		   ? -1 :
-				     m->rot == 180 ? -1 :
-						     1),
-		       (m->y * G) + (m->rot == 270 ? -1 : 1), m->name);
-	} else {
-		const struct sch_sym *y = m->sym;
+	if (m->kind == SCH_FLAG) {
 		struct sch_place pl;
-		double px = 0;
-		double py = 0;
-		double b[4];
-		int out = 0;
 
-		memset(&pl, 0, sizeof pl);
-		pl.rot = m->rot;
-		sch_turn(&pl, y->pin[0].x, y->pin[0].y, &px, &py);
-		pl.x = m->x - px;
-		pl.y = m->y - py;
-		write_drawing(y, &pl);
-		body_box(y, &pl, b);
-		out = (sch_turn_way(&pl, y->pin[0].way) + 2) % 4;
-		if (strcmp(y->flag, "ground") != 0 &&
-		    strcmp(y->flag, "chassis") != 0) {
-			printf("text %.3f 0 %d %.3f %.3f %s\n", FLAG_TEXT,
-			       out == SCH_R ? 0 :
-			       out == SCH_L ? 2 :
-					      1,
-			       out == SCH_R ? b[2] + 1.5 :
-			       out == SCH_L ? b[0] - 1.5 :
-					      m->x * G,
-			       out == SCH_U ? b[3] + 2 :
-			       out == SCH_D ? b[1] - 2 - FLAG_TEXT :
-					      (m->y * G) - (FLAG_TEXT / 2),
-			       m->name);
-		}
+		flag_place(m, &pl);
+		write_drawing(m->sym, &pl);
+	}
+	if (flag_text(m, &t)) {
+		put_text(&t);
 	}
 	printf("flag %s %.3f %.3f %s\nnet\n", m->name, m->x * G, m->y * G,
 	       kind);
@@ -866,6 +943,691 @@ static void write_faults(const struct sch *s, size_t k)
 	}
 }
 
+// The look of the drawing, told as warnings on stderr and as warning
+// records, each by the line of the first of two things that clash and
+// naming both: two bodies nearer than LINT_BODY, a text nearer than
+// LINT_TEXT to the strokes of a body, to a text of another thing or to
+// a wire, two texts side by side on one line nearer than a space, and
+// a wire through a body.
+
+// A thing drawn that may clash: what it is, its box in points (of the
+// strokes of a text, its pen with them), its statement, its owner (a
+// place, or a mark), and for a text its words and size; for a body its
+// strokes, x0 y0 x1 y1 each.
+enum {
+	LINT_REF,
+	LINT_VALUE,
+	LINT_FIELD,
+	LINT_NUM,
+	LINT_NAME,
+	LINT_FLAG,
+	LINT_LABEL,
+	LINT_TEXT_ST,
+	LINT_BODY_PART,
+	LINT_BODY_FLAG
+};
+struct lint {
+	int kind, line, angle;
+	double b[4], sb[4], size;
+	size_t place, mark, pin;
+	char *s;
+	double *seg;
+	size_t nseg;
+};
+
+// The things of a page.
+struct lints {
+	struct lint *t;
+	size_t n, cap;
+};
+
+// The box of the strokes of the text t, its pen with them, into b.
+static void text_box(const struct text *t, double b[4])
+{
+	double w = stroke_width(t->s, t->size);
+	double a0 = -(double)t->just * w / 2;
+	double lo = stroke_descends(t->s) ? t->size / 3 : 0;
+	double pen = LINT_PEN * t->size;
+
+	if (t->angle == 90) {
+		b[0] = t->x - t->size - pen;
+		b[1] = t->y + a0 - pen;
+		b[2] = t->x + lo + pen;
+		b[3] = t->y + a0 + w + pen;
+	} else {
+		b[0] = t->x + a0 - pen;
+		b[1] = t->y - lo - pen;
+		b[2] = t->x + a0 + w + pen;
+		b[3] = t->y + t->size + pen;
+	}
+}
+
+// Adds the segment x0 y0 x1 y1 to the strokes of l.
+static void add_seg(struct lint *l, double x0, double y0, double x1, double y1)
+{
+	l->seg = xrealloc(l->seg, (l->nseg + 1) * 4 * sizeof *l->seg);
+	l->seg[(4 * l->nseg)] = x0;
+	l->seg[(4 * l->nseg) + 1] = y0;
+	l->seg[(4 * l->nseg) + 2] = x1;
+	l->seg[(4 * l->nseg++) + 3] = y1;
+}
+
+// The strokes of the text t into l, in points.
+static void text_strokes(const struct text *t, struct lint *l)
+{
+	double *seg = NULL;
+	size_t n = stroke_text(t->s, t->size, &seg);
+	double a0 = -(double)t->just * stroke_width(t->s, t->size) / 2;
+
+	for (size_t i = 0; i < n; i++) {
+		const double *g = &seg[4 * i];
+
+		if (t->angle == 90) {
+			add_seg(l, t->x - g[1], t->y + a0 + g[0], t->x - g[3],
+				t->y + a0 + g[2]);
+		} else {
+			add_seg(l, t->x + a0 + g[0], t->y + g[1],
+				t->x + a0 + g[2], t->y + g[3]);
+		}
+	}
+	free(seg);
+}
+
+// Adds the text t of kind to ts, of the place pl (SIZE_MAX for none)
+// or the mark m, its pin p.
+static void add_text(struct lints *ts, int kind, const struct text *t, int line,
+		     size_t pl, size_t m, size_t p)
+{
+	struct lint l;
+
+	memset(&l, 0, sizeof l);
+	l.kind = kind;
+	l.line = line;
+	l.angle = t->angle;
+	l.size = t->size;
+	l.place = pl;
+	l.mark = m;
+	l.pin = p;
+	l.s = xstrdup(t->s);
+	text_box(t, l.b);
+	text_strokes(t, &l);
+	PUSH(ts->t, ts->n, ts->cap, l);
+}
+
+// The strokes of the drawing of the unit of pl, of symbol y, into l,
+// in points: its lines, the edges of its loops and polygons, its
+// circles and disks as polygons.
+static void body_strokes(const struct sch_sym *y, const struct sch_place *pl,
+			 struct lint *l)
+{
+	for (size_t i = 0; i < y->ndraw; i++) {
+		const struct sch_draw *d = &y->draw[i];
+		double px = 0;
+		double py = 0;
+
+		if (d->unit >= 0 && (size_t)d->unit != pl->unit) {
+			continue;
+		}
+		if (d->kind >= SCH_CIRCLE) {
+			double cx = 0;
+			double cy = 0;
+
+			sch_turn(pl, d->xy[0], d->xy[1], &cx, &cy);
+			cx += pl->x * G;
+			cy += pl->y * G;
+			for (int k = 0; k < LINT_STEPS; k++) {
+				double a = 2 * PI * k / LINT_STEPS;
+				double e = 2 * PI * (k + 1) / LINT_STEPS;
+
+				add_seg(l, cx + (d->xy[2] * cos(a)),
+					cy + (d->xy[2] * sin(a)),
+					cx + (d->xy[2] * cos(e)),
+					cy + (d->xy[2] * sin(e)));
+			}
+			continue;
+		}
+		for (size_t k = 0; k <= d->n / 2; k++) {
+			size_t j = k % (d->n / 2);
+			double x = 0;
+			double v = 0;
+
+			if (k == d->n / 2 && d->kind == SCH_LINE) {
+				break;
+			}
+			sch_turn(pl, d->xy[2 * j], d->xy[(2 * j) + 1], &x, &v);
+			x += pl->x * G;
+			v += pl->y * G;
+			if (k > 0) {
+				add_seg(l, px, py, x, v);
+			}
+			px = x;
+			py = v;
+		}
+	}
+}
+
+// Adds the body of pl, of place index i, or of the flag of mark index
+// m (pl its place as a part), to ts.
+static void add_body(struct lints *ts, const struct sch_sym *y,
+		     const struct sch_place *pl, int line, size_t i, size_t m)
+{
+	struct lint l;
+
+	memset(&l, 0, sizeof l);
+	l.kind = i == SIZE_MAX ? LINT_BODY_FLAG : LINT_BODY_PART;
+	l.line = line;
+	l.place = i;
+	l.mark = m;
+	body_box(y, pl, l.b);
+	body_strokes(y, pl, &l);
+	memcpy(l.sb, l.b, sizeof l.sb);
+	for (size_t k = 0; k < 4 * l.nseg; k++) {
+		int a = k % 2;
+
+		l.sb[a] = fmin(l.sb[a], l.seg[k]);
+		l.sb[a + 2] = fmax(l.sb[a + 2], l.seg[k]);
+	}
+	PUSH(ts->t, ts->n, ts->cap, l);
+}
+
+// The things of page k into ts: of each part its body, its text and
+// its pins' numbers and names as drawn; of each flag its body and text,
+// of each label and text statement its text.
+static void lint_things(const struct sch *s, size_t k, struct lints *ts)
+{
+	for (size_t i = 0; i < s->nplace; i++) {
+		const struct sch_place *pl = &s->place[i];
+		const struct sch_sym *y = s->part[pl->part].sym;
+		struct label_line l[LABEL_LINES];
+		size_t n = 0;
+		double b[4];
+
+		if (pl->page != k) {
+			continue;
+		}
+		body_box(y, pl, b);
+		add_body(ts, y, pl, pl->line, i, SIZE_MAX);
+		n = label_lines(s, pl, b, l);
+		for (size_t j = 0; j < n; j++) {
+			struct text t = { l[j].text, TEXT, l[j].x,
+					  l[j].y,    0,	   l[j].just };
+
+			add_text(ts,
+				 j == 0			      ? LINT_REF :
+				 j == 1 && label_value(s, pl) ? LINT_VALUE :
+								LINT_FIELD,
+				 &t, pl->line, i, SIZE_MAX, 0);
+		}
+		for (size_t p = 0; p < y->npin; p++) {
+			struct text t;
+			struct text nm;
+
+			if (!pin_texts(s, pl, p, b, &t, &nm)) {
+				continue;
+			}
+			if (y->numbers) {
+				add_text(ts, LINT_NUM, &t, pl->line, i,
+					 SIZE_MAX, p);
+			}
+			if (y->names) {
+				add_text(ts, LINT_NAME, &nm, pl->line, i,
+					 SIZE_MAX, p);
+			}
+		}
+	}
+	for (size_t i = 0; i < s->nmark; i++) {
+		const struct sch_mark *m = &s->mark[i];
+		struct text t;
+
+		if (m->page != k) {
+			continue;
+		}
+		if (m->kind == SCH_FLAG) {
+			struct sch_place pl;
+
+			flag_place(m, &pl);
+			add_body(ts, m->sym, &pl, m->line, SIZE_MAX, i);
+		}
+		if ((m->kind == SCH_FLAG || m->kind == SCH_LABEL) &&
+		    flag_text(m, &t)) {
+			add_text(ts,
+				 m->kind == SCH_FLAG ? LINT_FLAG : LINT_LABEL,
+				 &t, m->line, SIZE_MAX, i, 0);
+		} else if (m->kind == SCH_TEXT) {
+			struct text x = { m->text,  TEXT, m->x * G,
+					  m->y * G, 0,	  0 };
+
+			add_text(ts, LINT_TEXT_ST, &x, m->line, SIZE_MAX, i, 0);
+		}
+	}
+}
+
+// Names the thing l for a warning, into buf of size n.
+static void lint_name(const struct sch *s, const struct lint *l, char *buf,
+		      size_t n)
+{
+	char ref[LINE_LEN] = "";
+	const struct sch_mark *m = l->mark == SIZE_MAX ? NULL :
+							 &s->mark[l->mark];
+	const struct sch_sym *y = NULL;
+
+	if (l->place != SIZE_MAX) {
+		sch_unit_ref(s, &s->place[l->place], ref, sizeof ref);
+		y = s->part[s->place[l->place].part].sym;
+	}
+	switch (l->kind) {
+	case LINT_REF:
+		(void)snprintf(buf, n, "the designator of %s", ref);
+		break;
+	case LINT_VALUE:
+	case LINT_FIELD:
+		(void)snprintf(buf, n, "the %s of %s (%s)",
+			       l->kind == LINT_VALUE ? "value" : "field", ref,
+			       l->s);
+		break;
+	case LINT_NUM:
+	case LINT_NAME:
+		(void)snprintf(buf, n, "the %s of pin %s.%s%s%s%s",
+			       l->kind == LINT_NUM ? "number" : "name", ref,
+			       y->pin[l->pin].num,
+			       l->kind == LINT_NAME ? " (" : "",
+			       l->kind == LINT_NAME ? l->s : "",
+			       l->kind == LINT_NAME ? ")" : "");
+		break;
+	case LINT_FLAG:
+		(void)snprintf(buf, n, "the name of the %s %s", m->sym->flag,
+			       m->name);
+		break;
+	case LINT_LABEL:
+		(void)snprintf(buf, n, "the label %s", m->name);
+		break;
+	case LINT_TEXT_ST:
+		(void)snprintf(buf, n, "the text %s", m->text);
+		break;
+	case LINT_BODY_PART:
+		(void)snprintf(buf, n, "the body of %s", ref);
+		break;
+	default:
+		(void)snprintf(buf, n, "the %s %s", m->sym->flag, m->name);
+	}
+}
+
+// Tells a warning: on stderr, and as a warning record at x y.
+static void lint_say(double x, double y, const char *fmt, ...)
+	__attribute__((format(printf, 3, 4)));
+static void lint_say(double x, double y, const char *fmt, ...)
+{
+	char msg[2 * LINE_LEN];
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	(void)fprintf(stderr, "%s\n", msg);
+	printf("warning %.3f %.3f %s\n", x, y, msg);
+}
+
+// How the things d apart clash, into how: overlaps, or is so near.
+static void lint_how(double d, char *how, size_t n)
+{
+	if (d <= 0) {
+		(void)snprintf(how, n, "overlaps");
+	} else {
+		(void)snprintf(how, n, "is %.1f pt from", d);
+	}
+}
+
+// Warns that the things a and b are d apart, by the line of a, at the
+// middle of where their boxes meet or come nearest.
+static void lint_warn(const struct sch *s, const struct lint *a,
+		      const struct lint *b, double d)
+{
+	char na[LINE_LEN];
+	char nb[LINE_LEN];
+	char how[LINE_LEN];
+
+	lint_name(s, a, na, sizeof na);
+	lint_name(s, b, nb, sizeof nb);
+	lint_how(d, how, sizeof how);
+	lint_say((fmax(a->b[0], b->b[0]) + fmin(a->b[2], b->b[2])) / 2,
+		 (fmax(a->b[1], b->b[1]) + fmin(a->b[3], b->b[3])) / 2,
+		 "%s:%d: warning: %s %s %s (line %d)", s->file, a->line, na,
+		 how, nb, b->line);
+}
+
+// How far apart the boxes a and b are along x and y, into g: 0 along
+// an axis they overlap on.
+static void box_gaps(const double a[4], const double b[4], double g[2])
+{
+	g[0] = fmax(0, fmax(b[0] - a[2], a[0] - b[2]));
+	g[1] = fmax(0, fmax(b[1] - a[3], a[1] - b[3]));
+}
+
+// How far apart the boxes a and b are, 0 if they meet.
+static double box_apart(const double a[4], const double b[4])
+{
+	double g[2];
+
+	box_gaps(a, b, g);
+	return hypot(g[0], g[1]);
+}
+
+// How far the point x y is from the segment s.
+static double point_seg(double x, double y, const double *s)
+{
+	double dx = s[2] - s[0];
+	double dy = s[3] - s[1];
+	double l2 = (dx * dx) + (dy * dy);
+	double t = l2 > 0 ? (((x - s[0]) * dx) + ((y - s[1]) * dy)) / l2 : 0;
+
+	t = fmax(0, fmin(1, t));
+	return hypot(x - (s[0] + (t * dx)), y - (s[1] + (t * dy)));
+}
+
+// The part of the segment s inside the box b, from t0 to t1 along it,
+// into t; 0 if none.
+static int clip_seg(const double b[4], const double *s, double t[2])
+{
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+
+	t[0] = 0;
+	t[1] = 1;
+	for (int a = 0; a < 2; a++) {
+		double lo = (b[a] - s[a]);
+		double hi = (b[a + 2] - s[a]);
+
+		if (fabs(d[a]) < NEAR) {
+			if (lo > 0 || hi < 0) {
+				return 0;
+			}
+			continue;
+		}
+		lo /= d[a];
+		hi /= d[a];
+		t[0] = fmax(t[0], fmin(lo, hi));
+		t[1] = fmin(t[1], fmax(lo, hi));
+	}
+	return t[0] <= t[1];
+}
+
+// How far apart the segments a and b are, 0 if they meet.
+static double seg_seg(const double *a, const double *b)
+{
+	const double d1[2] = { a[2] - a[0], a[3] - a[1] };
+	const double d2[2] = { b[2] - b[0], b[3] - b[1] };
+	double den = (d1[0] * d2[1]) - (d1[1] * d2[0]);
+
+	if (fabs(den) > NEAR) {
+		const double e[2] = { b[0] - a[0], b[1] - a[1] };
+		double t = ((e[0] * d2[1]) - (e[1] * d2[0])) / den;
+		double u = ((e[0] * d1[1]) - (e[1] * d1[0])) / den;
+
+		if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+			return 0;
+		}
+	}
+	return fmin(fmin(point_seg(a[0], a[1], b), point_seg(a[2], a[3], b)),
+		    fmin(point_seg(b[0], b[1], a), point_seg(b[2], b[3], a)));
+}
+
+// How far apart the strokes of a and b are, less the half pen of each
+// that is a text (a body's size is 0).
+static double strokes_apart(const struct lint *a, const struct lint *b)
+{
+	double d = HUGE_VAL;
+
+	for (size_t i = 0; i < a->nseg; i++) {
+		for (size_t j = 0; j < b->nseg; j++) {
+			d = fmin(d, seg_seg(&a->seg[4 * i], &b->seg[4 * j]));
+		}
+	}
+	return d - (LINT_PEN * (a->size + b->size));
+}
+
+// Whether the text t is of the part or flag of the body bd and keeps no
+// room from it: a pin's number or name from its own body, a flag's text
+// from its flag, a pin's number from the flag on its pin.
+static int own_text(const struct sch *s, const struct lint *bd,
+		    const struct lint *t)
+{
+	if (bd->kind == LINT_BODY_PART) {
+		return t->place == bd->place && t->kind >= LINT_NUM;
+	}
+	if (t->kind == LINT_NUM) {
+		const struct sch_mark *m = &s->mark[bd->mark];
+		double x = 0;
+		double y = 0;
+
+		sch_pin_at(s, &s->place[t->place], t->pin, &x, &y);
+		return same(x, y, m->x, m->y);
+	}
+	return t->mark == bd->mark;
+}
+
+// How near the text t comes to the body bd: to its strokes, and a
+// part's text to another part's box as well.
+static double text_body(const struct lint *bd, const struct lint *t)
+{
+	double d = 0;
+
+	if (box_apart(bd->sb, t->b) > LINT_TEXT) {
+		return HUGE_VAL;
+	}
+	d = strokes_apart(bd, t);
+	if (bd->kind == LINT_BODY_PART && t->kind <= LINT_FIELD &&
+	    t->place != bd->place) {
+		d = fmin(d, box_apart(bd->b, t->b));
+	}
+	return d;
+}
+
+// Whether the texts a and b crowd each other, how near into *d: nearer
+// than LINT_TEXT, or with side set, side by side on one line, turned
+// alike, nearer than a space of the larger.
+static int texts_crowd(const struct lint *a, const struct lint *b, int side,
+		       double *d)
+{
+	int r = a->angle == 90;
+	double g[2];
+
+	box_gaps(a->b, b->b, g);
+	*d = hypot(g[0], g[1]);
+	if (side && a->angle == b->angle && g[!r] <= 0 && g[r] > 0) {
+		return g[r] <
+		       fmax(a->size, b->size) * STROKE_ADVANCE / STROKE_HEIGHT;
+	}
+	if (*d <= 0 || *d >= LINT_TEXT) {
+		return *d <= 0;
+	}
+	*d = strokes_apart(a, b);
+	return *d < LINT_TEXT;
+}
+
+// Whether the texts a and b are of one owner: a place, or a mark.  The
+// texts of one part may stand side by side (a pin's number and name),
+// and two lines of its text keep no room from each other, but must not
+// overlap.
+static int one_owner(const struct lint *a, const struct lint *b)
+{
+	return a->place != SIZE_MAX ? a->place == b->place : a->mark == b->mark;
+}
+
+// The name of the net of the wire wi, for a warning.
+static const char *wire_net(const struct sch *s, const struct sch_wire *wi)
+{
+	return wi->net == SIZE_MAX ? "no net" : s->net[wi->net].name;
+}
+
+// Warns of the wires of page k that run through the box of a part's
+// body, at the middle of the piece in it.
+static void lint_wires(const struct sch *s, size_t k, const struct lints *ts)
+{
+	for (size_t w = 0; w < s->nwire; w++) {
+		const struct sch_wire *wi = &s->wire[w];
+
+		for (size_t i = 0; wi->page == k && i < ts->n; i++) {
+			const struct lint *bd = &ts->t[i];
+			const double b[4] = { bd->b[0] + LINT_EDGE,
+					      bd->b[1] + LINT_EDGE,
+					      bd->b[2] - LINT_EDGE,
+					      bd->b[3] - LINT_EDGE };
+			char nb[LINE_LEN];
+
+			for (size_t j = 0;
+			     bd->kind == LINT_BODY_PART && j + 1 < wi->n; j++) {
+				const double *p = &wi->xy[2 * j];
+				const double sg[4] = { p[0] * G, p[1] * G,
+						       p[2] * G, p[3] * G };
+				double t[2];
+				double m = 0;
+
+				if (!clip_seg(b, sg, t) || t[1] <= t[0]) {
+					continue;
+				}
+				m = (t[0] + t[1]) / 2;
+				lint_name(s, bd, nb, sizeof nb);
+				lint_say(sg[0] + (m * (sg[2] - sg[0])),
+					 sg[1] + (m * (sg[3] - sg[1])),
+					 "%s:%d: warning: a wire of %s runs "
+					 "through %s (line %d)",
+					 s->file, wi->line, wire_net(s, wi), nb,
+					 bd->line);
+				break;
+			}
+		}
+	}
+}
+
+// Whether the piece sg of a wire keeps no room from the text t: it
+// touches the end of the pin t numbers, or the point of the flag t
+// names.
+static int wire_own(const struct sch *s, const struct lint *t, const double *sg)
+{
+	double x = 0;
+	double y = 0;
+
+	if (t->kind == LINT_NUM) {
+		sch_pin_at(s, &s->place[t->place], t->pin, &x, &y);
+	} else if (t->kind == LINT_FLAG) {
+		x = s->mark[t->mark].x;
+		y = s->mark[t->mark].y;
+	} else {
+		return 0;
+	}
+	return point_seg(x * G, y * G, sg) < NEAR;
+}
+
+// How near the wire wi comes to the text t: 0 where it crosses its box,
+// else at the strokes; a wire of the net a label or flag names, only
+// where it touches the strokes (it runs under its name).
+static double wire_text(const struct sch *s, const struct sch_wire *wi,
+			const struct lint *t)
+{
+	int own = (t->kind == LINT_FLAG || t->kind == LINT_LABEL) &&
+		  s->mark[t->mark].net == wi->net;
+	double d = HUGE_VAL;
+
+	for (size_t j = 0; j + 1 < wi->n; j++) {
+		const double sg[4] = { wi->xy[2 * j] * G,
+				       wi->xy[(2 * j) + 1] * G,
+				       wi->xy[(2 * j) + 2] * G,
+				       wi->xy[(2 * j) + 3] * G };
+		const double sb[4] = { fmin(sg[0], sg[2]), fmin(sg[1], sg[3]),
+				       fmax(sg[0], sg[2]), fmax(sg[1], sg[3]) };
+		double c[2];
+		double e = HUGE_VAL;
+
+		if (box_apart(t->b, sb) >= LINT_TEXT || wire_own(s, t, sg)) {
+			continue;
+		}
+		if (!own && clip_seg(t->b, sg, c)) {
+			return 0;
+		}
+		for (size_t i = 0; i < t->nseg; i++) {
+			e = fmin(e, seg_seg(sg, &t->seg[4 * i]));
+		}
+		e -= LINT_PEN * t->size;
+		d = fmin(d, own && e > 0 ? HUGE_VAL : e);
+	}
+	return d;
+}
+
+// Warns of the texts of page k that a wire crosses or runs nearer
+// than LINT_TEXT to, at the middle of the text.
+static void lint_text_wires(const struct sch *s, size_t k,
+			    const struct lints *ts)
+{
+	for (size_t i = 0; i < ts->n; i++) {
+		const struct lint *t = &ts->t[i];
+
+		for (size_t w = 0; t->kind < LINT_BODY_PART && w < s->nwire;
+		     w++) {
+			const struct sch_wire *wi = &s->wire[w];
+			double d = wi->page == k ? wire_text(s, wi, t) :
+						   HUGE_VAL;
+			char nt[LINE_LEN];
+			char how[LINE_LEN];
+
+			if (d >= LINT_TEXT) {
+				continue;
+			}
+			lint_name(s, t, nt, sizeof nt);
+			lint_how(d, how, sizeof how);
+			lint_say((t->b[0] + t->b[2]) / 2,
+				 (t->b[1] + t->b[3]) / 2,
+				 "%s:%d: warning: %s %s a wire of %s (line %d)",
+				 s->file, t->line, nt, how, wire_net(s, wi),
+				 wi->line);
+		}
+	}
+}
+
+// Warns of what clashes on page k.
+static void lint_page(const struct sch *s, size_t k)
+{
+	struct lints ts = { NULL, 0, 0 };
+
+	lint_things(s, k, &ts);
+	for (size_t i = 0; i < ts.n; i++) {
+		for (size_t j = i + 1; j < ts.n; j++) {
+			const struct lint *a = &ts.t[i];
+			const struct lint *b = &ts.t[j];
+			int ba = a->kind >= LINT_BODY_PART;
+			int bb = b->kind >= LINT_BODY_PART;
+			double d = 0;
+
+			if (ba && bb) {
+				d = box_apart(a->b, b->b);
+				if (a->kind == LINT_BODY_PART &&
+				    b->kind == LINT_BODY_PART &&
+				    d < LINT_BODY) {
+					lint_warn(s, a, b, d);
+				}
+			} else if (ba || bb) {
+				const struct lint *bd = ba ? a : b;
+				const struct lint *t = ba ? b : a;
+
+				if (!own_text(s, bd, t) &&
+				    (d = text_body(bd, t)) < LINT_TEXT) {
+					lint_warn(s, t, bd, d);
+				}
+			} else if (texts_crowd(a, b, !one_owner(a, b), &d) &&
+				   (!one_owner(a, b) || d <= 0 ||
+				    a->kind > LINT_FIELD ||
+				    b->kind > LINT_FIELD)) {
+				lint_warn(s, a, b, d);
+			}
+		}
+	}
+	lint_wires(s, k, &ts);
+	lint_text_wires(s, k, &ts);
+	for (size_t i = 0; i < ts.n; i++) {
+		free(ts.t[i].s);
+		free(ts.t[i].seg);
+	}
+	free(ts.t);
+}
+
 // Tells each pin's end on stderr: FILE:LINE: REF.NUMBER NAME X Y.
 static void tell_pins(const struct sch *s)
 {
@@ -920,6 +1682,7 @@ int main(int argc, char **argv)
 		}
 		write_marks(&s, k);
 		write_faults(&s, k);
+		lint_page(&s, k);
 		free_sheet(&sh[k]);
 	}
 	faults = s.nfault > 0;
