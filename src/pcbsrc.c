@@ -2092,12 +2092,14 @@ static const char *track_width_word(const struct pcb_stmt *st)
 	return NULL;
 }
 
-double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
+// The width W of the first statement width PIN PIN W naming pads a and
+// bb into *w, and 1; else 0.  A track statement's width W holds over a
+// width statement's: it is *w, and 2.
+static int stated_width(const struct pcb *b, const char *a, const char *bb,
+			double *w)
 {
-	double w = b->net[n].width;
 	int stated = 0;
 
-	// A track statement's width W holds over a width statement's.
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *st = &b->stmt[i];
 		const char *tw = track_width_word(st);
@@ -2114,12 +2116,62 @@ double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
 		free(k[0]);
 		free(k[1]);
 		if (hit && tw) {
-			return strtod(tw, NULL);
+			*w = strtod(tw, NULL);
+			return 2;
 		}
 		if (hit) {
-			w = strtod(st->w[3], NULL);
+			*w = strtod(st->w[3], NULL);
 			stated = 1;
 		}
+	}
+	return stated;
+}
+
+// Of a fork of net n (fork NET PIN to PIN PIN) whose pin and first
+// target are pads a and bb, either way, the keys of the pads of its pin
+// and of its second target into k, new strings, and 1; else 0.
+static int fork_other(const struct pcb *b, int n, const char *a, const char *bb,
+		      char *k[2])
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int hit = 0;
+
+		if (strcmp(st->w[0], "fork") != 0 || st->n != 6 ||
+		    strcmp(st->w[3], "to") != 0 ||
+		    strcmp(st->w[1], b->net[n].name) != 0) {
+			continue;
+		}
+		k[0] = pin_key(b, st->w[2]);
+		k[1] = pin_key(b, st->w[4]);
+		hit = keys_are((const char *const *)k, a, bb);
+		free(k[1]);
+		k[1] = hit ? pin_key(b, st->w[5]) : NULL;
+		if (hit && k[1]) {
+			return 1;
+		}
+		free(k[0]);
+		free(k[1]);
+		k[0] = k[1] = NULL;
+	}
+	return 0;
+}
+
+double pcb_link_width(const struct pcb *b, int n, const char *a, const char *bb)
+{
+	double w = b->net[n].width;
+	char *k[2] = { NULL, NULL };
+
+	if (stated_width(b, a, bb, &w)) {
+		return w;
+	}
+	// The branch of a fork from its pin to the copper joining its two
+	// targets, which the layout names by the first, takes the width
+	// said of the pin and the second when none is said of the first.
+	if (fork_other(b, n, a, bb, k)) {
+		(void)stated_width(b, k[0], k[1], &w);
+		free(k[0]);
+		free(k[1]);
 	}
 	return w;
 }

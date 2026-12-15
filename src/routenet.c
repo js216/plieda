@@ -671,6 +671,39 @@ void track_stmt(struct router *rt, struct net_ends *ne,
 	pcb_free_trackst(&t);
 }
 
+// Whether the two pins of statement st, width PIN PIN, are the pin of
+// a fork of net n and one of its targets: then the fork lays that
+// branch, and the width statement says only its width.
+static int fork_branch(const struct router *rt, int n,
+		       const struct pcb_stmt *st)
+{
+	char *k1 = pin_key(rt, st->w[1]);
+	char *k2 = pin_key(rt, st->w[2]);
+	int hit = 0;
+
+	for (size_t i = 0; k1 && k2 && !hit && i < rt->b.nstmt; i++) {
+		const struct pcb_stmt *f = &rt->b.stmt[i];
+		char *kp = NULL;
+
+		if (!is_fork(rt, f, n)) {
+			continue;
+		}
+		kp = pin_key(rt, f->w[2]);
+		for (int t = FORK_WORDS - 2; kp && !hit && t < FORK_WORDS;
+		     t++) {
+			char *kt = pin_key(rt, f->w[t]);
+
+			hit = kt && ((!strcmp(kp, k1) && !strcmp(kt, k2)) ||
+				     (!strcmp(kp, k2) && !strcmp(kt, k1)));
+			free(kt);
+		}
+		free(kp);
+	}
+	free(k1);
+	free(k2);
+	return hit;
+}
+
 void path_net(struct router *rt, struct net_ends *ne, const struct pcb_stmt *st)
 {
 	size_t m = ne->m;
@@ -697,7 +730,8 @@ void path_net(struct router *rt, struct net_ends *ne, const struct pcb_stmt *st)
 		size_t a = end_of(rt, st->w[k], ne);
 		size_t b = end_of(rt, st->w[k + 1], ne);
 
-		if (a < m && b < m) {
+		if (a < m && b < m &&
+		    (k == 2 || !fork_branch(rt, ne->net, st))) {
 			(void)join(rt, ne, a, b);
 		}
 	}

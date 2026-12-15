@@ -249,6 +249,10 @@ Copper between two pins is as wide as a width PIN PIN naming them, else
 width NET, else the class's
 .RB ( class ,
 from the netlist), else rule track, end to end.
+The copper of a fork from its pin to the middle of its targets' copper
+is a branch to each of them: a width PIN PIN of its pin and either
+target holds it, of the first target if both are said, and lays no
+copper of its own: the fork lays the branch.
 With min M, a connection of the net's width (not one a width PIN PIN
 or a track statement names) that finds no way at W is laid at the
 widest of three widths stepping down from W to M that finds one; then
@@ -372,7 +376,7 @@ wires the pins in that order.
 .TP
 .B fork
 joins the two pins after to (top pads), then the first pin to the
-middle of that copper.
+middle of that copper, a branch as wide as Widths says.
 .TP
 .B pair
 routes the second net beside the first's longest track on the top,

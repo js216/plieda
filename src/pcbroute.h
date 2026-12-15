@@ -749,7 +749,8 @@ void track_stmt(struct router *rt, struct net_ends *ne,
 		const struct pcb_stmt *st);
 
 // Carries out statement st of the net of ne, a path, a width or an on
-// of two pins: joins the pins it names.
+// of two pins: joins the pins it names, but those of a width naming a
+// fork's pin and one of its targets, whose branch the fork lays.
 void path_net(struct router *rt, struct net_ends *ne,
 	      const struct pcb_stmt *st);
 

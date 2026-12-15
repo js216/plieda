@@ -881,8 +881,9 @@ char *pcb_net_anewed(const struct pcb *b, size_t k, char *words);
 // PART.PAD.
 char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);
 // The width of the copper between pads a and b of net n (PART.PAD; b
-// "via" for a pad's via): of a statement width PIN PIN W naming them,
-// else the net's (width NET W), else its class's (class CLASS width W),
+// "via" for a pad's via): of a statement width PIN PIN W naming them
+// (of a fork's pin and first target, else its pin and second), else
+// the net's (width NET W), else its class's (class CLASS width W),
 // else rule track.
 double pcb_link_width(const struct pcb *b, int n, const char *a,
 		      const char *bb);
