@@ -1105,9 +1105,10 @@ static double seg_box_dist(const double *a, const double box[4])
 	// A segment crossing the box: clipped to it, something is left.
 	double t0 = 0;
 	double t1 = 1;
-	double p[4] = { a[0] - a[2], a[2] - a[0], a[1] - a[3], a[3] - a[1] };
-	double q[4] = { a[0] - box[0], box[2] - a[0], a[1] - box[1],
-			box[3] - a[1] };
+	const double p[4] = { a[0] - a[2], a[2] - a[0], a[1] - a[3],
+			      a[3] - a[1] };
+	const double q[4] = { a[0] - box[0], box[2] - a[0], a[1] - box[1],
+			      box[3] - a[1] };
 
 	in = 1;
 	for (int k = 0; k < 4 && in; k++) {
