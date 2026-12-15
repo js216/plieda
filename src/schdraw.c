@@ -814,7 +814,10 @@ static void flag_place(const struct sch_mark *m, struct sch_place *pl)
 
 // The text of the label or flag m into t: a label's from its point the
 // way it is turned, a flag's out past its body the way its pin's wire
-// comes in; 0 for a ground or chassis, which draws none.
+// comes in, FLAG_GAP off it, the gap under one above below its descent;
+// of a global or port turned to point up or down, along its wire,
+// reading upward;
+// 0 for a ground or chassis, which draws none.
 static int flag_text(const struct sch_mark *m, struct text *t)
 {
 	t->s = m->name;
@@ -838,6 +841,15 @@ static int flag_text(const struct sch_mark *m, struct text *t)
 		flag_place(m, &pl);
 		body_box(m->sym, &pl, b);
 		out = (sch_turn_way(&pl, m->sym->pin[0].way) + 2) % 4;
+		if (m->rot != 0 && (out == SCH_U || out == SCH_D) &&
+		    (!strcmp(m->sym->flag, "global") ||
+		     !strcmp(m->sym->flag, "port"))) {
+			t->angle = 90;
+			t->just = out == SCH_U ? 0 : 2;
+			t->x = (m->x * G) + (FLAG_TEXT / 2);
+			t->y = out == SCH_U ? b[3] + FLAG_GAP : b[1] - FLAG_GAP;
+			return 1;
+		}
 		t->angle = 0;
 		t->just = out == SCH_R ? 0 : out == SCH_L ? 2 : 1;
 		t->x = out == SCH_R ? b[2] + FLAG_GAP :

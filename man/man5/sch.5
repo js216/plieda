@@ -145,7 +145,8 @@ flag puts a flag symbol (ground, earth, common, chassis, frame, supply,
 port, global) with its pin's end at X Y, the symbol turned by rot
 (ground points down at 0, supply up, port and global left); it draws
 NAME but for ground and chassis, out past the flag the way it points,
-2 points off it.
+2 points off it; of a port or global turned (rot not 0) to point up
+or down, along its wire, reading upward.
 Labels and flags of one NAME are one net, on every page; the net is
 named so in the netlist, and a net named nowhere is named by its
 least pin, NAME.PIN.
