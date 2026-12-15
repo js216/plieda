@@ -55,7 +55,8 @@ static int same(double ax, double ay, double bx, double by)
 	return fabs(ax - bx) < NEAR && fabs(ay - by) < NEAR;
 }
 
-// Reads the sheet template name; dies if it cannot.
+// Reads the sheet template name: its paper, and its line, poly and
+// text records; its room is for vecps(1).  Dies if it cannot.
 static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 {
 	char file[LINE_LEN];
@@ -63,6 +64,7 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 	FILE *f = NULL;
 	char *buf = NULL;
 	size_t cap = 0;
+	int no = 0;
 
 	memset(sh, 0, sizeof *sh);
 	xsnprintf(file, "%s.sheet", name);
@@ -72,21 +74,27 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 		die("%s: no sheet %s", s->file, name);
 	}
 	while (get_line(&buf, &cap, f) >= 0) {
-		const char *r = buf;
+		const char *r = buf + strspn(buf, " \t");
+		const char *k = r;
+		const char *pa = r;
 
+		no++;
 		buf[strcspn(buf, "\r\n")] = 0;
-		r += strspn(r, " \t");
-		if (scan(&r, "paper %lf %lf", &sh->paper[0], &sh->paper[1]) ==
-		    2) {
+		k += !strncmp(r, "one ", 4)  ? 4 :
+		     !strncmp(r, "many ", 5) ? 5 :
+					       0;
+		if (!*r || *r == '#' || !strncmp(r, "room ", 5) ||
+		    scan(&pa, "paper %lf %lf", &sh->paper[0], &sh->paper[1]) ==
+			    2) {
 			continue;
 		}
-		r = buf + strspn(buf, " \t");
-		if (*r && *r != '#' && strncmp(r, "room", 4) != 0 &&
-		    strncmp(r, "foot", 4) != 0 && strncmp(r, "clear", 5) != 0) {
-			sh->rec = xrealloc((void *)sh->rec,
-					   (sh->nrec + 1) * sizeof *sh->rec);
-			sh->rec[sh->nrec++] = xstrdup(r);
+		if (strncmp(k, "line ", 5) && strncmp(k, "poly ", 5) &&
+		    strncmp(k, "text ", 5)) {
+			die("%s:%d: what is this record?", path, no);
 		}
+		sh->rec = xrealloc((void *)sh->rec,
+				   (sh->nrec + 1) * sizeof *sh->rec);
+		sh->rec[sh->nrec++] = xstrdup(r);
 	}
 	free(buf);
 	(void)fclose(f);
