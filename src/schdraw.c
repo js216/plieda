@@ -506,26 +506,26 @@ static void put_text(const struct text *t)
 // the middle of its height on it; NUM_ALONG in from the end, or less,
 // to keep NUM_CLEAR from the body.  Of a pin with an nc mark (nc set),
 // in from the end far enough to keep NUM_CLEAR from the mark too, or,
-// on a lead too short for both, out past the end and the mark.
+// on a lead too short for both, midway between the mark and the body.
 static void number_text(int way, double x, double v, double l, int nc,
 			const char *num, struct text *t)
 {
 	int across = way == SCH_L || way == SCH_R;
 	double half = (across ? stroke_width(num, NUM_TEXT) : NUM_TEXT) / 2;
 	double far = l - NUM_CLEAR - half;
-	double near = NC_HALF + NUM_CLEAR + half;
 	double d = l > 0 ? fmin(NUM_ALONG, far) : NUM_ALONG;
-	double off = across ? NUM_OFF : NUM_RIGHT;
 
 	if (nc) {
-		d = l <= 0 || near <= far ? fmax(d, near) : -near;
+		double near = NC_HALF + NUM_CLEAR + half;
+
+		d = l <= 0 || near <= far ? fmax(d, near) : (NC_HALF + l) / 2;
 	}
 	t->s = num;
 	t->size = NUM_TEXT;
 	t->angle = 0;
 	t->just = across;
-	t->x = across ? x + (way == SCH_L ? d : -d) : x + off;
-	t->y = across ? v + off : v + (way == SCH_U ? -d : d) - half;
+	t->x = across ? x + (way == SCH_L ? d : -d) : x + NUM_RIGHT;
+	t->y = across ? v + NUM_OFF : v + (way == SCH_U ? -d : d) - half;
 }
 
 // Whether page k has an nc mark at x y, in grid units.
