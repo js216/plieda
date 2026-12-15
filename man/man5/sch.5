@@ -79,7 +79,8 @@ _), for the board; a net of a flag of ground, chassis or supply is of
 class power.
 .SS Parts
 part places a part, or one unit of one, with its origin at X Y.
-SYMBOL is a file of the library, symbols/SYMBOL.sym (schsym(5)): its
+SYMBOL is a file symbols/SYMBOL.sym beside the source or in a library
+(schsym(5)): its
 pin records give each pin's name, number and end, in grid units from
 the origin, and the way its wire leaves it (r, u, l, d).
 As placed, a pin's end at x y of the symbol stands at
@@ -172,6 +173,7 @@ label OUT 58 40
 The op amp, mirrored and turned half round, has in\- above in+; R1
 lies flat with pin 1 left; the feedback wire runs from R2's pin 1 to
 the T at 46 41.
+LMH6609 needs a pin table, symbols/ti/lmh6609, as in schsym(5).
 .SH SEE ALSO
 schdraw(1), schnet(1), schgroups(1), schcheck(1), schsym(5),
 netlist(5)
