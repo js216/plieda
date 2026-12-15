@@ -422,18 +422,6 @@ static void upload(unsigned *buf, const float *p, size_t n)
 	glBufferData(GL_ARRAY_BUFFER, (long)(n * 4), p, GL_STATIC_DRAW);
 }
 
-void vg_load(struct vg *vg, struct vg_file *f, const char *path, double via)
-{
-	FILE *in = fopen(path, "r");
-
-	if (!in) {
-		(void)fprintf(stderr, "%s: cannot read\n", path);
-		exit(2);
-	}
-	vg_load_stream(vg, f, in, via);
-	(void)fclose(in);
-}
-
 void vg_free(struct vg *vg, struct vg_file *f)
 {
 	if (f->buf || f->sbuf) {
@@ -589,10 +577,10 @@ static void fault_record(struct vg *vg, char *line)
 	for (int k = 0; k < FAULT_SIDES; k++) {
 		double a = 2 * PI * k / FAULT_SIDES;
 		double b = 2 * PI * (k + 1) / FAULT_SIDES;
-		double p[2] = { at[0] + (FAULT_RING * cos(a)),
-				at[1] + (FAULT_RING * sin(a)) };
-		double q[2] = { at[0] + (FAULT_RING * cos(b)),
-				at[1] + (FAULT_RING * sin(b)) };
+		const double p[2] = { at[0] + (FAULT_RING * cos(a)),
+				      at[1] + (FAULT_RING * sin(a)) };
+		const double q[2] = { at[0] + (FAULT_RING * cos(b)),
+				      at[1] + (FAULT_RING * sin(b)) };
 
 		segment(vg, p, q, FAULT_LW / 2);
 	}
@@ -1012,7 +1000,7 @@ static double ring_score(const struct vg_file *f, const struct vg_elem *e,
 			 double x, double y, double tol)
 {
 	const float *a = f->seg + (e->s0 * SEG_KEPT);
-	const float *z = a;
+	const float *z;
 	double d = FAR;
 	double held = 0;
 	int in = 0;

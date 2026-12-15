@@ -359,11 +359,10 @@ void vg_setup(struct vg *vg, void *user);
 // stdout (vg_say), or with that stale the selection said anew (the
 // parts, and retell), or "none"; to a file beside it, then renamed.
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v);
-// Reads the file into f; a disk of radius via or less is a via's hole.
-void vg_load(struct vg *vg, struct vg_file *f, const char *path, double via);
 // Frees what f holds, on the GPU and off it, and empties it.
 void vg_free(struct vg *vg, struct vg_file *f);
-// Reads a vec stream into f, as vg_load reads a file.
+// Reads a vec stream into f; a disk of radius via or less is a via's
+// hole.
 void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via);
 // The name of the layer a file draws, from its layer record (before any
 // drawing, vec(5)), into name; "" if it has none.
