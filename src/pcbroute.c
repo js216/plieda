@@ -5977,6 +5977,8 @@ static double via_along(const struct router *rt, const struct via_pad *vp,
 		       (rt->b.via_dia / 2) + rt->b.viagap - TOUCH) {
 		k0++;
 	}
+	at[0] = s->x; // The pad's, should no place be tried.
+	at[1] = s->y;
 	for (int k = k0; k < k0 + n; k++) {
 		double t = VIA_FROM + (k * CELL);
 		struct disk_on v = { s->x + (ux * t), s->y + (uy * t),
@@ -11642,6 +11644,17 @@ static void copy_out(FILE *f, FILE *to)
 	(void)fflush(to);
 }
 
+// A file of a try, temporary.
+static FILE *try_file(void)
+{
+	FILE *f = tmpfile();
+
+	if (!f) {
+		pcb_die("cannot make a file for a try");
+	}
+	return f;
+}
+
 // Routes the round, and, while connections find no way, tries again,
 // up to TRIES times: the nets that found none laid first (in source
 // order among them, statements and the rest), their copper and the
@@ -11670,8 +11683,9 @@ static int tries(struct pcb_run *r)
 	}
 	(void)fclose(mem);
 	for (int t = 0; t < TRIES; t++) {
-		FILE *out = tmpfile();
-		FILE *err = tmpfile();
+		FILE *out = try_file();
+		FILE *err = try_file();
+		FILE *hint = try_file();
 		int grew = 0;
 		int lgrew = 0;
 		int better = 0;
@@ -11679,10 +11693,7 @@ static int tries(struct pcb_run *r)
 		pid_t pid = 0;
 		size_t faults = 0;
 
-		all->hinted = tmpfile();
-		if (!out || !err || !all->hinted) {
-			pcb_die("cannot make a file for a try");
-		}
+		all->hinted = hint;
 		(void)fflush(stdout);
 		(void)fflush(stderr);
 		pid = fork();
@@ -11706,13 +11717,22 @@ static int tries(struct pcb_run *r)
 		if (waitpid(pid, &ws, 0) < 0 || !WIFEXITED(ws)) {
 			// A try that crashed: its faults, and the signal.
 			copy_out(err, stderr);
+			(void)fclose(out);
+			(void)fclose(err);
+			(void)fclose(hint);
+			all->hinted = NULL;
+			if (best_out) {
+				(void)fclose(best_out);
+				(void)fclose(best_err);
+			}
+			free(buf);
 			return 128 + (WIFSIGNALED(ws) ? WTERMSIG(ws) : 0);
 		}
 		faults = WEXITSTATUS(ws) ?
 				 try_faults(err, all, t, &grew, &lgrew) :
 				 0;
 		better = best == (size_t)-1 || faults < best;
-		(void)fclose(all->hinted);
+		(void)fclose(hint);
 		all->hinted = NULL;
 		if (better) {
 			if (best_out) {
