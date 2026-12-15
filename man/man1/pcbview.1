@@ -46,8 +46,11 @@ on stdout: the ends in the files' coordinates, in mm, the rest as
 shown, in mm and degrees.
 A middle click without moving prints nothing.
 .PP
-A left drag selects parts: to the right a window (wholly inside), to the
-left a crossing (touching); Shift adds.
+A left drag selects what its box holds: to the right a window (wholly
+inside), to the left a crossing (touching): the parts, the tracks, the
+vias, the items of the silkscreen of the board's text and silk
+statements, and in a window the zones; Shift adds them to the
+selection, Ctrl takes each in or out of it.
 A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
 showing net, width and routed length), else the part under the
@@ -62,7 +65,11 @@ A click with Shift on a via, a track, the pad of a pin or a zone
 selects its net whole instead, as
 .B net
 .I NAME
-does; elsewhere on a part it toggles the part.
+does; elsewhere on a part it takes the part in or out of the
+selection.
+A click with Ctrl takes what a click there selects (a via, a track,
+an item of a silkscreen, a part, a zone) in or out of the selection,
+the rest kept; a selection holds any number of each together.
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
 Clicks, boxes and the selection are the same in the realistic view
@@ -77,11 +84,19 @@ and
 shows right of the layer bar.
 Selections print
 .B select
-and
+.I NAME
+on stdout for a part selected alone, a via, track or zone, or a net
+with Shift,
+.B net
+.IR NAME .
+A selection of more than one prints
+.BR select ,
+then
 .B add
 .I NAME
-lines on stdout, a via, track or zone selected, or a net with Shift,
-.B net
+for each part, then each other item in the lines a click on it prints,
+but its net as
+.B add net
 .IR NAME .
 A click adds a line after it of what it hit:
 .B track
@@ -107,11 +122,23 @@ Zoomed in, pads, tracks and vias show their nets.
 A part selected alone shows in the upper right corner its designator
 and value, its name, and the rest of its field records (footprint,
 side, rot, at, mpn, ...), a line each.
+A selection of more than one shows there a list: how many
+.RI ( N " parts" ,
+or with other items
+.IR N " selected" ),
+then each part's designator and value, then each other item as the
+corner shows it alone, as many as the window holds and then
+.BI "... " N " more" ;
+a line wider than half the window is cut, ... in place of its end.
 A click on a line of that box copies its value alone to the clipboard
 (CLIPBOARD) and the PRIMARY selection, the line lit a moment: on the
 first line the designator or the value, whichever is clicked; the
 name; or a field's text past its key (a key of capitals takes the
 word of capitals after it, as MFG PN).
+On the list, a click on a part's line copies its designator or its
+value, as on the first line of its box; on another item's line its
+net, or a silk item's source (as it prints); on the first line those
+of all, a line each.
 The selection and the view stay as they are.
 .PP
 Keys: t, b top and bottom copper; 1 ... 9 inner layers; y courtyards;
@@ -191,8 +218,8 @@ Inner layers and the far side do not show through the board, nor do
 the names of nets.
 From below, it is mirrored as above, the bottom's layers shown.
 The parts selected (their pads, silkscreen and courtyards, of either
-side), the net selected whole, and the track, via, zone or item of a
-silkscreen selected (on a layer shown) show over it in pink.
+side), the nets selected whole, and the tracks, vias, zones and items
+of a silkscreen selected (on a layer shown) show over it in pink.
 .PP
 Commands on stdin, a line each:
 .B select
@@ -202,6 +229,9 @@ Commands on stdin, a line each:
 .B net
 .I NAME
 (its pads, tracks, vias and zones),
+.B add net
+.I NAME
+(the same, added to the selection),
 .B layer
 top|bottom|N|silk|topsilk|bottomsilk|edge|drill|all|none,
 .BR courtyard ,
@@ -277,18 +307,30 @@ Its lines:
 or
 .B view bottom
 (the side the board is seen from);
-then the lines the selection printed on stdout, as above (a selection
-made otherwise, by a command on stdin or Esc, in the lines a click on
-it prints, but no track, via or pad), or
+then the lines the selection printed on stdout, as above, for every
+part and item selected (a selection made otherwise, by a command on
+stdin or Esc, in the lines a click or a box on it prints, but no pad),
+or
 .B none
 with nothing selected.
-For example:
+For example, a part alone, then two parts, a silk item and a track:
 .PP
 .nf
 time 2026-12-14T20:46:45Z
 view top
 select power.pos5.reg
 pad U304.2 F.Cu 158.6520 -64.9600 GND
+.fi
+.PP
+.nf
+time 2026-12-15T18:11:35Z
+view top
+select
+add fixture.mount.hs1
+add fixture.mount.hs2
+silk F.Silkscreen power_test.pcb:348
+add net -15V
+track -15V F.Cu 2.5000 151.8000 71.1200 151.8000 85.2140
 .fi
 .PP
 Beside a board's generated files (out/), this file is the viewer's,

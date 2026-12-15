@@ -24,6 +24,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -175,7 +176,67 @@ void vg_select(struct vg *vg, int part)
 	}
 	vg->nsel = 0;
 	vg->sel = -1;
+	vg_items_clear(vg);
 	choose(vg, part, 1);
+}
+
+long vg_item_find(const struct vg *vg, int kind, long a, long b)
+{
+	for (size_t i = 0; i < vg->nitem; i++) {
+		if (vg->item[i].kind == kind && vg->item[i].a == a &&
+		    vg->item[i].b == b) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+void vg_item_add(struct vg *vg, int kind, long a, long b, const char *name,
+		 const char *line, void *own)
+{
+	struct vg_item *it = NULL;
+
+	vg->item = xrealloc(vg->item, (vg->nitem + 1) * sizeof *vg->item);
+	it = &vg->item[vg->nitem++];
+	it->kind = kind;
+	it->a = a;
+	it->b = b;
+	it->name = xstrdup(name);
+	it->line = xstrdup(line);
+	it->own = own;
+}
+
+// Frees item it, what the viewer keeps of it too.
+static void item_free(struct vg *vg, struct vg_item *it)
+{
+	if (vg->viewer->item_free) {
+		vg->viewer->item_free(vg, it);
+	}
+	free(it->name);
+	free(it->line);
+}
+
+void vg_item_drop(struct vg *vg, size_t i)
+{
+	if (i >= vg->nitem) {
+		return;
+	}
+	item_free(vg, &vg->item[i]);
+	memmove(&vg->item[i], &vg->item[i + 1],
+		(vg->nitem - i - 1) * sizeof *vg->item);
+	vg->nitem--;
+}
+
+void vg_items_clear(struct vg *vg)
+{
+	while (vg->nitem) {
+		vg_item_drop(vg, vg->nitem - 1);
+	}
+}
+
+int vg_alone(const struct vg *vg)
+{
+	return !vg->nsel && vg->nitem == 1;
 }
 
 void vg_say(struct vg *vg, const char *fmt, ...)
@@ -211,12 +272,25 @@ void vg_report_part(struct vg *vg)
 	vg_say(vg, "select %s\n", vg_part_name(vg, vg->sel));
 }
 
-// Prints the parts selected for the other viewer: a part alone as
-// "select NAME"; else "select", then "add NAME" for each.
-static void report(struct vg *vg, int alone)
+// Prints the selection for the other viewer: a part alone as "select
+// NAME", an item of the viewer's alone as a click on it says it (tell);
+// else "select", then "add NAME" for each part, then each item as a
+// click says it, its net as "add net NAME".  With nothing selected,
+// "select" on stdout alone, the file saying none.
+static void report(struct vg *vg)
 {
-	if (alone) {
+	if (vg->nsel == 1 && !vg->nitem) {
 		vg_report_part(vg);
+		return;
+	}
+	if (vg_alone(vg) && vg->viewer->tell) {
+		vg->viewer->tell(vg, &vg->item[0]);
+		return;
+	}
+	if (!vg->nsel && !vg->nitem) {
+		if (!vg->quiet) {
+			(void)printf("select\n");
+		}
 		return;
 	}
 	vg_say(vg, "select\n");
@@ -225,12 +299,17 @@ static void report(struct vg *vg, int alone)
 			vg_say(vg, "add %s\n", vg_part_name(vg, (int)i));
 		}
 	}
+	vg->many = 1;
+	for (size_t i = 0; vg->viewer->tell && i < vg->nitem; i++) {
+		vg->viewer->tell(vg, &vg->item[i]);
+	}
+	vg->many = 0;
 }
 
 void vg_report_net(struct vg *vg, const char *name)
 {
 	if (*name) {
-		vg_say(vg, "net %s\n", name);
+		vg_say(vg, "%snet %s\n", vg->many ? "add " : "", name);
 	}
 }
 
@@ -242,14 +321,6 @@ int vg_net_find(const struct vg *vg, const char *s)
 		}
 	}
 	return -1;
-}
-
-// Parts added to the selection clear the viewer's own (a net, a track).
-static void clear_own(struct vg *vg)
-{
-	if (vg->viewer->clear) {
-		vg->viewer->clear(vg);
-	}
 }
 
 static double linear(double c)
@@ -287,32 +358,21 @@ void vg_corner(struct vg *vg, const char *s)
 	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
 }
 
-// The lines of the box of the part selected alone, as its files say
-// (vg_about): its designator and value, its name if other, then its
-// other fields, "KEY TEXT" each; each ending in a 0, n of them, in a
-// new string, and the width of the box; NULL with no such part.  The
-// designator's length into *nref, and whether the name has a line.
-static char *info_lines(struct vg *vg, size_t *n, double *w, size_t *nref,
-			int *named)
+// The first line of the box of part p: its designator (its name, if
+// none) and its value, two spaces apart, if any, in a new string; the
+// designator's length into *nref.
+static char *part_head(struct vg *vg, int p, size_t *nref)
 {
 	const char *ref = NULL;
 	const char *about = NULL;
-	const char *name = vg_part_name(vg, vg->sel);
 	const char *value = "";
 	int nv = 0;
-	char *t = NULL;
-	char *e = NULL;
-	size_t len = 0;
 	size_t k = 0;
+	size_t len = 0;
+	char *t = NULL;
 
-	vg_about(vg, vg->sel, &ref, &about);
-	if (vg->nsel != 1 || (!ref && !about)) {
-		return NULL;
-	}
-	ref = ref ? ref : name;
-	*nref = strlen(ref);
-	*n = 1;
-	*w = 0;
+	vg_about(vg, p, &ref, &about);
+	ref = ref ? ref : vg_part_name(vg, p);
 	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
 		k = strcspn(a, "\n");
 		if (!strncmp(a, "value ", strlen("value "))) {
@@ -320,14 +380,41 @@ static char *info_lines(struct vg *vg, size_t *n, double *w, size_t *nref,
 			nv = (int)(k - strlen("value "));
 		}
 	}
-	// The lines, each ending in a 0: room for the first two, the value
-	// in about once more, and the gap after the designator.
-	len = strlen(ref) + strlen(name) + (2 * (about ? strlen(about) : 0)) +
-	      sizeof "  \n\n";
+	*nref = strlen(ref);
+	len = *nref + (size_t)nv + sizeof "  ";
 	t = xrealloc(NULL, len);
-	e = t + snprintf(t, len, "%s%s%.*s", ref, nv ? "  " : "", nv, value) +
-	    1;
-	*named = strcmp(name, ref) != 0;
+	(void)snprintf(t, len, "%s%s%.*s", ref, nv ? "  " : "", nv, value);
+	return t;
+}
+
+// The lines of the box of the part selected alone, as its files say
+// (vg_about): its designator and value, its name if other, then its
+// other fields, "KEY TEXT" each; each ending in a 0, n of them, in a
+// new string; NULL with no such part.  The designator's length into
+// *nref, and whether the name has a line.
+static char *info_lines(struct vg *vg, size_t *n, size_t *nref, int *named)
+{
+	const char *ref = NULL;
+	const char *about = NULL;
+	const char *name = vg_part_name(vg, vg->sel);
+	char *head = NULL;
+	char *t = NULL;
+	char *e = NULL;
+	size_t len = 0;
+	size_t k = 0;
+
+	vg_about(vg, vg->sel, &ref, &about);
+	if (!ref && !about) {
+		return NULL;
+	}
+	head = part_head(vg, vg->sel, nref);
+	*n = 1;
+	len = strlen(head) + strlen(name) + (about ? strlen(about) : 0) +
+	      sizeof "\n\n";
+	t = xrealloc(NULL, len);
+	e = t + snprintf(t, len, "%s", head) + 1;
+	free(head);
+	*named = strcmp(name, ref ? ref : name) != 0;
 	if (*named) {
 		e += snprintf(e, len - (size_t)(e - t), "%s", name) + 1;
 		(*n)++;
@@ -341,16 +428,116 @@ static char *info_lines(struct vg *vg, size_t *n, double *w, size_t *nref,
 			(*n)++;
 		}
 	}
+	return t;
+}
+
+// What a line of the list of the selection is of (list_lines): part p
+// as p, item i of the viewer's as -2 - i, the count LIST_COUNT, the
+// line of the rest LIST_MORE.
+#define LIST_COUNT (-1L)
+#define LIST_MORE LONG_MIN
+#define LIST_COLS 16 // The characters of a line of it, at least.
+
+static double advance(void);
+
+// Adds line s, cut to cols characters with ... for the rest, to the
+// lines t (*len long), of what into of at line *n.
+static void list_put(char **t, size_t *len, long **of, size_t *n, const char *s,
+		     size_t cols, long what)
+{
+	size_t k = strlen(s) + 1;
+	int cut = k - 1 > cols;
+
+	k = cut ? cols + 1 : k;
+	*t = xrealloc(*t, *len + k);
+	memcpy(*t + *len, s, k);
+	if (cut) {
+		memcpy(*t + *len + cols - 3, "...", 4);
+	}
+	*len += k;
+	*of = xrealloc(*of, (*n + 1) * sizeof **of);
+	(*of)[(*n)++] = what;
+}
+
+// The lines of the list of a selection of more than one: its count,
+// then a line a part (its designator and value, as the first line of
+// its box), then a line an item of the viewer's (its line), as many as
+// the window holds, the last then saying how many more, each as wide
+// as half the window at most (cut, with ...); each ending in a 0, n of
+// them, in a new string, and what each is of into *of (a new array);
+// NULL with one or none selected.
+static char *list_lines(struct vg *vg, size_t *n, long **of)
+{
+	size_t total = vg->nsel + vg->nitem;
+	size_t room = (size_t)fmax(2, floor((vg->h - (2 * PAD_Y)) / HELP_LEAD));
+	size_t shown = total + 1 <= room ? total : room - 2;
+	size_t cols = (size_t)fmax(
+		LIST_COLS, floor(((vg->w / 2.0) - (2 * PAD_X)) / advance()));
+	size_t len = 0;
+	size_t done = 0;
+	char *t = NULL;
+	char c[COUNT_LEN];
+
+	if (total < 2) {
+		return NULL;
+	}
+	*n = 0;
+	*of = NULL;
+	// It fits: a number and a word.
+	(void)snprintf(c, sizeof c, "%zu %s", total,
+		       vg->nitem ? "selected" : "parts");
+	list_put(&t, &len, of, n, c, cols, LIST_COUNT);
+	for (size_t p = 0; p < vg->nchosen && done < shown; p++) {
+		size_t nref = 0;
+		char *h = NULL;
+
+		if (!vg->chosen[p]) {
+			continue;
+		}
+		h = part_head(vg, (int)p, &nref);
+		list_put(&t, &len, of, n, h, cols, (long)p);
+		free(h);
+		done++;
+	}
+	for (size_t i = 0; i < vg->nitem && done < shown; i++, done++) {
+		list_put(&t, &len, of, n, vg->item[i].line, cols, -2 - (long)i);
+	}
+	if (done < total) {
+		(void)snprintf(c, sizeof c, "... %zu more", total - done);
+		list_put(&t, &len, of, n, c, cols, LIST_MORE);
+	}
+	return t;
+}
+
+// The lines of the box in the upper right corner (part_info): of the
+// part selected alone (info_lines; *of NULL), or the list of a
+// selection of more than one (list_lines); NULL for neither.  Their
+// number and the width of the box into *n and *w.
+static char *box_lines(struct vg *vg, size_t *n, double *w, size_t *nref,
+		       int *named, long **of)
+{
+	char *t = NULL;
+	const char *e = NULL;
+
+	*of = NULL;
+	*named = 0;
+	*nref = 0;
+	if (vg->nsel == 1 && !vg->nitem) {
+		t = info_lines(vg, n, nref, named);
+	} else {
+		t = list_lines(vg, n, of);
+	}
+	*w = 0;
 	e = t;
-	for (size_t i = 0; i < *n; i++, e += strlen(e) + 1) {
+	for (size_t i = 0; t && i < *n; i++, e += strlen(e) + 1) {
 		*w = fmax(*w, stroke_width(e, VG_CAP) + (2 * PAD_X));
 	}
 	return t;
 }
 
 // The part selected alone in a box in the upper right corner, lines as
-// the help's apart (info_lines); the line copied lately (info_lit)
-// lit.
+// the help's apart, or the list of a selection of more than one
+// (box_lines); the line copied lately (info_lit) lit.
 static void part_info(struct vg *vg)
 {
 	size_t n = 0;
@@ -358,9 +545,11 @@ static void part_info(struct vg *vg)
 	int named = 0;
 	double w = 0;
 	double h = 0;
-	char *t = info_lines(vg, &n, &w, &nref, &named);
+	long *of = NULL;
+	char *t = box_lines(vg, &n, &w, &nref, &named, &of);
 	const char *e = t;
 
+	free(of);
 	if (!t) {
 		return;
 	}
@@ -1638,48 +1827,108 @@ static const char *field_text(const char *s)
 	return s[k] ? s + k + 1 : s + k;
 }
 
+// What a click at x pixels into the first line e of a part's box (its
+// designator nref long) copies: the designator, or past it the value;
+// e cut to it, into a string of e.
+static const char *head_value(char *e, size_t nref, double x)
+{
+	if (x > stroke_width(e, VG_CAP) - stroke_width(e + nref, VG_CAP) +
+			    advance() &&
+	    e[nref]) {
+		return e + nref + strspn(e + nref, " ");
+	}
+	e[nref] = 0;
+	return e;
+}
+
+// What a click on the count of the list of the selection copies: the
+// designator of each part and the name of each item of the viewer's,
+// a line each, in a new string.
+static char *list_all(struct vg *vg)
+{
+	size_t len = 1;
+	char *t = xrealloc(NULL, len);
+
+	*t = 0;
+	for (size_t p = 0; p < vg->nchosen + vg->nitem; p++) {
+		size_t nref = 0;
+		char *h = NULL;
+		const char *v = NULL;
+
+		if (p < vg->nchosen && !vg->chosen[p]) {
+			continue;
+		}
+		if (p < vg->nchosen) {
+			h = part_head(vg, (int)p, &nref);
+			h[nref] = 0;
+			v = h;
+		} else {
+			v = vg->item[p - vg->nchosen].name;
+		}
+		t = xrealloc(t, len + strlen(v) + 1);
+		(void)snprintf(t + len - 1, strlen(v) + 2, "%s\n", v);
+		len += strlen(v) + 1;
+		free(h);
+	}
+	if (len > 1) {
+		t[len - 2] = 0; // No end after the last.
+	}
+	return t;
+}
+
 // A click at pixel (px, py) of the window on the box of the part
 // (part_info): the value of the line there, the designator or the
-// value of the first, the name, or a field's text, copied to PRIMARY
-// and CLIPBOARD, the line lit a while; whether it was on the box.
+// value of the first, the name, or a field's text; on the list of a
+// selection of more than one, a part's designator or value, an item's
+// name (vg_item), or on the count those of all, a line each; copied to
+// PRIMARY and CLIPBOARD, the line lit a while; whether it was on the
+// box.
 static int info_click(struct vg *vg, int px, int py)
 {
 	size_t n = 0;
 	size_t nref = 0;
 	int named = 0;
 	double w = 0;
-	char *t = info_lines(vg, &n, &w, &nref, &named);
+	long *of = NULL;
+	char *t = box_lines(vg, &n, &w, &nref, &named, &of);
 	char *e = t;
+	char *all = NULL;
 	const char *v = NULL;
 	size_t i = 0;
 	int k = (int)floor((py - PAD_Y + (VG_CAP / 3)) / HELP_LEAD);
+	double x = px - (vg->w - w) - PAD_X;
 
 	if (!t || px < vg->w - w ||
 	    py > ((double)n * HELP_LEAD) + (2 * PAD_Y)) {
 		free(t);
+		free(of);
 		return 0;
 	}
 	k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
 	for (i = 0; i < (size_t)k; i++) {
 		e += strlen(e) + 1;
 	}
-	if (!k &&
-	    px - (vg->w - w) - PAD_X > stroke_width(e, VG_CAP) -
-					       stroke_width(e + nref, VG_CAP) +
-					       advance() &&
-	    e[nref]) {
-		v = e + nref + strspn(e + nref, " ");
-	} else if (!k) {
-		v = e;
-		e[nref] = 0;
-	} else {
+	if (of && of[k] == LIST_COUNT) {
+		v = all = list_all(vg);
+	} else if (of && of[k] >= 0) {
+		free(part_head(vg, (int)of[k], &nref));
+		v = head_value(e, nref, x);
+	} else if (of && of[k] != LIST_MORE) {
+		v = vg->item[-2 - of[k]].name;
+	} else if (!of && !k) {
+		v = head_value(e, nref, x);
+	} else if (!of) {
 		v = k == 1 && named ? e : field_text(e);
 	}
-	clip_own(vg, XA_PRIMARY, v, strlen(v));
-	clip_own(vg, a_clipboard, v, strlen(v));
-	vg->info_lit = k;
-	vg->info_until = now_ms() + INFO_LIT_MS;
+	if (v) {
+		clip_own(vg, XA_PRIMARY, v, strlen(v));
+		clip_own(vg, a_clipboard, v, strlen(v));
+		vg->info_lit = k;
+		vg->info_until = now_ms() + INFO_LIT_MS;
+	}
+	free(all);
 	free(t);
+	free(of);
 	return 1;
 }
 
@@ -2237,13 +2486,6 @@ static void frame(struct vg *vg)
 	band(vg);
 	ruler(vg);
 	part_info(vg);
-	if (vg->nsel > 1) {
-		char t[COUNT_LEN];
-
-		// It fits: a number and a word.
-		(void)snprintf(t, sizeof t, "%zu parts", vg->nsel);
-		vg_corner(vg, t);
-	}
 	if (vg->loading) {
 		vg_corner(vg, "Loading...");
 	}
@@ -2683,7 +2925,8 @@ static void wrap(struct vg *vg, const XMotionEvent *e, const int m[4], int *lx,
 }
 
 // A click on a mark of a group (group_at): its parts selected, or with
-// Shift added, and printed as a box prints them; whether it was on one.
+// Shift or Ctrl added, and printed as a box prints them; whether it was
+// on one.
 static int group_click(struct vg *vg, int px, int py)
 {
 	unsigned char *in = NULL;
@@ -2695,7 +2938,7 @@ static int group_click(struct vg *vg, int px, int py)
 	in = xrealloc(NULL, vg->nparts + 1);
 	memset(in, 0, vg->nparts + 1);
 	on = vg->viewer->group_at(vg, px, py, in);
-	if (on && !vg->add) {
+	if (on && !vg->add && !vg->flip_sel) {
 		vg_select(vg, -1);
 	}
 	for (size_t p = 0; on && p < vg->nparts; p++) {
@@ -2704,17 +2947,32 @@ static int group_click(struct vg *vg, int px, int py)
 		}
 	}
 	if (on) {
-		clear_own(vg);
-		report(vg, 0);
+		report(vg);
 	}
 	free(in);
 	return on;
 }
 
+// A click with Ctrl on the viewer's own item, taken in or out (toggle),
+// the selection said if it changed; whether it was not on a part.
+static int toggled(struct vg *vg, int px, int py)
+{
+	size_t was = vg->nitem;
+
+	if (!vg->viewer->toggle || !vg->viewer->toggle(vg, px, py)) {
+		return 0;
+	}
+	if (vg->nitem != was) {
+		report(vg);
+	}
+	return 1;
+}
+
 // A click: on a mark of a group, its parts (group_click); the viewer's
-// own (its bar), or the part there alone, or clear; with Shift, the
-// viewer's own (add_click), or the part there in or out of the
-// selection.
+// own (its bar), or the part there alone, or clear; with Ctrl, the
+// viewer's own item (toggle) or the part there in or out of the
+// selection, the rest kept; with Shift, the viewer's own (add_click),
+// or the part there in or out of the selection.
 static void click(struct vg *vg, int px, int py)
 {
 	struct vg_point w = vg_point_at(vg, px, py);
@@ -2733,24 +2991,26 @@ static void click(struct vg *vg, int px, int py)
 	if (group_click(vg, px, py)) {
 		return;
 	}
-	if (vg->add && vg->viewer->add_click &&
+	if (vg->flip_sel && toggled(vg, px, py)) {
+		return;
+	}
+	if (!vg->flip_sel && vg->add && vg->viewer->add_click &&
 	    vg->viewer->add_click(vg, px, py)) {
 		return;
 	}
-	if (vg->add) {
+	if (vg->add || vg->flip_sel) {
 		int part =
 			vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
 
 		if (part >= 0) {
 			choose(vg, part, !vg_selected(vg, part));
-			clear_own(vg);
-			report(vg, 0);
+			report(vg);
 		}
 	} else if (!vg->viewer->click || !vg->viewer->click(vg, px, py)) {
 		vg_select(vg, vg->viewer->pick(vg, w.x, w.y,
 					       PICK_PIXELS / vg->zoom));
 		if (vg->sel >= 0) {
-			report(vg, 1);
+			report(vg);
 		}
 	}
 }
@@ -2805,8 +3065,9 @@ static int box_parts(struct vg *vg, const double b[4], int cross, int first,
 	return any;
 }
 
-// A left drag let go at (px, py): the parts its box selects are
-// selected, added to those selected with Shift.
+// A left drag let go at (px, py): the parts and the viewer's items its
+// box selects are selected, added to those selected with Shift, or
+// with Ctrl each taken in or out.
 static void select_box(struct vg *vg, int px, int py)
 {
 	struct vg_point a = vg_point_at(vg, vg->ax, vg->ay);
@@ -2824,17 +3085,20 @@ static void select_box(struct vg *vg, int px, int py)
 		memset(in, 0, vg->nparts + 1);
 		(void)box_parts(vg, b, crossing(vg, px), 0, in);
 	}
-	if (!vg->add) {
+	if (!vg->add && !vg->flip_sel) {
 		vg_select(vg, -1);
 	}
 	for (size_t p = 0; p < vg->nparts; p++) {
 		if (in[p]) {
-			choose(vg, (int)p, 1);
+			choose(vg, (int)p,
+			       !vg->flip_sel || !vg_selected(vg, (int)p));
 		}
 	}
 	free(in);
-	clear_own(vg);
-	report(vg, 0);
+	if (vg->viewer->box) {
+		vg->viewer->box(vg, b, crossing(vg, px), vg->flip_sel);
+	}
+	report(vg);
 }
 
 void vg_fit(struct vg *vg, const double box[4])
@@ -2856,8 +3120,8 @@ static int centered(const struct vg *vg, double x, double y)
 	       fabs(y - vg->y) * vg->zoom <= CENTER_PIXELS;
 }
 
-// The box of the parts selected, or with none of the viewer's own
-// selection (own_box); empty for none.
+// The box of the parts selected and of the viewer's own items
+// (own_box); empty for none.
 static void chosen_box(struct vg *vg, double b[4])
 {
 	b[0] = b[1] = FAR;
@@ -2873,7 +3137,7 @@ static void chosen_box(struct vg *vg, double b[4])
 			b[j] = j < 2 ? fmin(b[j], o[j]) : fmax(b[j], o[j]);
 		}
 	}
-	if (!vg->nsel && vg->viewer->own_box) {
+	if (vg->nitem && vg->viewer->own_box) {
 		vg->viewer->own_box(vg, b);
 	}
 }
@@ -3379,40 +3643,42 @@ static void jump(struct vg *vg)
 	}
 }
 
-// Prints the parts selected, as a click or a box does: one alone as
-// select NAME; else select, then add NAME for each.
-static void report_all(struct vg *vg)
-{
-	report(vg, vg->nsel == 1);
-}
-
-// The name of the net the viewer has selected, NULL for none.
+// The name of the net of the one item the viewer has selected, NULL for
+// none.
 static const char *own_net(struct vg *vg)
 {
-	return vg->viewer->net_of ? vg->viewer->net_of(vg) : NULL;
+	return vg_alone(vg) && vg->viewer->net_of ? vg->viewer->net_of(vg) :
+						    NULL;
 }
 
 // Match k of the search found, selected as a click or net NAME selects
 // it, printed (unless it is already the selection alone), and
-// centered.
+// centered.  The viewer's items selected before the search are kept
+// aside, the first time, for Esc.
 static void pick_match(struct vg *vg, long k)
 {
 	int m = vg->match[k];
 	const char *was = own_net(vg);
 	const char *name = m < 0 ? vg_net_name(vg, -1 - m) : NULL;
-	int same = m >= 0 ? vg->nsel == 1 && vg->sel == m :
-			    !vg->nsel && was && !strcmp(was, name);
+	int same = m >= 0 ? vg->nsel == 1 && vg->sel == m && !vg->nitem :
+			    was && !strcmp(was, name);
 
 	vg->found = k;
+	if (vg->searching && !vg->was_items) {
+		vg->was_item = vg->item;
+		vg->nwas_item = vg->nitem;
+		vg->item = NULL;
+		vg->nitem = 0;
+		vg->was_items = 1;
+	}
 	vg_select(vg, m >= 0 ? m : -1);
-	clear_own(vg);
 	if (name && vg->viewer->net) {
 		vg->viewer->net(vg, name);
 	}
 	if (!same && name) {
 		vg_report_net(vg, name);
 	} else if (!same) {
-		report(vg, 1);
+		report(vg);
 	}
 	jump(vg);
 }
@@ -3434,11 +3700,22 @@ static void search_update(struct vg *vg)
 	search_light(vg);
 }
 
+// The viewer's items kept aside by a search (pick_match) freed.
+static void was_free(struct vg *vg)
+{
+	for (size_t i = 0; i < vg->nwas_item; i++) {
+		item_free(vg, &vg->was_item[i]);
+	}
+	free(vg->was_item);
+	vg->was_item = NULL;
+	vg->nwas_item = 0;
+	vg->was_items = 0;
+}
+
 // /: a search begins, the selection and the view kept for Esc.
 static void search_start(struct vg *vg)
 {
-	const char *net = NULL;
-
+	was_free(vg);
 	vg->before = xrealloc(vg->before, vg->nchosen + 1);
 	if (vg->nchosen) {
 		memcpy(vg->before, vg->chosen, vg->nchosen);
@@ -3448,9 +3725,6 @@ static void search_start(struct vg *vg)
 	vg->was[1] = vg->y;
 	vg->was[2] = vg->zoom;
 	vg->was_page = vg->viewer->page ? vg->viewer->page(vg, -1) : 0;
-	free(vg->was_net);
-	net = own_net(vg);
-	vg->was_net = net ? xstrdup(net) : NULL;
 	vg->searching = 1;
 	*vg->find = 0;
 	*vg->said = 0;
@@ -3459,23 +3733,30 @@ static void search_start(struct vg *vg)
 	search_index(vg);
 }
 
-// Esc: the search cancelled, the selection and the view as before it
-// (a track or a zone selected comes back as its net), the selection
-// printed again so the other viewer follows back.
+// Esc: the search cancelled, the selection and the view as before it,
+// the selection printed again so the other viewer follows back.
 static void search_cancel(struct vg *vg)
 {
 	vg->searching = 0;
 	*vg->said = 0;
 	vg_free(vg, &vg->find_file);
-	vg_select(vg, -1);
-	clear_own(vg);
+	if (vg->was_items) {
+		vg_select(vg, -1);
+		vg->item = vg->was_item;
+		vg->nitem = vg->nwas_item;
+		vg->was_item = NULL;
+		vg->nwas_item = 0;
+		vg->was_items = 0;
+	}
+	if (vg->chosen) {
+		memset(vg->chosen, 0, vg->nchosen);
+	}
+	vg->nsel = 0;
+	vg->sel = -1;
 	for (size_t i = 0; i < vg->nbefore; i++) {
 		if (vg->before[i]) {
 			choose(vg, (int)i, 1);
 		}
-	}
-	if (!vg->nsel && vg->was_net && vg->viewer->net) {
-		vg->viewer->net(vg, vg->was_net);
 	}
 	if (vg->viewer->page) {
 		(void)vg->viewer->page(vg, vg->was_page);
@@ -3483,11 +3764,7 @@ static void search_cancel(struct vg *vg)
 	vg->x = vg->was[0];
 	vg->y = vg->was[1];
 	vg->zoom = vg->was[2];
-	if (!vg->nsel && vg->was_net) {
-		vg_report_net(vg, vg->was_net);
-	} else {
-		report_all(vg);
-	}
+	report(vg);
 }
 
 // A key while a search is typed: a character added, BackSpace one
@@ -3504,6 +3781,7 @@ static void search_key(struct vg *vg, KeySym k)
 
 		vg->searching = 0;
 		vg_free(vg, &vg->find_file);
+		was_free(vg);
 		vg_jumped(vg, from);
 		if (!vg->nmatch && n) { // Said till the next key or click.
 			(void)snprintf(vg->said, sizeof vg->said,
@@ -3613,28 +3891,29 @@ static void watch(struct vg *vg)
 }
 
 // A command of stdin: of the other viewer, or of a script.  What it
-// selects is not printed, so two viewers do not echo each other.  A
-// part or a net selected clears the viewer's own (a net, a track).
+// selects is not printed, so two viewers do not echo each other.
+// select and net NAME clear the selection first; add NAME and add net
+// NAME add to it.
 static void command(struct vg *vg, const char *s)
 {
 	if (!strcmp(s, "select")) {
 		vg_select(vg, -1);
-		clear_own(vg);
 	} else if (!strncmp(s, "select ", strlen("select "))) {
 		vg_select(vg, vg_part(vg, s + strlen("select ")));
-		clear_own(vg);
 	} else if (!strncmp(s, "net ", strlen("net "))) {
 		struct vg_place from = vg_here(vg);
 
 		vg_select(vg, -1);
-		clear_own(vg);
 		if (vg->viewer->net) {
 			vg->viewer->net(vg, s + strlen("net "));
 		}
 		vg_jumped(vg, from);
+	} else if (!strncmp(s, "add net ", strlen("add net "))) {
+		if (vg->viewer->net) {
+			vg->viewer->net(vg, s + strlen("add net "));
+		}
 	} else if (!strncmp(s, "add ", strlen("add "))) {
 		choose(vg, vg_part(vg, s + strlen("add ")), 1);
-		clear_own(vg);
 	} else if (!strcmp(s, "center")) {
 		center(vg, 1);
 	} else if (!strncmp(s, "shot ", strlen("shot "))) {
@@ -3697,6 +3976,7 @@ static void press(struct vg *vg, const XButtonEvent *e)
 	vg->lx = vg->ax = e->x;
 	vg->ly = vg->ay = e->y;
 	vg->add = (e->state & (unsigned)ShiftMask) != 0;
+	vg->flip_sel = (e->state & (unsigned)ControlMask) != 0;
 	monitor(vg, e->x_root, e->y_root, vg->mon);
 }
 
@@ -3918,24 +4198,31 @@ static int sel_write(const struct vg *vg, const char *text)
 }
 
 // The selection the file tells of, as a text: the parts selected, by
-// index, then the net of the viewer's own.
+// index, then the viewer's items, by kind, numbers and name.
 static char *sel_key(struct vg *vg)
 {
-	const char *net = own_net(vg);
-	const char *item = vg->viewer->own_item ? vg->viewer->own_item(vg) :
-						  NULL;
-	size_t n = (vg->nsel * ((3 * sizeof(size_t)) + 1)) + 3 +
-		   (net ? strlen(net) : 0) + (item ? strlen(item) : 0);
-	char *k = xrealloc(NULL, n);
+	enum { NUMS = 3 * ((3 * sizeof(long)) + 2) }; // Room for three.
+	size_t n = (vg->nsel * ((3 * sizeof(size_t)) + 1)) + 2;
+	char *k = NULL;
 	size_t at = 0;
 
+	for (size_t i = 0; i < vg->nitem; i++) {
+		n += NUMS + strlen(vg->item[i].name) + 1;
+	}
+	k = xrealloc(NULL, n);
+	*k = 0;
 	for (size_t i = 0; i < vg->nchosen; i++) {
 		if (vg->chosen[i]) {
 			at += (size_t)snprintf(k + at, n - at, "%zu ", i);
 		}
 	}
-	(void)snprintf(k + at, n - at, "\n%s\n%s", net ? net : "",
-		       item ? item : "");
+	at += (size_t)snprintf(k + at, n - at, "\n");
+	for (size_t i = 0; i < vg->nitem; i++) {
+		const struct vg_item *it = &vg->item[i];
+
+		at += (size_t)snprintf(k + at, n - at, "%d %ld %ld %s\n",
+				       it->kind, it->a, it->b, it->name);
+	}
 	return k;
 }
 
@@ -3952,18 +4239,7 @@ static void sel_keep(struct vg *vg)
 	key = sel_key(vg);
 	if (!vg->nsaying && (!vg->told_key || strcmp(key, vg->told_key))) {
 		vg->quiet = 1;
-		if (vg->nsel) {
-			report(vg, vg->nsel == 1);
-		}
-		if (vg->viewer->retell) {
-			vg->viewer->retell(vg);
-		} else {
-			const char *net = own_net(vg);
-
-			if (net) {
-				vg_report_net(vg, net);
-			}
-		}
+		report(vg);
 		vg->quiet = 0;
 	}
 	if (vg->nsaying || !vg->told_key || strcmp(key, vg->told_key)) {

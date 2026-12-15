@@ -10,8 +10,10 @@
 // is what schview and pcbview share: the window, the view, the mouse,
 // the common keys and commands, the selection (by a click, or by a box
 // of a left drag: to the right a window, the parts wholly inside, to the
-// left a crossing, the parts it meets; labels aside), the stdin of
-// cross-probing, and the notes the user leaves (o) in a file.
+// left a crossing, the parts it meets; labels aside; Ctrl toggles), the
+// stdin of cross-probing, and the notes the user leaves (o) in a file.
+// The selection holds parts, and items of the viewer's own (a track, a
+// text), as many of each as wanted.
 
 #ifndef VECGL_H
 #define VECGL_H
@@ -67,6 +69,18 @@ struct vg_file {
 struct vg;
 struct vg_search;
 
+// An item of the viewer's own in the selection (a track, a net, a
+// text): its kind and what it is (the viewer's numbers, a layer and an
+// index), what a click on its line of the list of the selection copies
+// (a net's name, a source), that line, and what the viewer keeps of it
+// (its drawing).
+struct vg_item {
+	int kind;
+	long a, b;
+	char *name, *line;
+	void *own;
+};
+
 // A place of the view: its page (the viewer's page, -1 none) and the
 // view, its middle and zoom.
 struct vg_place {
@@ -90,20 +104,29 @@ struct vg_viewer {
 	// A click with Shift: the viewer's own (a net); 0 for the part
 	// there in or out of the selection.
 	int (*add_click)(struct vg *vg, int x, int y);
+	// A click with Ctrl: the viewer's own item there in or out of the
+	// selection (vg_item_add, vg_item_drop), the rest kept; 0 for the
+	// part there in or out, if a click there would select the part.
+	int (*toggle)(struct vg *vg, int x, int y);
+	// A box b of a drag (cross: a crossing) takes the viewer's own items
+	// it holds into the selection, or with flip in or out of it.
+	void (*box)(struct vg *vg, const double b[4], int cross, int flip);
+	// Says item it as a click on it says it (vg_say); in a selection of
+	// more than it, vg_report_net says its net "add net NAME".
+	void (*tell)(struct vg *vg, const struct vg_item *it);
+	// Frees what the viewer keeps of an item (own) as it leaves.
+	void (*item_free)(struct vg *vg, struct vg_item *it);
 	int (*move)(struct vg *vg, int x, int y);
 	void (*reload)(struct vg *vg); // F5: the files again, the view kept.
-	// Parts added to the selection clear the viewer's own (a net, a
-	// track), and a box selects in the files it shows (all, if NULL):
-	// first in those of them first takes (a side of a board), in all
-	// if none is there.
-	void (*clear)(struct vg *vg);
+	// A box selects in the files it shows (all, if NULL): first in
+	// those of them first takes (a side of a board), in all if none is
+	// there.
 	int (*shows)(struct vg *vg, const struct vg_file *f);
 	int (*first)(struct vg *vg, const struct vg_file *f);
 	// Before c, C or center, the view turns to where the parts selected
 	// are, or with none the viewer's own selection (a sheet's page), if
-	// NULL nothing.  With no part selected, c centers the box of the
-	// viewer's own selection (a net, a track), as own_box grows it from
-	// empty, if not NULL.
+	// NULL nothing.  c centers the box of the parts and of the viewer's
+	// own items (a net, a track), as own_box grows it, if not NULL.
 	void (*seek)(struct vg *vg);
 	void (*own_box)(const struct vg *vg, double b[4]);
 	// F fits the view to the box of the selection (as c centers it),
@@ -113,19 +136,16 @@ struct vg_viewer {
 	// The page shown (a sheet's), or with p 0 or more page p shown
 	// as it was, for Esc of a search; NULL for none.
 	long (*page)(struct vg *vg, long p);
-	// The name of the net selected (whole, or a track's or a zone's),
-	// NULL for none: what Esc of a search selects again.
+	// The name of the net of the one item selected (whole, or a track's
+	// or a zone's), NULL for none.
 	const char *(*net_of)(const struct vg *vg);
-	// The viewer's own item selected that is of no net (a text), as a
-	// text, so the file of the selection follows it; NULL for none.
-	const char *(*own_item)(const struct vg *vg);
 	// Whether pixel (px, py) is on a mark of a group of parts (a note's
 	// badge), its parts set in in (a flag a part, nparts + 1): a click
 	// there selects them, Shift adds them.
 	int (*group_at)(struct vg *vg, int px, int py, unsigned char *in);
-	// The command "net NAME": the net of the name selected, the parts
-	// and the viewer's own cleared before; a name of no net selects
-	// nothing.  It prints nothing.
+	// The commands "net NAME" (the selection cleared before) and "add
+	// net NAME": the net of the name added to the selection, if not in
+	// it; a name of no net adds nothing.  It prints nothing.
 	void (*net)(struct vg *vg, const char *name);
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
@@ -136,10 +156,6 @@ struct vg_viewer {
 	// For the file of the selection: what the viewer shows, a line into
 	// s of size n ("page N", "view top"); NULL for none.
 	void (*where)(const struct vg *vg, char *s, size_t n);
-	// Its own selection (a net, a wire) said again by vg_say, as a
-	// click says it, when it changed unsaid (by a command); NULL: its
-	// net_of, as "net NAME".
-	void (*retell)(struct vg *vg);
 	// What a click at pixel (px, py) would select, said by vg_say as
 	// the click says it but nothing selected (a note's under); returns
 	// 0 for a part of vgview's pick to say, if any; NULL: that alone.
@@ -221,13 +237,18 @@ struct vg {
 	char unknown_word[VG_WORD_LEN];
 	double fit_box[4];
 	// The parts selected: a flag a part, for nchosen parts, and how
-	// many are set.
+	// many are set; the viewer's own items selected, in the order they
+	// came, nitem of them; while the selection is said, whether it is
+	// of more than one (vg_report_net).
 	unsigned char *chosen;
 	size_t nchosen, nsel;
+	struct vg_item *item;
+	size_t nitem;
+	int many;
 	// A drag: the button down, whether it moved, the last point and the
 	// monitor of the pointer, the point it started at, and whether Shift
-	// was down (it adds to the selection).
-	int down, moved, lx, ly, mon[4], ax, ay, add;
+	// was down (it adds to the selection) or Ctrl (it toggles).
+	int down, moved, lx, ly, mon[4], ax, ay, add, flip_sel;
 	// The picture of the drawing while a button is down, without what
 	// is drawn over it, larger than the window by a margin mx, my on
 	// each side: the framebuffer it is drawn in (multisampled as the
@@ -271,7 +292,8 @@ struct vg {
 	// matches in order (a part p as p, a net n as -1 - n), the one found
 	// (-1 none), the index of the parts and nets (designators, texts),
 	// the parts and the net selected and the view before it, and the
-	// text found, lit.
+	// text found, lit; the viewer's own items before it, once a match
+	// took their place (was_items).
 	int searching;
 	char find[VG_FIND_LEN];
 	// What a search that found nothing says ("" none).
@@ -284,7 +306,9 @@ struct vg {
 	size_t nbefore;
 	double was[3]; // The view before it: x, y, zoom; and its page.
 	long was_page;
-	char *was_net;
+	struct vg_item *was_item;
+	size_t nwas_item;
+	int was_items;
 	// The places before the jumps, the last on top (Alt+BackSpace).
 	struct vg_place back[VG_BACK];
 	size_t nback;
@@ -357,7 +381,7 @@ void vg_setup(struct vg *vg, void *user);
 // loop writes it whenever it would say other than it does: a line
 // "time" (UTC), the viewer's where, then what the selection said on
 // stdout (vg_say), or with that stale the selection said anew (the
-// parts, and retell), or "none"; to a file beside it, then renamed.
+// parts and the items), or "none"; to a file beside it, then renamed.
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v);
 // Frees what f holds, on the GPU and off it, and empties it.
 void vg_free(struct vg *vg, struct vg_file *f);
@@ -405,13 +429,20 @@ void vg_net_box(const struct vg_file *f, int n, double b[4]);
 // aside, touches box b; a width in pixels is px units a pixel.
 void vg_touching(const struct vg_file *f, const double b[4], double px,
 		 unsigned char *hit);
+// Whether the segment from a to c, hw wide each side, is in box b: wholly
+// inside it, or with cross touching it.
+int vg_seg_in(const double a[2], const double c[2], double hw,
+	      const double b[4], int cross);
+// Whether box o is in box b: wholly inside it, or with cross touching it.
+int vg_box_in(const double o[4], const double b[4], int cross);
 // What the files read say of the part: the first designator and the
 // first fields, "KEY TEXT" lines, any file gives (NULL for none).
 void vg_about(const struct vg *vg, int part, const char **ref,
 	      const char **fields);
 // Whether the part is selected.
 int vg_selected(const struct vg *vg, int part);
-// Selects the part alone; -1 clears the selection.
+// Selects the part alone, the viewer's items cleared; -1 clears the
+// selection.
 void vg_select(struct vg *vg, int part);
 // Makes the shader of the segments (in a context of OpenGL).
 void vg_init(struct vg *vg);
@@ -432,8 +463,20 @@ int vg_net_record(struct vg *vg, char *s);
 // The index of the net of the name, -1 for none (none added).
 int vg_net_find(const struct vg *vg, const char *s);
 // Prints the net selected here for the other viewer, "net NAME", on
-// stdout; nothing for a name "".
+// stdout, or while a selection of more than one is said "add net NAME";
+// nothing for a name "".
 void vg_report_net(struct vg *vg, const char *name);
+// The index of the item of the kind and numbers selected, -1 none.
+long vg_item_find(const struct vg *vg, int kind, long a, long b);
+// Adds an item to the selection: name and line copied, own the
+// viewer's (item_free frees it).
+void vg_item_add(struct vg *vg, int kind, long a, long b, const char *name,
+		 const char *line, void *own);
+// Takes item i out of the selection; all of them.
+void vg_item_drop(struct vg *vg, size_t i);
+void vg_items_clear(struct vg *vg);
+// Whether the selection is one item of the viewer's own alone, no part.
+int vg_alone(const struct vg *vg);
 // Prints what is selected on stdout, as printf, and keeps it for the
 // file of the selection (vg_start); while vg->quiet, keeps it alone.
 void vg_say(struct vg *vg, const char *fmt, ...);

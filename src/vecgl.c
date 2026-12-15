@@ -1262,6 +1262,25 @@ static int run_meets(const struct vg_file *f, const struct vg_run *r,
 	return 0;
 }
 
+int vg_seg_in(const double a[2], const double c[2], double hw,
+	      const double b[4], int cross)
+{
+	if (cross) {
+		return seg_box_dist(a, c, b) <= hw;
+	}
+	return fmin(a[0], c[0]) - hw >= b[0] && fmin(a[1], c[1]) - hw >= b[1] &&
+	       fmax(a[0], c[0]) + hw <= b[2] && fmax(a[1], c[1]) + hw <= b[3];
+}
+
+int vg_box_in(const double o[4], const double b[4], int cross)
+{
+	if (cross) {
+		return o[0] <= b[2] && o[2] >= b[0] && o[1] <= b[3] &&
+		       o[3] >= b[1];
+	}
+	return o[0] >= b[0] && o[1] >= b[1] && o[2] <= b[2] && o[3] <= b[3];
+}
+
 void vg_touching(const struct vg_file *f, const double b[4], double px,
 		 unsigned char *hit)
 {

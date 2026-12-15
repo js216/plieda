@@ -25,7 +25,13 @@
 // out of the pads of its pins, a click on an item of a silkscreen shown
 // (the strokes of a text or silk statement, its vec(5) source bracket,
 // or a line of a footprint's) selects it alone, brightened, and prints
-// "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  Where parts
+// "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  A click
+// with Ctrl takes what a click there selects in or out of the
+// selection, the rest kept, and a box takes the tracks, vias, silk
+// items of the board's statements and zones (in a window) it holds with
+// the parts; a selection of more than one prints "select", "add NAME"
+// of each part, then each other item as a click on it prints it, a
+// net's "net NAME" as "add net NAME" (vecgl.h).  Where parts
 // of both sides of the board are, a click or a box takes the side's seen, or
 // the other's if a layer of it (F.* the top, B.* the bottom) was raised
 // by a layer key with Shift above any raised of the side seen; of the
@@ -52,8 +58,9 @@
 // and hidden; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
-// are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" (the
-// net brightened whole: its pads, tracks, vias and zones), and
+// are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" and
+// "add net NAME" (the net brightened whole: its pads, tracks, vias and
+// zones), and
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
 // "layer topsilk", "layer bottomsilk", "layer edge",
 // "layer drill", "layer all", "layer none", "courtyard", "zones fill",
@@ -260,12 +267,11 @@ struct silk_item {
 // A layer: its file, shown or not (and before the key 0), the key that
 // shows it (0: always shown), its side (1 the top, a layer F.*, -1 the
 // bottom, B.*, 0 neither), its color and opacity, its names (copper
-// only), its items (silkscreen only), and the zones of the net
-// selected whole, as sel_file holds a zone's.  Shown, was and rank are
+// only), and its items (silkscreen only).  Shown, was and rank are
 // of the view showing, the layers' or the realistic; oshown, owas and
 // orank the same of the other, each view keeping its own.
 struct layer {
-	struct vg_file f, netz;
+	struct vg_file f;
 	int shown, was, key, side, oshown, owas;
 	size_t rank; // Its place in the order of drawing, the highest on top.
 	size_t orank;
@@ -275,19 +281,30 @@ struct layer {
 	size_t nitems;
 };
 
-// The board shown: the viewer; the layers, their files; the track or
-// the zone selected: its layer (or -1), whether a zone, the text of the
-// corner, and the file of its lines, or of the zone's copper and of what
-// clears it, drawn brightened over its layer; whether the bar and the
-// outline show, the layer key hovered, the runs drawn (r0 up to r1) and
-// the layer drawn; the
+// The kinds of the items of the selection (vecgl.h), a the layer and b
+// the index in it: a track, a via, a zone, an item of a silkscreen; and
+// a net whole (a its index, vg_net; b 0).  A part, vgview's, is none of
+// them: what hit returns for one.
+enum { ITEM_TRACK, ITEM_VIA, ITEM_ZONE, ITEM_SILK, ITEM_NET, ITEM_PART };
+
+// What the viewer keeps of an item: the file of a track's line, a via's
+// disk or a silk item's strokes, or of a zone's copper and of what
+// clears it, drawn brightened over its layer; of a net whole, its zones
+// on each layer, a file a layer.
+struct own {
+	struct vg_file f;
+	struct vg_file *netz;
+};
+
+// The board shown: the viewer; the layers, their files; whether the bar
+// and the outline show, the layer key hovered, the runs drawn (r0 up to
+// r1) and the layer drawn; the
 // color of the names drawn; the rank above all: each Shift of a layer
 // key gives its layers the next, so they go on top and the rest keep
 // their order; the names of the vias, once for all the layers;
-// whether the key 0 shows the layer on top alone; and whether a net is
-// selected whole (by "net NAME", the text of the corner
-// in sel_net), its index (vg_net, -1 for a net of zones alone); of each
-// layer, its place in the order of the files seen from below (the
+// whether the key 0 shows the layer on top alone; the nets selected
+// whole, a flag a net (vg_net), nlit of them, set as a frame begins; of
+// each layer, its place in the order of the files seen from below (the
 // layers of a side or of copper reversed among themselves, the others
 // kept), and the layers by their ranks, as they are seen, from the
 // lowest.
@@ -296,18 +313,15 @@ struct pcbv {
 	struct layer *ls;
 	size_t nls;
 	char **paths;
-	long sel_layer;
-	int sel_zone;
-	char sel_net[NET_LEN];
-	char own_net[NET_NAME_LEN]; // The net of what is selected.
-	struct vg_file sel_file;
 	int bar_on, outline, hover;
 	size_t r0, r1;
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
 	struct vg_file via_names[2][NAMES];
-	int solo, whole, net;
+	int solo;
+	unsigned char *lit;
+	size_t nlit;
 	size_t *mirror, *order;
 	// The realistic view (r) on; while it draws, the colors of the
 	// layers plain (a part selected not brightened), and the bits of the
@@ -397,6 +411,12 @@ static int dark(const struct vg *vg, const struct vg_run *r)
 	return r->dark;
 }
 
+// Whether net n (-1 none) is selected whole.
+static int whole(const struct pcbv *pv, int n)
+{
+	return n >= 0 && (size_t)n < pv->nlit && pv->lit[n];
+}
+
 // KiCad's color of a selected item: brightened by a factor that grows
 // with the brightness, or where that changes little, darkened with its
 // blue raised.
@@ -426,9 +446,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 	const double *c = r->via ? via_hole : pv->now->rgba;
 	double s[3];
 	double br = (c[0] * LUMA_R) + (c[1] * LUMA_G) + (c[2] * LUMA_B);
-	int lit = !pv->plain &&
-		  (vg_selected(&pv->vg, r->part) ||
-		   (pv->whole && r->net >= 0 && r->net == pv->net && !r->zone));
+	int lit = !pv->plain && (vg_selected(&pv->vg, r->part) ||
+				 (whole(pv, r->net) && !r->zone));
 
 	brighten(c, s);
 	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, pv->now->rgba[3]);
@@ -607,7 +626,7 @@ static int over_zone(const struct vg *vg, const struct vg_run *r)
 	return r->dark && !r->zone && !r->edge;
 }
 
-// The zone selected of layer l, of file f (sel_file, or the layer's
+// The zone selected of layer l, of file f (an item's, or the layer's
 // zones of the net selected), its copper as its layer draws it (its
 // clear runs first into the stencil), brightened over its layer, and
 // the pads, tracks and vias of its layer over it again.
@@ -753,27 +772,31 @@ static void zone_edges(struct pcbv *pv)
 	glEnable(GL_STENCIL_TEST);
 }
 
-// The track, via or zone selected, brightened over its layer, and the zones
-// of the net selected whole.
+// The tracks, vias, zones and silk items selected, each brightened over
+// its layer, and the zones of the nets selected whole.
 static void draw_selected(struct pcbv *pv)
 {
-	if (pv->vg.sel >= 0) {
-		pv->sel_layer = -1; // A part selected since.
-	}
-	if (pv->sel_layer >= 0 && pv->sel_zone && pv->ls[pv->sel_layer].shown) {
-		draw_zone(pv, (size_t)pv->sel_layer, &pv->sel_file);
-	} else if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
-		glDisable(GL_STENCIL_TEST);
-		glDepthRange(depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN),
-			     depth_of(pv, (size_t)pv->sel_layer, SEL_WITHIN));
-		glDepthMask(GL_FALSE);
-		pv->now = &pv->ls[pv->sel_layer];
-		vg_draw(&pv->vg, &pv->sel_file, dark, bright);
-		glEnable(GL_STENCIL_TEST);
-	}
-	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
-		if (pv->ls[i].shown && pv->ls[i].netz.nrun) {
-			draw_zone(pv, i, &pv->ls[i].netz);
+	for (size_t k = 0; k < pv->vg.nitem; k++) {
+		const struct vg_item *it = &pv->vg.item[k];
+		const struct own *o = it->own;
+		size_t l = (size_t)it->a;
+
+		if (it->kind == ITEM_NET) {
+			for (size_t i = 0; i < pv->nls; i++) {
+				if (pv->ls[i].shown && o->netz[i].nrun) {
+					draw_zone(pv, i, &o->netz[i]);
+				}
+			}
+		} else if (pv->ls[l].shown && it->kind == ITEM_ZONE) {
+			draw_zone(pv, l, &o->f);
+		} else if (pv->ls[l].shown) {
+			glDisable(GL_STENCIL_TEST);
+			glDepthRange(depth_of(pv, l, SEL_WITHIN),
+				     depth_of(pv, l, SEL_WITHIN));
+			glDepthMask(GL_FALSE);
+			pv->now = &pv->ls[l];
+			vg_draw(&pv->vg, &o->f, dark, bright);
+			glEnable(GL_STENCIL_TEST);
 		}
 	}
 }
@@ -952,8 +975,7 @@ static int lit_run(const struct vg *vg, const struct vg_run *r)
 	const struct pcbv *pv = vg->user;
 
 	return r->dark && !r->edge &&
-	       (vg_selected(vg, r->part) ||
-		(pv->whole && r->net >= 0 && r->net == pv->net && !r->zone));
+	       (vg_selected(vg, r->part) || (whole(pv, r->net) && !r->zone));
 }
 
 static void lit_ink(struct vg *vg, const struct vg_run *r)
@@ -974,13 +996,10 @@ static void real_lit(struct pcbv *pv, const struct vg_file *f)
 }
 
 // What is selected over the board: the parts selected (their pads,
-// silkscreen and courtyards, either side), the net selected whole, the
-// track, via or zone selected.
+// silkscreen and courtyards, either side), the nets selected whole, the
+// tracks, vias, zones and silk items selected.
 static void real_selected(struct pcbv *pv)
 {
-	if (pv->vg.sel >= 0) {
-		pv->sel_layer = -1; // A part selected since.
-	}
 	for (size_t i = 0; i < pv->nls; i++) {
 		int k = pv->ls[i].key;
 
@@ -990,12 +1009,17 @@ static void real_selected(struct pcbv *pv)
 	}
 	glEnable(GL_STENCIL_TEST);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-	if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
-		real_lit(pv, &pv->sel_file);
-	}
-	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
-		if (pv->ls[i].shown && pv->ls[i].netz.nrun) {
-			real_lit(pv, &pv->ls[i].netz);
+	for (size_t k = 0; k < pv->vg.nitem; k++) {
+		const struct vg_item *it = &pv->vg.item[k];
+		const struct own *o = it->own;
+
+		for (size_t i = 0; it->kind == ITEM_NET && i < pv->nls; i++) {
+			if (pv->ls[i].shown && o->netz[i].nrun) {
+				real_lit(pv, &o->netz[i]);
+			}
+		}
+		if (it->kind != ITEM_NET && pv->ls[it->a].shown) {
+			real_lit(pv, &o->f);
 		}
 	}
 }
@@ -1113,6 +1137,18 @@ static void draw(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
 
+	// The nets selected whole, for color and lit_run.
+	pv->lit = xrealloc(pv->lit, vg->nnets + 1);
+	pv->nlit = vg->nnets;
+	memset(pv->lit, 0, vg->nnets + 1);
+	for (size_t k = 0; k < vg->nitem; k++) {
+		long n = vg->item[k].a;
+
+		if (vg->item[k].kind == ITEM_NET && n >= 0 &&
+		    (size_t)n < pv->nlit) {
+			pv->lit[n] = 1;
+		}
+	}
 	if (pv->real) {
 		real_draw(pv);
 		return;
@@ -1237,10 +1273,10 @@ static void overlay(struct vg *vg)
 	double cw = key_w();
 	double ch = KEY_H;
 
-	// The net of the selected track, zone or net, in the upper right
-	// corner.
-	if (pv->sel_layer >= 0 || pv->whole) {
-		vg_corner(&pv->vg, pv->sel_net);
+	// The track, via, zone, silk item or net selected alone, in the
+	// upper right corner: its line.
+	if (vg_alone(vg)) {
+		vg_corner(&pv->vg, vg->item[0].line);
 	}
 
 	for (int i = 0; pv->bar_on && i < n; i++) {
@@ -1907,15 +1943,6 @@ static int pick(const struct vg *vg, double x, double y, double tol)
 	return best;
 }
 
-// The net selected whole cleared, its zones freed.
-static void drop_net(struct pcbv *pv)
-{
-	pv->whole = 0;
-	for (size_t i = 0; i < pv->nls; i++) {
-		vg_free(&pv->vg, &pv->ls[i].netz);
-	}
-}
-
 // Shows or hides the layers of a key, or all (a) or none (A), or draws
 // the zones the other way.
 static int key(struct vg *vg, KeySym k)
@@ -1932,10 +1959,8 @@ static int key(struct vg *vg, KeySym k)
 		pv->vg.flip = k == XK_Next;
 		return 1;
 	}
-	// Esc clears the track and its net too.
+	// Esc: the selection is cleared (vgview's).
 	if (k == XK_Escape) {
-		pv->sel_layer = -1;
-		drop_net(pv);
 		return 1;
 	}
 	// r: the realistic view, or the layers again.
@@ -2270,62 +2295,86 @@ static int zone_file(struct pcbv *pv, const struct names *nm, const char *net,
 	return 1;
 }
 
-// Selects zone z of layer l (zone_file), CLASS:NET and the layer in the
-// corner.
-static void select_zone(struct pcbv *pv, size_t l, int z)
+// A new own of an item, empty.
+static struct own *own_new(void)
 {
-	const struct zone *zn = &pv->ls[l].names->zones[z];
-	const char *c = class_of(pv, zn->net);
-	char layer[LAYER_LEN];
+	struct own *o = calloc(1, sizeof *o);
 
-	if (!zone_file(pv, pv->ls[l].names, zn->net, z, &pv->sel_file)) {
-		return;
+	if (!o) {
+		out_of_memory();
 	}
-	pv->sel_layer = (long)l;
-	pv->sel_zone = 1;
-	xsnprintf(pv->own_net, "%s", zn->net);
-	vg_layer(pv->paths[l], layer, sizeof layer);
-	// A text too long for the corner is cut.
-	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s  zone on %s", c,
-		     *c ? ":" : "", zn->net, layer) < 0) {
-		*pv->sel_net = 0;
-	}
+	return o;
 }
 
-// "net NAME": the net selected whole, its pads, tracks and vias drawn
-// brightened (color), and its zones, of each layer, as a zone selected
-// is; CLASS:NET in the corner.  A name of no net selects nothing.
+// Frees what an item keeps: its file, or a net's zones.
+static void item_free(struct vg *vg, struct vg_item *it)
+{
+	const struct pcbv *pv = vg->user;
+	struct own *o = it->own;
+
+	if (!o) {
+		return;
+	}
+	vg_free(vg, &o->f);
+	for (size_t i = 0; o->netz && i < pv->nls; i++) {
+		vg_free(vg, &o->netz[i]);
+	}
+	free(o->netz);
+	free(o);
+}
+
+// Reads what out draws (a track, a via or a silk item) into f.
+static void read_drawn(struct pcbv *pv, struct vg_file *f, FILE *out)
+{
+	if (!stream_rewind(out)) {
+		no_temp();
+	}
+	vg_load_stream(&pv->vg, f, out, -1);
+	(void)fclose(out);
+}
+
+// "net NAME", "add net NAME": the net added to the selection whole, its
+// pads, tracks and vias drawn brightened (color), and its zones, of
+// each layer, as a zone selected is; its line CLASS:NET.  A name of no
+// net adds nothing.
 static void net(struct vg *vg, const char *name)
 {
 	struct pcbv *pv = vg->user;
 	const char *c = class_of(pv, name);
-	int any = 0;
+	struct own *o = NULL;
+	char line[NET_LEN];
+	int any = vg_net_find(vg, name) >= 0;
+	int n = 0;
 
-	drop_net(pv);
-	pv->net = vg_net_find(&pv->vg, name);
+	o = own_new();
+	o->netz = calloc(pv->nls + 1, sizeof *o->netz);
+	if (!o->netz) {
+		out_of_memory();
+	}
 	for (size_t i = 0; i < pv->nls; i++) {
-		if (zone_file(pv, pv->ls[i].names, name, -1, &pv->ls[i].netz)) {
+		if (zone_file(pv, pv->ls[i].names, name, -1, &o->netz[i])) {
 			any = 1;
 		}
 	}
-	if (pv->net < 0 && !any) {
+	n = any ? vg_net(vg, name) : -1;
+	if (!any || vg_item_find(vg, ITEM_NET, n, 0) >= 0) {
+		struct vg_item it = { .own = o };
+
+		item_free(vg, &it);
 		return;
 	}
-	pv->whole = 1;
-	if (snprintf(pv->own_net, sizeof pv->own_net, "%s", name) < 0) {
-		*pv->own_net = 0;
+	// A text too long for the line is cut.
+	if (snprintf(line, sizeof line, "%s%s%s", c, *c ? ":" : "", name) < 0) {
+		*line = 0;
 	}
-	// A text too long for the corner is cut.
-	if (snprintf(pv->sel_net, sizeof pv->sel_net, "%s%s%s", c,
-		     *c ? ":" : "", name) < 0) {
-		*pv->sel_net = 0;
-	}
+	vg_item_add(vg, ITEM_NET, n, 0, name, line, o);
 }
 
-// The text of the corner for track t selected: CLASS:NET (NET for a net
-// of no class), the width of t, and the length of all the tracks of its
-// net on the layers of copper, in mm and in mil.
-static void corner_text(struct pcbv *pv, const struct track *t)
+// The line of track t selected: CLASS:NET (NET for a net of no class),
+// the width of t, and the length of all the tracks of its net on the
+// layers of copper, in mm and in mil, into s.
+static void track_line(struct pcbv *pv, const struct track *t, char *s,
+		       size_t n)
 {
 	double len = 0;
 
@@ -2343,68 +2392,97 @@ static void corner_text(struct pcbv *pv, const struct track *t)
 			}
 		}
 	}
-	// A text too long for the corner is cut.
-	if (snprintf(
-		    pv->sel_net, sizeof pv->sel_net,
-		    "%s%s%s  width %.3f mm = %.1f mil  routed %.2f mm = %.1f mil",
-		    t->klass, *t->klass ? ":" : "", t->net, t->w,
-		    t->w / MM_PER_MIL, len, len / MM_PER_MIL) < 0) {
-		*pv->sel_net = 0;
+	// A text too long for the line is cut.
+	if (snprintf(s, n,
+		     "%s%s%s  width %.3f mm = %.1f mil  routed %.2f mm = %.1f "
+		     "mil",
+		     t->klass, *t->klass ? ":" : "", t->net, t->w,
+		     t->w / MM_PER_MIL, len, len / MM_PER_MIL) < 0) {
+		*s = 0;
 	}
 }
 
-// Selects what out draws (a track or a via of layer l, of net), its
-// file read back, drawn brightened.
-static void select_drawn(struct pcbv *pv, size_t l, const char *net, FILE *out)
+static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
+			size_t n);
+
+// Item b of its kind on layer l into the selection (a track, a via, a
+// zone, a silk item), drawn brightened over its layer, with its line
+// (as the corner shows it) and its name (its net, or a silk item's
+// source); with flip, out of it if in.
+static void item_put(struct pcbv *pv, int kind, size_t l, size_t b, int flip)
 {
-	if (!stream_rewind(out)) {
-		no_temp();
+	struct vg *vg = &pv->vg;
+	const struct names *nm = pv->ls[l].names;
+	long k = vg_item_find(vg, kind, (long)l, (long)b);
+	struct own *o = NULL;
+	FILE *out = NULL;
+	char line[NET_LEN];
+	char src[NET_LEN];
+
+	if (k >= 0 && flip) {
+		vg_item_drop(vg, (size_t)k);
 	}
-	vg_free(&pv->vg, &pv->sel_file);
-	vg_load_stream(&pv->vg, &pv->sel_file, out, -1);
-	(void)fclose(out);
-	pv->sel_layer = (long)l;
-	pv->sel_zone = 0;
-	xsnprintf(pv->own_net, "%s", net);
-}
+	if (k >= 0) {
+		return;
+	}
+	o = own_new();
+	if (kind == ITEM_ZONE) {
+		const struct zone *zn = &nm->zones[b];
+		const char *c = class_of(pv, zn->net);
+		char layer[LAYER_LEN];
 
-// Selects track t of layer l alone: its line into a file of its own.
-static void select_track(struct pcbv *pv, size_t l, const struct track *t)
-{
-	FILE *out = tmpfile();
-
+		if (!zone_file(pv, nm, zn->net, (int)b, &o->f)) {
+			free(o);
+			return;
+		}
+		vg_layer(pv->paths[l], layer, sizeof layer);
+		(void)snprintf(src, sizeof src, "%s", zn->net);
+		// A text too long for the line is cut.
+		if (snprintf(line, sizeof line, "%s%s%s  zone on %s", c,
+			     *c ? ":" : "", zn->net, layer) < 0) {
+			*line = 0;
+		}
+		vg_item_add(vg, kind, (long)l, (long)b, src, line, o);
+		return;
+	}
+	out = tmpfile();
 	if (!out) {
+		free(o);
 		return;
 	}
 	// An error of a write shows as the file is read back.
-	(void)fprintf(out, "line %.5f", t->w);
-	for (int j = 0; j < 2 * t->n; j++) {
-		(void)fprintf(out, " %.5f", t->xy[j]);
-	}
-	(void)fprintf(out, "\n");
-	select_drawn(pv, l, t->net, out);
-	corner_text(pv, t);
-}
+	if (kind == ITEM_TRACK) {
+		const struct track *t = &nm->tracks[b];
 
-// Selects via v of layer l alone: its disk into a file of its own;
-// CLASS:NET and its diameter in the corner.
-static void select_via(struct pcbv *pv, size_t l, const struct via *v)
-{
-	const char *c = class_of(pv, v->net);
-	FILE *out = tmpfile();
+		(void)fprintf(out, "line %.5f", t->w);
+		for (int j = 0; j < 2 * t->n; j++) {
+			(void)fprintf(out, " %.5f", t->xy[j]);
+		}
+		(void)fprintf(out, "\n");
+		(void)snprintf(src, sizeof src, "%s", t->net);
+		track_line(pv, t, line, sizeof line);
+	} else if (kind == ITEM_VIA) {
+		const struct via *v = &nm->vias[b];
+		const char *c = class_of(pv, v->net);
 
-	if (!out) {
-		return;
+		(void)fprintf(out, "disk %.5f %.5f %.5f\n", v->x, v->y,
+			      v->d / 2);
+		(void)snprintf(src, sizeof src, "%s", v->net);
+		// A text too long for the line is cut.
+		if (snprintf(line, sizeof line,
+			     "%s%s%s  via %.3f mm = %.1f mil", c, *c ? ":" : "",
+			     v->net, v->d, v->d / MM_PER_MIL) < 0) {
+			*line = 0;
+		}
+	} else {
+		const struct silk_item *it = &pv->ls[l].items[b];
+
+		(void)fputs(it->recs ? it->recs : "", out);
+		item_source(pv, it, src, sizeof src);
+		(void)snprintf(line, sizeof line, "%s", src);
 	}
-	// An error of a write shows as the file is read back.
-	(void)fprintf(out, "disk %.5f %.5f %.5f\n", v->x, v->y, v->d / 2);
-	select_drawn(pv, l, v->net, out);
-	// A text too long for the corner is cut.
-	if (snprintf(pv->sel_net, sizeof pv->sel_net,
-		     "%s%s%s  via %.3f mm = %.1f mil", c, *c ? ":" : "", v->net,
-		     v->d, v->d / MM_PER_MIL) < 0) {
-		*pv->sel_net = 0;
-	}
+	read_drawn(pv, &o->f, out);
+	vg_item_add(vg, kind, (long)l, (long)b, src, line, o);
 }
 
 // The via under a point of the board within tol, on the copper shown
@@ -2578,21 +2656,6 @@ static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
 	(void)snprintf(s, n, "%s %s", vg_part_name(&pv->vg, it->part), fp);
 }
 
-// Selects silkscreen item it of layer l alone, drawn brightened, its
-// source in the corner.
-static void select_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
-{
-	FILE *out = tmpfile();
-
-	if (!out) {
-		return;
-	}
-	// An error of a write shows as the file is read back.
-	(void)fputs(it->recs ? it->recs : "", out);
-	select_drawn(pv, l, "", out);
-	item_source(pv, it, pv->sel_net, sizeof pv->sel_net);
-}
-
 // Item it of layer l, "silk LAYER FILE:LINE" of a statement of the
 // board, "silk LAYER NAME FOOTPRINT" of a footprint.
 static void report_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
@@ -2605,15 +2668,83 @@ static void report_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
 	vg_say(&pv->vg, "silk %s %s\n", layer, s);
 }
 
+// Says item it as a click on it says it: a track's, a via's or a
+// zone's net (vg_report_net) and the track or the via; a silk item; a
+// net whole.
+static void tell(struct vg *vg, const struct vg_item *it)
+{
+	struct pcbv *pv = vg->user;
+	size_t l = (size_t)it->a;
+	const struct names *nm = it->kind == ITEM_NET ? NULL : pv->ls[l].names;
+
+	if (it->kind == ITEM_TRACK) {
+		vg_report_net(vg, nm->tracks[it->b].net);
+		report_track(pv, l, &nm->tracks[it->b]);
+	} else if (it->kind == ITEM_VIA) {
+		vg_report_net(vg, nm->vias[it->b].net);
+		report_via(pv, &nm->vias[it->b]);
+	} else if (it->kind == ITEM_ZONE) {
+		vg_report_net(vg, nm->zones[it->b].net);
+	} else if (it->kind == ITEM_SILK) {
+		report_silk(pv, l, &pv->ls[l].items[it->b]);
+	} else {
+		vg_report_net(vg, it->name);
+	}
+}
+
+// Item b of its kind on layer l selected alone, and said (tell).
+static void select_item(struct pcbv *pv, int kind, size_t l, size_t b)
+{
+	vg_select(&pv->vg, -1);
+	item_put(pv, kind, l, b, 0);
+	if (pv->vg.nitem) {
+		tell(&pv->vg, &pv->vg.item[0]);
+	}
+}
+
+// What a click at (x, y) of the board hits, as click takes it: a via,
+// a track, out of the pads of the pins an item of a silkscreen, a part
+// (returning ITEM_PART), a zone; its kind, its layer and its index into
+// *l and *b; -1 for none.
+static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
+	       size_t *b)
+{
+	const struct via *v = via_at(pv, w.x, w.y, tol, l);
+	const struct track *t = v ? NULL : track_at(pv, w.x, w.y, tol, l);
+	const struct silk_item *s = NULL;
+	int z = -1;
+
+	if (v) {
+		*b = (size_t)(v - pv->ls[*l].names->vias);
+		return ITEM_VIA;
+	}
+	if (t) {
+		*b = (size_t)(t - pv->ls[*l].names->tracks);
+		return ITEM_TRACK;
+	}
+	s = pin_pad_at(pv, w.x, w.y, l) ? NULL : silk_at(pv, w.x, w.y, tol, l);
+	if (s) {
+		*b = (size_t)(s - pv->ls[*l].items);
+		return ITEM_SILK;
+	}
+	if (pick(&pv->vg, w.x, w.y, tol) >= 0) {
+		return ITEM_PART;
+	}
+	z = zone_under(pv, w.x, w.y, l);
+	if (z >= 0) {
+		*b = (size_t)z;
+		return ITEM_ZONE;
+	}
+	return -1;
+}
+
 // A click: on a key of the bar, as the key; on a via, the via alone
-// selected, the part cleared; on a track, out of the pads, the track
-// alone selected, the part cleared; else out of the pads of the pins,
-// on an item of the silkscreen, the item alone (a stroke of a text or
-// silk statement, its statement's; a line of a footprint); else on an
-// element of a part
-// (within a courtyard too), the part; else on the copper of a zone, out
-// of the pads and vias, the zone selected, the part cleared; on none,
-// the track, via or zone cleared.
+// selected; on a track, out of the pads, the track alone; else out of
+// the pads of the pins, on an item of the silkscreen, the item alone (a
+// stroke of a text or silk statement, its statement's; a line of a
+// footprint); else on an element of a part (within a courtyard too),
+// the part, and its pad; else on the copper of a zone, out of the pads
+// and vias, the zone; on none, nothing.  Each said as tell says it.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -2622,65 +2753,160 @@ static int click(struct vg *vg, int x, int y)
 	struct vg_point w = vg_point_at(&pv->vg, x, y);
 	double tol = 3 / pv->vg.zoom;
 	size_t l = 0;
-	const struct track *t = NULL;
-	const struct via *v = NULL;
+	size_t b = 0;
 	const struct pad *p = NULL;
-	const struct silk_item *s = NULL;
-	int z = -1;
+	int kind = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
 	}
-	pv->sel_layer = -1;
-	drop_net(pv);
-	v = via_at(pv, w.x, w.y, tol, &l);
-	if (v) {
-		vg_select(&pv->vg, -1);
-		select_via(pv, l, v);
-		vg_report_net(vg, v->net);
-		report_via(pv, v);
+	kind = hit(pv, w, tol, &l, &b);
+	if (kind >= 0 && kind != ITEM_PART) {
+		select_item(pv, kind, l, b);
 		return 1;
 	}
-	t = track_at(pv, w.x, w.y, tol, &l);
-	if (t) {
-		vg_select(&pv->vg, -1);
-		select_track(pv, l, t);
-		vg_report_net(vg, t->net);
-		report_track(pv, l, t);
-		return 1;
-	}
-	s = pin_pad_at(pv, w.x, w.y, &l) ? NULL :
-					   silk_at(pv, w.x, w.y, tol, &l);
-	if (s) {
-		vg_select(&pv->vg, -1);
-		select_silk(pv, l, s);
-		report_silk(pv, l, s);
-		return 1;
-	}
-	vg_select(vg, pick(vg, w.x, w.y, tol));
+	vg_select(vg, kind == ITEM_PART ? pick(vg, w.x, w.y, tol) : -1);
 	if (vg->sel >= 0) {
 		vg_report_part(vg);
 		p = pin_pad_at(pv, w.x, w.y, &l);
 		if (p) {
 			report_pad(pv, l, p);
 		}
-		return 1;
 	}
-	z = zone_under(pv, w.x, w.y, &l);
-	if (z >= 0) {
-		vg_select(&pv->vg, -1);
-		select_zone(pv, l, z);
-		vg_report_net(vg, pv->ls[l].names->zones[z].net);
-		return 1;
+	return 1;
+}
+
+// A click with Ctrl: what a click there selects, a via, a track, a silk
+// item or a zone, in or out of the selection, the rest kept; on a
+// part, 0 for vgview's; on the bar, as the key.
+static int toggle(struct vg *vg, int x, int y)
+{
+	struct pcbv *pv = vg->user;
+
+	int k = bar_at(pv, x, y);
+	size_t l = 0;
+	size_t b = 0;
+	int kind = -1;
+
+	if (k) {
+		return key(&pv->vg, (KeySym)k);
 	}
-	return 0;
+	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b);
+	if (kind == ITEM_PART) {
+		return 0;
+	}
+	if (kind >= 0) {
+		item_put(pv, kind, l, b, 1);
+	}
+	return 1;
+}
+
+// Whether the strokes s (n of them, x0 y0 x1 y1 and half the width
+// each) are in box b (vg_seg_in), all, or with cross any.
+static int strokes_in(const double *s, size_t n, const double b[4], int cross)
+{
+	for (size_t j = 0; j < n; j++) {
+		const double *g = &s[j * SEG_FLOATS];
+
+		if (vg_seg_in(g, g + 2, g[4], b, cross) == cross) {
+			return cross;
+		}
+	}
+	return n > 0 && !cross;
+}
+
+// Whether track t is in box b, wholly or with cross touching it.
+static int track_in(const struct track *t, const double b[4], int cross)
+{
+	for (int j = 0; j + 1 < t->n; j++) {
+		const double *a = &t->xy[2 * (size_t)j];
+
+		if (vg_seg_in(a, a + 2, t->w / 2, b, cross) == cross) {
+			return cross;
+		}
+	}
+	return t->n > 1 && !cross;
+}
+
+// An item found in a box (layer_box): *any set, and with take the item
+// taken in, or with flip in or out (item_put).
+static void found(struct pcbv *pv, int kind, size_t l, size_t k, int flip,
+		  int take, int *any)
+{
+	*any = 1;
+	if (take) {
+		item_put(pv, kind, l, k, flip);
+	}
+}
+
+// The tracks, vias, zones (in a window alone) and silk items (of the
+// board's statements; a footprint's go with its part) of layer l in box
+// b into the selection,
+// or with flip each in or out; whether any is there.  With take 0, none
+// is taken: whether any is there.
+static int layer_box(struct pcbv *pv, size_t l, const double b[4], int cross,
+		     int flip, int take)
+{
+	const struct names *nm = pv->ls[l].names;
+	int any = 0;
+
+	for (size_t k = 0; nm && k < nm->ntracks; k++) {
+		if (track_in(&nm->tracks[k], b, cross)) {
+			found(pv, ITEM_TRACK, l, k, flip, take, &any);
+		}
+	}
+	for (size_t k = 0; nm && k < nm->nvias; k++) {
+		const struct via *v = &nm->vias[k];
+		const double c[2] = { v->x, v->y };
+
+		if (vg_seg_in(c, c, v->d / 2, b, cross)) {
+			found(pv, ITEM_VIA, l, k, flip, take, &any);
+		}
+	}
+	// A zone wholly inside a window; a crossing would take a plane
+	// wherever it is dragged.
+	for (size_t k = 0; nm && !cross && k < nm->nzones; k++) {
+		if (vg_box_in(nm->zones[k].b, b, 0)) {
+			found(pv, ITEM_ZONE, l, k, flip, take, &any);
+		}
+	}
+	for (size_t k = 0; k < pv->ls[l].nitems; k++) {
+		const struct silk_item *it = &pv->ls[l].items[k];
+
+		if (it->part < 0 && strokes_in(it->seg, it->n, b, cross)) {
+			found(pv, ITEM_SILK, l, k, flip, take, &any);
+		}
+	}
+	return any;
+}
+
+// A box b: the tracks, vias, zones and silk items in it (a window:
+// wholly inside; a crossing: touching, but a zone) on the layers shown
+// into the
+// selection, or with flip each in or out: of the side up (side_up) if
+// any is there, else of all.
+static void box_items(struct vg *vg, const double b[4], int cross, int flip)
+{
+	struct pcbv *pv = vg->user;
+	int up = side_up(pv);
+	int any = 0;
+
+	for (size_t l = 0; !any && l < pv->nls; l++) {
+		any = pv->ls[l].shown && pv->ls[l].side == up &&
+		      layer_box(pv, l, b, cross, flip, 0);
+	}
+	for (size_t l = 0; l < pv->nls; l++) {
+		if (pv->ls[l].shown && (!any || pv->ls[l].side == up)) {
+			(void)layer_box(pv, l, b, cross, flip, 1);
+		}
+	}
 }
 
 // A click with Shift: on the copper of a pad of a pin (of a net), a
 // track, a via or a zone, as a click there selects (parts before
-// zones), its net selected whole, the part cleared, said as the click
-// says it; on the bar, on none, or on a part elsewhere, 0: the part
-// there in or out of the selection.
+// zones), its net selected whole alone, said as the click says it; on
+// the bar, on none, or on a part elsewhere, 0: the part there in or out
+// of the selection.
 static int add_click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -2714,7 +2940,6 @@ static int add_click(struct vg *vg, int x, int y)
 		return 0;
 	}
 	vg_select(vg, -1);
-	pv->sel_layer = -1;
 	net(vg, n);
 	vg_report_net(vg, n);
 	if (v) {
@@ -2903,52 +3128,35 @@ static void where(const struct vg *vg, char *s, size_t n)
 	(void)snprintf(s, n, "view %s", vg->flip ? "bottom" : "top");
 }
 
-// The name of the net selected, whole or of a track or a zone; NULL for
-// none.
+// The name of the net of the item selected alone, whole or of a track,
+// a via or a zone; NULL for none (a silk item).
 static const char *net_of(const struct vg *vg)
 {
-	const struct pcbv *pv = vg->user;
+	const struct vg_item *it = vg->item;
 
-	if ((pv->whole || pv->sel_layer >= 0) && *pv->own_net) {
-		return pv->own_net;
-	}
-	return NULL;
+	return vg_alone(vg) && it->kind != ITEM_SILK && *it->name ? it->name :
+								    NULL;
 }
 
-// The item of the silkscreen selected, by its source; NULL for none.
-static const char *own_item(const struct vg *vg)
-{
-	const struct pcbv *pv = vg->user;
-
-	return pv->sel_layer >= 0 && !pv->whole && !*pv->own_net ? pv->sel_net :
-								   NULL;
-}
-
-// The box of what is selected besides the parts, for c: the net
-// selected whole (its pads, tracks and vias on every layer, and its
-// zones), or the track, via or zone selected.
+// The box of what is selected besides the parts, for c: the nets
+// selected whole (their pads, tracks and vias on every layer, and their
+// zones), and the tracks, vias, zones and silk items selected.
 static void own_box(const struct vg *vg, double b[4])
 {
 	const struct pcbv *pv = vg->user;
 
-	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
-		if (pv->net >= 0) {
-			vg_net_box(&pv->ls[i].f, pv->net, b);
+	for (size_t k = 0; k < vg->nitem; k++) {
+		const struct vg_item *it = &vg->item[k];
+		const struct own *o = it->own;
+
+		for (size_t i = 0; it->kind == ITEM_NET && i < pv->nls; i++) {
+			vg_net_box(&pv->ls[i].f, (int)it->a, b);
+			vg_net_box(&o->netz[i], -1, b);
 		}
-		vg_net_box(&pv->ls[i].netz, -1, b);
+		if (it->kind != ITEM_NET) {
+			vg_net_box(&o->f, -1, b);
+		}
 	}
-	if (!pv->whole && pv->sel_layer >= 0) {
-		vg_net_box(&pv->sel_file, -1, b);
-	}
-}
-
-// Parts added to the selection: the track and the net cleared.
-static void clear(struct vg *vg)
-{
-	struct pcbv *pv = vg->user;
-
-	pv->sel_layer = -1;
-	drop_net(pv);
 }
 
 // Whether a file is of a layer shown: a box selects on those alone.
@@ -3042,7 +3250,7 @@ static void reload(struct vg *vg)
 		return;
 	}
 	*vg->trouble = 0;
-	drop_net(pv);
+	vg_items_clear(vg); // Of the layers read before.
 	if (vg->waiting) { // The first read: the look of each by its layer.
 		for (size_t i = 0; i < pv->nls; i++) {
 			style(in[i], &pv->ls[i]);
@@ -3085,7 +3293,6 @@ static void reload(struct vg *vg)
 		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
 	}
 	make_via_names(pv);
-	pv->sel_layer = -1;
 	layers_box(pv, box);
 	vg_box(&pv->vg, box);
 }
@@ -3096,13 +3303,15 @@ int main(int argc, char **argv)
 					    .dir_title = 1,
 					    .ruler = 1,
 					    .reload = reload,
-					    .clear = clear,
 					    .net = net,
 					    .shows = shows,
 					    .first = first,
 					    .own_box = own_box,
 					    .net_of = net_of,
-					    .own_item = own_item,
+					    .toggle = toggle,
+					    .box = box_items,
+					    .tell = tell,
+					    .item_free = item_free,
 					    .where = where,
 					    .under = under,
 					    .places = 4,
@@ -3127,8 +3336,6 @@ int main(int argc, char **argv)
 
 	memset(&ctx, 0, sizeof ctx);
 	vg_setup(&ctx.vg, &ctx);
-	ctx.sel_layer = -1;
-	ctx.net = -1;
 	ctx.bar_on = 1;
 	ctx.outline = 1;
 	a = vg_start(&ctx.vg, argc, argv, &v);

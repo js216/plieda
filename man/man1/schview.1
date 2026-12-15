@@ -31,24 +31,42 @@ text of each of no place.
 The wheel zooms, the right or middle button pans; PgDn, PgUp and g N
 turn pages.
 .PP
-A left drag selects parts on the page (right: window, left: crossing;
-Shift adds); a click selects a part (Shift toggles), else a net, by
+A left drag selects what its box holds on the page (right: window,
+wholly inside; left: crossing, touching): the parts, the printed texts
+of the source (below), and the nets of the wires, each with a wire in
+the box; Shift adds them to the selection, Ctrl takes each in or out
+of it.
+A click selects a part (Shift takes it in or out of the selection),
+else a net, by
 a wire, a dot, a pin's end, a name on its wire or a global's or a
 label's flag (its name and class in the corner); a click on a port goes
 to its next page, on a listed page number to that page, centered on the
 port there.
+A click with Ctrl takes what a click there selects (a part, a net, a
+text) in or out of the selection, a net whichever of its wires, the
+rest kept; a selection holds any number of each together.
 Selections print
 .B select
-and
-.B add
 .I NAME
-lines on stdout, a net selected
+on stdout for a part selected alone, a net selected
 .B net
 .IR NAME ,
 then
 .B pins
 .IR PIN ...
 (the pins its wires join on every page, as REF.PIN, in order).
+A selection of more than one prints
+.BR select ,
+then
+.B add
+.I NAME
+for each part, then each net and text in the lines a click on it
+prints, but a net's
+.B net
+.I NAME
+as
+.B add net
+.IR NAME .
 A click on a wire, a dot, a pin's end or a net's name selects the wire
 too, the nearest (of two, the shorter), yellow over its net's cyan (red
 over blue in the light view), and
@@ -79,15 +97,26 @@ yellow, and prints
 A part selected alone shows in the upper right corner its designator
 and value, its name, and the rest of its field records (symbol, page,
 mpn, ...), a line each.
+A selection of more than one shows there a list: how many
+.RI ( N " parts" ,
+or with other items
+.IR N " selected" ),
+then each part's designator and value, then each net (CLASS:NET) and
+text (its FILE:LINE and text), as many as the window holds and then
+.BI "... " N " more" ;
+a line wider than half the window is cut, ... in place of its end.
 A click on a line of that box copies its value alone to the clipboard
 (CLIPBOARD) and the PRIMARY selection, the line lit a moment: on the
 first line the designator or the value, whichever is clicked; the
 name; or a field's text past its key (a key of capitals takes the
 word of capitals after it, as MFG PN).
+On the list, a click on a part's line copies its designator or its
+value, as on the first line of its box; on a net's line its name, on
+a text's its FILE:LINE; on the first line those of all, a line each.
 The selection and the view stay as they are.
 The pointer over a note's N box, or a layout note's L box, shows its
 text and lights its group's parts and those its about statement names;
-a click on the box selects them (Shift adds).
+a click on the box selects them (Shift or Ctrl adds).
 .PP
 Keys: c center the selection or zoom in, C zoom out, F fit the
 selection, / find a part by designator or name, each key selecting the
@@ -113,6 +142,9 @@ Commands on stdin:
 .B net
 .I NAME
 (selects the net, turning to a page that has it),
+.B add net
+.I NAME
+(adds the net to the selection),
 .BR center ,
 .BR fit ,
 .BR reload ,
@@ -217,9 +249,10 @@ Its lines:
 .B page
 .I N
 on stdin turns to it);
-then the lines the selection printed on stdout, as above (a selection
-made otherwise, by a command on stdin or Esc, in the lines a click on
-it prints, but no wire), or
+then the lines the selection printed on stdout, as above, for every
+part, net and text selected (a selection made otherwise, by a command
+on stdin or Esc, in the lines a click or a box on it prints, but no
+wire of a net from stdin), or
 .B none
 with nothing selected.
 For example:
@@ -232,6 +265,20 @@ pins C102.1 C103.1 U101.3 U102.1
 wire power_test.sch:251 supply +5V at cdec.1
 ends C108.1 global:+5V
 path 192.820 259.300 192.820 266.500 164.020 266.500
+.fi
+and a part, a net and a title text together:
+.PP
+.nf
+time 2026-12-15T18:14:00Z
+page 1
+select
+add fixture.power.loads.r6
+add net GND
+pins C101.2 C102.2 H101.1 J101.1
+wire power_test.sch:89 ground at r6.2
+ends R102.2 global:GND
+path 312.970 460.900 312.970 453.700
+text power_test.sch:15 Power Supply Test
 .fi
 .PP
 Beside a board's generated files (out/), this file is the viewer's,
