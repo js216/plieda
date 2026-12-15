@@ -924,6 +924,10 @@ static void netlist_part(struct pcb *b, int line, char **w, int n)
 			}
 			q.name = v;
 		} else if (!strcmp(w[i], "value")) {
+			if (!field_unput(v)) {
+				pcb_error(b, line, "%s: a bad value %s", q.ref,
+					  w[i + 1]);
+			}
 			set_word(&q.value, v);
 		} else if (!strcmp(w[i], "mpn") || !strcmp(w[i], "rating")) {
 			add_field(b, line, &q, pcb_strdup(w[i]), v);

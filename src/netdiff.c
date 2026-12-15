@@ -32,6 +32,7 @@
 // pins lie on nets that go with each other, or reported.  Each pass is
 // linear in the pins, so a board of thousands of parts takes a moment.
 
+#include "util.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -95,7 +96,7 @@ static const uint64_t label_mul = 31;
 static const uint64_t class_mul = 17;
 static const uint64_t net_salt = 0x5bd1e995U;
 
-static void die(const char *msg, const char *file, unsigned line)
+static void fail(const char *msg, const char *file, unsigned line)
 {
 	(void)fflush(stdout);
 	if (line) {
@@ -111,7 +112,7 @@ static void *grow(void *p, size_t n, size_t size)
 	void *q = realloc(p, (n + 1) * size);
 
 	if (!q) {
-		die("out of memory", "netdiff", 0);
+		fail("out of memory", "netdiff", 0);
 	}
 	return q;
 }
@@ -121,7 +122,7 @@ static void *zalloc(size_t n)
 	void *p = calloc(1, n ? n : 1);
 
 	if (!p) {
-		die("out of memory", "netdiff", 0);
+		fail("out of memory", "netdiff", 0);
 	}
 	return p;
 }
@@ -235,7 +236,7 @@ static int read_line(FILE *f, char **buf, size_t *cap)
 			*cap *= 2;
 			more = realloc(*buf, *cap);
 			if (!more) {
-				die("out of memory", "netdiff", 0);
+				fail("out of memory", "netdiff", 0);
 			}
 			*buf = more;
 		}
@@ -263,7 +264,7 @@ static size_t split(char *s, char ***w, size_t *cap)
 			*cap = *cap ? 2 * *cap : WORDS_START;
 			more = (char **)realloc((void *)*w, *cap * sizeof **w);
 			if (!more) {
-				die("out of memory", "netdiff", 0);
+				fail("out of memory", "netdiff", 0);
 			}
 			*w = more;
 		}
@@ -357,8 +358,8 @@ static int mark(const char *k, const char *x, struct marks *m, unsigned ln,
 		return 0;
 	}
 	if (strcmp(x, one) != 0) {
-		die(at == &m->dnp ? "dnp takes yes" : "board and bom take no",
-		    file, ln);
+		fail(at == &m->dnp ? "dnp takes yes" : "board and bom take no",
+		     file, ln);
 	}
 	*at = one;
 	return 1;
@@ -392,7 +393,13 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 				continue;
 			}
 			if (!strcmp(k, "value")) {
-				fits = fits && norm_value(x, v, sizeof v);
+				char *raw = dup(x);
+
+				if (!field_unput(raw)) {
+					fail("a bad value", file, ln);
+				}
+				fits = fits && norm_value(raw, v, sizeof v);
+				free(raw);
 			} else if (field_key(k, x, &fields, &fits) ||
 				   mark(k, x, &mk, ln, file)) {
 				// A field, summed, or a mark, set.
@@ -403,7 +410,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 				p->swap = zalloc(room);
 				(void)snprintf(p->swap, room, ",%s,", x);
 			} else {
-				die("unknown word in a part record", file, ln);
+				fail("unknown word in a part record", file, ln);
 			}
 		}
 		if (len + strlen(w[i]) + 2 < sizeof show) {
@@ -414,7 +421,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s", w[2], v,
 			       mk.board, mk.dnp, mk.bom);
 	if (!fits || len >= sizeof sig) {
-		die("a value of a part record is too long", file, ln);
+		fail("a value of a part record is too long", file, ln);
 	}
 	p->sig = hash(sig) + fields;
 	p->show = dup(show);
@@ -488,7 +495,7 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 		} else if (!strcmp(w[0], "require")) {
 			// The fields required: schcheck's.
 		} else {
-			die("bad record", l->file, ln);
+			fail("bad record", l->file, ln);
 		}
 	}
 	free(buf);
@@ -516,12 +523,12 @@ static void add_net(struct list *l, struct net_rec *r)
 		long k = 0;
 
 		if (!dot) {
-			die("a pin is PART.PIN", l->file, r->line);
+			fail("a pin is PART.PIN", l->file, r->line);
 		}
 		*dot = 0;
 		k = find_part(l, r->w[j]);
 		if (k < 0) {
-			die("a pin of no part", l->file, r->line);
+			fail("a pin of no part", l->file, r->line);
 		}
 		t.part[t.n] = (int)k;
 		t.pin[t.n++] = -1;
@@ -542,7 +549,7 @@ static void load(struct list *l, const char *file)
 	memset(l, 0, sizeof *l);
 	l->file = file;
 	if (!f) {
-		die("cannot read", file, 0);
+		fail("cannot read", file, 0);
 	}
 	nrecs = read_records(l, f, &recs);
 	(void)fclose(f);
@@ -551,7 +558,7 @@ static void load(struct list *l, const char *file)
 	}
 	for (size_t i = 1; i < l->npart; i++) {
 		if (!strcmp(l->part[i].ref, l->part[i - 1].ref)) {
-			die("a designator twice", file, 0);
+			fail("a designator twice", file, 0);
 		}
 	}
 	for (size_t i = 0; i < nrecs; i++) {

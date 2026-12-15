@@ -99,7 +99,8 @@ static void write_part(const struct sch_part *q)
 
 	printf("part %s %s", q->ref, y->name);
 	if (q->value) {
-		printf(" value %s", q->value);
+		printf(" value ");
+		field_put(stdout, q->value);
 	}
 	for (size_t i = 0; i < q->nfield; i++) {
 		printf(" field ");
