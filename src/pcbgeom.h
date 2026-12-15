@@ -151,7 +151,7 @@ size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
 int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 		   struct pcb_end *oblique);
 // Whether tracks t and u join two decoupling capacitors (pcb_decap_any)
-// each to a pin of the part it decouples, the two pins not one.
+// each to its pin, the two pins not one.
 int pcb_decap_joins(const struct pcb *b, const struct pcb_track *t,
 		    const struct pcb_track *u);
 int pcb_square_run(double dx, double dy);

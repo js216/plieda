@@ -2031,8 +2031,8 @@ static int key_end(const struct pcb *b, int n, const char *k, struct pcb_end *e)
 }
 
 // Whether the connection of track t joins a decoupling capacitor's pad
-// (pcb_decap_any) to a pin of the part it decouples, the pin into *pin,
-// the capacitor into *cap.
+// (pcb_decap_any) to its pin, a pad of it, the pin into *pin, the
+// capacitor into *cap.
 static int decap_join(const struct pcb *b, const struct pcb_track *t,
 		      struct pcb_end *pin, size_t *cap)
 {
@@ -2051,7 +2051,9 @@ static int decap_join(const struct pcb *b, const struct pcb_track *t,
 		struct pcb_decap dc;
 
 		if (pcb_decap_any(b, at[j].part, &dc) && dc.pad == at[j].pad &&
-		    dc.pin.part == at[1 - j].part) {
+		    dc.pin.part == at[1 - j].part &&
+		    !strcmp(b->part[dc.pin.part].fp->pad[dc.pin.pad].name,
+			    b->part[dc.pin.part].fp->pad[at[1 - j].pad].name)) {
 			*pin = at[1 - j];
 			*cap = at[j].part;
 			return 1;
