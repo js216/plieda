@@ -244,9 +244,12 @@ width NET, else the class's
 from the netlist), else rule track, end to end.
 With min M, a connection of the net's width (not one a width PIN PIN
 or a track statement names) that finds no way at W is laid at the
-widest of three widths stepping down from W to M that finds one, and a
-note names the width and where W found no way; no less than M is
-held.
+widest of three widths stepping down from W to M that finds one; then
+each of its runs, in order, where W keeps every rule and its tracks
+square, is W wide again, the track split into tracks that join end to
+end where its width steps.
+A note names the width, the runs left narrowed and where the first
+starts, and where W found no way; no less than M is held.
 A neck, the track from a pad to its via, plane or (with no via room)
 its net's copper, is as wide as its net but no wider than the pad's
 narrow side, and on a plane net's two-pin part no wider than its other

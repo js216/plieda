@@ -26,8 +26,9 @@
 //   any layer, keeps rule holegap from the wall of an unplated hole, and
 //   copper of another net from the wall of a plated hole;
 //   each track ends at the center of a pad of its net (or an end of a
-//   long pad), at a via, on the copper a fork of its net feeds, or at
-//   the point of a tee on another track of its net;
+//   long pad), at a via, on the copper a fork of its net feeds, at
+//   the point of a tee on another track of its net, or where its
+//   connection's width steps;
 //   the copper between two pins of a width statement, and each
 //   connection of every net, is no narrower than its width
 //   (pcb_pads_width between two pads; a neck, pcb_neck_width, or
@@ -2709,6 +2710,29 @@ static int in_zone(const struct check *ck, const struct track_end *te)
 	return 0;
 }
 
+// Whether the end te of track i is an end of another track of its
+// connection on its layer: where a connection of a net with a least
+// width steps between W and the width it narrows to (pcb(5), Widths).
+static int on_step(const struct pcb *b, const struct track_end *te, size_t i)
+{
+	long l = b->track_[i].link;
+
+	for (size_t j = 0; l >= 0 && j < b->ntrack; j++) {
+		const struct pcb_track *t = &b->track_[j];
+
+		for (size_t e = 0;
+		     j != i && t->link == l && t->layer == te->layer && e < 2;
+		     e++) {
+			const double *xy = t->xy + (e ? (2 * t->n) - 2 : 0);
+
+			if (hypot(xy[0] - te->p.x, xy[1] - te->p.y) < ON) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Whether the end te of a track ends where a route may: in its own plane
 // on the plane's layer (a neck) or a zone of its net there, at a via of its net, on a pad
 // (on_pad), on a fork (on_fork), or at a tee (on_tee).
@@ -2733,7 +2757,8 @@ static int end_ok(const struct check *ck, const struct track_end *te)
 // long pad, on the line between its ends), or at a via of its net, or
 // in its own plane on the plane's layer (a neck), or on the copper
 // between the two last pins of a fork of its net, or at the point of a
-// tee on another track of its net: a route never ends on the side of a
+// tee on another track of its net, or where its connection's width
+// steps (on_step): a route never ends on the side of a
 // pad, or in the middle of another track but a fork's or a tee's.
 static void check_ends(struct check *ck)
 {
@@ -2746,7 +2771,7 @@ static void check_ends(struct check *ck)
 						t->layer,
 						{ xy[0], xy[1] } };
 
-			if (!end_ok(ck, &te)) {
+			if (!end_ok(ck, &te) && !on_step(&ck->b, &te, i)) {
 				char msg[MSG_LEN];
 
 				(void)snprintf(msg, sizeof msg,

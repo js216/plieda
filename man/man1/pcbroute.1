@@ -133,9 +133,10 @@ try with the fewest faults, the first of those, is written, and a note names the
 first.
 Each try has the round's budget.
 A connection of a net with a least width (pcb(5), width NET W min M)
-that finds no way at W is laid narrower, as pcb(5) Widths says, before
-it is a fault.
-A round that fails (not one short of time) marks each net it laid
+that finds no way at W is laid narrower, before it is a fault, and
+narrowed only along the runs where W does not fit, as pcb(5) Widths
+says.
+A round that fails (not one short of its budget) marks each net it laid
 copper of anew, or that lost a connection, unsettled in the layout
 .RI ( pcb (5),
 Layout): the next round lays its copper anew, in source order, and

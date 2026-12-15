@@ -298,14 +298,24 @@ struct aims {
 	const struct pcb_end *to;
 };
 
-// A pass under way: what lasts over the passes; the board and the
-// library of its footprints; the group routed alone, or NULL; the net of
-// each pad of each part, worked out once; and the search.
 // A pad of part q, pad k, whose spokes to region r a way starved.
 struct guard {
 	size_t q, k, r;
 };
 
+// A connection of net net laid w wide, narrowed from its width full:
+// its links first to last (not past), and where it found no way at
+// its width (was, the fault).
+struct neck {
+	size_t first, last;
+	int net;
+	double w, full;
+	char *was;
+};
+
+// A pass under way: what lasts over the passes; the board and the
+// library of its footprints; the group routed alone, or NULL; the net of
+// each pad of each part, worked out once; and the search.
 struct router {
 	struct across *all;
 	struct pcb b;
@@ -494,6 +504,10 @@ struct router {
 	struct guard *guard;
 	size_t nguard;
 	int guarded;
+	// The connections laid narrowed (tell_neck), widened again where
+	// they may once the round's copper is tidied (widen_necks).
+	struct neck *neck;
+	size_t nneck;
 };
 
 // The CPU time of the process, in seconds.
@@ -3224,16 +3238,162 @@ static int neck_widths(const struct router *rt, const struct conn *cn,
 	return NECK_TRIES;
 }
 
-// Notes a connection of cn's net laid w wide, under its width, and
-// where it found no way at that width (was, the fault).
-static void tell_neck(struct router *rt, const struct conn *cn, double w,
-		      const char *was)
+// The tracks of connection l as they were laid narrowed (widen_runs),
+// and of each run whether it is laid at the connection's width.
+struct necked {
+	struct pcb_track *t;
+	size_t nt;
+	char **wide;
+};
+
+// Lays the copper of connection l anew from nk: each track split into
+// tracks where its width steps, a run marked wide w wide, the rest as
+// narrowed; the pieces join end to end.
+static void lay_necked(struct router *rt, long l, const struct necked *nk,
+		       double w)
 {
-	(void)fprintf(stderr,
-		      "%s: note: net %s: a connection laid %.3f mm wide, "
-		      "narrowed from %.3f (min %.3f): at %.3f, %s\n",
-		      rt->b.file, rt->b.net[cn->net].name, w, cn->w,
-		      rt->b.net[cn->net].minwidth, cn->w, was);
+	size_t k = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].link == l) {
+			free(rt->b.track_[i].xy);
+		} else {
+			rt->b.track_[k++] = rt->b.track_[i];
+		}
+	}
+	rt->b.ntrack = k;
+	for (size_t i = 0; i < nk->nt; i++) {
+		const struct pcb_track *o = &nk->t[i];
+
+		for (size_t a = 0; a + 1 < o->n;) {
+			size_t c = a + 1;
+			struct pcb_track t = *o;
+
+			while (c + 1 < o->n &&
+			       nk->wide[i][c] == nk->wide[i][a]) {
+				c++;
+			}
+			t.n = c - a + 1;
+			t.w = nk->wide[i][a] ? w : o->w;
+			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+			memcpy(t.xy, o->xy + (2 * a), 2 * t.n * sizeof *t.xy);
+			rt->b.track_ = pcb_grow(rt->b.track_, rt->b.ntrack,
+						sizeof *rt->b.track_);
+			rt->b.track_[rt->b.ntrack++] = t;
+			a = c;
+		}
+	}
+	pcb_index_stale(&rt->b);
+}
+
+// Of connection l of a net with a least width, laid narrowed: each run,
+// in order, laid at the connection's width w again where the copper of
+// the connection then keeps every rule (pcb_link_legal), each track
+// square, and starves no pad of spokes (starves); the rest stays
+// narrowed.  Returns the runs left narrowed,
+// adds its runs to all, and puts where the first narrowed starts in at.
+static size_t widen_runs(struct router *rt, long l, double w, size_t *all,
+			 double at[2])
+{
+	struct necked nk = { NULL, 0, NULL };
+	struct guard g;
+	size_t narrow = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		struct pcb_track t = rt->b.track_[i];
+
+		if (t.link != l) {
+			continue;
+		}
+		t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+		memcpy(t.xy, rt->b.track_[i].xy, 2 * t.n * sizeof *t.xy);
+		nk.t = pcb_grow(nk.t, nk.nt, sizeof *nk.t);
+		nk.wide = pcb_grow(nk.wide, nk.nt, sizeof *nk.wide);
+		nk.wide[nk.nt] = pcb_alloc(t.n);
+		memset(nk.wide[nk.nt], 0, t.n);
+		nk.t[nk.nt++] = t;
+	}
+	for (size_t i = 0; i < nk.nt; i++) {
+		for (size_t r = 0; r + 1 < nk.t[i].n; r++) {
+			nk.wide[i][r] = 1;
+			lay_necked(rt, l, &nk, w);
+			if (!pcb_link_legal(&rt->b, l, !alone(rt), NULL) ||
+			    starves(rt, l, &g)) {
+				nk.wide[i][r] = 0;
+			}
+		}
+	}
+	lay_necked(rt, l, &nk, w);
+	for (size_t i = 0; i < nk.nt; i++) {
+		for (size_t r = 0; r + 1 < nk.t[i].n; r++) {
+			if (!nk.wide[i][r] && !narrow++) {
+				at[0] = nk.t[i].xy[2 * r];
+				at[1] = nk.t[i].xy[(2 * r) + 1];
+			}
+			++*all;
+		}
+		free(nk.t[i].xy);
+		free(nk.wide[i]);
+	}
+	free(nk.t);
+	free(nk.wide);
+	return narrow;
+}
+
+// Keeps the connection of cn's net just laid w wide, under its width,
+// its links from first on, for widen_necks, with where it found no way
+// at its width (was, the fault).
+static void tell_neck(struct router *rt, const struct conn *cn, double w,
+		      size_t first, const char *was)
+{
+	rt->neck = pcb_grow(rt->neck, rt->nneck, sizeof *rt->neck);
+	rt->neck[rt->nneck++] = (struct neck){ first,	rt->b.nlink,
+					       cn->net, w,
+					       cn->w,	pcb_strdup(was) };
+}
+
+// Of each connection laid narrowed (tell_neck), the copper as it
+// stands, tidied: the runs where its width fits laid so again
+// (widen_runs), and, of one left narrowed anywhere, a note of the runs
+// so, where the first starts, and where it found no way at its width.
+static void widen_necks(struct router *rt)
+{
+	for (size_t k = 0; k < rt->nneck; k++) {
+		const struct neck *nk = &rt->neck[k];
+		size_t narrow = 0;
+		size_t all = 0;
+		double at[2] = { NAN, NAN };
+
+		for (size_t l = nk->first; l < nk->last; l++) {
+			size_t n = 0;
+			double a[2] = { NAN, NAN };
+
+			if (rt->b.link[l].net != nk->net) {
+				continue;
+			}
+			n = widen_runs(rt, (long)l, nk->full, &all, a);
+			if (n && !narrow) {
+				at[0] = a[0];
+				at[1] = a[1];
+			}
+			narrow += n;
+		}
+		if (narrow) {
+			(void)fprintf(stderr,
+				      "%s: note: net %s: a connection laid "
+				      "%.3f mm wide, narrowed from %.3f (min "
+				      "%.3f) along %zu of its %zu runs, from "
+				      "%.3f %.3f: at %.3f, %s\n",
+				      rt->b.file, rt->b.net[nk->net].name,
+				      nk->w, nk->full,
+				      rt->b.net[nk->net].minwidth, narrow, all,
+				      at[0], at[1], nk->full, nk->was);
+		}
+		free(nk->was);
+	}
+	free(rt->neck);
+	rt->neck = NULL;
+	rt->nneck = 0;
 }
 
 // The most times a connection is searched again round the pads its ways
@@ -3286,11 +3446,12 @@ static int connect(struct router *rt, const struct conn *cn,
 
 		for (int i = 0; !ok && i < nn && !spent(rt); i++) {
 			struct conn c = *cn;
+			size_t first = rt->b.nlink;
 
 			c.w = nw[i];
 			ok = connect_guarded(rt, &c, a, b, at);
 			if (ok) {
-				tell_neck(rt, cn, nw[i], was);
+				tell_neck(rt, cn, nw[i], first, was);
 			}
 		}
 		if (!ok) {
@@ -3491,11 +3652,12 @@ static int connect_to(struct router *rt, const struct conn *cn,
 
 		for (int i = 0; !ok && i < nn && !spent(rt); i++) {
 			struct conn c = *cn;
+			size_t first = rt->b.nlink;
 
 			c.w = nw[i];
 			ok = connect_to_guarded(rt, &c, a, am);
 			if (ok) {
-				tell_neck(rt, cn, nw[i], was);
+				tell_neck(rt, cn, nw[i], first, was);
 			}
 		}
 		if (!ok) {
@@ -11695,6 +11857,7 @@ static int pass(const struct pcb_run *r)
 	plane_vias(rt, order, 1);
 	reshape(rt);
 	tidy(rt);
+	widen_necks(rt);
 	lost_faults(rt);
 	(void)spent(rt);
 	stage[3] = cpu();
