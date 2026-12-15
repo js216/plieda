@@ -955,6 +955,9 @@ static const struct sch_sym *part_sym(struct reader *rd, const char *name,
 		return t;
 	}
 	for (size_t p = 0; p < y->npin; p++) {
+		if (y->pin[p].num != y->pin[p].name) {
+			continue; // Its own number, a pad's name.
+		}
 		if (!isdigit((unsigned char)y->pin[p].num[0])) {
 			bad(rd, "a %s needs a part number with a pin table",
 			    name);

@@ -107,7 +107,8 @@ fixture.power, and fixture.power.input in it).
 The board programs lay out a group as a block (schgroups(1)).
 A VALUE that has a pin table (symbols/MAKER/VALUE in lower case) gives
 the pins their package numbers and the part its type, MAKER/VALUE; a
-symbol whose pins are not numbered (opamp) needs one.
+symbol needs one if a pin of it has no number of its own and a name
+that does not start with a digit (opamp).
 A part of units is placed by one statement each unit, of one REF, NAME
 and SYMBOL; the first says its value, fields, dnp and nobom, and those
 after it only unit.
