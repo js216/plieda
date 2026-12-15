@@ -40,8 +40,6 @@ size_t stroke_back(const char *s, size_t i);
 // The width of a text of capital height h: of its characters' advances,
 // but the last's room after it.
 double stroke_width(const char *s, double h);
-// Whether a text has a character that reaches under the baseline.
-int stroke_descends(const char *s);
 // The strokes of a text of capital height h, from its baseline's left
 // end at the origin, as segments x0 y0 x1 y1 into *seg (freed by the
 // caller); returns their number.  A character the font has not, or of

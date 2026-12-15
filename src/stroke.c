@@ -214,20 +214,6 @@ double stroke_width(const char *s, double h)
 	return n ? (((STROKE_ADVANCE * (double)n) - 1) * h) / STROKE_HEIGHT : 0;
 }
 
-int stroke_descends(const char *s)
-{
-	for (size_t l = 0; *s; s += l) {
-		l = stroke_char(s);
-		for (const char *g = glyph_of(s, l); *g; g++) {
-			if (*g != ' ' && g[1] && g[1] != ' ' && g[1] < '2') {
-				return 1;
-			}
-			g += *g != ' ';
-		}
-	}
-	return 0;
-}
-
 size_t stroke_text(const char *s, double h, double **seg)
 {
 	double u = h / STROKE_HEIGHT;

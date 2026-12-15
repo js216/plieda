@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// pcbsrc.h -- The board source, its netlist, footprints and layout
+// pcbsrc.h -- The board source, its netlist and footprints
 // Copyright (c) 2026 Jakob Kastelic
 
-// The reader of pcbplace, pcbroute, pcbcheck and pcbgerber: see pcb(5)
-// and pcbfp(5).  Lengths are in mm, y up; angles in degrees.
+// The reader of the board programs: see pcb(5) for the source, pcbfp(5)
+// for the footprints and netlist(5) for the netlist.  The source says
+// where everything stands; nothing is placed or routed for it.  Lengths
+// are in mm, y up; angles in degrees.
 
 #ifndef PCBSRC_H
 #define PCBSRC_H
@@ -15,7 +17,6 @@
 // The shapes of pads: an oval (of a hole's land) is a stadium, its
 // ends round (pcb_spot_oval).
 enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
-enum { LAYER_SIGNAL, LAYER_PLANE }; // The kinds of copper layers.
 enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 
 // A pad of a footprint: its name (the pin number), its shape and its
@@ -23,11 +24,11 @@ enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // pad is drilled and plated, on every copper layer.  A pad without paste
 // (nopaste) is a contact pad, never soldered.  A hole a screw goes
 // through has a keep-out, a circle of diameter keep round it (0 for
-// none), which keeps the parts of both sides off, and the vias.
+// none), which keeps the courtyards of both sides off, and the vias.
 // Joined, its pin's pads are joined inside the part (joined NAME...).
 // Of a net tie (tie NAME NAME...), tie is the number of its tie record,
-// from 1 (0 for none): the footprint's own copper may join the pads of
-// one tie record's pins, of different nets.
+// from 1 (0 for none): the footprint's own copper joins the pads of one
+// tie record's pins, of different nets.
 struct fp_pad {
 	char *name;
 	int shape, hole, nopaste, joined, tie;
@@ -35,10 +36,7 @@ struct fp_pad {
 };
 
 // An unplated hole of a footprint (drill X Y DRILL [keep K]): its
-// center from the origin of the footprint, as seen from the top, its
-// drill and its keep-out (0 for none), as of a hole pad.  It is no pin
-// and has no copper: copper of every net keeps rule clearance from its
-// wall, on every layer.
+// center, its drill and its keep-out (0 for none).
 struct fp_npth {
 	double x, y, drill, keep;
 };
@@ -52,11 +50,9 @@ struct fp_line {
 // What a rule area forbids: tracks, vias, the copper of pours.
 enum { PCB_KEEP_TRACKS = 1, PCB_KEEP_VIAS = 2, PCB_KEEP_POURS = 4 };
 
-// A rule area of a footprint (keepout [tracks] [vias] [pours]
-// [top|bottom] rect|poly ...): its outline from the origin of the
-// footprint, as seen from the top, what it forbids (PCB_KEEP_*), its
-// side (0 every layer, 1 the part's, 2 the other) and the line of its
-// record in the footprint file.
+// A rule area of a footprint (keepout ...): its outline from the origin
+// of the footprint, what it forbids (PCB_KEEP_*), its side (0 every
+// layer, 1 the part's, 2 the other) and the line of its record.
 struct fp_keep {
 	double *xy;
 	size_t n;
@@ -71,320 +67,134 @@ struct fp_court {
 };
 
 struct fp {
-	char *name;
+	char *name, *path;
 	struct fp_pad *pad;
 	size_t npad;
-	struct fp_npth *npth; // The unplated holes.
+	struct fp_npth *npth;
 	size_t nnpth;
-	// The courtyard, which keeps other parts off: the union of its
-	// pieces, and their box.
+	// The courtyard: the union of its pieces, and their box.  Of court
+	// none (nocourt), no pieces, and the box of the pads and silk.
 	struct fp_court *court_piece;
 	size_t ncourt;
 	double court[4];
+	int nocourt;
 	struct fp_line *silk;
 	size_t nsilk;
-	// The body for assembly (assembly at DX DY rot R): its centre and
-	// zero turned from the origin and zero; has_asm 0 for none.
+	// The body for assembly (assembly at DX DY rot R); has_asm 0 for
+	// none.
 	int has_asm;
 	double asm_x, asm_y, asm_rot;
-	// Left off the bill of materials (bom no) and off the placement
-	// list (cpl no): bare copper, nothing to buy or place.
-	int nobom, nocpl;
-	int ntie; // Its tie records: a net tie of none.
-	struct fp_keep *keep; // Its rule areas.
+	int nobom, nocpl; // Left off the bill of materials, the placement.
+	int ntie; // Its tie records.
+	struct fp_keep *keep;
 	size_t nkeep;
-	// No courtyard (court none): a part standing over others, of no
-	// court pieces, its court the box of its pads and silk lines.
-	int nocourt;
 };
 
-// A part: its name from the schematic (ch1.gain.rf), its designator,
-// values and footprint, where it stands (rot a multiple of 90), and the
-// statement that placed it, as its words, once known.
+// A part of the netlist: its name (fp.power.r), designator, type,
+// value and fields, by name and value in turn; and, once a part statement places it, its footprint, place
+// and the statement's line, and the place of its designator (refmode:
+// 0 by rule, 1 as a ref statement says, 2 left off; refside 0 the
+// part's side, 1 the top, 2 the bottom).
 struct pcb_part {
-	char *name, *ref, *type, *value, *mpn, *pins;
-	struct fp *fp;
-	double x, y;
-	int rot, bottom, placed, line;
-	int unplaced; // Of a group an unplaced statement names: no footprint.
-	// Fixed outside the group laid out on the board: placed by its fix
-	// statement, never written in the group's section; or, of
-	// PCB_FOREIGN_PART, of another block whose place the round knows,
-	// an obstacle.
-	int outside;
-	char *by;
-	// The fields of the netlist, by name and value in turn (field[2i]
-	// the name, field[2i+1] its value), nfield of them, in its order.
+	char *name, *ref, *type, *value;
 	char **field;
 	size_t nfield;
 	size_t seq; // Its place among the part records of the netlist.
-	int dnp; // Not fitted (dnp yes): on the board, but not assembled.
-	int nobom; // Left off the bill of materials (bom no).
-	// Probed from the bottom (probe PART|GROUP... bottom names it or
-	// its group): a test point is checked from that side.
-	int probebottom;
-	// The footprint the footprint statements give it, even if it is
-	// left off the board.
-	const struct fp *given;
-	int fprank; // How closely the statement giving it names it.
+	int dnp, nobom;
+	struct fp *fp;
+	double x, y;
+	int rot, bottom, placed, line;
+	int solid, overedge;
+	int refmode, refrot, refside, refline;
+	double refx, refy, refsize;
 };
 
-// A pad of a part on a net: the part and the index of its pad.
+// A pad of a part: the part and the index of its pad.
 struct pcb_end {
 	size_t part, pad;
 };
 
-// A point on the board.
 struct pcb_pt {
 	double x, y;
 };
 
-// A segment from a to b.
-struct pcb_seg {
-	struct pcb_pt a, b;
-};
-
-// A disk: its center and radius.
 struct pcb_disk {
 	double x, y, r;
 };
 
-// A net: its name, the layer of its plane (of the first region of its
-// plane; -1 for none), the width of its tracks and its pads; global, and its class (NULL for none), as the
-// netlist says.
+// A net of the netlist: its name, class (NULL for none), the least and
+// the usual width of its tracks, its clearance and its pads.
 struct pcb_net {
 	char *name, *klass;
-	int global, plane;
-	int waits; // It has pins on parts unplaced, and so is not whole.
-	double width;
-	// The least its tracks narrow to where width finds no way (width
-	// NET W min M), or 0: they do not.
-	double minwidth;
-	// Its copper's least gap to copper of other nets: its class's
-	// clearance, else rule clearance.
-	double clearance;
+	double width, minwidth, clearance;
 	struct pcb_end *end;
 	size_t nend;
 };
 
-struct pcb_layer {
+// A class of nets (class CLASS ...): its width and clearance, 0 if not
+// said.
+struct pcb_class {
 	char *name;
-	int kind;
-	// Its rule zonegap D on LAYER, and that statement's line (0 for
-	// none: the board's).
-	double zonegap;
-	int zoneline;
+	double width, clearance;
+	int line;
 };
 
-// A region of a plane, of a statement layer NAME plane NET [over
-// THING...], its line and words: its layer, its net (-1 for none of the
-// netlist) and the net's name; whole, the whole layer, or the box of
-// the things named (each a part or a group, their parts' courtyards as
-// they stand, or a pin, its pads), grown by rule planemargin
-// (pcb_regions).  A box of no part placed has box[2] < box[0].  Open,
-// a region of things not all placed in a block's round, not laid there:
-// its box is the whole layer and it is drawn by no plot.
-// An area (area NET on LAYER over THING... [GAP]) is a region too, of a
-// signal layer: the box of its things, grown by its gap, filled with
-// copper of its net, which is no plane's for it; or, of area NET on
-// LAYER poly X Y... of PART, the polygon of the npoly points poly (x and
-// y by turns) of the part, its one thing, turned and moved with it as
-// its pads are, and box the polygon's box on the board.  Cut, of a
-// region of a plane over things, is its box less the box of each region
-// before it of another net on its layer grown by rule zonegap
-// (pcb_regions), the region as cut, which a via must stand in whole.
-struct pcb_region {
-	int layer, net, line, whole, open;
-	char *name, *by;
-	char **thing;
-	size_t nthing;
-	double box[4];
-	int area;
-	double gap;
-	double *poly;
-	size_t npoly;
-	struct pg_set cut;
-};
-
-// How far a plane keeps in from the outline and the cutouts, in mm.
-#define PCB_PLANE_INSET 0.3
-
-// The copper of an area, or of a region of a plane over things, as laid
-// (pcb_areas): cut, its pieces, each one outline and its holes; kept[p]
-// whether piece p is copper.  An area is its polygon or box, cut back by
-// rule edge from the outline and the cutouts, less the clearance round
-// the pads, holes, tracks and vias of other nets on its layer, less the
-// thermal relief of each pad of its net it joins by spokes (pcb_relief:
-// its gap less the spokes), and less
-// rule zonegap round the copper of each area before it of another net
-// there, then opened by a disk of rule fillwidth (pg_open), so none of
-// it is narrower, and its outlines straightened within a unit
-// (pg_straighten); a piece of it that holds no pad or hole of its net,
-// nor a via of a connection of the round, is dropped.  A region is
-// its box as cut, PCB_PLANE_INSET in from the edge, less the clearance
-// round what is not of its net and round each pad of its net it
-// relieves, and less the thermal reliefs; every piece of it is copper.
-struct pcb_area {
-	struct pg_set cut;
-	char *kept;
-};
-
-// A connection of a net: the copper from one pad to another (a and b,
-// each PART.PAD), or from a pad to its via (b "via"), of width w; or,
-// a tee, from pad a to the point at on the copper of the connection
-// whose first pad is b.  The layout keeps the copper by connection, so an
-// edit makes anew only the connections it touches.
-struct pcb_link {
-	int net;
-	char *a, *b;
-	double w;
-	int tee;
-	struct pcb_pt at;
-};
-
-// The copper the router makes, each of a connection (link, -1 none; or
-// PCB_FOREIGN, of another block whose place the round knows, an
-// obstacle never written).
-enum { PCB_FOREIGN = -2, PCB_FOREIGN_PART = 2 };
+// A track: its net, layer, width and points, and its statement's line.
 struct pcb_track {
-	int net, layer, link;
+	int net, layer, line;
 	double w, *xy;
 	size_t n;
 };
 
 struct pcb_via {
-	int net, link;
+	int net, line;
 	double x, y, dia, drill;
 };
 
-// A statement of the source: its words and line.
-struct pcb_stmt {
-	char **w;
-	int n, line;
-};
-
-// A block copied from another (block GROUP as GROUP): the copy, its
-// source and the line; whether the two are of the same parts and nets
-// (ok), and then the net of the copy for each net of the source (-1 for
-// none); and the statements of the copy placing what one of its
-// source's places, each replaced by the source's (by index), and the
-// lines they were on.
-struct pcb_copy {
-	char *group, *src;
-	int line, ok;
-	long *net;
-	long link_net; // Of the copy of a section: the net of the link last.
-	size_t *dup, ndup;
-	int *dup_line;
-};
-
-// A box of the board closed to tracks by a statement, its line and
-// words: to the tracks of the net, on every layer (pass, layer -1); or,
-// net -1, to those of every net with no pad on the part, on the layer
-// of the part's side (clear).  Of a pass of a pin of its own net, own
-// is set, way is the pass's way and mid the farthest the pin's pads'
-// centers reach into the strip: the strip starts for copper of the net
-// no nearer than its round end reaches from there (pcb_closed_box).
-struct pcb_closed {
-	double box[4];
-	int net, line;
-	char *by;
-	size_t part;
-	int layer;
-	int own, way;
-	double mid;
-};
-
-// A rule area of the board, of the keepout record of line line of the
-// footprint fp of part part: it keeps what forbid says (PCB_KEEP_*)
-// of every net out of the polygon xy (n corners, box its box), on
-// layer (-1 every one).
-struct pcb_rulearea {
+// A pour: its net, layer, polygon (n corners, x and y by turns) and
+// box; solid, its pads join it solid, not by thermal reliefs.
+struct pcb_pour {
+	int net, layer, solid, line;
 	double *xy;
 	size_t n;
 	double box[4];
-	int forbid, layer;
-	size_t part;
-	const struct fp *fp;
-	int line;
 };
 
-// A statement overlap A B: parts a and o, by index, and its line.
-struct pcb_overlap {
-	size_t a, o;
-	int line;
+// A silk statement's line, and a text statement.
+struct pcb_silkline {
+	double w, *xy;
+	size_t n;
+	int bottom, line;
+};
+
+struct pcb_label {
+	char *text;
+	double x, y, size;
+	int rot, bottom, line;
 };
 
 struct pcb {
 	const char *file;
+	char **lib; // The footprint directories, the source's own first.
+	size_t nlib;
+	struct fp **fps; // The footprints read.
+	size_t nfp;
 	double board[4]; // The outline, a rectangle.
-	// The cutouts, rectangles through the board, which are edge like
-	// the outline, and the radii of their corners.
 	double cut[PCB_CUTS][4], cutr[PCB_CUTS];
 	size_t ncut;
-	double clearance, track, via_dia, via_drill, edge;
-	// The classes of class CLASS width W and class CLASS clearance D:
-	// their names, widths and clearances (0 for none said), and the
-	// lines of their clearances.
-	char **klass;
-	double *class_width, *class_clear;
-	int *class_line;
-	size_t nclass;
-	// From a pad's edge to the ring of a via of its net (the via joined
-	// to it by a neck track), and the least web of solder mask between
-	// two openings, or between an opening and a via, which is tented.
-	double viagap, maskweb;
-	// The least web of board between the walls of two drills, of any
-	// nets: vias, plated and unplated holes.
-	double drillgap;
-	// The least distance from the wall of a hole to copper: of an
-	// unplated hole, copper of any net on any layer; of a plated hole
-	// (a pad's or a via's), copper of other nets.
-	double holegap;
-	// The fab's least: the annular ring of a plated hole and of a via,
-	// the drill of a plated hole or a via, and an unplated hole.
+	size_t nlayer; // Copper layers: top, in1, ..., bottom.
+	// The rules (pcb(5)).
+	double clearance, track, trackmin, via_dia, via_drill, edge;
+	double viagap, maskweb, drillgap, holegap;
 	double ring, viaring, drillmin, unplated;
-	// The longest track of a supply in one connection, on a board with
-	// inner layers, where a rail is a plane, a region or an area.
-	double railtrack;
-	// The most copper from a decoupling capacitor's pad to its pin.
-	double decap;
-	// The least room from a test point's pad to another part's courtyard.
-	double probe;
-	// The size of a designator, which the rule tries first and a ref
-	// statement takes when it says none.
-	double refsize;
-	// The silkscreen: its least line width, its least text height (the
-	// smallest a designator by rule shrinks to), and the least gap from
-	// its ink to a mask opening or an unplated hole.
-	double silkwidth, silktext, silkgap;
-	// The least gap between two zones of other nets on one layer: the
-	// planes, the regions of planes and the areas.
-	double zonegap;
-	int zoneline; // The line of rule zonegap, 0 for none.
-	// The narrowest copper of an area, 0 for no least.
-	double fillwidth;
-	// A thermal relief: the gap round a pad its zone keeps, the width of
-	// its spokes, and the least spokes that must join it.
-	double thermalgap, spokewidth;
+	double zonegap, fillwidth, thermalgap, spokewidth;
 	int spokes;
-	// The pads that join their zones solid, of solid statements: each
-	// a part's pad, or with pad PCB_ALL_PADS all of its pads.
-	struct pcb_end *solid;
-	size_t nsolid;
-	char **edge_except;
-	size_t nexcept;
-	struct pcb_layer *layer;
-	size_t nlayer;
-	// The regions of the planes, in the order of the source, and how
-	// far one reaches past the courtyards it is laid over.
-	struct pcb_region *region;
-	size_t nregion;
-	double planemargin;
-	struct pcb_part *part;
+	double refsize, silkwidth, silktext, silkgap;
+	struct pcb_class *klass;
+	size_t nclass;
+	struct pcb_part *part; // The parts of the board, as the netlist.
 	size_t npart;
-	// The parts of the bill of materials alone (board no), on no board.
-	struct pcb_part *off;
+	struct pcb_part *off; // The parts of the netlist's board no.
 	size_t noff;
 	struct pcb_net *net;
 	size_t nnet;
@@ -392,684 +202,153 @@ struct pcb {
 	size_t ntrack;
 	struct pcb_via *via;
 	size_t nvia;
-	struct pcb_link *link;
-	size_t nlink;
-	struct pcb_stmt *stmt;
-	// The first nown are the source's own; a copy's, after them, are
-	// told no fault of: the statement it was taken from is.
-	size_t nstmt, nown;
-	// The copies: the statements of each source's parts and nets, renamed,
-	// are among the statements, so each program reads a copy's parts as
-	// placed and routed like its source's.
-	struct pcb_copy *copy;
-	size_t ncopy;
-	// The blocks with no part fixed laid out where they stand, two of
-	// their parts placed against parts fixed outside them (pcb_fixed_in).
-	char **rooted;
-	size_t nrooted;
-	// The boxes closed to tracks, once pcb_closed has made them.
-	struct pcb_closed *closed;
-	size_t nclosed;
-	// The rule areas, once pcb_closed has made them.
-	struct pcb_rulearea *rulearea;
-	size_t nrulearea;
-	// The pairs of parts whose courtyards may overlap (overlap A B).
-	struct pcb_overlap *overlap;
-	size_t noverlap;
-	// The copper by place, while a program keeps one (pcbgeom.h), or
-	// NULL.
-	struct pcb_index *index;
-	// For each net, the words its copper was made from, and its pads as
-	// they stood then, a line each (pcb_net_pads).
-	char **netby, ***netpad;
-	size_t *nnetpad;
-	// The net of each pad of the parts as the nets were read, the first
-	// that holds it, or -1 (pcb_net_of): of part q's pad k netat[netbase[q]
-	// + k], below netbase[q + 1], for the nnetbase parts then.
+	struct pcb_pour *pour;
+	size_t npour;
+	struct pcb_silkline *silk;
+	size_t nsilk;
+	struct pcb_label *label;
+	size_t nlabel;
+	// The net of each pad (pcb_net_of): of part q's pad k netat[netbase[q]
+	// + k], -1 for none.
 	int *netat;
 	size_t *netbase;
-	size_t nnetbase;
-	int failed; // Set by pcb_error.
-	// A part of a group is placed in the board's round, in no block, or
-	// a page is made a block: the board's round is not laid out.
-	int loose;
-	// The group laid out holds a part fixed: it is laid out where it
-	// stands, on the board, among the parts fixed outside it.
-	int onboard;
-	int mute; // A read after the first: pcb_error prints nothing.
-	// The section of the layout read and written (a group laid out alone,
-	// or NULL for the board), and the other sections as they were read,
-	// by name ("" the board's), passed on unchanged.
-	const char *group;
-	char **sec_name, **sec_text;
-	size_t nsec;
-	// Of each section read, whether it is current: each block its round
-	// places whole stands in it as that block's section has it now (0
-	// not told yet, 1 current, 2 not); nsec_now of them.
-	int *sec_now;
-	size_t nsec_now;
-	// The parts are placed in this run (pcbplace): a block whose place
-	// leans on the parts of the group laid out is not seen in its round.
-	int placing;
+	int failed; // Set by pcb_fault.
 };
-
-// A pad as it stands on the board: its center, its size along x and y,
-// the copper layer it is on (0 the top, nlayer - 1 the bottom; -1 every
-// layer, for a hole), and its shape.
-struct pcb_spot {
-	double x, y, w, h, drill;
-	int layer, shape;
-};
-
-// The footprint library of a run: the directories of the footprints of
-// each library (-L LIB, LIB/footprints), and the footprints read so far,
-// by name, which every board read shares; whether a read has told the
-// faults of the source, which each pass reads anew; and whether the
-// program places the parts (pcb, placing).
-struct pcb_lib {
-	char **dir;
-	size_t ndir;
-	struct fp **fp;
-	size_t nfp;
-	int told;
-	int placing;
-};
-// Adds the footprints of the library at path to l.
-void pcb_add_lib(struct pcb_lib *l, const char *path);
-// Frees the directories of l.
-void pcb_free_lib(struct pcb_lib *l);
 
 void *pcb_alloc(size_t n);
+// Grows the array p of n items of size by one, the new one zeroed.
 void *pcb_grow(void *p, size_t n, size_t size);
 char *pcb_strdup(const char *s);
 void pcb_warn(const char *fmt, ...);
 #define pcb_die(...) (pcb_warn(__VA_ARGS__), exit(EXIT_FAILURE))
-// Prints a fault of the source and goes on; the exit status will be 1.
-// It begins with the name it is about, as pcb_named finds it in the
-// fault's own words (past the statement it quotes), else in all of it.
-void pcb_error(struct pcb *b, int line, const char *fmt, ...);
-// Copies each fault pcb_error prints, as printed, to f too (NULL: to
-// no copy): the faults alone, whatever else goes to stderr.
-void pcb_fault_copy(FILE *f);
-// Prints the message s to f after the first name of a thing of the
-// board (a net, a part or a group of parts, or of a pin, its part's) in
-// it from w on, so a grep of a net's or a group's name finds it;
-// returns 0, printing nothing, if there is none.
-int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w);
 
-// Reads the source, its netlist and footprints (from the directory
-// footprints next to the source, then those of lib), and the layout from
-// f (which may be NULL): its section of the group (group GROUP up to the
-// next), or for a NULL group the board's (before any group line); the
-// other sections are kept as they are.
-void pcb_read(struct pcb *b, const char *file, struct pcb_lib *lib,
-	      FILE *layout, const char *group);
-// Frees what pcb_read and the programs made of the board, but the
-// footprints, which every board read shares.
+// Adds the footprints of the library at path (path/footprints) to the
+// directories searched after the source's own footprints/.
+void pcb_add_lib(struct pcb *b, const char *path);
+// Reads the source of the file, its netlist and footprints, into b,
+// which pcb_add_lib may have given libraries; each fault is told and
+// the reading goes on.
+void pcb_read(struct pcb *b, const char *file);
 void pcb_free(struct pcb *b);
-// Writes the layout: the section read made anew (the parts placed and the
-// copper), the others as they were, the board's first and the groups'
-// in the order of their names.
-void pcb_write_lock(const struct pcb *b, FILE *f);
-// A run of a program over the layout of the source file, its footprints
-// from lib: over one section, the group's (NULL, the board's), read from
-// in (which may be NULL: nothing laid out yet), the whole layout written to
-// out; and the program's own, ctx, the same for every pass.
-struct pcb_run {
-	const char *file;
-	struct pcb_lib *lib;
-	const char *group;
-	FILE *in;
-	FILE *out;
-	void *ctx;
+// The name of copper layer l: top, in1, in2, ..., bottom.
+const char *pcb_layer_name(const struct pcb *b, int l);
+
+const char *pcb_ref(const struct pcb_part *q);
+// The net of pad k of part q, -1 for none.
+int pcb_net_of(const struct pcb *b, size_t q, size_t k);
+// The point (x, y) of the footprint of q on the board.
+struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
+
+// A pad where it stands: its center, size along x and y, drill (of a
+// hole), layer (-1 every layer, of a hole) and shape.
+struct pcb_spot {
+	double x, y, w, h, drill;
+	int layer, shape;
 };
-// A pass of a program over the section of r; returns non-zero on a
-// fault.
-typedef int pcb_pass(const struct pcb_run *r);
-// Runs pass over the one round of r: the group's (a group of a block
-// statement), or the board's (group NULL).  A copy is no pass: its
-// sections become its source's, renamed part for part and net for net.
-// Of a group of no block statement, or of one in a copy, the layout is
-// written as it was read, with a note.  The layout is read from the in of
-// r and written to its out.  Returns non-zero if the pass failed.
-int pcb_round(const struct pcb_run *r, pcb_pass *pass);
-// Tells the faults of the copies (block GROUP as GROUP): a source that
-// is no block, or is or holds a copy; a copy and source of which one
-// holds the other, or the source shallower; the two not of the same
-// parts and nets; a statement of the copy placing what one of its
-// source's places.
-void pcb_tell_copies(struct pcb *b);
-// The block statement of the deepest group below its page that holds
-// the part or group of the name, or -1.
-long pcb_block_stmt(const struct pcb *b, const char *name);
-// Whether a fix statement fixes a part of the group, or the group is
-// or holds a block laid where it stands by its roots (rooted).
-int pcb_fixed_in(const struct pcb *b, const char *group);
-// Whether the round of block g sees block o (pcb(5), Blocks): the
-// places on the board of both are known before the round, neither holds
-// the other, no block holding o that the round sees holds it, and, of a
-// board read placing (placing), o's place leans on no part of g.
-int pcb_sees(const struct pcb *b, const char *g, const char *o);
-// Whether net n is routed in the round of group scope (NULL, the
-// board's): all its pads of the group; of a group laid out on the
-// board, in no other block, some, the rest on parts fixed outside it
-// of no block.
-int pcb_net_routed(const struct pcb *b, const char *scope, size_t n);
-// Whether the round of block home (NULL, the board's) knows where thing
-// stands, a part, pin or group: one of home; of a block in no other
-// with a fixed part and no copy, a part fixed outside it, or its pin.
-// A deeper block's round knows not where the parts of the rounds round
-// it stand.
-int pcb_round_knows(const struct pcb *b, const char *thing, const char *home);
-// The block whose round lays statement st of tracks, or NULL for that
-// of its net (pcb_net_routed): of the pins it names in order, the first
-// whose deepest block, or a block holding that one, holds them all,
-// the deepest such (pcb(5), Blocks).
-const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st);
-// The statement that places part k: a place or fix statement naming it
-// (the last), else one placing a group of it whole (the first), or NULL.
-const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
-// Reads the words argv of the command line from argv[i] on (argc in
-// all): GROUP, the source and the layout (the file, stdin for none, NULL
-// for a file that is not there: nothing laid out yet) into r; dies with
-// usage on any other, and on a GROUP that is a file, the group left out.
-void pcb_round_args(struct pcb_run *r, int argc, char **argv, int i,
-		    const char *usage);
-// Whether connection l (or -1) has a pad that stands elsewhere than
-// when its copper was made, by its net's record of its pads: the router
-// makes it anew, so its copper is no obstacle to placing.
-int pcb_link_anew(const struct pcb *b, int l);
-// Puts each part where the newest section of the layout holding it
-// has it, if that differs from the board's section, as when a block was
-// laid out anew since the board's round ran: the deepest block's section
-// holding it, moved by where the sections round it hold that block
-// whole, or where its fixed part or block_known puts it.  Returns the
-// parts (*n of them) left where the board's section has them as the
-// place on the board of a block holding them is not known, stale: each
-// with that block, laid out anew since the round round it ran.
-struct pcb_stale {
-	size_t part;
-	const char *block;
-};
-struct pcb_stale *pcb_newest(struct pcb *b, size_t *n);
-// The text of a section of the layout as read, or NULL.
-char *pcb_section(const struct pcb *b, const char *group);
-// Where pad k of part q stands: its footprint turned by the part's rot,
-// on the bottom mirrored about its x axis first (pcb(5)).
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
-// The courtyard of a placed part, on the board, mirrored and turned as
-// its pads are (pcb_spot): the box of it; of a footprint of court none,
-// the box of its pads and silk lines, its extent.
-void pcb_court(const struct pcb_part *q, double c[4]);
-// The pieces of the courtyard of a placed part, on the board as
-// pcb_court: how many, and piece i (one, the box, for a footprint of no
-// court record; none for one of court none, which so meets no other
-// courtyard, box or point).
-size_t pcb_ncourt(const struct pcb_part *q);
-struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
-// Whether the courtyards of placed parts q and o, whatever their sides,
-// overlap by more than eps; whether the courtyard of q overlaps box c
-// (x0 y0 x1 y1) by more than eps.
-int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
-		    double eps);
-int pcb_court_meets_box(const struct pcb_part *q, const double c[4],
-			double eps);
-// The distance from (x, y) to the courtyard of q, 0 inside it.
-double pcb_court_dist(const struct pcb_part *q, double x, double y);
-// The least distance from the courtyard of q, shrunk by in, to the
-// edge, as pcb_edge_dist measures it; of court none, from its extent
-// (pcb_court).
-double pcb_court_edge(const struct pcb *b, const struct pcb_part *q, double in);
-// The distance from a piece of copper to the edge, the outline and the
-// cutouts with their round corners: from the segment s (x0 y0 x1 y1)
-// grown by r, or with box set from the box s; 0 where it crosses into a
-// cutout, less than 0 off the outline or into a round corner.  The
-// point of the piece nearest the edge goes to at, unless NULL.
-double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
-		     double at[2]);
-// Makes the boxes the pass and clear statements close to tracks, of the
-// parts as they stand: of pass NET WAY of THING, the strip from the box
-// of THING (cutout [N]; a part's courtyard; a group's, the box of its
-// parts' courtyards; a pin's, its pads') straight out, the way opposite
-// WAY, past the board's edge, or with to THING2 up to the near side of
-// THING2's box (a fault if that is not on that side); of clear PART|GROUP, the courtyard of the part, or of
-// each part of the group, on the layer of its side.  A statement that names no
-// net, way, thing or part is a fault, told for the board; one of a
-// thing not placed here, or of a cutout for a group alone, closes
-// nothing.  Makes the rule areas too, anew: of the keepout records of
-// the footprints of the parts placed.
-void pcb_closed(struct pcb *b);
-// Makes the boxes of the regions of the planes, of the parts as they
-// stand: a whole layer's past any board; of over THING..., the box of
-// the courtyards of the parts named, or of the groups', or of the pads
-// of the pins, grown by rule planemargin.  For a group laid out alone every region is open, and
-// for a group laid out on the board each of things not all placed in
-// its round: the regions hold on the board.  Then each region over
-// things as cut (its cut).  With tell, the faults: a thing that is no
-// part, group or pin, and a net not of the netlist.
-void pcb_regions(struct pcb *b, int tell);
-// Whether the region g of a plane holds the disk at (x, y) of radius r
-// whole: in its box as cut (its cut).
-int pcb_region_holds(const struct pcb *b, const struct pcb_region *g, double x,
-		     double y, double r);
-// The region of the plane of net n on layer l (on any layer, for l < 0)
-// that holds the disk at (x, y) of radius r, or NULL; an area is none.
-const struct pcb_region *pcb_region_at(const struct pcb *b, int n, int l,
-				       double x, double y, double r);
-// Marks in on, by piece, each piece of the clean set cut on layer that
-// holds pad e of a placed part, on that layer or a hole: their copper
-// overlaps by more than a sliver, the piece reaching into the pad's
-// core, its shape less rule clearance all round (but no more than a
-// quarter of its width or height); a pad whose middle is on the edge
-// of a piece, or a little off it, is held.  The pour keeps an area's
-// pieces so and pcbcheck joins a pad to them so.
-void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
-		    struct pcb_end e, char *on);
-// The copper of each region of b as laid, by its index: of each area,
-// laid in the order of the source, and with planes of each region of a
-// plane over things; of any other region none (no rings).  Freed by
-// pcb_free_areas.
-struct pcb_area *pcb_areas(const struct pcb *b, int planes);
-// The same, of the regions i with need[i] only (all, for need NULL): the
-// copper of each of them as pcb_areas lays it, of the others none.
-struct pcb_area *pcb_areas_of(const struct pcb *b, int planes,
-			      const char *need);
-void pcb_free_areas(const struct pcb *b, struct pcb_area *a);
-// The spokes that join pad k of part q to zone r, a pad pcb_spoked: of
-// the copper a as laid, or for a whole plane (a NULL) of the plane as
-// drawn round the pad; a spoke joins where its copper crosses the gap
-// to the zone.  *all is how many are drawn, or -1 where the pad lies
-// outside r's shape (no relief is asked of it).
-int pcb_spokes_joined(const struct pcb *b, const struct pcb_region *r,
-		      const struct pcb_area *a, size_t q, size_t k, int *all);
-// Whether box c is closed to the tracks of net n.
-int pcb_closed_to(const struct pcb *b, const struct pcb_closed *c, int n);
-// Makes of a box the strip a net passing it on the way (0 right, 1 up,
-// 2 left, 3 down) may not take: from its side away from the way
-// straight out, past the edge of any board.
-void pcb_strip(double box[4], int way);
-// The box c closes to copper of its net r from its middle to its edge.
-void pcb_closed_box(const struct pcb_closed *c, double r, double box[4]);
-// The box closed to the tracks of net n on layer l that the segment s
-// (x0 y0 x1 y1) of one, r from its middle to its edge, comes into, or
-// NULL; the point of the segment nearest the box goes to at, unless
-// NULL.
-const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
-				       const double s[4], double r,
-				       double at[2]);
-// The rule area that the segment s (x0 y0 x1 y1) of a track of net n
-// on layer l, r from its middle to its edge, comes into, of those
-// forbidding tracks there; of a via (l < 0), a disk of radius r at
-// (x0, y0), of those forbidding vias, on any layer.  A track of the
-// net's way in to its own pad is in none (pcbfp(5)).  NULL for none;
-// the point of the segment nearest the area goes to at, unless NULL.
-const struct pcb_rulearea *pcb_in_rulearea(const struct pcb *b, int n, int l,
-					   const double s[4], double r,
-					   double at[2]);
-// The ways in through rule area a to the pads of net n on layer l of
-// a track r from its middle to its edge (pcbfp(5) keepout), each a box,
-// into *c, four numbers each (freed by the caller); returns how many.
-size_t pcb_rulearea_ways(const struct pcb *b, const struct pcb_rulearea *a,
-			 int n, int l, double r, double **c);
-// The distance from the segment s (x0 y0 x1 y1) to rule area a, 0 in
-// it; its point nearest goes to at.
-double pcb_rulearea_dist(const struct pcb_rulearea *a, const double s[4],
-			 double at[2]);
-// Rule area a for a message, into buf of size m: the keepout of line
-// N of footprint FP, of PART (REF).
-void pcb_rulearea_name(const struct pcb *b, const struct pcb_rulearea *a,
-		       char *buf, size_t m);
-// The layer the copper between pads a and c of net n runs on: of a
-// statement on LAYER PIN PIN naming their pins, either first; else of on
-// LAYER NET; else the layer of pad a, or, a a hole, of pad c, or, both
-// holes, the top.
-int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a,
-		 struct pcb_end c);
-// Of every pad, t[q][k] of pad k of part q, the statement on LAYER PIN
-// PIN whose first pin is the pad's pin, or via PIN by PIN2 naming it, or
-// NULL: the pad is joined by the track of that statement, or of the one
-// via PIN by PIN2 asks for; made in one pass over the statements, freed
-// by pcb_free_on_table.
-const struct pcb_stmt ***pcb_on_table(const struct pcb *b);
-void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
-// The distance a via statement via PIN WAY DIST says, in mm, or NAN
-// for none or no number above 0 and below VIA_DIST_MAX.
-#define VIA_DIST_MAX 10.0
-double pcb_via_dist(const struct pcb_stmt *st);
-// Whether st is a via statement of a form that is one: via PIN WAY, via
-// PIN WAY DIST, or via PIN at DX DY of PART.
-int pcb_is_via(const struct pcb_stmt *st);
-// Whether st is via PIN by PIN2: PIN has no via of its own, and joins
-// its plane through PIN2's (pcb_on_table marks it).
-int pcb_is_via_by(const struct pcb_stmt *st);
-// Whether pin word s names one pad of its pin, PART.PIN/N (pcb_pin: the
-// N-th pad of the pin, as the layout names it), not all of them.
-int pcb_one_pad(const char *s);
-// The place on the board of the via of via PIN at DX DY of PART: the
-// point DX DY of PART's frame (pcb_part_pt), into *p; returns 0 if st
-// is none of that form, of numbers and a part placed.
-int pcb_via_point(const struct pcb *b, const struct pcb_stmt *st,
-		  struct pcb_pt *p);
-// The zone gap of layer l: its rule zonegap D on LAYER, else the
-// board's.
-double pcb_zonegap(const struct pcb *b, int l);
-// A statement track PIN PIN [on LAYER] [width W] poly X Y [via X Y]...
-// of PART, read: the pads of its two pins, their net, the layer said
-// (-1 for none), the width said (NAN for none), the part, and its n
-// points (x and y by turns in xy, in the part's frame), via[i] set of
-// a point where a via takes the track to the other layer.
-struct pcb_trackst {
-	struct pcb_end pin[2];
-	int net, layer;
-	double w;
-	size_t part, n;
-	double *xy;
-	char *via;
-};
-// Reads statement st as a track statement into t (freed by
-// pcb_free_trackst); returns 0 if it is none, and of one that is
-// malformed puts the fault into why of room len, unless why is NULL.
-int pcb_trackst(const struct pcb *b, const struct pcb_stmt *st,
-		struct pcb_trackst *t, char *why, size_t len);
-void pcb_free_trackst(struct pcb_trackst *t);
-// Whether connection l is a track statement's: no tee, between the
-// pads of its two pins, of their net.  Its copper is as the statement
-// says, kept whole, if it lies on an area of its net too.
-int pcb_is_stmt_track(const struct pcb *b, long l);
-// The point (x, y) of the frame of part q on the board: turned and
-// moved with the part as its pads are.
-struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
-// A run of the copper of a track statement: its layer and its n points
-// on the board, x and y by turns.
-struct pcb_trackrun {
-	int layer;
-	double *xy;
-	size_t n;
-};
-// The copper of track statement t, its parts placed, as it stands: from
-// the center of its first pin's pad through its points to the center of
-// its second's, a run on each layer, each but the last ended by a via
-// (at its last point) to the next; the first on the layer said, else
-// that of the first pad (a hole: the top).  The runs go to run (room
-// for t->n + 1), their number to *nrun.  Returns 0, the fault in why of
-// room len, if a pad is not on the layer of its end of the copper; the
-// runs are then freed.
-int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
-		     struct pcb_trackrun *run, size_t *nrun, char *why,
-		     size_t len);
-// The keep-out of pad k of part q, a hole a screw goes through: its
-// center and radius on the board; returns 0 if it has none.
+// Of a round or oval pad, the centers of its ends into xy and their
+// radius into r; returns 0 for another shape.
+int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r);
+// The keep-out of hole k of q, if any; the place of its unplated hole
+// k, and its keep-out, if any.
 int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 		struct pcb_disk *d);
-// Unplated hole k of part q as it stands on the board: its center and
-// radius, the drill's.
 void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
-// The keep-out of unplated hole k of part q, as pcb_keepout's; returns
-// 0 if it has none.
 int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
-// The name of an unplated hole of part q for a message, "the unplated
-// hole of PART (REF)", into buf of room n.
-void pcb_npth_name(const struct pcb_part *q, char *buf, size_t n);
-// Whether placed parts q and o clash: their courtyards overlap on one
-// side, but for a pair an overlap statement names, or a keep-out of
-// either overlaps the courtyard of the other (a keep-out is on both
-// sides), whatever their nets.  The fault, in words that name both,
-// goes to why, of room n.
-int pcb_clash(const struct pcb *b, const struct pcb_part *q,
-	      const struct pcb_part *o, char *why, size_t n);
-// The overlap statement of parts q and o, either way, or NULL.
-const struct pcb_overlap *pcb_overlap_of(const struct pcb *b,
-					 const struct pcb_part *q,
-					 const struct pcb_part *o);
-// Whether a circle at (x, y) of radius rad (a via) overlaps the keep-out
-// of a hole of placed part o; which goes to why, of room n.
-int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
-	      double rad, char *why, size_t n);
-// Whether such a circle overlaps the keep-out of a hole of any placed
-// part of the board.
-int pcb_in_keepout(const struct pcb *b, double x, double y, double rad,
-		   char *why, size_t n);
-// Finds a pin, PART.PIN (by number, or by name for a part with pin
-// names): the part, and the first pad of the pin; returns 0 if none.
-int pcb_pin(const struct pcb *b, const char *s, struct pcb_end *at);
-// The net of pad k of part q, or -1.
-int pcb_net_of(const struct pcb *b, size_t q, size_t k);
-// The words of a statement, joined.
-char *pcb_words(char **w, int n);
-// What part k is placed by, as the layout keeps it: the nets of its pads,
-// pad by pad, and the statement's words ("nets 1 GND 2 OUT by place
-// ..."), so the part is placed again when either changes (its turn
-// depends on its nets).
-char *pcb_by(const struct pcb *b, size_t k, const struct pcb_stmt *st);
-// The pads of net k as they stand, a line each ("ch1.gain.rf.1 90.5500
-// -126.5500 0.8000 0.9500 top": the pad by its part and name, its
-// center, its size along x and y, and its layer, top, bottom or all),
-// in the order of the net, those placed alone (a group laid out alone
-// places only its own).  The count goes to *n.
-char **pcb_net_pads(const struct pcb *b, size_t k, size_t *n);
-// The statements about net k as a whole (path, fork, via, on), joined by " ; ":
-// what its copper is made from.  The widths are each connection's.
-char *pcb_net_words(const struct pcb *b, size_t k);
-// The words of a net whose copper a round that failed made: words
-// marked unsettled, so the next round makes it anew (a new string).
-char *pcb_net_unsettled(const char *words);
-// The words of a net's copper as its statements give them: past the
-// mark of an unsettled one, and without the marks after them (a new
-// string).
-char *pcb_net_settled(const char *by);
-// Whether by, the words a net's copper was made by, marks it unsettled.
-int pcb_net_is_unsettled(const char *by);
-// The words of a net with hint statement st marked unmet: the router
-// laid the net without it (words, grown; it is freed).
-char *pcb_net_unmet(char *words, const struct pcb_stmt *st);
-// The net of a hint statement (pass, path, on LAYER NET, on LAYER PIN
-// PIN), or -1.
-long pcb_hint_net(const struct pcb *b, const struct pcb_stmt *st);
-// Whether the layout marks hint statement st unmet (pcb_net_unmet).
-int pcb_unmet(const struct pcb *b, const struct pcb_stmt *st);
-// Adds the strip of the statement pass st to the closed boxes; returns
-// as pcb_closed reads it (0 malformed).
-int pcb_closed_one(struct pcb *b, const struct pcb_stmt *st);
-// Whether an anew statement names net k that by, the words its copper
-// was made by, does not mark as acted on: its copper is made anew.
-int pcb_net_anew(const struct pcb *b, size_t k, const char *by);
-// The words of net k, marked with each anew statement naming it, acted
-// on: words, grown (it is freed).
-char *pcb_net_anewed(const struct pcb *b, size_t k, char *words);
-// The name of pad k of part q as the layout and the links name it:
-// PART.PAD.
-char *pcb_pad_key(const struct pcb *b, size_t q, size_t k);
-// The width of the copper between pads a and b of net n (PART.PAD; b
-// "via" for a pad's via): of a statement width PIN PIN W naming them
-// (of a fork's pin and first target, else its pin and second), else
-// the net's (width NET W), else its class's (class CLASS width W),
-// else rule track.
-double pcb_link_width(const struct pcb *b, int n, const char *a,
-		      const char *bb);
-// The width of the neck of pad k of part q on net n, to its via, or of
-// a plane's net to its plane, or its net's copper with a via (no room
-// for its own): the net's, but no wider than the pad (its narrow side),
-// so it clears the pads beside it; of a plane's net on a part of two
-// pins (not a net tie), which takes heat alike at its two pads, no
-// wider than the copper
-// that joins its other pad (the widest of its tracks, or its own neck
-// on a plane too).
-double pcb_neck_width(const struct pcb *b, size_t q, size_t k, int n);
-// The width of the copper of net n from pad e, of key a, to pad bb (or
-// a tee on the connection of pad bb): of a plane's net its neck
-// (pcb_neck_width: the track by which a pad with no room for its via
-// joins its net's copper, or a decoupling capacitor its pin), but for
-// the track of a statement on LAYER PIN PIN or path naming the two (of
-// path, one after the other); that and
-// the copper of any other net pcb_link_width.  The router lays it and
-// the checker holds it to it.
-double pcb_pads_width(const struct pcb *b, int n, struct pcb_end e,
-		      const char *a, const char *bb);
-// Adds a connection; returns its index.
-int pcb_add_link(struct pcb *b, int n, const char *a, const char *bb, double w);
-// The designator of a part, or its name if it has none: for the layout,
-// the messages and the traces, which name a part by both.
-const char *pcb_ref(const struct pcb_part *q);
-// The layer of a name, or -1.
-int pcb_layer(const struct pcb *b, const char *name);
-// A stroke of the silkscreen on the board: its width, its ends, the
-// part it belongs to (of a text statement, the number of parts and the
-// statement's index), and its side.
-struct pcb_stroke {
-	double w, x0, y0, x1, y1;
-	size_t part;
-	int ref; // A stroke of a text (a designator, a text statement); 2
-		// of a designator that found no room.
-	int bottom;
-};
-// A designator as a text of the stroke font: the part, its side, the
-// text (the part's), its capitals size high, its baseline's left end at
-// (x, y), turned angle degrees counterclockwise, mirrored left for right
-// about that end before it turns (on the bottom, read from below);
-// shrunk if the rule made it smaller than full size, which no ref
-// statement asked for.  Its strokes are those of its part with ref set.
-struct pcb_text {
-	size_t part;
-	int bottom, mirror, shrunk;
-	const char *text;
-	double size, x, y, angle;
-};
-// The strokes of the silkscreen: n of them at s; the designators, nt
-// of them at t, as texts; and the parts, noff of them at off, whose
-// designator, placed by rule, found no room and is left off (each
-// freed by the caller).
-struct pcb_strokes {
-	struct pcb_stroke *s;
-	size_t n;
-	struct pcb_text *t;
-	size_t nt;
-	size_t *off;
-	size_t noff;
-};
-// The silkscreen of the board, in the stroke font (stroke.h): the lines
-// of each placed part's footprint (mirrored and turned as its pads
-// are, pcb_spot), its designator, and the text of each
-// text statement (its baseline's left end at X Y, its capitals H high).
-// A designator of a ref statement (the part's, else its narrowest
-// group's) stands where it says.  Any other takes
-// the first place with room: from full size down to 0.5 mm; at each size
-// on the long sides of its courtyard, then the short; reading along the
-// long side (turned for a part taller than wide), then the other way;
-// as near the courtyard as fits.  Room is clear of the mask openings and the
-// courtyards of the other parts of its side, of the designators of its
-// side placed before it, and inside the board by the edge rule; the
-// designators with the fewest places clear choose first; with none
-// clear, a designator takes its first place.  Nothing moves for them.
-// On the bottom a text reads from below.  Returns the strokes, and the
-// designators as texts.
-struct pcb_strokes pcb_silk(const struct pcb *b);
-// The box of the designator of part q among the strokes, if it has one.
-int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4]);
-// What would give the designator of part q room among the strokes, for
-// a fault, into buf, at full size alone: the first place clear at the
-// gap, "; try: ref PART SIDE [ALIGN] [rot 90]"; else what is in the way
-// on the two sides least taken (on each its place least taken, of
-// three alignments and two turns, the first two things named), "; REF
-// needs W x H mm; SIDE it is taken by THING and THING; SIDE by THING".
-void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
-		  char *buf, size_t len);
-// The opening of the solder mask round the pad at, as a box; 0 if the
-// pad is not on that side (bottom or not).
+int pcb_soldered(const struct pcb_part *q, size_t k);
+// The mask opening of pad at on the side of bottom into box; 0 if it
+// has none there.
 int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4]);
-// The distance from (x, y) to the copper of a pad, 0 inside it.
-double pcb_spot_dist(const struct pcb_spot *s, double x, double y);
-// Of a round or oval pad, the line between the centers of its ends
-// (one point of a circle) into xy and their radius; returns 0 for any
-// other shape.
-int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r);
-// The points of a pad a track joins it at: its center; but for a pad at
-// least twice as long as wide (a long pad) its two ends, each a half
-// width in from the end, and any point of the line between them.
-// Returns the number of points given, 1 or 2.
-int pcb_pad_ends(const struct pcb_spot *s, double p[2][2]);
-// Whether pad k of part q is soldered: a pad with paste, or a plated
-// hole; a contact pad (nopaste) is not.  The via gap keeps vias off the
-// pads soldered, against solder wicking down them.
-int pcb_soldered(const struct pcb_part *q, size_t k);
-// The gap from the box c (x0 y0 x1 y1) to the disk at (x, y) of
-// radius r, a via's ring: 0 where they meet.
-double pcb_box_disk_gap(const double c[4], double x, double y, double r);
-// A drill of the board: a via's or a pad's hole, or an unplated hole,
-// at (x, y) of diameter d; of via (an index of b->via) or, for -1, of
-// pad k of part q, or with npth of its unplated hole k.
+
+// The courtyard of q: its box, its pieces where they stand, and whether
+// two parts' courtyards overlap by more than eps.
+void pcb_court(const struct pcb_part *q, double c[4]);
+size_t pcb_ncourt(const struct pcb_part *q);
+struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
+int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
+		    double eps);
+double pcb_court_dist(const struct pcb_part *q, double x, double y);
+// The distance of a box (box 1, s x0 y0 x1 y1) or a segment (box 0,
+// s x0 y0 x1 y1) grown by r to the edge, the outline and the cutouts,
+// negative past it; its point nearest the edge into at, if not NULL.
+double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
+		     double at[2]);
+
+// A rule area where it stands: of the keepout record line of the
+// footprint fp of part part, what it forbids, on layer (-1 every one).
+struct pcb_rulearea {
+	double *xy, box[4];
+	size_t n;
+	int forbid, layer, line;
+	size_t part;
+	const struct fp *fp;
+};
+struct pcb_rulearea *pcb_ruleareas(const struct pcb *b, size_t *n);
+void pcb_free_ruleareas(struct pcb_rulearea *a, size_t n);
+
+// A drill: its center, diameter, and a via's index (-1 none) or a
+// part's pad or unplated hole (npth).
 struct pcb_drill {
 	double x, y, d;
 	long via;
 	size_t q, k;
 	int npth;
 };
-// The drills of the board, *n of them, each once (a via and a hole
-// stand at one point but once); freed by the caller.
 struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
-// The web of board between the walls of drills a and c.
-double pcb_drill_web(const struct pcb_drill *a, const struct pcb_drill *c);
-// Whether part q is a small part of two pins (each pad 1 mm2 or less: an
-// 0402, an 0603), whose pads must take heat alike when soldered; a net
-// tie is none.
-int pcb_small_two_pin(const struct pcb_part *q);
-// Whether pad k of part q stands in a region of the plane of its own
-// net, on its layer, but keeps out of its pour, joined by a neck track
-// instead (a thermal relief): a pad of a small part of two pins, so it
-// heats as its other pad does.
-int pcb_relieved(const struct pcb *b, size_t q, size_t k);
-// The pad of a solid statement naming a whole part.
-#define PCB_ALL_PADS ((size_t)-1)
-// The spokes of a thermal relief drawn round a pad, and the width of
-// each, 0 for none.
-#define PCB_SPOKES 4
-// Whether pad k of placed part q joins zone r (an area, a region of a
-// plane or a whole plane) by a thermal relief: of r's net, on r's layer
-// or a hole, not solid, and not relieved by a neck (pcb_relieved).
-int pcb_spoked(const struct pcb *b, const struct pcb_region *r, size_t q,
-	       size_t k);
-// The thermal relief of pad k of part q in zone r: into gap the pad's
-// shape grown by rule thermalgap (a disk of a round pad, a box with
-// round corners of another), into spokes, if any, PCB_SPOKES strips of
-// width w from the pad's middle out past the gap (along x and y, of a
-// round pad at 45 degrees); w is rule spokewidth, no wider than the
-// pad's narrow side, and none (0) narrower than rule fillwidth in an
-// area.  For each spoke, a point in the middle of the gap and one just
-// past it, in in and out.  Returns w.
-double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
-		  size_t k, struct pg_set *gap, struct pg_set *spokes,
-		  double in[PCB_SPOKES][2], double out[PCB_SPOKES][2]);
-// Whether net n has an area (area NET on LAYER ...).
-int pcb_net_area(const struct pcb *b, int n);
-// Whether net n is a ground: its name holds GND.
-int pcb_ground(const struct pcb *b, int n);
-// A decoupling capacitor: the part, its pad on the supply net, and the
-// pin it decouples, the supply pin of the net nearest its center; how
-// far its center is from the pin's copper, and its length, its pads end
-// to end.  It stands at its pin when it is no farther than its length.
-struct pcb_decap {
-	size_t part, pad;
-	int net;
-	struct pcb_end pin;
-	double far, len;
+
+// The copper of each pour as filled (pcb_pours): cut, its pieces, each
+// an outline and its holes; kept[p] whether piece p is copper.  A pour
+// is its polygon, rule edge in from the outline and the cutouts, less
+// the clearance round the pads, holes, tracks and vias of other nets on
+// its layer (rule holegap round a drill), less the thermal relief of
+// each pad of its net it joins by spokes (pcb_spoked), less rule zonegap
+// round each pour before it of another net there, less the rule areas
+// forbidding pours, then opened by rule fillwidth; a piece holding no
+// pad or via of its net is dropped.
+struct pcb_area {
+	struct pg_set cut;
+	char *kept;
 };
-// Whether placed part q is a decoupling capacitor, a capacitor (its
-// symbol capacitor) of two pins, one on a ground and the other on a
-// supply (a net of class power, no ground) that reaches a supply pin (a
-// pad of a placed part of three pads or more), into dc.
-int pcb_decap(const struct pcb *b, size_t q, struct pcb_decap *dc);
-// The same of a capacitor by its reference too: C and a number, as of a
-// symbol of the board's own for its rows of decoupling capacitors.
-int pcb_decap_any(const struct pcb *b, size_t q, struct pcb_decap *dc);
-// The distance from p to the segment s.
-double pcb_seg_dist(struct pcb_pt p, struct pcb_seg s);
-// Whether tracks t and u (of one net, on one layer) run side by side,
-// the one doubling the other: a segment of each, the two parallel and
-// their copper closer than the narrower width apart, along a stretch
-// longer than that width.  The stretch of a segment of either beside
-// the other track, the longest, goes to *s (NULL: not wanted).
-int pcb_side_by_side(const struct pcb_track *t, const struct pcb_track *u,
-		     struct pcb_seg *s);
+#define PCB_SPOKES 4
+struct pcb_area *pcb_pours(const struct pcb *b);
+void pcb_free_pours(const struct pcb *b, struct pcb_area *a);
+// Whether pour r joins pad k of part q by spokes: of its net, on its
+// layer or a hole, neither the part nor the pour solid.
+int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
+	       size_t k);
+// How many spokes of pad k of q join a kept piece of pour copper a.
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_area *a, size_t q,
+		      size_t k);
+// Marks in on[] each piece of cut that pad e's copper on layer meets.
+void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
+		    struct pcb_end e, char *on);
+
+// The silkscreen: strokes, each of a part (part < npart: its footprint's
+// silk, or with ref 1 its designator) or of a statement (part npart: a
+// silk statement's line, or with ref 2 a text statement's text), on a
+// side, with the line of its statement; and the designators as texts.
+struct pcb_stroke {
+	double w, x0, y0, x1, y1;
+	size_t part;
+	int ref, bottom, line;
+};
+struct pcb_text {
+	size_t part;
+	int bottom, mirror;
+	const char *text;
+	double size, x, y, angle;
+};
+struct pcb_strokes {
+	struct pcb_stroke *s;
+	size_t n;
+	struct pcb_text *t;
+	size_t nt;
+};
+struct pcb_strokes pcb_silk(const struct pcb *b);
+void pcb_free_silk(struct pcb_strokes *ss);
+// The box of the strokes of the designator of part q; 0 if none.
+int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4]);
 
 #endif

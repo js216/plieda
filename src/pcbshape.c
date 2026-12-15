@@ -1,0 +1,814 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// pcbshape.c -- What a board's statements draw: pours, silkscreen, holes
+// Copyright (c) 2026 Jakob Kastelic
+
+// The shapes the programs of a board share, made from the source as
+// pcbsrc reads it: the copper of each pour as filled, the strokes of the
+// silkscreen, the drills and the rule areas of the footprints.  See
+// pcbsrc.h and pcb(5).
+
+#include "pcbsrc.h"
+#include "stroke.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { BOX_PTS = 4, QUARTER = 90 };
+#define EPS 1e-9 // Lengths closer than this are one, in mm.
+#define FAR 1e300 // Beyond any box, for a box of nothing yet.
+#define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
+
+// ---- Rule areas and drills
+
+struct pcb_rulearea *pcb_ruleareas(const struct pcb *b, size_t *n)
+{
+	struct pcb_rulearea *a = NULL;
+
+	*n = 0;
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		int own = p->bottom ? (int)b->nlayer - 1 : 0;
+
+		for (size_t k = 0; p->placed && k < p->fp->nkeep; k++) {
+			const struct fp_keep *fk = &p->fp->keep[k];
+			struct pcb_rulearea r;
+
+			memset(&r, 0, sizeof r);
+			r.forbid = fk->forbid;
+			r.layer = fk->side == 0 ? -1 :
+				  fk->side == 1 ? own :
+						  (int)b->nlayer - 1 - own;
+			r.part = q;
+			r.fp = p->fp;
+			r.line = fk->line;
+			r.n = fk->n;
+			r.xy = pcb_alloc(2 * fk->n * sizeof *r.xy);
+			r.box[0] = r.box[1] = FAR;
+			r.box[2] = r.box[3] = -FAR;
+			for (size_t j = 0; j < fk->n; j++) {
+				struct pcb_pt at = pcb_part_pt(
+					p, fk->xy[2 * j], fk->xy[(2 * j) + 1]);
+
+				r.xy[2 * j] = at.x;
+				r.xy[(2 * j) + 1] = at.y;
+				r.box[0] = fmin(r.box[0], at.x);
+				r.box[1] = fmin(r.box[1], at.y);
+				r.box[2] = fmax(r.box[2], at.x);
+				r.box[3] = fmax(r.box[3], at.y);
+			}
+			a = pcb_grow(a, *n, sizeof *a);
+			a[(*n)++] = r;
+		}
+	}
+	return a;
+}
+
+void pcb_free_ruleareas(struct pcb_rulearea *a, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(a[i].xy);
+	}
+	free(a);
+}
+
+// Whether drill a is one in the n drills of d already: at its point.
+static int drill_known(const struct pcb_drill *d, size_t n,
+		       const struct pcb_drill *a)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (hypot(d[i].x - a->x, d[i].y - a->y) < EPS) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n)
+{
+	size_t m = b->nvia + 1;
+	struct pcb_drill *d = NULL;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		m += b->part[q].placed ?
+			     b->part[q].fp->npad + b->part[q].fp->nnpth :
+			     0;
+	}
+	d = pcb_alloc(m * sizeof *d);
+	*n = 0;
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_drill a = { b->via[i].x,
+					     b->via[i].y,
+					     b->via[i].drill,
+					     (long)i,
+					     0,
+					     0,
+					     0 };
+
+		if (!drill_known(d, *n, &a)) {
+			d[(*n)++] = a;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < p->fp->npad; k++) {
+			struct pcb_spot s;
+			struct pcb_drill a = { 0, 0, 0, -1, q, k, 0 };
+
+			pcb_spot(b, p, k, &s);
+			a.x = s.x;
+			a.y = s.y;
+			a.d = s.drill;
+			if (s.drill > 0 && !drill_known(d, *n, &a)) {
+				d[(*n)++] = a;
+			}
+		}
+		for (size_t k = 0; p->placed && k < p->fp->nnpth; k++) {
+			struct pcb_drill a = { 0, 0, 0, -1, q, k, 1 };
+			struct pcb_disk c;
+
+			pcb_npth_at(p, k, &c);
+			a.x = c.x;
+			a.y = c.y;
+			a.d = 2 * c.r;
+			if (!drill_known(d, *n, &a)) {
+				d[(*n)++] = a;
+			}
+		}
+	}
+	return d;
+}
+
+// ---- Pours
+
+// Whether box c, grown by g, meets box d.
+static int boxes_meet(const double c[4], double g, const double d[4])
+{
+	return c[0] - g <= d[2] && c[2] + g >= d[0] && c[1] - g <= d[3] &&
+	       c[3] + g >= d[1];
+}
+
+// The clearance between copper of pour r and of net n (-1 none): the
+// larger of their nets'.
+static double gap_to(const struct pcb *b, const struct pcb_pour *r, int n)
+{
+	double g = b->net[r->net].clearance;
+
+	return n >= 0 ? fmax(g, b->net[n].clearance) : g;
+}
+
+// Takes into s pad sp grown by g: a disk, a stadium or a box.
+static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
+{
+	const double t[4] = { sp->x - (sp->w / 2), sp->y - (sp->h / 2),
+			      sp->x + (sp->w / 2), sp->y + (sp->h / 2) };
+	double xy[4];
+	double ro = 0;
+
+	if (sp->shape == PAD_CIRCLE) {
+		pg_disk(s, sp->x, sp->y, (sp->w / 2) + g);
+	} else if (pcb_spot_oval(sp, xy, &ro)) {
+		pg_stadium(s, xy, ro + g);
+	} else {
+		pg_box(s, t, g);
+	}
+}
+
+// Takes into s the pads and holes of part q near box c that pour r
+// keeps clear of: the pads of other nets on its layer by the clearance
+// (a plated hole's drill by rule holegap), the unplated holes by rule
+// holegap, and on an outer layer the keep-out of each screw hole of
+// another net or unplated.
+static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		      const double c[4], struct pg_set *s)
+{
+	const struct pcb_part *p = &b->part[q];
+	int outer = r->layer == 0 || r->layer + 1 == (int)b->nlayer;
+
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		struct pcb_spot sp;
+		struct pcb_disk d;
+		int n = pcb_net_of(b, q, k);
+		double g = gap_to(b, r, n);
+		double t[4];
+
+		pcb_spot(b, p, k, &sp);
+		if (outer && n != r->net && pcb_keepout(b, p, k, &d)) {
+			const double at[4] = { d.x, d.y, d.x, d.y };
+
+			if (boxes_meet(at, d.r, c)) {
+				pg_disk(s, d.x, d.y, d.r);
+			}
+		}
+		t[0] = sp.x - (sp.w / 2);
+		t[1] = sp.y - (sp.h / 2);
+		t[2] = sp.x + (sp.w / 2);
+		t[3] = sp.y + (sp.h / 2);
+		if ((sp.layer >= 0 && sp.layer != r->layer) || n == r->net ||
+		    !boxes_meet(t, g + b->holegap, c)) {
+			continue;
+		}
+		pad_grown(s, &sp, g);
+		if (sp.layer < 0) {
+			pg_disk(s, sp.x, sp.y, (sp.drill / 2) + b->holegap);
+		}
+	}
+	for (size_t k = 0; k < p->fp->nnpth; k++) {
+		struct pcb_disk d;
+		struct pcb_disk e;
+		double at[4];
+
+		pcb_npth_at(p, k, &d);
+		d.r += b->holegap;
+		if (outer && pcb_npth_keepout(p, k, &e)) {
+			d.r = fmax(d.r, e.r);
+		}
+		at[0] = at[2] = d.x;
+		at[1] = at[3] = d.y;
+		if (boxes_meet(at, d.r, c)) {
+			pg_disk(s, d.x, d.y, d.r);
+		}
+	}
+}
+
+// Takes into s what pour r keeps clear of near box c: the pads and
+// holes (part_cuts), and the tracks of its layer and the vias of other
+// nets by the clearance (a via's drill by rule holegap).
+static void pour_cuts(const struct pcb *b, const struct pcb_pour *r,
+		      const double c[4], struct pg_set *s)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		if (b->part[q].placed) {
+			part_cuts(b, r, q, c, s);
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		double w = (t->w / 2) + gap_to(b, r, t->net);
+
+		for (size_t j = 1;
+		     t->net != r->net && t->layer == r->layer && j < t->n;
+		     j++) {
+			const double *e = &t->xy[(2 * j) - 2];
+			const double d[4] = { fmin(e[0], e[2]),
+					      fmin(e[1], e[3]),
+					      fmax(e[0], e[2]),
+					      fmax(e[1], e[3]) };
+
+			if (boxes_meet(d, w, c)) {
+				pg_stadium(s, e, w);
+			}
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double d[4] = { v->x, v->y, v->x, v->y };
+		double vr = fmax((v->dia / 2) + gap_to(b, r, v->net),
+				 (v->drill / 2) + b->holegap);
+
+		if (v->net != r->net && boxes_meet(d, vr, c)) {
+			pg_disk(s, v->x, v->y, vr);
+		}
+	}
+}
+
+// The width of the spokes of a thermal relief of pad s, no wider than
+// the pad; 0 for none, narrower than rule fillwidth.
+static double spoke_width(const struct pcb *b, const struct pcb_spot *s)
+{
+	double w = fmin(b->spokewidth, fmin(s->w, s->h));
+
+	return b->fillwidth > 0 && w < b->fillwidth ? 0 : w;
+}
+
+// Spoke i of the thermal relief of pad s, w wide, along x and y, or of
+// a round pad at 45 degrees: its polygon into xy, the middle of its gap
+// into in and a point past the gap into out.
+static void spoke(const struct pcb *b, const struct pcb_spot *s, int i,
+		  double w, double xy[2 * BOX_PTS], double in[2], double out[2])
+{
+	int round = s->shape == PAD_CIRCLE;
+	double g = b->thermalgap;
+	double a = (i * HALF_PI) + (round ? HALF_PI / 2 : 0);
+	double dx = cos(a);
+	double dy = sin(a);
+	double e = round ? s->w / 2 :
+			   fmin(fabs(dx) > EPS ? s->w / 2 / fabs(dx) : FAR,
+				fabs(dy) > EPS ? s->h / 2 / fabs(dy) : FAR);
+	double len = e + g + w;
+
+	xy[0] = s->x - (dy * w / 2);
+	xy[1] = s->y + (dx * w / 2);
+	xy[2] = s->x + (dy * w / 2);
+	xy[3] = s->y - (dx * w / 2);
+	xy[4] = s->x + (dx * len) + (dy * w / 2);
+	xy[5] = s->y + (dy * len) - (dx * w / 2);
+	xy[6] = s->x + (dx * len) - (dy * w / 2);
+	xy[7] = s->y + (dy * len) + (dx * w / 2);
+	in[0] = s->x + (dx * (e + (g / 2)));
+	in[1] = s->y + (dy * (e + (g / 2)));
+	out[0] = s->x + (dx * (e + g + (w / 2)));
+	out[1] = s->y + (dy * (e + g + (w / 2)));
+}
+
+// Takes the thermal relief of pad k of q: its gap round the pad into
+// gap, its spokes into spokes.
+static void relief(const struct pcb *b, size_t q, size_t k, struct pg_set *gap,
+		   struct pg_set *spokes)
+{
+	struct pcb_spot s;
+	double w = 0;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	pad_grown(gap, &s, b->thermalgap);
+	w = spoke_width(b, &s);
+	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
+		double xy[2 * BOX_PTS];
+		double in[2];
+		double out[2];
+
+		spoke(b, &s, i, w, xy, in, out);
+		pg_poly(spokes, xy, BOX_PTS);
+	}
+}
+
+int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
+	       size_t k)
+{
+	struct pcb_spot s;
+
+	if (r->solid || b->part[q].solid || !b->part[q].placed ||
+	    pcb_net_of(b, q, k) != r->net) {
+		return 0;
+	}
+	pcb_spot(b, &b->part[q], k, &s);
+	return s.layer < 0 || s.layer == r->layer;
+}
+
+// Takes into s the thermal reliefs of pour r near box c: of each pad it
+// joins by spokes, its gap less the spokes of them all.
+static void pour_reliefs(const struct pcb *b, const struct pcb_pour *r,
+			 const double c[4], struct pg_set *s)
+{
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set spokes = { NULL, 0, 0 };
+
+	for (size_t q = 0; q < b->npart; q++) {
+		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
+		     k++) {
+			struct pcb_spot sp;
+			double t[4];
+
+			if (!pcb_spoked(b, r, q, k)) {
+				continue;
+			}
+			pcb_spot(b, &b->part[q], k, &sp);
+			t[0] = sp.x - (sp.w / 2);
+			t[1] = sp.y - (sp.h / 2);
+			t[2] = sp.x + (sp.w / 2);
+			t[3] = sp.y + (sp.h / 2);
+			if (boxes_meet(t, b->thermalgap, c)) {
+				relief(b, q, k, &gap, &spokes);
+			}
+		}
+	}
+	if (gap.n) {
+		struct pg_set less = pg_op(&gap, &spokes, PG_DIFF);
+
+		pg_add(s, &less);
+		pg_free(&less);
+	}
+	pg_free(&gap);
+	pg_free(&spokes);
+}
+
+// The box of the rings of s, in mm, into c.
+static void set_box(const struct pg_set *s, double c[4])
+{
+	c[0] = c[1] = FAR;
+	c[2] = c[3] = -FAR;
+	for (size_t i = 0; i < s->n; i++) {
+		c[0] = fmin(c[0], (double)s->r[i].box[0] * PG_UNIT);
+		c[1] = fmin(c[1], (double)s->r[i].box[1] * PG_UNIT);
+		c[2] = fmax(c[2], (double)s->r[i].box[2] * PG_UNIT);
+		c[3] = fmax(c[3], (double)s->r[i].box[3] * PG_UNIT);
+	}
+}
+
+// Takes into s the pieces kept of a grown by g, as far as they reach
+// box c: each ring of them that comes within g of c, and a stadium
+// along each of its edges that does.
+static void kept_grown(const struct pcb_area *a, double g, const double c[4],
+		       struct pg_set *s)
+{
+	for (size_t i = 0; i < a->cut.n; i++) {
+		const struct pg_ring *r = &a->cut.r[i];
+		struct pg_set one = { &a->cut.r[i], 1, 0 };
+		double rb[4];
+
+		set_box(&one, rb);
+		if (!a->kept[r->piece] || !boxes_meet(rb, g, c)) {
+			continue;
+		}
+		pg_add(s, &one);
+		for (size_t j = 0; j < r->n; j++) {
+			const struct pg_pt *u = &r->p[j];
+			const struct pg_pt *v = &r->p[(j + 1) % r->n];
+			const double xy[4] = { (double)u->x * PG_UNIT,
+					       (double)u->y * PG_UNIT,
+					       (double)v->x * PG_UNIT,
+					       (double)v->y * PG_UNIT };
+			const double e[4] = { fmin(xy[0], xy[2]),
+					      fmin(xy[1], xy[3]),
+					      fmax(xy[0], xy[2]),
+					      fmax(xy[1], xy[3]) };
+
+			if (boxes_meet(e, g, c)) {
+				pg_stadium(s, xy, g);
+			}
+		}
+	}
+}
+
+void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
+		    struct pcb_end e, char *on)
+{
+	struct pcb_spot s;
+	struct pg_set core = { NULL, 0, 0 };
+	double d = 0;
+	double c[4];
+
+	if (!b->part[e.part].placed) {
+		return;
+	}
+	pcb_spot(b, &b->part[e.part], e.pad, &s);
+	if (s.layer >= 0 && s.layer != layer) {
+		return;
+	}
+	// The pad a little inside its edge, so a piece that only grazes it
+	// does not count.
+	d = fmin(b->clearance, fmin(s.w, s.h) / 4);
+	c[0] = s.x - (s.w / 2) + d;
+	c[1] = s.y - (s.h / 2) + d;
+	c[2] = s.x + (s.w / 2) - d;
+	c[3] = s.y + (s.h / 2) - d;
+	pad_grown(&core, &s, -d);
+	for (size_t i = 0; i < cut->n; i++) {
+		struct pg_set piece = { &cut->r[i], 1, 1 };
+		const int64_t *o = cut->r[i].box;
+
+		while (i + piece.n < cut->n && cut->r[i + piece.n].hole) {
+			piece.n++;
+		}
+		if (!on[cut->r[i].piece] && (double)o[0] * PG_UNIT < c[2] &&
+		    (double)o[2] * PG_UNIT > c[0] &&
+		    (double)o[1] * PG_UNIT < c[3] &&
+		    (double)o[3] * PG_UNIT > c[1]) {
+			struct pg_set both = pg_op(&core, &piece, PG_COMMON);
+
+			on[cut->r[i].piece] = both.n > 0;
+			pg_free(&both);
+		}
+		i += piece.n - 1;
+	}
+	pg_free(&core);
+}
+
+// Takes into less the rule areas forbidding pours on the layer of r.
+static void pour_kept_out(const struct pcb *b, const struct pcb_pour *r,
+			  struct pg_set *less)
+{
+	size_t n = 0;
+	struct pcb_rulearea *a = pcb_ruleareas(b, &n);
+
+	for (size_t i = 0; i < n; i++) {
+		if ((a[i].forbid & PCB_KEEP_POURS) &&
+		    (a[i].layer < 0 || a[i].layer == r->layer)) {
+			pg_poly(less, a[i].xy, a[i].n);
+		}
+	}
+	pcb_free_ruleareas(a, n);
+}
+
+// Marks kept each piece of a that holds a pad, a via, or a point of a
+// track of the net of r.
+static void keep_joined(const struct pcb *b, const struct pcb_pour *r,
+			struct pcb_area *a)
+{
+	const struct pcb_net *t = &b->net[r->net];
+
+	for (size_t j = 0; j < t->nend; j++) {
+		pcb_pad_pieces(b, &a->cut, r->layer, t->end[j], a->kept);
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		long p =
+			b->via[i].net == r->net ?
+				pg_piece_at(&a->cut, b->via[i].x, b->via[i].y) :
+				-1;
+
+		if (p >= 0) {
+			a->kept[p] = 1;
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *k = &b->track_[i];
+
+		for (size_t j = 0;
+		     k->net == r->net && k->layer == r->layer && j < k->n;
+		     j++) {
+			long p = pg_piece_at(&a->cut, k->xy[2 * j],
+					     k->xy[(2 * j) + 1]);
+
+			if (p >= 0) {
+				a->kept[p] = 1;
+			}
+		}
+	}
+}
+
+// The copper of pour r as filled, done[i] that of each pour before it.
+static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
+			    const struct pcb_area *done)
+{
+	struct pcb_area a = { { NULL, 0, 0 }, NULL };
+	struct pg_set shape = { NULL, 0, 0 };
+	struct pg_set edge = { NULL, 0, 0 };
+	struct pg_set less = { NULL, 0, 0 };
+	struct pg_set on;
+	double e = b->edge;
+	const double in[4] = { b->board[0] + e, b->board[1] + e,
+			       b->board[2] - e, b->board[3] - e };
+	double c[4];
+
+	pg_poly(&shape, r->xy, r->n);
+	pg_box(&edge, in, 0);
+	on = pg_op(&shape, &edge, PG_COMMON);
+	set_box(&on, c);
+	for (size_t k = 0; k < b->ncut; k++) {
+		const double *u = b->cut[k];
+		double cr = b->cutr[k];
+		const double box[4] = { u[0] + cr, u[1] + cr, u[2] - cr,
+					u[3] - cr };
+
+		pg_box(&less, box, cr + e);
+	}
+	pour_cuts(b, r, c, &less);
+	pour_reliefs(b, r, c, &less);
+	for (const struct pcb_pour *o = b->pour; o < r; o++) {
+		const struct pcb_area *d = &done[o - b->pour];
+
+		if (o->layer == r->layer && o->net != r->net && d->cut.n &&
+		    boxes_meet(o->box, 2 * b->zonegap, c)) {
+			kept_grown(d, b->zonegap, c, &less);
+		}
+	}
+	pour_kept_out(b, r, &less);
+	a.cut = pg_op(&on, &less, PG_DIFF);
+	// No copper narrower than rule fillwidth: what a disk of that width
+	// inside it covers.
+	if (b->fillwidth > 0) {
+		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
+
+		pg_straighten(&wide, 1);
+		pg_free(&a.cut);
+		a.cut = wide;
+	}
+	a.kept = pcb_alloc(a.cut.npiece + 1);
+	keep_joined(b, r, &a);
+	pg_free(&shape);
+	pg_free(&edge);
+	pg_free(&on);
+	pg_free(&less);
+	return a;
+}
+
+struct pcb_area *pcb_pours(const struct pcb *b)
+{
+	struct pcb_area *a = pcb_alloc((b->npour + 1) * sizeof *a);
+
+	for (size_t i = 0; i < b->npour; i++) {
+		a[i] = pour(b, &b->pour[i], a);
+	}
+	return a;
+}
+
+void pcb_free_pours(const struct pcb *b, struct pcb_area *a)
+{
+	for (size_t i = 0; a && i < b->npour; i++) {
+		pg_free(&a[i].cut);
+		free(a[i].kept);
+	}
+	free(a);
+}
+
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_area *a, size_t q,
+		      size_t k)
+{
+	struct pcb_spot s;
+	double w = 0;
+	int held = 0;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	w = spoke_width(b, &s);
+	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
+		double xy[2 * BOX_PTS];
+		double in[2];
+		double out[2];
+		long p = 0;
+
+		spoke(b, &s, i, w, xy, in, out);
+		p = pg_piece_at(&a->cut, in[0], in[1]);
+		held += p >= 0 && p == pg_piece_at(&a->cut, out[0], out[1]) &&
+			a->kept[p];
+	}
+	return held;
+}
+
+// ---- The silkscreen
+
+// A text where it stands: its middle, capital height, turn and side.
+struct place {
+	double x, y, h;
+	int rot, bottom;
+};
+
+// The point (lx, ly) of a text's strokes, from the left end of its
+// baseline, where the text of width w stands at place at: mirrored on
+// the bottom, then turned about its middle.
+static struct pcb_pt text_pt(const struct place *at, double w, double lx,
+			     double ly)
+{
+	static const double cs[4][2] = {
+		{ 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }
+	};
+	const double *r = cs[((at->rot / QUARTER) % 4 + 4) % 4];
+	double dx = lx - (w / 2);
+	double dy = ly - (at->h / 2);
+
+	if (at->bottom) {
+		dx = -dx;
+	}
+	return (struct pcb_pt){ at->x + (dx * r[0]) - (dy * r[1]),
+				at->y + (dx * r[1]) + (dy * r[0]) };
+}
+
+static void add_stroke(struct pcb_strokes *ss, struct pcb_stroke st)
+{
+	ss->s = pcb_grow(ss->s, ss->n, sizeof *ss->s);
+	ss->s[ss->n++] = st;
+}
+
+// The strokes of the text at place at, of the pen's part, kind and
+// line; the text as a record into t, if not NULL.
+static void text_strokes(struct pcb_strokes *ss, const char *text,
+			 const struct place *at, struct pcb_stroke pen,
+			 struct pcb_text *t)
+{
+	double *sg = NULL;
+	double w = stroke_width(text, at->h);
+	size_t ns = stroke_text(text, at->h, &sg);
+
+	pen.w = STROKE_PEN * at->h;
+	pen.bottom = at->bottom;
+	for (size_t k = 0; k < ns; k++) {
+		struct pcb_pt a = text_pt(at, w, sg[4 * k], sg[(4 * k) + 1]);
+		struct pcb_pt e =
+			text_pt(at, w, sg[(4 * k) + 2], sg[(4 * k) + 3]);
+
+		pen.x0 = a.x;
+		pen.y0 = a.y;
+		pen.x1 = e.x;
+		pen.y1 = e.y;
+		add_stroke(ss, pen);
+	}
+	free(sg);
+	if (t) {
+		struct pcb_pt o = text_pt(at, w, 0, 0);
+
+		t->bottom = t->mirror = at->bottom;
+		t->size = at->h;
+		t->x = o.x;
+		t->y = o.y;
+		// A turn past a half as a turn back: 270 as -90.
+		t->angle = at->rot > 2 * QUARTER ? at->rot - (4 * QUARTER) :
+						   at->rot;
+	}
+}
+
+// The place of the designator of part q: as its ref statement says,
+// else level and centered above its courtyard's box, rule silkgap off.
+static struct place ref_place(const struct pcb *b, const struct pcb_part *q)
+{
+	struct place at = { q->refx, q->refy, b->refsize, q->refrot,
+			    q->bottom };
+	double c[4];
+
+	if (q->refside) {
+		at.bottom = q->refside == 2;
+	}
+	if (q->refmode == 1) {
+		at.h = q->refsize > 0 ? q->refsize : b->refsize;
+		return at;
+	}
+	pcb_court(q, c);
+	at.x = (c[0] + c[2]) / 2;
+	at.y = c[3] + b->silkgap + ((1 + STROKE_PEN) * at.h / 2);
+	return at;
+}
+
+// The strokes of the footprint silk of part q.
+static void fp_strokes(struct pcb_strokes *ss, const struct pcb_part *q,
+		       size_t k)
+{
+	for (size_t i = 0; i < q->fp->nsilk; i++) {
+		const struct fp_line *ln = &q->fp->silk[i];
+
+		for (size_t j = 0; j + 1 < ln->n; j++) {
+			const double *xy = ln->xy + (2 * j);
+			struct pcb_pt a = pcb_part_pt(q, xy[0], xy[1]);
+			struct pcb_pt e = pcb_part_pt(q, xy[2], xy[3]);
+			struct pcb_stroke st = { ln->w, a.x,	   a.y,
+						 e.x,	e.y,	   k,
+						 0,	q->bottom, q->line };
+
+			add_stroke(ss, st);
+		}
+	}
+}
+
+struct pcb_strokes pcb_silk(const struct pcb *b)
+{
+	struct pcb_strokes ss = { NULL, 0, NULL, 0 };
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		struct place at;
+		struct pcb_stroke pen = { 0, 0, 0, 0, 0, q, 1, 0, p->line };
+
+		if (!p->placed) {
+			continue;
+		}
+		fp_strokes(&ss, p, q);
+		if (p->refmode == 2) {
+			continue;
+		}
+		at = ref_place(b, p);
+		pen.line = p->refline ? p->refline : p->line;
+		ss.t = pcb_grow(ss.t, ss.nt, sizeof *ss.t);
+		ss.t[ss.nt].part = q;
+		ss.t[ss.nt].text = pcb_ref(p);
+		text_strokes(&ss, pcb_ref(p), &at, pen, &ss.t[ss.nt++]);
+	}
+	for (size_t i = 0; i < b->nlabel; i++) {
+		const struct pcb_label *l = &b->label[i];
+		struct place at = { l->x, l->y, l->size, l->rot, l->bottom };
+		struct pcb_stroke pen = {
+			0, 0, 0, 0, 0, b->npart, 2, 0, l->line
+		};
+
+		text_strokes(&ss, l->text, &at, pen, NULL);
+	}
+	for (size_t i = 0; i < b->nsilk; i++) {
+		const struct pcb_silkline *l = &b->silk[i];
+
+		for (size_t j = 0; j + 1 < l->n; j++) {
+			const double *xy = l->xy + (2 * j);
+			struct pcb_stroke st = { l->w,	xy[0],	   xy[1],
+						 xy[2], xy[3],	   b->npart,
+						 0,	l->bottom, l->line };
+
+			add_stroke(&ss, st);
+		}
+	}
+	return ss;
+}
+
+void pcb_free_silk(struct pcb_strokes *ss)
+{
+	free(ss->s);
+	free(ss->t);
+	memset(ss, 0, sizeof *ss);
+}
+
+int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4])
+{
+	int any = 0;
+
+	box[0] = box[1] = FAR;
+	box[2] = box[3] = -FAR;
+	for (size_t i = 0; i < ss->n; i++) {
+		const struct pcb_stroke *s = &ss->s[i];
+		double h = s->w / 2;
+
+		if (s->part != q || s->ref != 1) {
+			continue;
+		}
+		any = 1;
+		box[0] = fmin(box[0], fmin(s->x0, s->x1) - h);
+		box[1] = fmin(box[1], fmin(s->y0, s->y1) - h);
+		box[2] = fmax(box[2], fmax(s->x0, s->x1) + h);
+		box[3] = fmax(box[3], fmax(s->y0, s->y1) + h);
+	}
+	return any;
+}
