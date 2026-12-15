@@ -984,12 +984,42 @@ static void unreserve(struct router *rt)
 	pcb_index_stale(b);
 }
 
+// Tells statement st of tracks, of this round, of net n that waits
+// (net_waits), a fault: none of its copper is laid, so it is never
+// left untold.  It names a part of the net with no place, if it has one.
+static void waits_told(struct router *rt, const struct pcb_stmt *st, int n)
+{
+	char *all = pcb_words(st->w, st->n);
+	const struct pcb_part *p = NULL;
+
+	for (size_t j = 0; !p && j < rt->b.net[n].nend; j++) {
+		const struct pcb_part *q =
+			&rt->b.part[rt->b.net[n].end[j].part];
+
+		p = q->placed ? NULL : q;
+	}
+	if (p) {
+		pcb_error(&rt->b, st->line,
+			  "%s: laid none: its net %s waits for %s (%s), %s",
+			  all, rt->b.net[n].name, p->name, pcb_ref(p),
+			  p->unplaced ? "of a group left unplaced" :
+					"which has no place yet (pcbplace(1))");
+	} else {
+		pcb_error(&rt->b, st->line,
+			  "%s: laid none: its net %s waits for parts of an "
+			  "unplaced group",
+			  all, rt->b.net[n].name);
+	}
+	free(all);
+}
+
 // Lays the tracks the statements ask for: first those of the track
 // statements, exactly (track_stmt); then fork, path, width PIN PIN, on
 // LAYER PIN PIN, of every net routed here, in the order of the source;
 // of a plane's net, those of on and path; of a net not routed here
 // whole, those laid in this round (stmt_here).  A connection that finds
-// no way is a fault, and counted for its net.
+// no way is a fault, and counted for its net; so is a statement of this
+// round whose net waits (waits_told).
 static void stmt_tracks(struct router *rt)
 {
 	// The track statements first, exactly as they say: each of this
@@ -1006,9 +1036,12 @@ static void stmt_tracks(struct router *rt)
 		}
 		ne.net = pcb_net_of(&rt->b, at.part, at.pad);
 		if (ne.net < 0 || rt->b.net[ne.net].plane >= 0 ||
-		    net_waits(rt, (size_t)ne.net) ||
 		    (!stmt_here(rt, st, ne.net) &&
 		     !net_in_scope(rt, (size_t)ne.net))) {
+			continue;
+		}
+		if (net_waits(rt, (size_t)ne.net)) {
+			waits_told(rt, st, ne.net);
 			continue;
 		}
 		ne.m = top_ends(rt, ne.net, &ne.e);
@@ -1028,9 +1061,13 @@ static void stmt_tracks(struct router *rt)
 		struct net_ends ne = { n, NULL, 0, NULL, 0, NULL, 0 };
 
 		if (n < 0 || (rt->first[n] & 1) != (j < rt->b.nstmt) ||
-		    net_waits(rt, (size_t)n) || !stmt_here(rt, st, n) ||
+		    !stmt_here(rt, st, n) ||
 		    (rt->b.net[n].plane >= 0 && strcmp(st->w[0], "on") != 0 &&
 		     strcmp(st->w[0], "path") != 0)) {
+			continue;
+		}
+		if (net_waits(rt, (size_t)n)) {
+			waits_told(rt, st, n);
 			continue;
 		}
 		ne.m = top_ends(rt, n, &ne.e);
