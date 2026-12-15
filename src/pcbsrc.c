@@ -9085,6 +9085,18 @@ static void place_box(const struct place *q, double t[4])
 	t[3] = q->y + q->h + pen;
 }
 
+// The point (lx, ly) of a text's strokes in its place at, as
+// text_strokes places it, into p.
+static void text_point(const struct place *at, int bottom, double lx, double ly,
+		       double p[2])
+{
+	p[0] = at->x + (at->rot ? at->w - ly : lx);
+	p[1] = at->y + (at->rot ? lx : ly);
+	if (bottom) {
+		p[0] = (2 * at->x) + at->w - p[0];
+	}
+}
+
 // Writes the strokes of a text in its place: from the box's lower left,
 // its baseline a descender up; turned, reading upward; on the bottom,
 // read from below, mirrored about the box's middle; of the part, side
@@ -9098,23 +9110,17 @@ static void text_strokes(struct strokes *ss, const struct pcb_stroke *pen,
 
 	for (size_t k = 0; k < ns; k++) {
 		struct pcb_stroke st = *pen;
-		double xy[4];
+		double a[2];
+		double b[2];
 
-		for (size_t e = 0; e < 4; e += 2) {
-			double lx = sg[(4 * k) + e];
-			double ly = sg[(4 * k) + e + 1] + dn;
-
-			xy[e] = at->x + (at->rot ? at->w - ly : lx);
-			xy[e + 1] = at->y + (at->rot ? lx : ly);
-			if (pen->bottom) {
-				xy[e] = (2 * at->x) + at->w - xy[e];
-			}
-		}
+		text_point(at, pen->bottom, sg[4 * k], sg[(4 * k) + 1] + dn, a);
+		text_point(at, pen->bottom, sg[(4 * k) + 2],
+			   sg[(4 * k) + 3] + dn, b);
 		st.w = STROKE_PEN * at->size;
-		st.x0 = xy[0];
-		st.y0 = xy[1];
-		st.x1 = xy[2];
-		st.y1 = xy[3];
+		st.x0 = a[0];
+		st.y0 = a[1];
+		st.x1 = b[0];
+		st.y1 = b[1];
 		stroke(ss, st);
 	}
 	free(sg);
