@@ -150,6 +150,10 @@ size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
 // oblique.  pcbroute(1) lays it only where it finds no square join.
 int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 		   struct pcb_end *oblique);
+// Whether tracks t and u join two decoupling capacitors (pcb_decap_any)
+// each to a pin of the part it decouples, the two pins not one.
+int pcb_decap_joins(const struct pcb *b, const struct pcb_track *t,
+		    const struct pcb_track *u);
 int pcb_square_run(double dx, double dy);
 // Whether the track along points xy turns sharp at point k (of 1 to the
 // last but one): its runs there meet at under 90 degrees, the one going

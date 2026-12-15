@@ -2011,6 +2011,68 @@ static int decap_pair(const struct pcb *b, const struct pcb_end at[2])
 	return 0;
 }
 
+// The end of net n whose pad key (pcb_pad_key) is k, into *e; whether
+// there is one.
+static int key_end(const struct pcb *b, int n, const char *k, struct pcb_end *e)
+{
+	const struct pcb_net *nt = &b->net[n];
+
+	for (size_t j = 0; j < nt->nend; j++) {
+		char *kj = pcb_pad_key(b, nt->end[j].part, nt->end[j].pad);
+		int same = !strcmp(kj, k);
+
+		free(kj);
+		if (same) {
+			*e = nt->end[j];
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the connection of track t joins a decoupling capacitor's pad
+// (pcb_decap_any) to a pin of the part it decouples, the pin into *pin,
+// the capacitor into *cap.
+static int decap_join(const struct pcb *b, const struct pcb_track *t,
+		      struct pcb_end *pin, size_t *cap)
+{
+	const struct pcb_link *k = NULL;
+	struct pcb_end at[2];
+
+	if (t->net < 0 || t->link < 0 || (size_t)t->link >= b->nlink) {
+		return 0;
+	}
+	k = &b->link[t->link];
+	if (!key_end(b, t->net, k->a, &at[0]) ||
+	    !key_end(b, t->net, k->b, &at[1])) {
+		return 0;
+	}
+	for (int j = 0; j < 2; j++) {
+		struct pcb_decap dc;
+
+		if (pcb_decap_any(b, at[j].part, &dc) && dc.pad == at[j].pad &&
+		    dc.pin.part == at[1 - j].part) {
+			*pin = at[1 - j];
+			*cap = at[j].part;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_decap_joins(const struct pcb *b, const struct pcb_track *t,
+		    const struct pcb_track *u)
+{
+	struct pcb_end p[2];
+	size_t c[2] = { 0, 0 };
+
+	return decap_join(b, t, &p[0], &c[0]) &&
+	       decap_join(b, u, &p[1], &c[1]) && c[0] != c[1] &&
+	       (p[0].part != p[1].part ||
+		strcmp(b->part[p[0].part].fp->pad[p[0].pad].name,
+		       b->part[p[1].part].fp->pad[p[1].pad].name) != 0);
+}
+
 // Whether track t is the straight join of a decoupling capacitor to its
 // pin (pcb_decap_bend): one run exactly along x or y from the center of
 // the one pad to that of the other; the pad it leaves off its axis into

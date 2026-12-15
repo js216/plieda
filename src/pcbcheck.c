@@ -4680,7 +4680,8 @@ static void notes(struct check *ck)
 // A note for each two tracks of one net on one layer that run side by
 // side, the one doubling the other (pcb_doubles): copper that is there
 // twice, told from the end of the stretch of the lesser x (of x alike,
-// the lesser y) to the other.
+// the lesser y) to the other; but for two joins of decoupling
+// capacitors to two pins (pcb_decap_joins).
 static void doubled(const struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -4694,7 +4695,8 @@ static void doubled(const struct check *ck)
 			int up = 0;
 
 			if (u->net != t->net || u->layer != t->layer ||
-			    !pcb_doubles(b, t, u, &s)) {
+			    !pcb_doubles(b, t, u, &s) ||
+			    pcb_decap_joins(b, t, u)) {
 				continue;
 			}
 			up = s.a.x > s.b.x + SLACK ||
