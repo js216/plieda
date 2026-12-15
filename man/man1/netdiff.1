@@ -14,7 +14,10 @@ matches the parts of two netlists,
 by type, value, fields and board key, and by connection, and
 prints each part and net pin that differs; no output means the circuits
 are the same.
-Designators, net names and classes do not count, but a global net
+Parts pair by connection, so that the most nets agree; parts the
+connections cannot tell apart pair by designator where it is on both
+sides.
+Net names and classes do not count, but a global net
 matches only its namesake, and a one-pin net is no connection.
 Values compare as numbers with units: 499R, 499, 499ohm and 499\(*W
 agree, as do 1.00K and 1k, 0.1uF, 0.1\(mcF, 0.1U and 100n; swap pins may trade.

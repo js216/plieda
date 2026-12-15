@@ -7,8 +7,8 @@
 // Reads two netlists (netlist(5)) and matches the parts of one to those
 // of the other by their type, value and fields, in any order (and board
 // no, a part of the bill of materials alone, dnp and bom no), and by how
-// they are connected; designators and the names of nets play no part,
-// but a global net matches only the global net of its name, and the
+// they are connected; designators play a part only among parts the
+// connections cannot tell apart, the names of nets none, but a global net matches only the global net of its name, and the
 // class of a net plays no part.  Then
 // prints each part and each pin of a net that differs, one per line; no
 // output means the circuits are the same.  A net of one pin, unless it
@@ -21,15 +21,17 @@
 // label and the sum for its pins of a hash of the class and the label of
 // the net.  Sums make the labels of a set the same in any order.  The
 // passes go on while the labels split.  Then a label that one unmatched
-// part holds on each side pairs them; if there is none, one pair is taken
-// from the label most held on both sides (alike parts, as in parallel).
+// part holds on each side pairs them; if there is none, two parts of
+// one label and one designator pair, else one pair is taken from the
+// label most held on both sides (alike parts, as in parallel).
 // A pair gets a label of its own and the refining goes on from there.
 // Where the circuits differ, the labels differ all the way out from the
 // difference; then the labels are made again from the values and the
 // pairs with 3, 2, 1 and no passes, which see less far, and a label
 // unique on each side at the deepest of these pairs its parts.  Parts
 // left unmatched are paired by their values where most of their
-// pins lie on nets that go with each other, or reported.  Each pass is
+// pins lie on nets that go with each other (of as many, by designator),
+// or reported.  Each pass is
 // linear in the pins, so a board of thousands of parts takes a moment.
 
 #include "util.h"
@@ -194,6 +196,7 @@ static int norm_value(const char *s, char *out, size_t n)
 			break;
 		}
 		// A prefix in the middle stands for the point, as in 4k7.
+		num[k] = 0;
 		if (isdigit((unsigned char)*p) && !strchr(num, '.')) {
 			num[k++] = '.';
 		} else {
@@ -715,6 +718,41 @@ static int pair_unique(struct list *a, struct list *b, struct held *h,
 	return paired;
 }
 
+// Pairs the first two unmatched parts of one label, one on each side,
+// that have one designator; returns whether there were such.
+static int pair_namesake(struct list *a, struct list *b, struct held *h,
+			 uint64_t *id)
+{
+	size_t n = gather(a, b, h);
+
+	for (size_t i = 0; i < n;) {
+		size_t j = i;
+		size_t x = i;
+		size_t y = i;
+
+		while (j < n && h[j].label == h[i].label) {
+			j++;
+		}
+		while (y < j && h[y].side == 0) {
+			y++;
+		}
+		// Both sides run in the order of their designators.
+		while (x < j && h[x].side == 0 && y < j) {
+			int c = strcmp(a->part[h[x].k].ref,
+				       b->part[h[y].k].ref);
+
+			if (!c) {
+				pair(a, b, h[x].k, h[y].k, (*id)++);
+				return 1;
+			}
+			x += c < 0;
+			y += c > 0;
+		}
+		i = j;
+	}
+	return 0;
+}
+
 // Refines both lists until the labels of the unmatched parts split no
 // further.
 static void settle(struct list *a, struct list *b, struct held *h)
@@ -752,6 +790,9 @@ static void match(struct list *a, struct list *b)
 
 		settle(a, b, h);
 		paired = pair_unique(a, b, h, &id, &r);
+		if (!paired && r.most) {
+			paired = pair_namesake(a, b, h, &id);
+		}
 		if (!paired && r.most) {
 			size_t j = r.best;
 
@@ -932,7 +973,8 @@ static void pair_rest(struct maps *m)
 					      q->pin[v].cls == p->pin[u].cls;
 				}
 			}
-			if (sc > bs) {
+			// Of as good, the part of its designator.
+			if (sc > bs || (sc == bs && !strcmp(q->ref, p->ref))) {
 				bs = sc;
 				best = (int)j;
 			}
