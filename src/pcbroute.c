@@ -11923,8 +11923,9 @@ static int lies_beside(const struct router *rt, int n, size_t first)
 
 // Joins pad a to pad b, as connect; but where that copper would lie on a
 // track of another connection that ends in b (lies_beside: another
-// capacitor's to the same pin, a pad's that shares its via), on the
-// layer of cn, it ends on that track instead, its width or more past
+// capacitor's to the same pin, a pad's that shares its via) or on the
+// neck of b's own via, on the layer of cn, it ends on that track or
+// via instead, its width or more past
 // the pad the track leaves (clip_aims), or on b's pad, whichever is
 // nearer: a connection from a to b all the same, a tee there; with no
 // way so, from pad to pad.
@@ -11949,7 +11950,8 @@ static int connect_pin(struct router *rt, const struct conn *cn,
 		size_t had = am.n;
 
 		if (k->net != cn->net || !strcmp(k->a, ka) ||
-		    strcmp(k->b, kb) != 0) {
+		    (strcmp(k->b, kb) != 0 &&
+		     (strcmp(k->a, kb) != 0 || strcmp(k->b, "via") != 0))) {
 			continue;
 		}
 		link_aims(rt, (long)l, &am, cn->layer);
