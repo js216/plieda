@@ -121,7 +121,7 @@ int main(int argc, char **argv)
 		pcb_die("%s", usage);
 	}
 	pcb_read(&b, argv[i]);
-	failed = faults(&b) > 0;
+	failed = faults(&b) > 0 || b.failed;
 	part = (const struct pcb_part **)xcalloc(b.npart + 1, sizeof *part);
 	for (size_t q = 0; q < b.npart; q++) {
 		if (b.part[q].fp && !b.part[q].dnp && !b.part[q].fp->nocpl) {
