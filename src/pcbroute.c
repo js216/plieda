@@ -9238,6 +9238,62 @@ static void free_old(struct router *rt)
 // The most tees a connection laid anew keeps (reshape).
 enum { TEES = 8 };
 
+// The pads of each net, as pcbcheck(1) has them (pcb_net_of), into
+// pad[net] (npad[net] of them), for miter_track.
+struct net_pads {
+	struct pcb_piece **pad;
+	size_t *npad;
+};
+static void net_pads(const struct pcb *b, struct net_pads *np);
+static void free_net_pads(const struct pcb *b, struct net_pads *np);
+static size_t straighten_track(struct router *rt, const struct net_pads *np,
+			       size_t i, int edge);
+
+// Straightens the tracks of connection j (straighten_track), so a tee
+// on the old copper of a connection laid anew may find the new under
+// it; lays them back as they were where that leaves the connection's
+// copper not legal or starving a pad of spokes (starves).
+static void straighten_link(struct router *rt, const struct net_pads *np,
+			    size_t j)
+{
+	struct pcb_track *was = NULL;
+	size_t nwas = 0;
+	size_t did = 0;
+	struct guard g;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		struct pcb_track t = rt->b.track_[i];
+
+		if (t.link != (long)j) {
+			continue;
+		}
+		t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+		memcpy(t.xy, rt->b.track_[i].xy, 2 * t.n * sizeof *t.xy);
+		was = pcb_grow(was, nwas, sizeof *was);
+		was[nwas++] = t;
+		did += straighten_track(rt, np, i, !alone(rt));
+	}
+	if (did && (!pcb_link_legal(&rt->b, (long)j, !alone(rt), NULL) ||
+		    starves(rt, (long)j, &g))) {
+		size_t k = 0;
+
+		for (size_t i = 0; i < rt->b.ntrack; i++) {
+			struct pcb_track *t = &rt->b.track_[i];
+
+			if (t->link == (long)j) {
+				free(t->xy);
+				*t = was[k];
+				was[k++].xy = NULL;
+			}
+		}
+		pcb_index_stale(&rt->b);
+	}
+	for (size_t k = 0; k < nwas; k++) {
+		free(was[k].xy);
+	}
+	free(was);
+}
+
 // Whether point p is on a track of net n: of connection l (and off
 // its ends, with mid), or with l < 0, of any connection but not.
 static int on_track(const struct router *rt, int n, long l, long not,
@@ -9301,6 +9357,8 @@ static size_t tee_ends(const struct router *rt, int n, long l,
 // a fault of pcbcheck(1), so no connection is lost for its shape.
 static void reshape(struct router *rt)
 {
+	struct net_pads np = { NULL, NULL };
+
 	for (size_t l = 0; l < rt->nkept && !spent(rt); l++) {
 		const struct pcb_link *k = &rt->b.link[l];
 		int n = k->net;
@@ -9332,7 +9390,16 @@ static void reshape(struct router *rt)
 		rip(rt, n, (long)l);
 		int ok = connect(rt, &cn, &e[0], &e[1], NULL);
 
-		// A tee on the old copper must find the new under it.
+		// A tee on the old copper must find the new under it, the new
+		// laid with the fewest runs.
+		if (ok && ntee && !np.pad) {
+			net_pads(&rt->b, &np);
+		}
+		for (size_t j = l; ok && ntee && j < rt->b.nlink; j++) {
+			if (j == l || (j >= nlink && rt->b.link[j].net == n)) {
+				straighten_link(rt, &np, j);
+			}
+		}
 		for (size_t j = 0; ok && j < ntee; j++) {
 			ok = on_track(rt, n, -1, by[j], tee[j], 0);
 		}
@@ -9356,6 +9423,9 @@ static void reshape(struct router *rt)
 					   "square way is found");
 		}
 		free_old(rt);
+	}
+	if (np.pad) {
+		free_net_pads(&rt->b, &np);
 	}
 }
 
@@ -9388,13 +9458,6 @@ struct miter {
 	int edge;
 	double slack;
 	int snap, sliver;
-};
-
-// The pads of each net, as pcbcheck(1) has them (pcb_net_of), into
-// pad[net] (npad[net] of them), for miter_track.
-struct net_pads {
-	struct pcb_piece **pad;
-	size_t *npad;
 };
 
 // Whether net n is one of a pair statement's: its runs lie beside the
@@ -10906,6 +10969,18 @@ static void net_pads(const struct pcb *b, struct net_pads *np)
 	}
 }
 
+// Frees the pads of each net of b (net_pads) in np.
+static void free_net_pads(const struct pcb *b, struct net_pads *np)
+{
+	for (size_t n = 0; n < b->nnet; n++) {
+		free(np->pad[n]);
+	}
+	free(np->pad);
+	free(np->npad);
+	np->pad = NULL;
+	np->npad = NULL;
+}
+
 // Whether the tracks of connection l, tidied, turn sharp and run short
 // no more often than as they were (was, in their order).
 static int tidier(const struct router *rt, size_t l,
@@ -10999,6 +11074,265 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	got[4] += did[3];
 }
 
+// The pad of net n on layer y whose center is point q, into *o;
+// whether there is one.
+static int pad_centered(const struct router *rt, const struct net_pads *np,
+			int n, int y, const double *q, struct pcb_piece *o)
+{
+	for (size_t k = 0; n >= 0 && k < np->npad[n]; k++) {
+		const struct pcb_piece *p = &np->pad[n][k];
+		struct pcb_spot sp;
+
+		pcb_spot(&rt->b, &rt->b.part[p->part], (size_t)p->pad, &sp);
+		if ((sp.layer < 0 || sp.layer == y) &&
+		    hypot(sp.x - q[0], sp.y - q[1]) < SAME) {
+			*o = *p;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether copper w wide (0 a point) at point q touches pad o.
+static int touches_pad(const struct pcb_piece *o, const double *q, double w)
+{
+	struct pcb_seg qs = { { q[0], q[1] }, { q[0], q[1] } };
+	struct pcb_piece qp = pcb_new_piece(o->net, o->layer, qs, w);
+
+	return pcb_gap(&qp, o) < PCB_TOUCH;
+}
+
+// Where the ray from point p the way of run a to p first meets the
+// line of a run of track t (but in pad o), into h; its length along
+// the ray, or -1 if it meets none.
+static double ray_meets(const double *a, const double *p,
+			const struct pcb_track *t, const struct pcb_piece *o,
+			double h[2])
+{
+	double dx = p[0] - a[0];
+	double dy = p[1] - a[1];
+	double l = hypot(dx, dy);
+	double best = -1;
+
+	if (l < SAME) {
+		return -1;
+	}
+	dx /= l;
+	dy /= l;
+	for (size_t k = 1; k < t->n; k++) {
+		const double *s = t->xy + (2 * k) - 2;
+		double ex = s[2] - s[0];
+		double ey = s[3] - s[1];
+		double den = (dx * ey) - (dy * ex);
+		double r = 0;
+		double u = 0;
+		double q[2];
+
+		if (fabs(den) < SAME * hypot(ex, ey)) {
+			continue;
+		}
+		r = (((s[0] - p[0]) * ey) - ((s[1] - p[1]) * ex)) / den;
+		u = (((s[0] - p[0]) * dy) - ((s[1] - p[1]) * dx)) / den;
+		q[0] = p[0] + (r * dx);
+		q[1] = p[1] + (r * dy);
+		if (r < -SAME || u < -SAME || u > 1 + SAME ||
+		    touches_pad(o, q, t->w) || (best >= 0 && r >= best)) {
+			continue;
+		}
+		best = fmax(r, 0);
+		h[0] = q[0];
+		h[1] = q[1];
+	}
+	return best;
+}
+
+// Lays track u, whose last point is the center of pad o, anew to end
+// as a tee on track t (of its net, leaving o): through its points to
+// one, then straight on the way of the run into it to meet a run of t
+// out of o (ray_meets), the shortest so, shorter than it was; the
+// points into xy (room for u's), their number, 0 if none.
+static size_t tee_onto(const struct pcb_track *u, const struct pcb_track *t,
+		       const struct pcb_piece *o, double *xy, double h[2])
+{
+	double len = 0;
+	double best = FAR;
+	size_t m = 0;
+
+	for (size_t k = 1; k < u->n; k++) {
+		len += hypot(u->xy[2 * k] - u->xy[(2 * k) - 2],
+			     u->xy[(2 * k) + 1] - u->xy[(2 * k) - 1]);
+	}
+	for (size_t k = 1; k + 1 < u->n; k++) {
+		const double *p = u->xy + (2 * k);
+		double at[2];
+		double r = ray_meets(p - 2, p, t, o, at);
+		double l = 0;
+
+		if (r < 0) {
+			continue;
+		}
+		for (size_t j = 1; j <= k; j++) {
+			l += hypot(u->xy[2 * j] - u->xy[(2 * j) - 2],
+				   u->xy[(2 * j) + 1] - u->xy[(2 * j) - 1]);
+		}
+		l += r;
+		if (l < len - SAME && l < best) {
+			best = l;
+			m = r < SAME ? k + 1 : k + 2;
+			memcpy(xy, u->xy, 2 * (k + 1) * sizeof *xy);
+			xy[(2 * m) - 2] = at[0];
+			xy[(2 * m) - 1] = at[1];
+			h[0] = at[0];
+			h[1] = at[1];
+		}
+	}
+	return m;
+}
+
+// The track of connection l other than track i whose end is point q,
+// of a connection that may be tidied (may_tidy) and of no tee; its
+// index, or -1.
+static long other_end_at(const struct router *rt, size_t i, const double *q)
+{
+	const struct pcb_track *t = &rt->b.track_[i];
+
+	for (size_t j = 0; j < rt->b.ntrack; j++) {
+		const struct pcb_track *u = &rt->b.track_[j];
+
+		if (j == i || u->net != t->net || u->layer != t->layer ||
+		    u->link == t->link || u->link < 0 || u->n < 2 ||
+		    rt->b.link[u->link].tee || !may_tidy(rt, u->link)) {
+			continue;
+		}
+		if (hypot(u->xy[0] - q[0], u->xy[1] - q[1]) < SAME ||
+		    hypot(u->xy[(2 * u->n) - 2] - q[0],
+			  u->xy[(2 * u->n) - 1] - q[1]) < SAME) {
+			return (long)j;
+		}
+	}
+	return -1;
+}
+
+// Reverses the points of track t.
+static void reverse_track(struct pcb_track *t)
+{
+	for (size_t k = 0; k < t->n / 2; k++) {
+		size_t j = t->n - 1 - k;
+		double x = t->xy[2 * k];
+		double y = t->xy[(2 * k) + 1];
+
+		t->xy[2 * k] = t->xy[2 * j];
+		t->xy[(2 * k) + 1] = t->xy[(2 * j) + 1];
+		t->xy[2 * j] = x;
+		t->xy[(2 * j) + 1] = y;
+	}
+}
+
+// Whether the tracks a and c (as they were wa and wc) keep every rule
+// of their connections' copper, square, starving no pad of spokes and
+// turning sharp and running short no more often (no_worse).
+static int shared_ok(struct router *rt, const struct pcb_track *a,
+		     const struct pcb_track *wa, const struct pcb_track *c,
+		     const struct pcb_track *wc)
+{
+	struct guard g;
+
+	return pcb_track_square(&rt->b, a, NULL) &&
+	       pcb_track_square(&rt->b, c, NULL) &&
+	       no_worse(a->xy, a->n, wa->xy, wa->n) &&
+	       no_worse(c->xy, c->n, wc->xy, wc->n) &&
+	       pcb_link_legal(&rt->b, a->link, !alone(rt), NULL) &&
+	       pcb_link_legal(&rt->b, c->link, !alone(rt), NULL) &&
+	       !starves(rt, a->link, &g) && !starves(rt, c->link, &g);
+}
+
+// Of track i, ending at the center of a pad and leaving it by a leg in
+// it, and another track of its net ending there too (other_end_at):
+// each alone may not leave the pad on its line, as either moved would
+// come too near the other there (a sliver).  So the two are laid
+// together: track i with the fewest runs (straighten_track) as if the
+// other were not there, then the other anew as a tee on it (tee_onto),
+// its connection named as a tee is, by the first pad of track i's.
+// Returns whether it did.
+static int straighten_shared(struct router *rt, const struct net_pads *np,
+			     size_t i)
+{
+	struct pcb_track *t = &rt->b.track_[i];
+
+	for (int e = 0; t->n >= 3 && e < 2; e++) {
+		const double *q = t->xy + (e ? (2 * t->n) - 2 : 0);
+		const double *nx = t->xy + (e ? (2 * t->n) - 4 : 2);
+		struct pcb_piece o;
+		struct pcb_track wa = *t;
+		struct pcb_track wc;
+		struct pcb_track *c = NULL;
+		struct pcb_link *lc = NULL;
+		double h[2] = { 0, 0 };
+		double *xy = NULL;
+		size_t m = 0;
+		long j = 0;
+		char *pk = NULL;
+
+		if (!pad_centered(rt, np, t->net, t->layer, q, &o) ||
+		    !touches_pad(&o, nx, 0) ||
+		    (j = other_end_at(rt, i, q)) < 0) {
+			continue;
+		}
+		c = &rt->b.track_[j];
+		wc = *c;
+		wa.xy = pcb_alloc(2 * t->n * sizeof *wa.xy);
+		memcpy(wa.xy, t->xy, 2 * t->n * sizeof *wa.xy);
+		wc.xy = pcb_alloc(2 * c->n * sizeof *wc.xy);
+		memcpy(wc.xy, c->xy, 2 * c->n * sizeof *wc.xy);
+		c->n = 0;
+		pcb_index_stale(&rt->b);
+		(void)straighten_track(rt, np, i, !alone(rt));
+		t = &rt->b.track_[i];
+		c = &rt->b.track_[j];
+		c->n = wc.n;
+		q = t->xy + (e ? (2 * t->n) - 2 : 0);
+		nx = t->xy + (e ? (2 * t->n) - 4 : 2);
+		if (hypot(c->xy[0] - q[0], c->xy[1] - q[1]) < SAME) {
+			reverse_track(c);
+		}
+		xy = pcb_alloc(2 * c->n * sizeof *xy);
+		if (!touches_pad(&o, nx, 0) &&
+		    (m = tee_onto(c, t, &o, xy, h)) > 1) {
+			free(c->xy);
+			c->xy = xy;
+			c->n = m;
+			xy = NULL;
+		}
+		pcb_index_stale(&rt->b);
+		lc = &rt->b.link[c->link];
+		pk = pcb_pad_key(&rt->b, (size_t)o.part, (size_t)o.pad);
+		if (m > 1 && shared_ok(rt, t, &wa, c, &wc)) {
+			if (!strcmp(lc->a, pk)) {
+				free(lc->a);
+				lc->a = lc->b;
+				lc->b = NULL;
+			}
+			free(lc->b);
+			lc->b = pcb_strdup(rt->b.link[t->link].a);
+			lc->tee = 1;
+			lc->at = (struct pcb_pt){ h[0], h[1] };
+			free(pk);
+			free(xy);
+			free(wa.xy);
+			free(wc.xy);
+			return 1;
+		}
+		free(pk);
+		free(xy);
+		free(t->xy);
+		*t = wa;
+		free(c->xy);
+		*c = wc;
+		pcb_index_stale(&rt->b);
+	}
+	return 0;
+}
+
 // Tidies the round's copper, kept or laid anew, connection by
 // connection (tidy_link): a first pass, then passes cutting anew while
 // a cut changes, MITER_PASSES at most.  Stops short of the round's
@@ -11019,17 +11353,21 @@ static void tidy(struct router *rt)
 				break;
 			}
 			if (may_tidy(rt, (long)l)) {
+				for (size_t i = 0; !pass && i < rt->b.ntrack;
+				     i++) {
+					if (rt->b.track_[i].link == (long)l) {
+						got[0] += (size_t)
+							straighten_shared(
+								rt, &np, i);
+					}
+				}
 				tidy_link(rt, &np, l, pass, got);
 				rt->steps += TIDY_STEPS;
 			}
 		}
 		recut = pass ? got[2] - had : 1;
 	}
-	for (size_t n = 0; n < rt->b.nnet; n++) {
-		free(np.pad[n]);
-	}
-	free(np.pad);
-	free(np.npad);
+	free_net_pads(&rt->b, &np);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr,
 			      "%s: %zu runs taken off tracks, %zu jogs, %zu "

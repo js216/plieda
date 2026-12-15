@@ -43,8 +43,8 @@ own copper meets a block's, the block's stays.
 A kept connection that is legal but for its shape, or of the round's
 own and bending at an acute angle or joining two pads by other than
 the bridge that fits between them, is laid anew square after the
-others, where a way is found that keeps every tee on it; else its
-copper stays.
+others, where a way is found that, with the fewest runs that fit,
+keeps every tee on it; else its copper stays.
 .PP
 A round lays, in order: kept copper, decoupling tracks, plane vias and the vias of
 an area's pads its via statements ask,
@@ -99,7 +99,12 @@ Last, the round's own copper, kept or laid anew, is tidied (pcb(5)
 Shape): each track is laid without turns right back, with the fewest
 runs that fit, no longer, without its jogs where a way round them
 fits and its runs lying on
-other copper of its net laid on that copper's line (pcb(5) Shape),
+other copper of its net laid on that copper's line (pcb(5) Shape);
+of two tracks ending at the center of one pad, where the one leaves it
+by a leg in it, the one laid with the fewest runs as if the other were
+not there and the other then ending as a tee on it, straight on from
+one of its points, where both keep every rule and the other gets
+shorter;
 and each corner of two runs at right angles is cut with a run at 45
 degrees where it fits, its legs the longest that fit up to three times
 the track's width, else, where the stub out of a pad leaves no room, by
