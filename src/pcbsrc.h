@@ -874,6 +874,15 @@ int pcb_closed_one(struct pcb *b, const struct pcb_stmt *st);
 // Whether an anew statement names net k that by, the words its copper
 // was made by, does not mark as acted on: its copper is made anew.
 int pcb_net_anew(const struct pcb *b, size_t k, const char *by);
+// Whether by, the words a net's copper was made by, are other than
+// words, those of its statements now (pcb_net_words), marks aside.
+int pcb_net_restated(const char *by, const char *words);
+// Whether the copper of net k made by the words by (NULL for none) is
+// laid anew by the round whose layout holds it: none, of a round that
+// failed, made by other statements than words, those of the net now
+// (pcb_net_restated), or of an anew statement not acted on.
+int pcb_net_stale(const struct pcb *b, size_t k, const char *by,
+		  const char *words);
 // The words of net k, marked with each anew statement naming it, acted
 // on: words, grown (it is freed).
 char *pcb_net_anewed(const struct pcb *b, size_t k, char *words);

@@ -1597,15 +1597,9 @@ static int pass(const struct pcb_run *r)
 	rt->first = pcb_alloc(rt->b.nnet + 1);
 	order = pcb_alloc((rt->b.nnet + 1) * sizeof *order);
 	for (size_t k = 0; k < rt->b.nnet; k++) {
-		char *by = rt->b.netby[k] ? pcb_net_settled(rt->b.netby[k]) :
-					    NULL;
-
 		fresh[k] =
-			!by || pcb_net_is_unsettled(rt->b.netby[k]) ||
-			strcmp(by, words[k]) != 0 ||
-			pcb_net_anew(&rt->b, k, rt->b.netby[k]) ||
+			pcb_net_stale(&rt->b, k, rt->b.netby[k], words[k]) ||
 			named(rt->all->anew, rt->all->nanew, rt->b.net[k].name);
-		free(by);
 		rt->first[k] =
 			(unsigned char)(named(rt->all->first, rt->all->nfirst,
 					      rt->b.net[k].name) |

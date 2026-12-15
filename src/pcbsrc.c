@@ -2007,6 +2007,22 @@ int pcb_net_anew(const struct pcb *b, size_t k, const char *by)
 	return 0;
 }
 
+int pcb_net_restated(const char *by, const char *words)
+{
+	char *was = pcb_net_settled(by);
+	int other = strcmp(was, words) != 0;
+
+	free(was);
+	return other;
+}
+
+int pcb_net_stale(const struct pcb *b, size_t k, const char *by,
+		  const char *words)
+{
+	return !by || pcb_net_is_unsettled(by) || pcb_net_restated(by, words) ||
+	       pcb_net_anew(b, k, by);
+}
+
 char *pcb_net_anewed(const struct pcb *b, size_t k, char *words)
 {
 	for (size_t i = 0; i < b->nstmt; i++) {
@@ -7988,11 +8004,23 @@ int pcb_link_anew(const struct pcb *b, int l)
 	       (record_moved(b, k->net, k->a) || record_moved(b, k->net, k->b));
 }
 
+// The words of net k now (pcb_net_words), kept in words (one for each
+// net, NULL until asked).
+static const char *words_now(const struct pcb *b, char **words, long k)
+{
+	if (!words[k]) {
+		words[k] = pcb_net_words(b, (size_t)k);
+	}
+	return words[k];
+}
+
 // Takes in, as obstacles of the round, the parts and copper of section
 // t, moved by d: its parts not placed here outside (PCB_FOREIGN_PART),
 // its copper of no connection here (link PCB_FOREIGN), so neither is
-// written.
-static void take_section(struct pcb *b, const char *t, const double d[2])
+// written; but not the copper its block's round lays anew
+// (pcb_net_stale; words, the words of each net now, words_now).
+static void take_section(struct pcb *b, const char *t, const double d[2],
+			 char **words)
 {
 	char *buf = pcb_alloc(LINE);
 	char **w = (char **)pcb_alloc(WORDS * sizeof *w);
@@ -8002,6 +8030,7 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 	char ***pads = NULL;
 	size_t np = 0;
 	int anew = 0;
+	int stale = 0;
 
 	while (t && *t) {
 		const char *nl = strchr(t, '\n');
@@ -8025,12 +8054,22 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 			b->part[q].x += d[0];
 			b->part[q].y += d[1];
 		} else if (r.n >= 2 && !strcmp(w[0], "net")) {
+			long k = net_named(b, w[1]);
+
 			for (size_t i = 0; i < np; i++) {
 				free(line[i]);
 				free((void *)pads[i]);
 			}
 			np = 0;
-			anew = 0;
+			stale = 0;
+			if (k >= 0 && r.n >= 3 && !strcmp(w[2], "by")) {
+				char *by = pcb_words(w + 3, r.n - 3);
+
+				stale = pcb_net_stale(b, (size_t)k, by,
+						      words_now(b, words, k));
+				free(by);
+			}
+			anew = stale;
 		} else if (r.n == PAD_WORDS + 3 && !strcmp(w[0], "pad")) {
 			line = (char **)pcb_grow((void *)line, np,
 						 sizeof *line);
@@ -8044,7 +8083,7 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 		} else if (r.n >= LINK_WORDS && !strcmp(w[0], "link")) {
 			// Copper whose pads a part of the section no longer
 			// has where it was made, the router makes anew.
-			anew = end_moved(b, pads, np, w[2], d) ||
+			anew = stale || end_moved(b, pads, np, w[2], d) ||
 			       end_moved(b, pads, np, w[3], d);
 		} else if (anew) {
 			continue;
@@ -8084,6 +8123,9 @@ static void take_section(struct pcb *b, const char *t, const double d[2])
 // block, the parts fixed outside it are obstacles too, there.
 static void known_blocks(struct pcb *b, const double own[2])
 {
+	char **words = (char **)pcb_alloc((b->nnet + 1) * sizeof *words);
+
+	memset((void *)words, 0, (b->nnet + 1) * sizeof *words);
 	if (!b->onboard) {
 		for (size_t i = 0; i < b->npart; i++) {
 			struct pcb_part *q = &b->part[i];
@@ -8107,8 +8149,12 @@ static void known_blocks(struct pcb *b, const double own[2])
 		}
 		d[0] = off[0] - own[0];
 		d[1] = off[1] - own[1];
-		take_section(b, pcb_section(b, st->w[1]), d);
+		take_section(b, pcb_section(b, st->w[1]), d, words);
 	}
+	for (size_t k = 0; k < b->nnet; k++) {
+		free(words[k]);
+	}
+	free((void *)words);
 }
 
 // Reads the solid statements (solid PART|PIN...), the source's own told

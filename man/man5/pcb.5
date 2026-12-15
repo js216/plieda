@@ -654,7 +654,9 @@ track) naming fixed pins are laid by the deepest such block's round
 holding all their pins.
 A round sees, as fixed obstacles, the blocks whose place is known (a
 fixed part, an offset of a known part, or placed in the current section
-of the round round it).
+of the round round it), but not their copper that their own rounds lay
+anew: of a net whose statements changed since it was laid, that an
+anew names, or marked unsettled.
 A block laid out on the board (one with a fixed part) also sees the
 copper the layout holds of the rounds round it, but its own: what it
 lays anew keeps clear of each connection there with a pad outside the

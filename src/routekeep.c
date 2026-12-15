@@ -270,7 +270,6 @@ static void block_stale(struct router *rt, const struct pcb_stmt *st,
 		const struct pcb_link *k = &lk->link[l];
 		int n = k->net;
 		const char *by = NULL;
-		char *was = NULL;
 		size_t pad = 0;
 		long q = -1;
 		double w = k->w;
@@ -280,15 +279,14 @@ static void block_stale(struct router *rt, const struct pcb_stmt *st,
 			continue;
 		}
 		by = lk->netby[n];
-		was = by && !pcb_net_is_unsettled(by) ? pcb_net_settled(by) :
-							NULL;
 		q = part_of_key(rt, n, k->a, &pad);
 		if (q >= 0 && !pcb_is_neck(lk, (long)l)) {
 			struct pcb_end e = { (size_t)q, pad };
 
 			w = pcb_pads_width(&rt->b, n, e, k->a, k->b);
 		}
-		moved = was && strcmp(was, words[n]) != 0;
+		moved = by && !pcb_net_is_unsettled(by) &&
+			pcb_net_restated(by, words[n]);
 		if (moved && !told[n]) {
 			pcb_error(&rt->b, st->line,
 				  "block %s: its copper of net %s is laid by "
@@ -305,7 +303,6 @@ static void block_stale(struct router *rt, const struct pcb_stmt *st,
 				  w, st->w[1]);
 		}
 		told[n] = (unsigned char)(told[n] | moved);
-		free(was);
 	}
 	free(told);
 }
