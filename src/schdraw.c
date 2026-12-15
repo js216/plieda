@@ -90,7 +90,9 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 		}
 		if (strncmp(k, "line ", 5) && strncmp(k, "poly ", 5) &&
 		    strncmp(k, "text ", 5)) {
-			die("%s:%d: what is this record?", path, no);
+			die("%s:%d: a sheet holds no %.*s record: room, paper, "
+			    "line, poly and text",
+			    path, no, (int)strcspn(k, " \t"), k);
 		}
 		sh->rec = xrealloc((void *)sh->rec,
 				   (sh->nrec + 1) * sizeof *sh->rec);
