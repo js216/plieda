@@ -1020,10 +1020,17 @@ static int make_picture(struct vg *vg)
 	vg->w = w;
 	vg->h = h;
 	glPopMatrix();
+	// The samples resolved as the window's are when it is shown (sRGB
+	// off by then): averaged as stored, not in linear light, else
+	// every soft edge comes out brighter while a button is down.
+	glDisable(GL_FRAMEBUFFER_SRGB);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, vg->rfbo);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vg->fbo);
 	glBlitFramebuffer(0, 0, vg->tw, vg->th, 0, 0, vg->tw, vg->th,
 			  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	if (vg->srgb) {
+		glEnable(GL_FRAMEBUFFER_SRGB);
+	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, w, h);
 	vg->cx = vg->x;
@@ -1032,11 +1039,12 @@ static int make_picture(struct vg *vg)
 	return 1;
 }
 
-// The viewer's drawing.  While a button is down it is drawn as a
-// picture larger than the window, and a frame of a drag shows the
-// picture moved with the view, so a pan or a box grows at the speed of
-// the window, not of the drawing; the picture is made anew when a pan
+// The viewer's drawing.  Once a drag moves it is drawn as a picture
+// larger than the window, and a frame of the drag shows the picture
+// moved with the view, so a pan or a box grows at the speed of the
+// window, not of the drawing; the picture is made anew when a pan
 // passes its margin, when the drag pauses (vg_loop) and when it ends.
+// A button held still shows the drawing as it was.
 // The picture is sRGB as the window is, so its samples are resolved as
 // the window's are and come back as they were.
 static void draw_scene(struct vg *vg)
@@ -1044,12 +1052,12 @@ static void draw_scene(struct vg *vg)
 	int sx = (int)lround((vg->cx - vg->x) * vg->zoom * across(vg));
 	int sy = (int)lround((vg->cy - vg->y) * vg->zoom);
 
-	if (vg->down &&
+	if (vg->down && vg->moved &&
 	    (!vg->scene_ok || abs(sx) > vg->mx || abs(sy) > vg->my)) {
 		vg->scene_ok = make_picture(vg);
 		sx = sy = 0;
 	}
-	if (!vg->down || !vg->scene_ok) {
+	if (!vg->down || !vg->moved || !vg->scene_ok) {
 		vg->viewer->draw(vg);
 		vg->scene_ok = 0;
 		return;
