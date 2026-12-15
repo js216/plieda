@@ -352,7 +352,7 @@ static int inside(const struct draw *dr, int x, int y)
 }
 
 // The net of pin p of part i, or -1.
-static int net_of(struct draw *dr, size_t i, size_t p)
+static int net_of(const struct draw *dr, size_t i, size_t p)
 {
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
 		for (size_t j = 0; j < dr->sch.net[k].nend; j++) {
@@ -623,9 +623,9 @@ static void mark_draw_edges(struct draw *dr)
 			     x <= (int)ceil(e[2] / GRID) + 1; x++) {
 				for (int d = 0; inside(dr, x, y) && d < 2;
 				     d++) {
-					int a[2] = { x, y };
-					int b[2] = { x + way_dx[d],
-						     y + way_dy[d] };
+					const int a[2] = { x, y };
+					const int b[2] = { x + way_dx[d],
+							   y + way_dy[d] };
 					int k = edge(dr, (struct gstep){
 								 idx(dr, x, y),
 								 d });
@@ -1561,7 +1561,7 @@ static void route_lines(struct draw *dr, size_t g, struct group_pins *gp)
 	for (;;) {
 		int far = 0;
 		size_t si = gp->m;
-		size_t sj = gp->m;
+		size_t sj = 0;
 
 		for (size_t i = 0; i < gp->m; i++) {
 			for (size_t j = 0;
@@ -1946,13 +1946,14 @@ static void text_who(const struct draw *dr, double x, double y, char *why)
 		const struct label *l = &dr->labels[i];
 		struct text_at ta = { NAN, NAN, 0, 0 };
 		double b[4] = { l->x, l->y, l->x + l->w, l->y + l->h };
-		char t[NAME_LEN];
 
 		if (q->dev->shape->flag && !flag_box(dr, q, b, &ta)) {
 			continue;
 		}
 		if ((q->dev->shape->flag || l->nline) && x * GRID >= b[0] &&
 		    x * GRID <= b[2] && y * GRID >= b[1] && y * GRID <= b[3]) {
+			char t[NAME_LEN];
+
 			thing_name(dr,
 				   q->dev->shape->flag ? i : i + dr->sch.npart,
 				   t);
@@ -2097,8 +2098,8 @@ static int bus_flags(struct draw *dr)
 		const struct sch_bus *bs = &dr->sch.bus[b];
 		size_t len = strlen(bs->group);
 		int up = bs->way == SCH_U;
-		int lo = INT_MAX;
-		int hi = INT_MIN;
+		int low = INT_MAX;
+		int high = INT_MIN;
 		int y0 = up ? INT_MIN : INT_MAX;
 		long f = -1;
 		long k = -1;
@@ -2125,18 +2126,18 @@ static int bus_flags(struct draw *dr)
 			    !strcmp(e->flag->flag, "supply")) {
 				f = flag_on(dr, p, bs->net);
 			}
-			lo = x < lo ? x : lo;
-			hi = x > hi ? x : hi;
+			low = x < low ? x : low;
+			high = x > high ? x : high;
 			y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
 		}
-		if (f < 0 || lo == INT_MAX) {
+		if (f < 0 || low == INT_MAX) {
 			continue;
 		}
 		struct sch_part *q = &dr->sch.part[f];
 		struct sch_part was = *q;
 		int left = bs->end >= 0 ? bs->end == SCH_L :
-					  lo - ext[0] <= ext[2] - hi;
-		int xf = left ? lo - 1 : hi + 1;
+					  low - ext[0] <= ext[2] - high;
+		int xf = left ? low - 1 : high + 1;
 
 		// A supply that draws a bar stands turned to the line, so the
 		// bar stands across it, not along it.
@@ -2163,7 +2164,7 @@ static int bus_flags(struct draw *dr)
 			q->y = y - at.y;
 			if ((!dr->seek_near && b < dr->nbus_kept) ||
 			    bus_flag_clear(dr, (size_t)f, (int)k,
-					   left ? hi : lo, y)) {
+					   left ? high : low, y)) {
 				dr->bus_row[b] = y;
 				break;
 			}
@@ -2247,8 +2248,8 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 {
 	long b = bus_of(dr, g);
 	int up = 0;
-	int lo = INT_MAX;
-	int hi = INT_MIN;
+	int low = INT_MAX;
+	int high = INT_MIN;
 	int y0 = 0;
 
 	if (b < 0 || gp->m < 2) {
@@ -2262,19 +2263,19 @@ static int route_bus(struct draw *dr, size_t g, struct group_pins *gp)
 				       0 :
 				       way_dx[p.dir]);
 
-		lo = x < lo ? x : lo;
-		hi = x > hi ? x : hi;
+		low = x < low ? x : low;
+		high = x > high ? x : high;
 		if (p.y != dr->bus_row[b]) {
 			y0 = up ? (p.y > y0 ? p.y : y0) : (p.y < y0 ? p.y : y0);
 		}
 	}
-	if (hi <= lo) {
+	if (high <= low) {
 		return 0;
 	}
 	for (int k = 1; k <= BUS_FAR; k++) {
 		int y = up ? y0 + k : y0 - k;
-		struct sch_at s = { lo, y, SCH_R };
-		struct sch_at t = { hi, y, SCH_R };
+		struct sch_at s = { low, y, SCH_R };
+		struct sch_at t = { high, y, SCH_R };
 		char why[BUS_WHY];
 
 		if (dr->bus_row[b] != INT_MIN) {
@@ -3213,11 +3214,11 @@ static int reroute_at(struct draw *dr, size_t g, int a, int d0,
 	for (int t = 0; t < 2; t++) {
 		struct leg lg = { (int)g, t ? pb : pa, t ? pa : pb, NULL, 0, 0,
 				  1 };
-		int c = 0;
 
 		if (route(dr, &lg)) {
-			c = plain_cost(dr, g, &gr->edge[n0],
-				       (int)(gr->nedge - n0));
+			int c = plain_cost(dr, g, &gr->edge[n0],
+					   (int)(gr->nedge - n0));
+
 			if (c < best) {
 				best = c;
 				bi = t;
@@ -3881,10 +3882,10 @@ static int label_near(const struct draw *dr, const double b[4], int s,
 	return 0;
 }
 
-// A place for a label to try: on side s, the r-th in order, out from
-// the side and slid t along it.
+// A place for a label to try: on side s, out from the side and slid t
+// along it.
 struct label_try {
-	int s, r;
+	int s;
 	double out, t;
 };
 
@@ -3986,7 +3987,7 @@ static void place_label(struct draw *dr, size_t i)
 			// Out from the middle, right or up of a pair first.
 			for (int j = 0; j <= 2 * nslide; j++) {
 				struct label_try lt = {
-					s, r, LABEL_OUT * k,
+					s, LABEL_OUT * k,
 					LABEL_SLIDE * ((j + 1) / 2) *
 						(j % 2 ? 1 : -1)
 				};
@@ -4399,17 +4400,18 @@ static double column_start(const struct draw *dr, size_t h, struct sch_at p,
 			   int *named)
 {
 	const struct sch_part *q = &dr->sch.part[h];
-	int across = p.dir % 2 == 0;
+	int sideways = p.dir % 2 == 0;
 	double start = NAME_PAD;
 
 	for (size_t n = 0; n < dr->sch.nnetname; n++) {
 		const struct sch_netname *nn = &dr->sch.netname[n];
-		struct sch_at a = { 0, 0, 0 };
 
 		if (nn->part == h) {
-			a = sch_pin_at(q, nn->pin);
-			*named = *named || (a.dir == p.dir &&
-					    (across ? a.x == p.x : a.y == p.y));
+			struct sch_at a = sch_pin_at(q, nn->pin);
+
+			*named = *named ||
+				 (a.dir == p.dir &&
+				  (sideways ? a.x == p.x : a.y == p.y));
 		}
 	}
 	for (size_t k = 0; k < q->dev->shape->npin; k++) {
@@ -4417,14 +4419,14 @@ static double column_start(const struct draw *dr, size_t h, struct sch_at p,
 		double b[4];
 		double reach = 0;
 
-		if (a.dir != p.dir || (across ? a.x != p.x : a.y != p.y) ||
+		if (a.dir != p.dir || (sideways ? a.x != p.x : a.y != p.y) ||
 		    !pin_number_box(q, k, b)) {
 			continue;
 		}
-		reach = across ? (way_dx[p.dir] > 0 ? b[2] - (p.x * GRID) :
-						      (p.x * GRID) - b[0]) :
-				 (way_dy[p.dir] > 0 ? b[3] - (p.y * GRID) :
-						      (p.y * GRID) - b[1]);
+		reach = sideways ? (way_dx[p.dir] > 0 ? b[2] - (p.x * GRID) :
+							(p.x * GRID) - b[0]) :
+				   (way_dy[p.dir] > 0 ? b[3] - (p.y * GRID) :
+							(p.y * GRID) - b[1]);
 		start = fmax(start, reach + dr->sch.clear_text);
 	}
 	return start;
@@ -4543,7 +4545,7 @@ static void names_all(struct draw *dr)
 
 // Writes the text of each name on net k: over its wire, or turned to
 // read upward beside it.
-static void net_names(struct draw *dr, size_t k)
+static void net_names(const struct draw *dr, size_t k)
 {
 	for (size_t n = 0; n < dr->sch.nnetname; n++) {
 		double b[4];
@@ -4575,15 +4577,15 @@ static void labels_all(struct draw *dr)
 
 // Writes a text record of a run, from (x, y) of the drawing, flush left,
 // reading upward if up.
-static void text_run(struct draw *dr, const struct run *r, double x, double y,
-		     int up)
+static void text_run(const struct draw *dr, const struct run *r, double x,
+		     double y, int up)
 {
 	printf("text %.3f %d 0 %.3f %.3f %s\n", r->size * dr->sc, up ? TURN : 0,
 	       dr->ox + (x * dr->sc), dr->oy + (y * dr->sc), r->s);
 }
 
 // Writes runs from the point of at, by its alignment.
-static void text_runs(struct draw *dr, const struct run *r, int n,
+static void text_runs(const struct draw *dr, const struct run *r, int n,
 		      struct text_at at)
 {
 	double w = 0;
@@ -4609,7 +4611,7 @@ static void text_runs(struct draw *dr, const struct run *r, int n,
 }
 
 // Writes the points of a line or polygon, from the drawing, as the page.
-static void points(struct draw *dr, const double *xy, size_t n)
+static void points(const struct draw *dr, const double *xy, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
 		printf(" %.3f %.3f", dr->ox + (xy[2 * i] * dr->sc),
@@ -4913,7 +4915,8 @@ static void sheet(struct draw *dr, double room[4], double paper[2], int print)
 }
 
 // Writes the circle d, its center at c, as a line.
-static void circle(struct draw *dr, const struct sch_draw *d, const double *c)
+static void circle(const struct draw *dr, const struct sch_draw *d,
+		   const double *c)
 {
 	double r = d->xy[2];
 	double *xy = sch_alloc(2 * (size_t)(CIRCLE_STEPS + 1) * sizeof *xy);
@@ -4947,7 +4950,7 @@ static void symbol_points(const struct sch_part *q, const struct sch_draw *d,
 }
 
 // Writes the records of a part's shape, turned and placed as the part.
-static void symbol(struct draw *dr, const struct sch_part *q)
+static void symbol(const struct draw *dr, const struct sch_part *q)
 {
 	const struct sch_shape *sh = q->dev->shape;
 
@@ -5166,7 +5169,7 @@ static void flag_text(struct draw *dr, const struct sch_part *q)
 
 // The pin numbers of a part with a pin table, or of a shape that
 // numbers its pins, by its leads.
-static void pin_numbers(struct draw *dr, const struct sch_part *q)
+static void pin_numbers(const struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		struct text_at ta = { NAN, NAN, 0, 0 };
@@ -5180,7 +5183,7 @@ static void pin_numbers(struct draw *dr, const struct sch_part *q)
 
 // The pin names of a shape that names its pins, in its box: flat, or
 // turned to read upward, from the lower left corner of each one's box.
-static void pin_names(struct draw *dr, const struct sch_part *q)
+static void pin_names(const struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		int d = sch_pin_at(q, p).dir;
@@ -5200,7 +5203,7 @@ static void pin_names(struct draw *dr, const struct sch_part *q)
 // (pin R401.2 X Y), or a flag's, by its net and whether it is a port of
 // the sheet, a label, or a global (a ground, a supply, a global): flag
 // GND X Y global.
-static void pin_ends(struct draw *dr, const struct sch_part *q)
+static void pin_ends(const struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; p < q->dev->shape->npin; p++) {
 		int x = 0;
@@ -5328,10 +5331,10 @@ static int note_clear(struct draw *dr, const double nb[4],
 	const double own[4] = { nb[0] - NOTE_ROOM, nb[1] - NOTE_ROOM,
 				nb[2] + NOTE_ROOM, nb[3] + NOTE_ROOM };
 	// The foot of the sheet, in points of the drawing: the row's room.
-	double f[4] = { (dr->foot[0] - dr->ox) / dr->sc,
-			(dr->foot[1] - dr->oy) / dr->sc,
-			(dr->foot[2] - dr->ox) / dr->sc,
-			(dr->foot[3] - dr->oy) / dr->sc };
+	const double f[4] = { (dr->foot[0] - dr->ox) / dr->sc,
+			      (dr->foot[1] - dr->oy) / dr->sc,
+			      (dr->foot[2] - dr->ox) / dr->sc,
+			      (dr->foot[3] - dr->oy) / dr->sc };
 	const double t[4] = { (dr->title[0] - dr->ox) / dr->sc,
 			      (dr->title[1] - dr->oy) / dr->sc,
 			      (dr->title[2] - dr->ox) / dr->sc,
@@ -5575,7 +5578,7 @@ static int place_row(struct draw *dr, const struct note_row *nr)
 
 // Tells that the notes of group g from note i on have no room, and
 // marks them done.
-static void no_room(struct draw *dr, size_t i, const char *g, char *done)
+static void no_room(const struct draw *dr, size_t i, const char *g, char *done)
 {
 	for (size_t j = i; j < dr->sch.nnote; j++) {
 		if (!done[j] && same_group(g, dr->sch.note[j].group)) {
@@ -5708,10 +5711,9 @@ static void title_group_box(struct draw *dr, const char *g, int said,
 						   &dr->sch.part[q->hung] :
 						   q;
 		const struct label *l = &dr->labels[k];
-		struct label_try lt = { q->side, 0, 0, 0 };
+		struct label_try lt = { q->side, 0, 0 };
 		struct text_at ta;
 		double c[4];
-		double xy[2] = { l->x, l->y };
 
 		if ((q->dev->shape->flag && q->hung < 0) ||
 		    strncmp(o->name, g, len) != 0 || o->name[len] != '.' ||
@@ -5724,6 +5726,8 @@ static void title_group_box(struct draw *dr, const char *g, int said,
 		e[2] = fmax(e[2], c[2] * GRID);
 		e[3] = fmax(e[3], c[3] * GRID);
 		if (l->nline) {
+			double xy[2] = { l->x, l->y };
+
 			if (said) {
 				label_spot(dr, q, &lt, xy);
 			}
@@ -5863,7 +5867,7 @@ static void write_titles(struct draw *dr, const double room[4])
 
 // Opens the records of the net of the name: net NAME, and the class the
 // page gives it, if any.
-static void net_record(struct draw *dr, const char *name)
+static void net_record(const struct draw *dr, const char *name)
 {
 	for (size_t k = 0; k < dr->sch.nnet; k++) {
 		if (!strcmp(dr->sch.net[k].name, name) &&
@@ -6212,10 +6216,10 @@ static int net_joins(struct draw *dr, size_t k, const struct source *src,
 		int s = dr->sch.part[jn->part[0]].dev->shape->flag != NULL;
 		const struct sch_part *q[2] = { &dr->sch.part[jn->part[s]],
 						&dr->sch.part[jn->part[1 - s]] };
-		size_t pin[2] = { jn->pin[s], jn->pin[1 - s] };
+		const size_t pin[2] = { jn->pin[s], jn->pin[1 - s] };
 		int n = net_of(dr, jn->part[0], jn->pin[0]);
-		struct sch_at at[2] = { sch_pin_at(q[0], pin[0]),
-					sch_pin_at(q[1], pin[1]) };
+		const struct sch_at at[2] = { sch_pin_at(q[0], pin[0]),
+					      sch_pin_at(q[1], pin[1]) };
 		char end[2][NAME_LEN];
 
 		n = n < 0 ? net_of(dr, jn->part[1], jn->pin[1]) : n;
@@ -6270,7 +6274,7 @@ static void body_extent(const double bx[4], double x, double y, double e[4])
 // of the shape's drawing inside the box (a two-pin part's box reaches
 // past its body along its leads); at the weight of its block outline, or
 // DNP_WEIGHT.
-static void dnp_cross(struct draw *dr, const struct sch_part *q)
+static void dnp_cross(const struct draw *dr, const struct sch_part *q)
 {
 	const struct sch_shape *sh = q->dev->shape;
 	double bx[4];
@@ -6333,7 +6337,7 @@ static void dnp_cross(struct draw *dr, const struct sch_part *q)
 
 // Writes the small cross at the end of each pin of q left unconnected on
 // purpose.
-static void nc_crosses(struct draw *dr, const struct sch_part *q)
+static void nc_crosses(const struct draw *dr, const struct sch_part *q)
 {
 	for (size_t p = 0; q->nc && p < q->dev->shape->npin; p++) {
 		struct sch_at pin_at = sch_pin_at(q, p);
@@ -6355,7 +6359,7 @@ static void nc_crosses(struct draw *dr, const struct sch_part *q)
 
 // Writes the lines of the label b, aligned to the part: to the left of
 // it flush right, above or below it centered, else flush left.
-static void label_lines(struct draw *dr, const struct label *b)
+static void label_lines(const struct draw *dr, const struct label *b)
 {
 	for (int l = 0; l < b->nline; l++) {
 		struct text_at at = { b->x, b->y + b->h - TEXT - (l * LEAD), 0,
@@ -6538,7 +6542,7 @@ static const char *ref_of(struct draw *dr, size_t k)
 }
 
 // Whether a pin of part k is on net.
-static int part_on_net(struct draw *dr, size_t k, size_t net)
+static int part_on_net(const struct draw *dr, size_t k, size_t net)
 {
 	for (size_t r = 0; r < dr->sch.part[k].dev->shape->npin; r++) {
 		if (net_of(dr, k, r) == (int)net) {
@@ -6799,18 +6803,20 @@ static int wire_draw_touch(const struct sch_part *q, const int *a, const int *b,
 	}
 	t[nt++] = len + trim;
 	for (size_t i = 0; !hit && i < nt; i++) {
-		double hi = fmin(t[i] - trim, len);
-		double s[2];
-		double e[2];
+		double high = fmin(t[i] - trim, len);
 
-		if (hi > pos) {
-			for (int k = 0; k < 2; k++) {
-				double f = (k ? hi : pos) / len;
-				double *v = k ? e : s;
+		if (high > pos) {
+			double fs = pos / len;
+			double fe = high / len;
+			const double s[2] = {
+				(a[0] + ((b[0] - a[0]) * fs)) * GRID,
+				(a[1] + ((b[1] - a[1]) * fs)) * GRID
+			};
+			const double e[2] = {
+				(a[0] + ((b[0] - a[0]) * fe)) * GRID,
+				(a[1] + ((b[1] - a[1]) * fe)) * GRID
+			};
 
-				v[0] = (a[0] + ((b[0] - a[0]) * f)) * GRID;
-				v[1] = (a[1] + ((b[1] - a[1]) * f)) * GRID;
-			}
 			hit = piece_draw_touch(q, s, e);
 			at[0] = (s[0] + e[0]) / 2;
 			at[1] = (s[1] + e[1]) / 2;
@@ -6869,7 +6875,7 @@ static void said_label_edges(struct draw *dr, size_t i)
 {
 	const struct sch_part *q = &dr->sch.part[i];
 	const struct sch_at none = { INT_MIN, INT_MIN, 0 };
-	struct label_try lt = { q->side, 0, 0, 0 };
+	struct label_try lt = { q->side, 0, 0 };
 	double b[4];
 	double xy[2];
 
@@ -6903,14 +6909,15 @@ static void text_edges_but(struct draw *dr, long skip, long skip2)
 			said_label_edges(dr, i);
 		}
 		for (size_t k = 0; !dr->seek_near && k < dr->nnear; k++) {
-			const double *o = dr->near_box[k];
-			const struct sch_at none = { INT_MIN, INT_MIN, 0 };
-			double nb[4] = { o[0] + (q->x * GRID),
-					 o[1] + (q->y * GRID),
-					 o[2] + (q->x * GRID),
-					 o[3] + (q->y * GRID) };
-
 			if (dr->near_part[k] == i) {
+				const double *o = dr->near_box[k];
+				const struct sch_at none = { INT_MIN, INT_MIN,
+							     0 };
+				double nb[4] = { o[0] + (q->x * GRID),
+						 o[1] + (q->y * GRID),
+						 o[2] + (q->x * GRID),
+						 o[3] + (q->y * GRID) };
+
 				text_box_edges(dr, nb, none);
 			}
 		}
@@ -7067,22 +7074,22 @@ static int box_need(const struct draw *dr, const double t[4], const double b[4],
 {
 	double mx = 3 * GRID * dr->sc;
 	double my = 2 * GRID * dr->sc;
-	double g[4] = { dr->ox + (b[0] * dr->sc) - mx,
-			dr->oy + (b[1] * dr->sc) - my,
-			dr->ox + (b[2] * dr->sc) + mx,
-			dr->oy + (b[3] * dr->sc) + my };
-	int across = g[0] < t[2] && t[0] < g[2];
+	const double g[4] = { dr->ox + (b[0] * dr->sc) - mx,
+			      dr->oy + (b[1] * dr->sc) - my,
+			      dr->ox + (b[2] * dr->sc) + mx,
+			      dr->oy + (b[3] * dr->sc) + my };
+	int sideways = g[0] < t[2] && t[0] < g[2];
 	int up = g[1] < t[3] && t[1] < g[3];
 
 	if (up) {
 		need[0] = fmax(need[0], g[2] - t[0]);
 		need[2] = fmax(need[2], t[2] - g[0]);
 	}
-	if (across) {
+	if (sideways) {
 		need[1] = fmax(need[1], g[3] - t[1]);
 		need[3] = fmax(need[3], t[3] - g[1]);
 	}
-	return across && up;
+	return sideways && up;
 }
 
 // Grows need by the shifts that take the box b of the drawing out of
@@ -7538,10 +7545,11 @@ static int out_of_frame(const struct draw *dr, const double b[4], double xy[2])
 static int on_box(const struct draw *dr, const double t[4], const double b[4],
 		  double xy[2])
 {
-	double p[4] = { fmax(t[0] + ROOM_SLACK, dr->ox + (b[0] * dr->sc)),
-			fmax(t[1] + ROOM_SLACK, dr->oy + (b[1] * dr->sc)),
-			fmin(t[2] - ROOM_SLACK, dr->ox + (b[2] * dr->sc)),
-			fmin(t[3] - ROOM_SLACK, dr->oy + (b[3] * dr->sc)) };
+	const double p[4] = { fmax(t[0] + ROOM_SLACK, dr->ox + (b[0] * dr->sc)),
+			      fmax(t[1] + ROOM_SLACK, dr->oy + (b[1] * dr->sc)),
+			      fmin(t[2] - ROOM_SLACK, dr->ox + (b[2] * dr->sc)),
+			      fmin(t[3] - ROOM_SLACK,
+				   dr->oy + (b[3] * dr->sc)) };
 
 	xy[0] = (p[0] + p[2]) / 2;
 	xy[1] = (p[1] + p[3]) / 2;
@@ -8027,13 +8035,14 @@ static void tell_ends(struct draw *dr, struct joints *js)
 
 			for (size_t k = 0; k < js->n; k++) {
 				const struct joint *t = &js->j[k];
-				char nt[NAME_LEN];
 
 				if (!joint_on(t, xy)) {
 					continue;
 				}
 				arms_here += joint_arms(t, xy);
 				if (dot && t->net != (int)p->net) {
+					char nt[NAME_LEN];
+
 					joint_name(dr, t, nt, sizeof nt);
 					(void)snprintf(what, sizeof what,
 						       "a junction dot of %s "
@@ -8195,15 +8204,15 @@ struct blocks {
 // they are sorted) into blocks that overlap none of the others.
 static void make_blocks(struct span *sp, size_t n, struct blocks *bl)
 {
-	double hi = -FAR_GRID;
+	double high = -FAR_GRID;
 
 	for (size_t k = 0; k < n && !sp[k].flag; k++) {
-		if (sp[k].lo > hi) {
+		if (sp[k].lo > high) {
 			bl->lo[bl->n++] = sp[k].lo;
 		}
 		sp[k].block = (int)bl->n - 1;
-		hi = fmax(hi, sp[k].hi);
-		bl->end[bl->n - 1] = hi;
+		high = fmax(high, sp[k].hi);
+		bl->end[bl->n - 1] = high;
 	}
 }
 
@@ -8270,16 +8279,16 @@ static void tie_blocks(const struct draw *dr, struct span *sp, size_t n,
 		size_t i = j % dr->sch.npart;
 		long t = j < dr->sch.npart ? dr->sch.part[i].tie :
 					     dr->sch.part[i].aligned;
-		int lo = 0;
-		int hi = 0;
+		int low = 0;
+		int high = 0;
 
 		if (t < 0 || of[i] < 0 || of[t] < 0) {
 			continue;
 		}
-		lo = of[i] < of[t] ? of[i] : of[t];
-		hi = of[i] < of[t] ? of[t] : of[i];
-		for (int b = lo + 1; b <= hi; b++) {
-			to[b] = to[lo];
+		low = of[i] < of[t] ? of[i] : of[t];
+		high = of[i] < of[t] ? of[t] : of[i];
+		for (int b = low + 1; b <= high; b++) {
+			to[b] = to[low];
 		}
 	}
 	// The blocks that stand, in order, each from its first to its last.
@@ -8632,7 +8641,7 @@ static void block_wires(const struct draw *dr, const char *in, char *win)
 {
 	size_t n = dr->npolys;
 	size_t *tree = sch_alloc((n + 1) * sizeof *tree);
-	char *inside = sch_alloc(n + 1);
+	char *within = sch_alloc(n + 1);
 	char *outside = sch_alloc(n + 1);
 
 	for (size_t i = 0; i < n; i++) {
@@ -8658,7 +8667,7 @@ static void block_wires(const struct draw *dr, const char *in, char *win)
 
 			for (size_t i = 0; i < n; i++) {
 				if (on_poly(&dr->polys[i], at.x, at.y)) {
-					inside[tree[i]] |= (char)(in[k] != 0);
+					within[tree[i]] |= (char)(in[k] != 0);
 					outside[tree[i]] |= (char)(in[k] == 0);
 				}
 			}
@@ -8667,10 +8676,10 @@ static void block_wires(const struct draw *dr, const char *in, char *win)
 	for (size_t i = 0; i < n; i++) {
 		win[i] = (char)(!in_row(dr, 1, i) &&
 				(wire_in(dr, i, in) ||
-				 (inside[tree[i]] && !outside[tree[i]])));
+				 (within[tree[i]] && !outside[tree[i]])));
 	}
 	free(tree);
-	free(inside);
+	free(within);
 	free(outside);
 }
 
@@ -8695,8 +8704,6 @@ static void wire_box(const struct draw *dr, size_t i, double b[4])
 static void any_box(struct draw *dr, size_t i, double b[4])
 {
 	size_t np = dr->sch.npart;
-	struct text_at ta = { NAN, NAN, 0, 0 };
-	double t[4];
 
 	if (i >= 2 * np) {
 		wire_box(dr, i - (2 * np), b);
@@ -8706,6 +8713,9 @@ static void any_box(struct draw *dr, size_t i, double b[4])
 			b[2] = b[3] = -FAR_PT;
 		}
 	} else {
+		struct text_at ta = { NAN, NAN, 0, 0 };
+		double t[4];
+
 		body(dr, i, b);
 		for (size_t p = 0; p < dr->sch.part[i].dev->shape->npin; p++) {
 			struct sch_at at = sch_pin_at(&dr->sch.part[i], p);
@@ -8779,7 +8789,7 @@ static int free_room(struct draw *dr, size_t a, const double room[4],
 	size_t nseg = 0;
 	size_t n = 2 * np;
 	double u = GRID * dr->sc;
-	double org[2] = { dr->ox, dr->oy };
+	const double org[2] = { dr->ox, dr->oy };
 	double *bx = NULL;
 	char *mine = NULL;
 	size_t *of = NULL; // The wire of each thing past the labels.
@@ -9159,8 +9169,8 @@ static double marked_middle(struct draw *dr, size_t a, const char *in,
 {
 	size_t np = dr->sch.npart;
 	double org = a ? dr->oy : dr->ox;
-	double lo = FAR_PT;
-	double hi = -FAR_PT;
+	double low = FAR_PT;
+	double high = -FAR_PT;
 
 	for (size_t i = 0; i < (2 * np) + dr->npolys; i++) {
 		double b[4];
@@ -9171,11 +9181,11 @@ static double marked_middle(struct draw *dr, size_t a, const char *in,
 		}
 		any_box(dr, i, b);
 		if (b[2] >= b[0]) {
-			lo = fmin(lo, b[a]);
-			hi = fmax(hi, b[a + 2]);
+			low = fmin(low, b[a]);
+			high = fmax(high, b[a + 2]);
 		}
 	}
-	return hi < lo ? NAN : org + ((lo + hi) / 2 * dr->sc);
+	return high < low ? NAN : org + ((low + high) / 2 * dr->sc);
 }
 
 // Names thing w of free_room, into t of size n.
@@ -9213,8 +9223,8 @@ static int centre_step(struct draw *dr, const struct sch_centre *ce,
 {
 	double u = GRID * dr->sc;
 	size_t a = (size_t)ce->axis;
-	int lo = -(int)floor((r[0] / u) - CENTRE_GAP);
-	int hi = (int)floor((r[1] / u) - CENTRE_GAP);
+	int low = -(int)floor((r[0] / u) - CENTRE_GAP);
+	int high = (int)floor((r[1] / u) - CENTRE_GAP);
 	struct sch_centre tc = { ce->over, NULL, -1, ce->line, 0 };
 	double want = NAN;
 	int d = 0;
@@ -9224,7 +9234,7 @@ static int centre_step(struct draw *dr, const struct sch_centre *ce,
 		return (int)lround((r[1] - r[0]) / 2 / u);
 	}
 	if (ce->low) {
-		return lo < 0 ? lo : 0;
+		return low < 0 ? low : 0;
 	}
 	centre_parts(dr, &tc, tin);
 	for (size_t i = 0; i < dr->sch.npart; i++) {
@@ -9235,12 +9245,12 @@ static int centre_step(struct draw *dr, const struct sch_centre *ce,
 		return 0;
 	}
 	d = (int)lround(want / u);
-	if (d < 0 && d < lo) {
+	if (d < 0 && d < low) {
 		*short_by = 0;
-		d = lo < 0 ? lo : 0;
-	} else if (d > 0 && d > hi) {
+		d = low < 0 ? low : 0;
+	} else if (d > 0 && d > high) {
 		*short_by = 1;
-		d = hi > 0 ? hi : 0;
+		d = high > 0 ? high : 0;
 	}
 	return d;
 }
@@ -9563,7 +9573,6 @@ static int lift_island(struct draw *dr, const double room[4], long *who,
 	double my = 2 * GRID * dr->sc;
 	long first = -1;
 	double need = 0;
-	double r[2];
 	long by[2] = { WHO_ROOM, WHO_ROOM };
 	int ret = 0;
 
@@ -9597,6 +9606,7 @@ static int lift_island(struct draw *dr, const double room[4], long *who,
 			int d = (int)ceil(need / u);
 			int can = 0;
 			long o = -1;
+			double r[2];
 
 			if (!free_room(dr, 1, room, in, win, r, by, NULL)) {
 				*lack = d;
@@ -9662,13 +9672,14 @@ static void keep_off_foot(struct draw *dr, const double room[4], double e[4])
 		size_t k = 0;
 		int lack = 0;
 		int r = lift_island(dr, room, &who, &k, &lack);
-		char t[NAME_LEN];
 
 		if (r > 0) {
 			stand_in_room(dr, room, e);
 			continue;
 		}
 		if (r < 0 && crosses_foot(dr)) {
+			char t[NAME_LEN];
+
 			room_who(dr, who, t, sizeof t);
 			(void)fprintf(
 				stderr,
@@ -9815,7 +9826,7 @@ static void wrap_row(struct draw *dr)
 	double first = FAR_GRID;
 	double last = -FAR_GRID;
 	double w = foot_width(dr);
-	double *lo = NULL;
+	double *low = NULL;
 	double *end = NULL;
 	size_t r = 1;
 	size_t k = 0;
@@ -9841,14 +9852,14 @@ static void wrap_row(struct draw *dr)
 			m++;
 		}
 	}
-	lo = sch_alloc((units + 1) * sizeof *lo);
+	low = sch_alloc((units + 1) * sizeof *low);
 	end = sch_alloc((units + 1) * sizeof *end);
 	for (size_t u = 0; u <= units; u++) {
-		lo[u] = FAR_GRID;
+		low[u] = FAR_GRID;
 		end[u] = -FAR_GRID;
 	}
 	for (size_t j = 0; j < m; j++) {
-		lo[sp[j].block] = fmin(lo[sp[j].block], sp[j].lo);
+		low[sp[j].block] = fmin(low[sp[j].block], sp[j].lo);
 		end[sp[j].block] = fmax(end[sp[j].block], sp[j].hi);
 	}
 	// The fewest rows, of k units each, in which every row fits.
@@ -9857,8 +9868,8 @@ static void wrap_row(struct draw *dr)
 
 		k = (units + r - 1) / r;
 		for (size_t c = 1; fits && c <= units; c += k) {
-			row_ends(lo, end, c, k, units);
-			fits = end[0] - lo[0] <= w + (ROOM_SLACK / GRID);
+			row_ends(low, end, c, k, units);
+			fits = end[0] - low[0] <= w + (ROOM_SLACK / GRID);
 		}
 		if (fits) {
 			break;
@@ -9868,14 +9879,14 @@ static void wrap_row(struct draw *dr)
 		k = 1;
 	}
 	for (size_t u = 1; k && k < units && u <= units; u++) {
-		// Each unit's shift across, before any moves: in lo.
-		lo[u] = unit_x(dr, 1) -
-			unit_x(dr, (int)(((u - 1) / k * k) + 1));
+		// Each unit's shift across, before any moves: in low.
+		low[u] = unit_x(dr, 1) -
+			 unit_x(dr, (int)(((u - 1) / k * k) + 1));
 	}
 	for (size_t j = 0; k && k < units && j < m; j++) {
 		size_t row = (size_t)(sp[j].block - 1) / k;
 
-		move_span(dr, 0, &sp[j], (int)lo[sp[j].block]);
+		move_span(dr, 0, &sp[j], (int)low[sp[j].block]);
 		move_span(dr, 1, &sp[j], -(int)row * pitch);
 	}
 	if (k && k < units) {
@@ -9890,7 +9901,7 @@ static void wrap_row(struct draw *dr)
 			      dr->sch.page);
 	}
 	free(sp);
-	free(lo);
+	free(low);
 	free(end);
 }
 
@@ -10892,6 +10903,35 @@ static int look_along(const struct draw *dr, size_t o, const int *q, int d,
 }
 
 // The polyline of another net than net that runs on along the line from
+// the point q the way d, met there by a wire of net from the point a;
+// -1 for none, or if that wire comes near a body.  With *end whether
+// it ends where it is met.
+static long look_end_met(struct draw *dr, size_t net, const int *a,
+			 const int *q, int d, int *end)
+{
+	int xy[4] = { a[0], a[1], q[0], q[1] };
+	struct poly gp = { xy, 2, net, 0 };
+	double w[4];
+
+	seg_box(&gp, 1, w);
+	for (size_t m = 0; m < dr->sch.npart; m++) {
+		double bb[4];
+
+		body(dr, m, bb);
+		grow(bb, -ROOM_SLACK);
+		if (apart(w, bb) <= 0) {
+			return -1;
+		}
+	}
+	for (size_t m = 0; m < dr->npolys; m++) {
+		if (dr->polys[m].net != net && look_along(dr, m, q, d, end)) {
+			return (long)m;
+		}
+	}
+	return -1;
+}
+
+// The polyline of another net than net that runs on along the line from
 // the point a the way d, END_GAP units or less on, past no pin and no
 // body, as the wire of net would if it ended at a; -1 for none.  With
 // *end whether it ends where it is met.
@@ -10903,9 +10943,6 @@ static long look_end_on(struct draw *dr, const struct look_grid *g, size_t net,
 	for (int u = 1; u <= END_GAP; u++) {
 		long k = 0;
 		long o = 0;
-		int xy[4] = { a[0], a[1], 0, 0 };
-		struct poly gp = { xy, 2, net, 0 };
-		double w[4];
 
 		q[0] += way_dx[d];
 		q[1] += way_dy[d];
@@ -10917,25 +10954,7 @@ static long look_end_on(struct draw *dr, const struct look_grid *g, size_t net,
 		if (o == -1) {
 			continue;
 		}
-		xy[2] = q[0];
-		xy[3] = q[1];
-		seg_box(&gp, 1, w);
-		for (size_t m = 0; m < dr->sch.npart; m++) {
-			double bb[4];
-
-			body(dr, m, bb);
-			grow(bb, -ROOM_SLACK);
-			if (apart(w, bb) <= 0) {
-				return -1;
-			}
-		}
-		for (size_t m = 0; m < dr->npolys; m++) {
-			if (dr->polys[m].net != net &&
-			    look_along(dr, m, q, d, end)) {
-				return (long)m;
-			}
-		}
-		return -1;
+		return look_end_met(dr, net, a, q, d, end);
 	}
 	return -1;
 }
@@ -11062,8 +11081,8 @@ static void look_notch_why(struct draw *dr, const struct look_grid *g, size_t i,
 	double at[2];
 
 	for (int m = 0; m <= k->n; m++) {
-		int pt[2] = { k->a[0] + (way_dx[k->d] * m),
-			      k->a[1] + (way_dy[k->d] * m) };
+		const int pt[2] = { k->a[0] + (way_dx[k->d] * m),
+				    k->a[1] + (way_dy[k->d] * m) };
 		long o = g->poly[look_at(g, pt[0], pt[1])];
 
 		int end = m == 0 || m == k->n;
@@ -11509,9 +11528,9 @@ static int look_box(const struct draw *dr, const struct look_who *w,
 	e[0] = e[1] = FAR_PT;
 	e[2] = e[3] = -FAR_PT;
 	for (size_t k = 0; k < os->n; k++) {
-		const double *b = os->o[k].b;
-
 		if (look_whose(dr, w, ms, &os->o[k]) == LOOK_IN) {
+			const double *b = os->o[k].b;
+
 			e[0] = fmin(e[0], b[0]);
 			e[1] = fmin(e[1], b[1]);
 			e[2] = fmax(e[2], b[2]);
@@ -11555,10 +11574,10 @@ static double look_free(const struct draw *dr, const struct look_who *w,
 }
 
 // Names the thing o for a warning, into s of size n.
-static void look_ob_name(struct draw *dr, const struct marks *ms,
+static void look_ob_name(const struct draw *dr, const struct marks *ms,
 			 const struct look_ob *o, char *s, size_t n)
 {
-	static const char *const edge[] = { "the frame",       "the frame",
+	static const char *const rims[] = { "the frame",       "the frame",
 					    "the frame",       "the frame",
 					    "the title block", "the foot" };
 
@@ -11567,7 +11586,7 @@ static void look_ob_name(struct draw *dr, const struct marks *ms,
 	} else if (o->poly >= 0) {
 		(void)snprintf(s, n, "a wire of %s", dr->sch.net[o->net].name);
 	} else {
-		(void)snprintf(s, n, "%s", edge[o->edge]);
+		(void)snprintf(s, n, "%s", rims[o->edge]);
 	}
 }
 
@@ -11611,8 +11630,8 @@ static void look_groups(struct draw *dr, const struct marks *ms,
 	static const char *const side[2][2] = { { "left", "right" },
 						{ "below", "above" } };
 	struct look_who w = { NULL, 0, sch_alloc(dr->sch.nnet + 1) };
-	char lo[NAME_LEN];
-	char hi[NAME_LEN];
+	char low[NAME_LEN];
+	char high[NAME_LEN];
 
 	for (size_t i = 0; i < dr->sch.npart; i++) {
 		const char *name = dr->sch.part[i].name;
@@ -11654,14 +11673,14 @@ static void look_groups(struct draw *dr, const struct marks *ms,
 			    fabs(fh - fl) < LOOK_ODD_UNITS) {
 				continue;
 			}
-			look_ob_name(dr, ms, &os->o[wl], lo, sizeof lo);
-			look_ob_name(dr, ms, &os->o[wh], hi, sizeof hi);
+			look_ob_name(dr, ms, &os->o[wl], low, sizeof low);
+			look_ob_name(dr, ms, &os->o[wh], high, sizeof high);
 			sch_warn(
 				"%s: warning: page %d: the group %.*s stands "
 				"%.0f units from %s on its %s and %.0f from %s "
 				"on its %s",
 				dr->sch.file, dr->sch.page, (int)gl, name,
-				floor(fl), lo, side[a][0], floor(fh), hi,
+				floor(fl), low, side[a][0], floor(fh), high,
 				side[a][1]);
 		}
 	}
