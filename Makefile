@@ -61,9 +61,9 @@ check: format cppcheck analyze
 
 analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
 
-# One file at a time: the analyzer takes up to 3.5G, on schdraw.c, so
-# two at once pass a 4G memory cap.  Each file of pcbroute takes 0.5G
-# at most; in one file it took 4G.
+# One file at a time, under a 4G memory cap: the analyzer takes up to
+# 1.8G, on pcbsrc.c, but has taken 3.5G on one file before (the
+# relation-based schdraw.c) and 4G (pcbroute in one file).
 .NOTPARALLEL: analyze
 
 # Without the sanitizer: its checks of the arguments, inserted after
