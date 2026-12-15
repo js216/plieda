@@ -2743,7 +2743,7 @@ static int under(struct vg *vg, int x, int y)
 	const struct pad *p = NULL;
 	const struct silk_item *s = NULL;
 	int part = -1;
-	int z = -1;
+	int z;
 
 	if (bar_at(pv, x, y)) {
 		return 1;
