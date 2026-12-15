@@ -231,8 +231,12 @@ A load on a supply is a part of three pins or more with a pin on a
 ground (a net whose name holds GND), or with one pin alone on the
 supply: a part of two pins on one supply and none on a ground (a
 trimmer as a rheostat) is no load.
-Without a decap statement a capacitor decouples the pin of a load on
-its supply nearest its center:
+Without a decap statement a capacitor decouples the pin on its supply
+that its place statement puts it from (place CAP WAY from PIN); else,
+nearest its center, the pin of a load on its supply in its own group,
+else of another part there but a capacitor (a filter's inductor or
+bead), else of a load in the group round that, and so out to its top
+group, else of a load anywhere:
 .PP
 .nf
 decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
@@ -697,8 +701,9 @@ via NET X Y DIA DRILL
 .fi
 .RE
 .PP
-A link is one connection, its tracks and vias after it; at X Y marks a
-tee ending on other copper; a pin of several pads names each by its
+A link is one connection, its tracks and vias after it (none where an
+area it lies on took them off: the area joins it); at X Y marks a tee
+ending on other copper; a pin of several pads names each by its
 place (j.2/1).
 Parts and nets are in name order.
 A net whose copper a round that failed made is marked unsettled (net

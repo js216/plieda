@@ -2572,10 +2572,28 @@ static int stated_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 	return 0;
 }
 
-// The supply pin of the net of dc nearest the center (x, y) of its
-// capacitor: a pad of a load on it (load_on); 0 if there is none.
-static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
-		      double y)
+// Whether part q is a capacitor: its symbol capacitor, or with any, its
+// reference C and a number.
+static int is_capacitor(const struct pcb_part *q, int any)
+{
+	const char *r = q->ref;
+
+	return !strcmp(q->type, CAPACITOR) ||
+	       (any && r && r[0] == 'C' && isdigit((unsigned char)r[1]));
+}
+
+// Whether part name n lies in group g (len its length): g, a dot, more.
+static int in_group(const char *n, const char *g, size_t len)
+{
+	return len && !strncmp(n, g, len) && n[len] == '.';
+}
+
+// The pad on the net of dc nearest the center (x, y) of its capacitor,
+// of a load on it (load_on) with loads set, else of a part but a
+// capacitor, in group g (its first len characters; with len 0,
+// anywhere), into dc; whether there is one.
+static int nearest_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		       double y, const char *g, size_t len, int loads)
 {
 	const struct pcb_net *nt = &b->net[dc->net];
 	int found = 0;
@@ -2586,8 +2604,10 @@ static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 		struct pcb_spot s;
 		double d = 0;
 
-		if (nt->end[i].part == dc->part ||
-		    !load_on(b, nt->end[i].part, dc->net)) {
+		if (nt->end[i].part == dc->part || !p->placed || !p->fp ||
+		    (len && !in_group(p->name, g, len)) ||
+		    (loads ? !load_on(b, nt->end[i].part, dc->net) :
+			     is_capacitor(p, 1))) {
 			continue;
 		}
 		pcb_spot(b, p, nt->end[i].pad, &s);
@@ -2601,14 +2621,69 @@ static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 	return found;
 }
 
-// Whether part q is a capacitor: its symbol capacitor, or with any, its
-// reference C and a number.
-static int is_capacitor(const struct pcb_part *q, int any)
+// The pin of the place statement of the capacitor of dc, place CAP WAY
+// from PIN, where PIN is on its supply: its pad nearest (x, y), into
+// dc; whether there is one.
+static int placed_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		      double y)
 {
-	const char *r = q->ref;
+	const struct pcb_stmt *st = pcb_placed_by(b, dc->part);
+	struct pcb_end e = { 0, 0 };
+	const struct fp *f = NULL;
+	int found = 0;
 
-	return !strcmp(q->type, CAPACITOR) ||
-	       (any && r && r[0] == 'C' && isdigit((unsigned char)r[1]));
+	if (!st || strcmp(st->w[0], "place") != 0 || st->n < PLACE_OF_WORDS ||
+	    strcmp(st->w[1], b->part[dc->part].name) != 0 ||
+	    strcmp(st->w[3], "from") != 0 || !pcb_pin(b, st->w[4], &e) ||
+	    e.part == dc->part || !b->part[e.part].placed ||
+	    !b->part[e.part].fp || pcb_net_of(b, e.part, e.pad) != dc->net) {
+		return 0;
+	}
+	f = b->part[e.part].fp;
+	dc->far = FAR;
+	for (size_t k = 0; k < f->npad; k++) {
+		struct pcb_spot s;
+		double d = 0;
+
+		if (strcmp(f->pad[k].name, f->pad[e.pad].name) != 0) {
+			continue;
+		}
+		pcb_spot(b, &b->part[e.part], k, &s);
+		d = pcb_spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = (struct pcb_end){ e.part, k };
+			found = 1;
+		}
+	}
+	return found;
+}
+
+// The supply pin the capacitor of dc decouples, centered at (x, y): the
+// pin its place statement puts it from (placed_pin); else the nearest
+// of a load on its net (load_on) in its own group, else of another part
+// there but a capacitor; else of a load in the group round that, and so
+// out to its top group; else of a load anywhere.  0 if there is none.
+static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		      double y)
+{
+	const char *n = b->part[dc->part].name;
+	const char *dot = strrchr(n, '.');
+	size_t len = dot ? (size_t)(dot - n) : 0;
+
+	if (placed_pin(b, dc, x, y) ||
+	    (len && (nearest_pin(b, dc, x, y, n, len, 1) ||
+		     nearest_pin(b, dc, x, y, n, len, 0)))) {
+		return 1;
+	}
+	while (len) {
+		while (len && n[--len] != '.') {
+		}
+		if (len && nearest_pin(b, dc, x, y, n, len, 1)) {
+			return 1;
+		}
+	}
+	return nearest_pin(b, dc, x, y, n, 0, 1);
 }
 
 // pcb_decap, of any capacitor (is_capacitor).
