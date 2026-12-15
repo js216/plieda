@@ -1299,7 +1299,9 @@ static void join_group(struct sch *s, struct nodes *nd, size_t a, size_t b)
 					       nd->pin0[q + 1] <= k) {
 						q++;
 					}
-					s->part[q].nc[k - nd->pin0[q]] = 1;
+					s->part[q].nc[k - nd->pin0[q]] =
+						s->mark[p->node - nd->mark0]
+							.line;
 				}
 			}
 			continue;
@@ -1563,7 +1565,7 @@ static void connect(struct sch *s)
 			}
 			t = &s->net[q->net[p]];
 			if (q->nc[p]) {
-				sch_fault(s, q->line, SIZE_MAX, 0, 0,
+				sch_fault(s, q->nc[p], SIZE_MAX, 0, 0,
 					  "%s.%s is marked nc but is on net %s",
 					  q->ref, q->sym->pin[p].num, t->name);
 			}
