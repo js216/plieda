@@ -256,10 +256,65 @@ static void copy_link(struct router *rt, const struct pcb *lk, size_t l,
 	}
 }
 
+// Faults each net whose copper the block of statement st, its layout
+// lk, laid by other statements than the net's words now (words): its
+// round lays them anew, so the block is routed first.  So is one of
+// a connection to a pad that its width now (keep_link) is not.
+static void block_stale(struct router *rt, const struct pcb_stmt *st,
+			const struct pcb *lk, char **words)
+{
+	unsigned char *told = pcb_alloc(rt->b.nnet + 1);
+
+	memset(told, 0, rt->b.nnet + 1);
+	for (size_t l = 0; l < lk->nlink; l++) {
+		const struct pcb_link *k = &lk->link[l];
+		int n = k->net;
+		const char *by = NULL;
+		char *was = NULL;
+		size_t pad = 0;
+		long q = -1;
+		double w = k->w;
+		int moved = 0;
+
+		if (n < 0) {
+			continue;
+		}
+		by = lk->netby[n];
+		was = by && !pcb_net_is_unsettled(by) ? pcb_net_settled(by) :
+							NULL;
+		q = part_of_key(rt, n, k->a, &pad);
+		if (q >= 0 && !pcb_is_neck(lk, (long)l)) {
+			struct pcb_end e = { (size_t)q, pad };
+
+			w = pcb_pads_width(&rt->b, n, e, k->a, k->b);
+		}
+		moved = was && strcmp(was, words[n]) != 0;
+		if (moved && !told[n]) {
+			pcb_error(&rt->b, st->line,
+				  "block %s: its copper of net %s is laid by "
+				  "the net's statements as they were, not as "
+				  "they are now; route it first: pcbroute %s",
+				  st->w[1], rt->b.net[n].name, st->w[1]);
+		} else if (!moved && fabs(w - k->w) >= SAME) {
+			pcb_error(&rt->b, st->line,
+				  "block %s: its connection from %s to %s of "
+				  "net %s is %.4f wide, not %.4f as the "
+				  "statements give it now; route it first: "
+				  "pcbroute %s",
+				  st->w[1], k->a, k->b, rt->b.net[n].name, k->w,
+				  w, st->w[1]);
+		}
+		told[n] = (unsigned char)(told[n] | moved);
+		free(was);
+	}
+	free(told);
+}
+
 // Takes in the copper of the block of statement st, before first in
-// the layout; its own layout read from its section.
+// the layout; its own layout read from its section, told stale where
+// its statements changed (block_stale).
 static void take_block(struct router *rt, const struct pcb_stmt *st,
-		       size_t first)
+		       size_t first, char **words)
 {
 	struct pcb lk;
 	const char *text = pcb_section(&rt->b, st->w[1]);
@@ -290,6 +345,7 @@ static void take_block(struct router *rt, const struct pcb_stmt *st,
 	       LAYOUT_UNITS;
 	mv.y = round((rt->b.part[r].y - lk.part[r].y) * LAYOUT_UNITS) /
 	       LAYOUT_UNITS;
+	block_stale(rt, st, &lk, words);
 	// What the layout had of the block's copper goes.
 	rip_block(rt, &lk, st->w[1], first);
 	for (size_t l = 0; l < lk.nlink; l++) {
@@ -425,7 +481,7 @@ void outer_copper(struct router *rt)
 	}
 }
 
-size_t block_copper(struct router *rt)
+size_t block_copper(struct router *rt, char **words)
 {
 	size_t first = rt->b.nlink;
 
@@ -436,7 +492,7 @@ size_t block_copper(struct router *rt)
 		if (!top_block(rt, s)) {
 			continue;
 		}
-		take_block(rt, &rt->b.stmt[s], first);
+		take_block(rt, &rt->b.stmt[s], first, words);
 		for (size_t l = from; l < rt->b.nlink; l++) {
 			rt->owner = pcb_grow(rt->owner, l - first,
 					     sizeof *rt->owner);

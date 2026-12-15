@@ -40,6 +40,10 @@ unchanged and it is still legal.
 Blocks' copper comes from their sections and is not rerouted, but
 where it breaks the edge rule or its via has no room; where the round's
 own copper meets a block's, the block's stays.
+A block whose section lays a net by statements other than the net's
+now, or a connection to a pad at a width other than its statements
+give now, is a fault: its own round lays that copper anew, and is run
+first.
 A kept connection that is legal but for its shape, or of the round's
 own and bending at an acute angle or joining two pads by other than
 the bridge that fits between them, is laid anew square after the

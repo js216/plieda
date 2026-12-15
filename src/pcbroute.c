@@ -1439,7 +1439,7 @@ static int pass(const struct pcb_run *r)
 	rt->padnet = (int **)pcb_alloc((rt->b.npart + 1) * sizeof *rt->padnet);
 	rt->spot = (struct pcb_spot **)pcb_alloc((rt->b.npart + 1) *
 						 sizeof *rt->spot);
-	ours = block_copper(rt);
+	ours = block_copper(rt, words);
 	rt->ours = ours;
 	twins(rt, ours);
 	for (size_t q = 0; q < rt->b.npart; q++) {

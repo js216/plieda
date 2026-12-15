@@ -852,9 +852,11 @@ void outer_copper(struct router *rt);
 // Takes in the copper of each block the layout is made of (the groups
 // of block statements in scope that no other holds): its layout's, moved
 // as pcbplace moved its parts (by its first part placed), in place of
-// what the layout had of it; kept as it is.  Returns the first connection
-// of the blocks': they are all those from it on.
-size_t block_copper(struct router *rt);
+// what the layout had of it; kept as it is, but a fault where the
+// block's section lays a net by statements other than its words now
+// (words, pcb_net_words).  Returns the first connection of the blocks':
+// they are all those from it on.
+size_t block_copper(struct router *rt, char **words);
 
 // Finds the twin of each connection before ours, the layout's: the
 // connection of a block from ours on of its net, from and to the same
