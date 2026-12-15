@@ -9180,11 +9180,14 @@ static int read_part_words(struct reader *rd, char **w, int n,
 			free(pl->by);
 			pl->by = sch_strdup(w[++i]);
 		} else if (!strcmp(w[i], "side")) {
+			int sd = side_of(w[++i]);
+
 			q->said_side = 1;
-			q->side = side_of(w[++i]);
+			q->side = sd >= 0 ? sd : dir_word(w[i]);
 			if (q->side < 0) {
 				fault(rd->faults,
-				      "%s: side is right, above, left or below",
+				      "%s: side is right, up, left or down "
+				      "(or above or below)",
 				      rd->where);
 				return 0;
 			}
