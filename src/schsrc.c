@@ -5643,6 +5643,7 @@ static int place_of(struct reader *rd, size_t k)
 			      rd->where, pl->ref[0]);
 			return 0;
 		}
+		op.group = o != NULL; // As seed_place has it.
 	} else {
 		o = &rd->s->part[pl->part];
 		sch_box(o, b);
@@ -7338,6 +7339,9 @@ static int seed_place(struct reader *rd, size_t k, int at[2])
 			      rd->where, pl->ref[0]);
 			return 0;
 		}
+		// With no part of its name there, it stands past the box
+		// as past a part's, not as a copy of the group would.
+		op.group = o != NULL;
 	} else {
 		o = &rd->s->part[pl->part];
 		sch_box(o, b);
