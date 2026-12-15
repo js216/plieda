@@ -459,9 +459,6 @@ void vg_stroke(struct vg *vg, double x, double y, const char *s);
 // Draws text in the stroke font in a box (vg_box_ground) in the upper
 // right corner of the window.
 void vg_corner(struct vg *vg, const char *s);
-// Titles window w by path as given (WM_NAME and _NET_WM_NAME), or with
-// dir by its directory, a slash at the end (./ for none).
-void vg_title(Display *d, Window w, const char *path, int dir);
 // Reads the file at path whole, for a reload (or with vg->waiting set,
 // the first read), into a stream of its text from memory (*in, its
 // bytes *buf, to free after closing it); returns 1, or 0 with why it

@@ -427,7 +427,6 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 	FILE *f = fopen(path, "rb");
 	size_t n = 0;
 	size_t cap = 0;
-	size_t got = 0;
 	const char *why = NULL;
 
 	*in = NULL;
@@ -436,6 +435,8 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 		why = strerror(errno);
 	}
 	while (f && !why) {
+		size_t got;
+
 		if (n + BUFSIZ + 1 > cap) {
 			char *b = NULL;
 
@@ -487,7 +488,9 @@ int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 	return 1;
 }
 
-void vg_title(Display *dp, Window w, const char *path, int dir)
+// Titles window w by path as given (WM_NAME and _NET_WM_NAME), or with
+// dir by its directory, a slash at the end (./ for none).
+static void vg_title(Display *dp, Window w, const char *path, int dir)
 {
 	char *t = NULL;
 	const char *name = path;
@@ -2201,10 +2204,10 @@ static void frame(struct vg *vg)
 		vg_stroke(vg, PAD_X, th - PAD_Y - VG_CAP, vg->trouble);
 	}
 	if (vg->searching) {
-		char t[VG_FIND_LEN + COUNT_LEN];
-
 		// It fits: what is typed and two numbers.
 		if (vg->found >= 0) {
+			char t[VG_FIND_LEN + COUNT_LEN];
+
 			(void)snprintf(t, sizeof t, "/%s  %ld of %zu", vg->find,
 				       vg->found + 1, vg->nmatch);
 			lower_corner(vg, t);
@@ -2325,9 +2328,10 @@ static void catch_signals(void)
 static int x_error(Display *d, XErrorEvent *e)
 {
 	static int told;
-	char t[X_ERROR_LEN];
 
 	if (told < X_ERRORS) {
+		char t[X_ERROR_LEN];
+
 		XGetErrorText(d, e->error_code, t, sizeof t);
 		(void)fprintf(stderr,
 			      "%s: X error, carried on: %s (request %d.%d)\n",
@@ -2661,7 +2665,6 @@ static int group_click(struct vg *vg, int px, int py)
 static void click(struct vg *vg, int px, int py)
 {
 	struct vg_point w = vg_point_at(vg, px, py);
-	int part = -1;
 
 	// On the box of the part, a value copied.
 	if (info_click(vg, px, py)) {
@@ -2682,7 +2685,9 @@ static void click(struct vg *vg, int px, int py)
 		return;
 	}
 	if (vg->add) {
-		part = vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+		int part =
+			vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+
 		if (part >= 0) {
 			choose(vg, part, !vg_selected(vg, part));
 			clear_own(vg);
@@ -3817,7 +3822,7 @@ static char *sel_text(struct vg *vg)
 // Writes text, after a line of the time, to the file of the selection:
 // to a file beside it, then renamed to it, so a reader sees one or the
 // other whole.  Whether it was written.
-static int sel_write(struct vg *vg, const char *text)
+static int sel_write(const struct vg *vg, const char *text)
 {
 	enum { STAMP = 32, MODE = 0644 };
 	char tmp[VG_SHOT_LEN + 8];
