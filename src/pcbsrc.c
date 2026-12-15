@@ -2770,7 +2770,9 @@ struct wide_seg {
 
 // The stretch of segment s beside segment o, both parallel and their
 // copper closer than the narrower width apart: its ends along s, in mm
-// from s.a, into t; whether it is longer than the narrower width.
+// from s.a, into t; whether it is longer than the narrower width.  A
+// gap or length within EPS of that width is that width, so rounding
+// makes no copper exactly that far apart closer.
 static int seg_beside(const struct wide_seg *s, const struct wide_seg *o,
 		      double t[2])
 {
@@ -2793,14 +2795,14 @@ static int seg_beside(const struct wide_seg *s, const struct wide_seg *o,
 	u1 = (((o->s.b.x - s->s.a.x) * dx) + ((o->s.b.y - s->s.a.y) * dy)) / l;
 	t[0] = fmax(fmin(u0, u1), 0);
 	t[1] = fmin(fmax(u0, u1), l);
-	if (t[1] - t[0] <= narrow) {
+	if (t[1] - t[0] <= narrow + EPS) {
 		return 0;
 	}
 	for (int k = 0; k < 2; k++) {
 		struct pcb_pt p = { s->s.a.x + (dx * t[k] / l),
 				    s->s.a.y + (dy * t[k] / l) };
 
-		if (pcb_seg_dist(p, o->s) >= near) {
+		if (pcb_seg_dist(p, o->s) >= near - EPS) {
 			return 0;
 		}
 	}
