@@ -13,7 +13,8 @@
 // silkscreen and courtyard, a track, a via, a pour, a ref, text or silk
 // statement), once.  The faults:
 //   copper of two nets touching (a short, or a track or via on the
-//   wrong net), or nearer than their clearance (the larger of the two
+//   wrong net; a net tie's pin on no net or on another tied pin's), or
+//   nearer than their clearance (the larger of the two
 //   nets' class clearance and rule clearance), or than rule holegap
 //   from the wall of a plated hole of the other net; copper of any net
 //   within rule holegap of an unplated hole; copper within rule edge of
@@ -1065,6 +1066,35 @@ static void keep_of(struct check *ck, size_t h, const struct pcb_disk *d, int n)
 	}
 }
 
+// Tells a pin of a net tie's tie record on no net, or on the net of
+// another pin of the record (pcbfp(5)).
+static void ties(struct check *ck, size_t q)
+{
+	const struct pcb_part *p = &ck->b.part[q];
+	const struct fp *f = p->fp;
+	char n1[NAME_LEN];
+
+	for (size_t k = 0; k < f->npad; k++) {
+		int n = pcb_net_of(&ck->b, q, k);
+		int twice = 0;
+
+		for (size_t m = 0; f->pad[k].tie && m < f->npad; m++) {
+			twice |= f->pad[m].tie == f->pad[k].tie &&
+				 strcmp(f->pad[m].name, f->pad[k].name) != 0 &&
+				 pcb_net_of(&ck->b, q, m) == n;
+		}
+		if (f->pad[k].tie && (n < 0 || twice)) {
+			const struct item *x = &ck->it[ck->padbase[q] + k];
+
+			fault(ck, p->line, x->ax, x->ay,
+			      "%s, of a net tie, is on %s",
+			      item_name(ck, ck->padbase[q] + k, n1),
+			      n < 0 ? "no net" :
+				      "the net of another pin it ties");
+		}
+	}
+}
+
 // Tells overlapping courtyards of one side, courtyards past the edge,
 // and what is in the keep-out of a screw hole.
 static void parts(struct check *ck)
@@ -1103,6 +1133,7 @@ static void parts(struct check *ck)
 				      p->name, pcb_ref(p));
 			}
 		}
+		ties(ck, q);
 		for (size_t k = 0; k < p->fp->npad; k++) {
 			struct pcb_disk d;
 
