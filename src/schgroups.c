@@ -181,7 +181,9 @@ int main(int argc, char **argv)
 		}
 	}
 	if (!layout) {
-		qsort(g, ng, sizeof *g, by_depth);
+		if (ng) { // qsort wants a pointer to items, even of none.
+			qsort(g, ng, sizeof *g, by_depth);
+		}
 		for (size_t k = 0; k < ng; k++) {
 			printf("%s\n", g[k].name);
 			free(g[k].name);
