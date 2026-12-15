@@ -2331,7 +2331,8 @@ static int wired_over(struct reader *rd, size_t pid)
 			b = sch_pin_at(&rd->s->part[o], h->pin[1 - e]);
 			if (a.dir == at.dir && a.x == at.x && a.y == at.y + 1 &&
 			    b.y > a.y &&
-			    root(rd, rd->base[k] + h->pin[e]) != root(rd, pid)) {
+			    root(rd, rd->base[k] + h->pin[e]) !=
+				    root(rd, pid)) {
 				return 1;
 			}
 		}
