@@ -179,8 +179,8 @@ struct pcb_jog_way {
 // the one before that; else the jog moved to
 // an end of the track, the runs on that side (up to
 // PCB_JOG_REACH) moved by it; runs going on one way made one; each with
-// no more turns at right angles or sharp (pcb_sharp_turn) than the
-// track has.  Up to max of them into way, joins first, the fewest runs
+// no more turns at right angles (of runs not short, pcb_short_run) or
+// sharp (pcb_sharp_turn) than the track has.  Up to max of them into way, joins first, the fewest runs
 // first; returns their number.
 size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		    struct pcb_jog_way *way, size_t max);

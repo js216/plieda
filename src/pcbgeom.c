@@ -1292,8 +1292,9 @@ static void jog_put(double *xy, size_t *m, const double *q)
 	(*m)++;
 }
 
-// Of the points xy (n of them), the turns at right angles into c[0],
-// the sharp turns (pcb_sharp_turn) into c[1].
+// Of the points xy (n of them), the turns at right angles of runs
+// neither of them short (pcb_short_run) into c[0], the sharp turns
+// (pcb_sharp_turn) into c[1].
 static void jog_turns(const double *xy, size_t n, size_t c[2])
 {
 	c[0] = c[1] = 0;
@@ -1301,9 +1302,13 @@ static void jog_turns(const double *xy, size_t n, size_t c[2])
 		const double *a = xy + (2 * k) - 2;
 		const double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2],
 				      a[5] - a[3] };
-		double l = hypot(d[0], d[1]) * hypot(d[2], d[3]);
+		double l1 = hypot(d[0], d[1]);
+		double l2 = hypot(d[2], d[3]);
 
-		c[0] += fabs((d[0] * d[2]) + (d[1] * d[3])) <= PCB_SQUARE * l;
+		c[0] += !pcb_short_run(d[0], d[1]) &&
+			!pcb_short_run(d[2], d[3]) &&
+			fabs((d[0] * d[2]) + (d[1] * d[3])) <=
+				PCB_SQUARE * l1 * l2;
 		c[1] += pcb_sharp_turn(xy, k) != 0;
 	}
 }
