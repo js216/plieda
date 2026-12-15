@@ -990,11 +990,11 @@ static void real_selected(struct pcbv *pv)
 	}
 	glEnable(GL_STENCIL_TEST);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-	if (pv->sel_layer >= 0) {
+	if (pv->sel_layer >= 0 && pv->ls[pv->sel_layer].shown) {
 		real_lit(pv, &pv->sel_file);
 	}
 	for (size_t i = 0; pv->whole && i < pv->nls; i++) {
-		if (pv->ls[i].netz.nrun) {
+		if (pv->ls[i].shown && pv->ls[i].netz.nrun) {
 			real_lit(pv, &pv->ls[i].netz);
 		}
 	}
@@ -1871,8 +1871,10 @@ static int first(struct vg *vg, const struct vg_file *f)
 	return 0;
 }
 
-// The part under (x, y), on the layers shown: of those of the side up
-// first, of all if none is there.
+// The part under (x, y), on the layers shown, or within its courtyard
+// with the courtyards hidden if it draws on a layer shown: of those of
+// the side up first, of all if none is there.  The same in either view,
+// each by the layers it shows.
 static int pick(struct vg *vg, double x, double y, double tol)
 {
 	struct pcbv *pv = vg->user;
@@ -1880,14 +1882,28 @@ static int pick(struct vg *vg, double x, double y, double tol)
 	int best = -1;
 	double area = NONE_YET;
 	int up = side_up(pv);
+	unsigned char *seen = xrealloc(NULL, vg->nparts + 1);
 
+	memset(seen, 0, vg->nparts + 1);
+	for (size_t i = 0; i < pv->nls; i++) {
+		const struct vg_file *f = &pv->ls[i].f;
+
+		for (size_t k = 0; pv->ls[i].shown && k < f->nelem; k++) {
+			seen[f->elem[k].part] = 1;
+		}
+	}
 	for (int all = 0; best < 0 && all < 2; all++) {
 		for (size_t i = 0; i < pv->nls; i++) {
-			if (pv->ls[i].shown && (all || pv->ls[i].side == up)) {
-				vg_pick(&pv->ls[i].f, x, y, tol, &best, &area);
+			const struct layer *l = &pv->ls[i];
+			int court = !l->shown && l->key == 'y';
+
+			if ((l->shown || court) && (all || l->side == up)) {
+				vg_pick(&l->f, x, y, tol, court ? seen : NULL,
+					&best, &area);
 			}
 		}
 	}
+	free(seen);
 	return best;
 }
 

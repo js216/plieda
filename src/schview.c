@@ -1227,7 +1227,7 @@ static int pick(struct vg *vg, double x, double y, double tol)
 	int best = -1;
 	double area = FAR;
 
-	vg_pick(sv->pages[sv->now], x, y, tol, &best, &area);
+	vg_pick(sv->pages[sv->now], x, y, tol, NULL, &best, &area);
 	return best;
 }
 

@@ -1047,8 +1047,8 @@ static double ring_score(const struct vg_file *f, const struct vg_elem *e,
 	return d <= tol ? NEAR * (1 + d) : -1;
 }
 
-void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
-	     double *area)
+void vg_pick(const struct vg_file *f, double x, double y, double tol,
+	     const unsigned char *of, int *best, double *area)
 {
 	for (size_t i = 0; i < f->nelem; i++) {
 		const double *b = f->elem[i].b;
@@ -1067,8 +1067,9 @@ void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
 		} else {
 			a = (b[2] - b[0]) * (b[3] - b[1]);
 		}
-		if (ring >= 0 && x >= b[0] - tol && x <= b[2] + tol &&
-		    y >= b[1] - tol && y <= b[3] + tol && a < *area) {
+		if ((!of || of[f->elem[i].part]) && ring >= 0 &&
+		    x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol &&
+		    y <= b[3] + tol && a < *area) {
 			*area = a;
 			*best = f->elem[i].part;
 		}

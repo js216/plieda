@@ -390,9 +390,10 @@ void vg_draw(struct vg *vg, const struct vg_file *f,
 // and its score *area (its area, or for one near a far larger number by
 // its distance).  An element is under the point in its box, but a
 // closed ring (a courtyard) inside its outline, and near it within tol
-// of its outline; its area is what the outline holds.
-void vg_pick(const struct vg_file *f, double x, double y, double tol, int *best,
-	     double *area);
+// of its outline; its area is what the outline holds.  With of, only
+// the parts p of of[p] count.
+void vg_pick(const struct vg_file *f, double x, double y, double tol,
+	     const unsigned char *of, int *best, double *area);
 // Grows box[p], for each part p, by what the part draws in f, its texts
 // (labels) aside.
 void vg_drawn_boxes(const struct vg_file *f, double (*box)[4]);

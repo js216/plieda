@@ -44,7 +44,9 @@ left a crossing (touching); Shift adds.
 A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
 showing net, width and routed length), else the part under the
-pointer (Shift toggles), else a zone (net and layer).
+pointer, on a layer shown or within its courtyard (the courtyards
+shown or not, for a part on a layer shown; Shift toggles), else a zone
+(net and layer).
 Before the part, out of the pads of its pins, a click on an item of a
 silkscreen shown selects that item alone: the text or the line of a
 text or silk statement of the board, all of it, or a line of a
@@ -56,6 +58,9 @@ selects its net whole instead, as
 does; elsewhere on a part it toggles the part.
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
+Clicks, boxes and the selection are the same in the realistic view
+(below) as in the layers' view, each by the layers it shows, and the
+selection stays when r changes the view.
 The board is seen from above at first; from below, it is mirrored left
 for right about the middle of the view, the layers of a side or of
 copper stack in the reverse of the files' order (the holes and the
@@ -177,7 +182,7 @@ the names of nets.
 From below, it is mirrored as above, the bottom's layers shown.
 The parts selected (their pads, silkscreen and courtyards, of either
 side), the net selected whole, and the track, via, zone or item of a
-silkscreen selected show over it in pink.
+silkscreen selected (on a layer shown) show over it in pink.
 .PP
 Commands on stdin, a line each:
 .B select
