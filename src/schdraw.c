@@ -545,11 +545,18 @@ static void write_pins(const struct sch *s, const struct sch_place *pl,
 	}
 }
 
-// Whether the source shows the field name on the drawing.
-static int shown(const struct sch *s, const char *name)
+// Whether the source shows the field name of q on the drawing: for
+// every part, or for q.
+static int shown(const struct sch *s, const struct sch_part *q,
+		 const char *name)
 {
 	for (size_t i = 0; i < s->nshow; i++) {
 		if (!strcmp(s->show[i], name)) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < q->nshow; i++) {
+		if (!strcmp(q->show[i], name)) {
 			return 1;
 		}
 	}
@@ -608,7 +615,7 @@ static size_t label_lines(const struct sch *s, const struct sch_place *pl,
 			  q->value && q->dnp ? " " : "", q->dnp ? "DNP" : "");
 	}
 	for (size_t i = 0; i < q->nfield && n < LABEL_LINES; i++) {
-		if (shown(s, q->field[2 * i])) {
+		if (shown(s, q, q->field[2 * i])) {
 			xsnprintf(l[n++].text, "%s", q->field[(2 * i) + 1]);
 		}
 	}

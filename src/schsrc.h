@@ -67,14 +67,16 @@ struct sch_sym {
 };
 
 // A part: its designator, its full name, its value, fields (name and
-// value pairs), whether it is not fitted or off the bill of materials,
-// its line, the net of each pin (SIZE_MAX for none), and the line of
-// each pin's nc mark (0 for none).
+// value pairs), the names of the fields it shows, whether it is not
+// fitted or off the bill of materials, its line, the net of each pin
+// (SIZE_MAX for none), and the line of each pin's nc mark (0 for none).
 struct sch_part {
 	char *ref, *name, *value;
 	const struct sch_sym *sym;
 	char **field;
 	size_t nfield;
+	char **show;
+	size_t nshow;
 	int dnp, nobom, line;
 	size_t *net;
 	int *nc;

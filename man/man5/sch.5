@@ -40,6 +40,7 @@ rot R                   turned R degrees counterclockwise: 0, 90, 180, 270
 mirror                  mirrored left to right, before it is turned
 value VALUE             its value or part number
 field KEY VALUE         a field, as mpn, carried to the netlist
+show KEY                its field KEY drawn, as show does of every part
 dnp                     not fitted: drawn crossed out, DNP after its value
 nobom                   left off the bill of materials
 unit UNIT               the unit it places, of a symbol of units
@@ -110,8 +111,8 @@ the pins their package numbers and the part its type, MAKER/VALUE; a
 symbol needs one if a pin of it has no number of its own and a name
 that does not start with a digit (opamp).
 A part of units is placed by one statement each unit, of one REF, NAME
-and SYMBOL; the first says its value, fields, dnp and nobom, and those
-after it only unit.
+and SYMBOL; the first says its value, fields, shows, dnp and nobom, and
+those after it only unit.
 A pin common to all units is drawn on each and is one pin.
 Its designator is drawn on the side of the body the symbol says,
 turned with the part, unless side or ref says otherwise; its value and
@@ -155,9 +156,10 @@ into the netlist; each of GROUP (\- for none), its marker at X Y.
 .SH FAULTS
 A fault names the line: a statement that cannot be read, a symbol or
 pin table not found, a REF or NAME said twice, a wire's end, a label
-or a flag that meets nothing, an nc mark on no pin's end or on a pin
-that is joined, two names on one net, two classes on one net, a class
-of no net or of a pin on none, anything off the paper.
+or a flag that meets nothing, a show of a field the part has not, an
+nc mark on no pin's end or on a pin that is joined, two names on one
+net, two classes on one net, a class of no net or of a pin on none,
+anything off the paper.
 .SH EXAMPLES
 .nf
 sheet sch_a

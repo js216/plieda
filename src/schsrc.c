@@ -919,6 +919,11 @@ static int part_options(struct reader *rd, struct part_opts *o,
 			*(w[0] == 'r' ? &o->ref_just : &o->val_just) =
 				j < 0 ? 0 : j;
 			k += j < 0 ? 1 : 2;
+		} else if (!strcmp(w, "show")) {
+			q->show = more((void *)q->show, q->nshow,
+				       sizeof *q->show);
+			q->show[q->nshow++] = xstrdup(a);
+			o->own++;
 		} else if (!strcmp(w, "field") && k + 1 < l->n) {
 			q->field = xrealloc((void *)q->field,
 					    (2 * q->nfield + 2) *
@@ -928,6 +933,18 @@ static int part_options(struct reader *rd, struct part_opts *o,
 			o->own++;
 		} else {
 			bad(rd, "what is %s %s?", w, a);
+			return 0;
+		}
+	}
+	for (size_t i = 0; i < q->nshow; i++) {
+		size_t f = 0;
+
+		while (f < q->nfield && strcmp(q->field[2 * f], q->show[i])) {
+			f++;
+		}
+		if (f == q->nfield) {
+			bad(rd, "show %s of no field %s", q->show[i],
+			    q->show[i]);
 			return 0;
 		}
 	}
@@ -990,14 +1007,23 @@ static size_t part_of_ref(const struct sch *s, const char *ref)
 	return SIZE_MAX;
 }
 
+static void free_list(char **v, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(v[i]);
+	}
+	free((void *)v);
+}
+
+// Frees the fields of q and the names of those it shows.
 static void free_fields(struct sch_part *q)
 {
-	for (size_t i = 0; i < 2 * q->nfield; i++) {
-		free(q->field[i]);
-	}
-	free((void *)q->field);
+	free_list(q->field, 2 * q->nfield);
 	q->field = NULL;
 	q->nfield = 0;
+	free_list(q->show, q->nshow);
+	q->show = NULL;
+	q->nshow = 0;
 }
 
 // A new part of the statement: its designator, name, value and fields;
@@ -1816,14 +1842,6 @@ static void free_sym(struct sch_sym *y)
 	free(y->flag);
 	free(y->swap);
 	free(y);
-}
-
-static void free_list(char **v, size_t n)
-{
-	for (size_t i = 0; i < n; i++) {
-		free(v[i]);
-	}
-	free((void *)v);
 }
 
 void sch_free(struct sch *s)
