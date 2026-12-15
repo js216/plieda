@@ -1,10 +1,7 @@
-PROGS := schdraw schnet schcheck schgroups netdiff pcbplace pcbroute pcbcheck \
-	pcbgerber pcbvec pcbbom pcbcpl gbrvec vecps schview pcbview
+PROGS := schdraw schnet schcheck schgroups netdiff pcbcheck pcbgerber \
+	pcbvec pcbbom pcbcpl gbrvec vecps schview pcbview
 
 LIB := util stroke schsrc pgon pcbsrc pcbgeom pcbplot vgview vecgl
-
-# The other files of pcbroute, which share pcbroute.h.
-ROUTE := routesearch routeconn routenet routevia routekeep routetidy
 
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
@@ -45,10 +42,6 @@ build/libplieda.a: $(addprefix build/,$(addsuffix .o,$(LIB)))
 	ar rcs $@ $^
 
 build/%: build/%.o build/libplieda.a
-	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
-
-build/pcbroute: build/pcbroute.o $(addprefix build/,$(addsuffix .o,$(ROUTE))) \
-		build/libplieda.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # Static Code Analysis
