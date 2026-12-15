@@ -879,12 +879,12 @@ static void name_track(const char *net, const double *v, int n,
 	{
 		double x = (v[best] + v[best + 2]) / 2;
 		double y = (v[best + 1] + v[best + 3]) / 2;
-		double a = atan2(v[best + 3] - v[best + 1],
-				 v[best + 2] - v[best]) *
-			   HALF_TURN / PI;
 		double size = fitted(v[0] * TRACK_FIT, rg->scale);
 
 		if (inside(rg->w, x, y) && len > stroke_width(net, size)) {
+			double a = atan2(v[best + 3] - v[best + 1],
+					 v[best + 2] - v[best]) *
+				   HALF_TURN / PI;
 			struct label_style st = { a, size, NET_GRAY };
 
 			label(net, (struct pt){ x, y }, st);
@@ -1185,15 +1185,16 @@ static void fault_stamp(const char *path, int k, const double w[4],
 {
 	struct lines ls = read_lines(path, k);
 	size_t n = 0;
-	int listed = 0;
-	double x = w[0] + (STAMP_IN / scale);
-	double y = w[3] - (STAMP_IN / scale) - (STAMP_PT / scale);
-	char head[NAME_LEN];
 
 	for (size_t i = 0; i < ls.n; i++) {
 		n += starts(ls.line[i], "fault ") ? 1 : 0;
 	}
 	if (n) {
+		int listed = 0;
+		double x = w[0] + (STAMP_IN / scale);
+		double y = w[3] - (STAMP_IN / scale) - (STAMP_PT / scale);
+		char head[NAME_LEN];
+
 		(void)snprintf(head, sizeof head,
 			       "FAULTS: %zu, THIS DRAWING IS NOT GOOD", n);
 		printf("gsave 1 0 0 setrgbcolor\n");
@@ -1732,7 +1733,6 @@ int main(int argc, char **argv)
 	struct opts o;
 	struct parts ps = { NULL, 0 };
 	double size[2] = { LETTER_W, LETTER_H };
-	double scale = NAN;
 	int page = 0;
 
 	memset(&o, 0, sizeof o);
@@ -1775,6 +1775,7 @@ int main(int argc, char **argv)
 	for (int pg = 1; pg <= (page ? page : 1); pg++) {
 		double pw = NAN;
 		double ph = NAN;
+		double scale;
 		struct look lk = { NULL, 0, 0, page ? pg : 0, 0, 0 };
 		struct region rg = { o.win, 0 };
 
