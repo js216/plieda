@@ -316,6 +316,8 @@ struct vg {
 	size_t nnotes;
 	long note_next;
 	long long note_off, note_mtime[2], note_watched;
+	// The lines of the file read, and the last told not a record.
+	long note_line, note_told;
 	unsigned long long note_dev, note_ino;
 	int note_seen;
 	int noting, note_want, want_x, want_y, ptr_x, ptr_y;

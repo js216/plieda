@@ -1016,6 +1016,37 @@ static void note_apply(struct vg *vg, struct vg_note *nt, const char *op)
 	}
 }
 
+// The record in the n bytes of a line of the file of the notes: from
+// its first "note ", what comes before it (NULs of a block a crash
+// left unwritten, any other junk) passed over; NULL for none.
+static const char *record_in(const char *line, size_t n)
+{
+	for (size_t i = 0; i + strlen("note ") <= n; i++) {
+		if (!memcmp(line + i, "note ", strlen("note "))) {
+			return line + i;
+		}
+	}
+	return NULL;
+}
+
+// A line of the file of the notes that is no record, the n bytes of
+// line (the note_line-th): told on stderr, FILE:LINE, once a line; a
+// line of blanks alone passed over.
+static void note_junk(struct vg *vg, const char *line, size_t n)
+{
+	size_t i = 0;
+
+	while (i < n && (!line[i] || isspace((unsigned char)line[i]))) {
+		i++;
+	}
+	if (i == n || vg->note_line <= vg->note_told) {
+		return;
+	}
+	vg->note_told = vg->note_line;
+	(void)fprintf(stderr, "%s:%ld: not a note record, passed over\n",
+		      vg->note_path, vg->note_line);
+}
+
 // The notes all forgotten.
 static void notes_clear(struct vg *vg)
 {
@@ -1052,6 +1083,7 @@ static int notes_follow(struct vg *vg, int scratch)
 		}
 		vg->note_seen = 0;
 		vg->note_off = 0;
+		vg->note_line = 0;
 		if (f) {
 			(void)fclose(f);
 		}
@@ -1066,6 +1098,7 @@ static int notes_follow(struct vg *vg, int scratch)
 	      (long long)st.st_mtim.tv_nsec != vg->note_mtime[1]))) {
 		notes_clear(vg);
 		vg->note_off = 0;
+		vg->note_line = 0;
 		changed = 1;
 	} else if ((long long)st.st_size == vg->note_off ||
 		   fseeko(f, (off_t)vg->note_off, SEEK_SET) != 0) {
@@ -1075,9 +1108,12 @@ static int notes_follow(struct vg *vg, int scratch)
 	while ((n = get_line(&line, &cap, f)) > 0 && line[n - 1] == '\n') {
 		struct vg_note nt;
 		char op[NOTE_OP];
+		const char *r = record_in(line, (size_t)n);
 
 		vg->note_off += n;
-		if (!note_parse(line, &nt, op)) {
+		vg->note_line++;
+		if (!r || !note_parse(r, &nt, op)) {
+			note_junk(vg, line, (size_t)n);
 			continue;
 		}
 		if (nt.id >= vg->note_next) {
@@ -1097,6 +1133,28 @@ static int notes_follow(struct vg *vg, int scratch)
 	}
 	(void)fclose(f);
 	return changed;
+}
+
+// -l: the notes open, as the file of the notes leaves them, on stdout
+// a line each, "note ID WHERE at X Y text \"TEXT\"" in the order they
+// were added; then the viewer ends.
+static void notes_list(struct vg *vg)
+{
+	int places = vg->viewer->places;
+
+	for (size_t i = 0; i < vg->nnotes; i++) {
+		const struct vg_note *nt = &vg->notes[i];
+
+		(void)printf("note %ld %s%sat %.*f %.*f text \"", nt->id,
+			     nt->where, *nt->where ? " " : "", places, nt->x,
+			     places, nt->y);
+		for (const char *c = nt->text; *c; c++) {
+			(void)printf("%s%c",
+				     *c == '"' || *c == '\\' ? "\\" : "", *c);
+		}
+		(void)printf("\"\n");
+	}
+	exit(fflush(stdout) == 0 ? 0 : 2);
 }
 
 // A line being made: its text, length and room.
@@ -1165,6 +1223,10 @@ static void note_write(struct vg *vg, const struct vg_note *nt, const char *op,
 	line_put(&l, "\n");
 	fd = open(vg->note_path, O_WRONLY | O_APPEND | O_CREAT, NOTE_MODE);
 	r = fd >= 0 ? write(fd, l.s, l.n) : -1;
+	// On the disk before it is told done, so a crash leaves it whole.
+	if (r >= 0 && fsync(fd) != 0) {
+		r = -1;
+	}
 	e = errno;
 	if (fd >= 0 && close(fd) != 0 && r >= 0) {
 		r = -1;
@@ -2342,37 +2404,50 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	int a = 1; // The first file argument.
 	const char *sel = NULL;
 	const char *notes = NULL;
+	int list = 0;
+	const char *first = NULL; // The first file.
 
 	vg->viewer = v;
 	who = v->name;
 	catch_signals();
 	(void)XSetErrorHandler(x_error);
 	(void)XSetIOErrorHandler(x_lost);
-	// The options before the files: -s FILE, -n FILE.
-	while (a + 1 < argc &&
-	       (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n"))) {
-		if (argv[a][1] == 's') {
+	// The options before the files: -s FILE, -n FILE, -l.
+	while (a < argc) {
+		if (!strcmp(argv[a], "-l")) {
+			list = 1;
+			a++;
+		} else if (a + 1 < argc && !strcmp(argv[a], "-s")) {
 			sel = argv[a + 1];
-		} else {
+			a += 2;
+		} else if (a + 1 < argc && !strcmp(argv[a], "-n")) {
 			notes = argv[a + 1];
+			a += 2;
+		} else {
+			break;
 		}
-		a += 2;
 	}
-	if (argc <= a || argv[a][0] == '-') {
-		(void)fprintf(stderr,
-			      "usage: %s [-s FILE] [-n FILE] FILE.vec...\n",
-			      v->name);
+	// -l lists the notes of -n FILE with no file of a drawing.
+	first = a < argc ? argv[a] : list ? notes : NULL;
+	if (!first || *first == '-') {
+		(void)fprintf(
+			stderr,
+			"usage: %s [-s FILE] [-n FILE] [-l] FILE.vec...\n",
+			v->name);
 		exit(2);
 	}
 	// The files of the selection and of the notes: as given, - for
 	// none; else beside the first file.
-	if (!beside(vg->sel_path, sizeof vg->sel_path, sel, argv[a], ".sel") ||
-	    !beside(vg->note_path, sizeof vg->note_path, notes, argv[a],
+	if (!beside(vg->sel_path, sizeof vg->sel_path, sel, first, ".sel") ||
+	    !beside(vg->note_path, sizeof vg->note_path, notes, first,
 		    ".notes")) {
 		(void)fprintf(stderr, "%s: too long a path\n", v->name);
 		exit(2);
 	}
 	(void)notes_follow(vg, 1);
+	if (list) {
+		notes_list(vg);
+	}
 	vg->dpy = XOpenDisplay(NULL);
 	if (!vg->dpy) {
 		(void)fprintf(stderr, "%s: no display\n", v->name);

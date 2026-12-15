@@ -10,7 +10,14 @@ schview \- show the pages of a schematic
 .IR file ]
 .RB [ \-n
 .IR file ]
+.RB [ \-l ]
 .I sheet.vec
+.br
+.B schview
+.B \-l
+.RB [ \-n
+.IR file ]
+.RI [ sheet.vec ]
 .SH DESCRIPTION
 .I Schview
 shows the pages of a schematic, as
@@ -175,6 +182,15 @@ rather than in
 .IB sheet.vec .notes\fR;
 .B \-n \-
 keeps none, and o does nothing.
+.TP
+.B \-l
+list the notes open, as the file of the notes leaves them, on stdout,
+one line each in the order they were made,
+\fBnote\fP \fIID WHERE\fP \fBat\fP \fIX Y\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+(as a record of the file, below), and end, with no window; the
+drawing's file may be left out when
+.B \-n
+names the file of the notes.
 .SH FILES
 .TP
 .IB sheet.vec .sel
@@ -237,7 +253,11 @@ they are; F5 and every reload read it again from the start, and a
 file cut short or replaced is read anew whole.
 A note's box open when such a line deletes its note closes, writing
 nothing.
-Readers pass over lines they do not know.
+Readers pass over lines they do not know, telling each on stderr; a
+record need not start its line: what comes before its
+.B note
+(as the NULs a crash leaves) is passed over.
+Each line the viewer writes is on the disk (fsync) before it goes on.
 A line:
 .PP
 .nf
@@ -329,6 +349,10 @@ the selection file could not be written, told once; the viewer goes on.
 .IB schview ": cannot write " FILE " (" REASON "); the notes are kept in the window alone"
 the file of the notes could not be written, told once; the viewer
 goes on.
+.TP
+.IB FILE : LINE ": not a note record, passed over"
+a line of the file of the notes that is no record (blank lines
+aside), told once.
 .PP
 Every exit says why on stderr first:
 .IB schview ": quit (q)" ,
