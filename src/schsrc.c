@@ -1253,6 +1253,9 @@ struct pinrec {
 	// line of the statement.
 	const char *named;
 	int named_line;
+	// Of a ground on a pin across tied to another pin of its part
+	// (tie_of), whether it finds no room past the turn of the tie.
+	int tie_short;
 };
 
 struct alias {
@@ -2340,11 +2343,41 @@ static int wired_over(struct reader *rd, size_t pid)
 	return 0;
 }
 
+// The pin of its own part under pin pid, a pin across, pointing the
+// same way, that a wire said ties pin pid to; or -1.
+static long tie_of(const struct reader *rd, size_t pid)
+{
+	const struct pinrec *r = &rd->pins[pid];
+	const struct sch_part *q = &rd->s->part[r->part];
+	struct sch_at at = sch_pin_at(q, r->pin);
+
+	if (at.dir != SCH_L && at.dir != SCH_R) {
+		return -1;
+	}
+	for (size_t i = 0; i < rd->s->nhint; i++) {
+		const struct sch_hint *h = &rd->s->hint[i];
+
+		for (int e = 0; e < 2; e++) {
+			if (h->line > 0 && h->part[e] == r->part &&
+			    h->pin[e] == r->pin && h->part[1 - e] == r->part &&
+			    h->pin[1 - e] != r->pin &&
+			    sch_pin_at(q, h->pin[1 - e]).dir == at.dir &&
+			    sch_pin_at(q, h->pin[1 - e]).y < at.y) {
+				return (long)(rd->base[r->part] +
+					      h->pin[1 - e]);
+			}
+		}
+	}
+	return -1;
+}
+
 // Where the ground (or chassis) flag of a pin stands: one unit under a
 // pin that points down (two if a wire is said to it), one out and one
 // down from a pin that points aside, or two out where the wire said to
 // the pin a unit over it turns up there (wired_over), so that wire runs
-// clear of the flag's lead.
+// clear of the flag's lead, or where a wire said ties the pin to one
+// of its part under it (tie_of), past the turn of that wire, unless it
+// finds no room there (tie_short).
 static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 {
 	size_t k = rd->pins[pid].part;
@@ -2359,6 +2392,9 @@ static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 		      "this one, or turn the part (placed the other way, or "
 		      "by its other pin)",
 		      rd->where, rd->pins[pid].flag->flag);
+	}
+	if (!rd->pins[pid].tie_short && tie_of(rd, pid) >= 0) {
+		out = FIRST;
 	}
 	*fx = at.x + (at.dir == SCH_D ? 0 : way_dx[at.dir] * out);
 	// Under a pin that points down, past the junction of a wire said.
@@ -2616,7 +2652,14 @@ static int clear_unit(struct reader *rd, size_t k)
 		}
 		f = &rd->s->part[r->flagpart];
 		if (grounds(rd, i)) {
+			rd->pins[i].tie_short = 0;
 			ground_spot(rd, i, &f->x, &f->y);
+			if (tie_of(rd, i) >= 0 && (!clear(rd, f, (long)k) ||
+						   !label_clear(rd, f, &lt))) {
+				rd->pins[i].tie_short = 1;
+				ground_spot(rd, i, &f->x, &f->y);
+				lt.side = -1;
+			}
 		} else if (taken(rd, i)) {
 			continue; // It finds its place aside, once all stand.
 		} else if (!f->placed) {
@@ -10204,6 +10247,28 @@ static int same_ferrite(const struct sch_part *o, const struct sch_part *q)
 	return 1;
 }
 
+// Warns of each ground that stands between its pin and the turn of the
+// wire said to another pin of its part, finding no room past it.
+static void tell_tie_short(const struct reader *rd)
+{
+	for (size_t i = 0; i < rd->npins; i++) {
+		const struct pinrec *r = &rd->pins[i];
+		const struct sch_part *q = &rd->s->part[r->part];
+		long t = tie_of(rd, i);
+
+		if (!r->tie_short || t < 0 || r->flagpart < 0 ||
+		    !rd->placed[r->part]) {
+			continue;
+		}
+		sch_warn("%s:%d: warning: the %s on %s.%s finds no room past "
+			 "the turn of its wire to %s.%s, so it stands between",
+			 rd->s->file, rd->s->part[r->flagpart].line,
+			 r->flag->flag, q->name,
+			 q->dev->shape->pin[r->pin].name, q->name,
+			 q->dev->shape->pin[rd->pins[t].pin].name);
+	}
+}
+
 static void common_ferrite(struct reader *rd)
 {
 	size_t best = 0;
@@ -11140,6 +11205,7 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	common_ferrite(rd);
 	designate(rd, s);
 	place_all(rd);
+	tell_tie_short(rd);
 	make_nets(rd);
 	label_nets(rd);
 	tell_misjoined(rd);
