@@ -55,7 +55,7 @@
 // its outline and short hatch marks inside it, as KiCad's; r shows the
 // side seen as the board is made (realistic, in the colors of KiCad's
 // 3D viewer), and again the layers, each view with its own layers shown
-// and hidden; Esc clears the part and the track
+// and hidden and its own zones filled or outlined; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
 // are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" and
@@ -329,8 +329,9 @@ struct pcbv {
 	// (smask 0: anywhere).
 	int real, plain;
 	unsigned sref, smask;
-	// Whether the other view shows the layer on top alone (solo).
-	int osolo;
+	// Whether the other view shows the layer on top alone (solo), and
+	// its zones as outlines (outline).
+	int osolo, ooutline;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 
@@ -1049,7 +1050,7 @@ static void real_others(struct pcbv *pv)
 }
 
 // r: the realistic view, or the layers' view, each with the layers it
-// shows, as it left them.
+// shows and its zones filled or outlined, as it left them.
 static void real_key(struct pcbv *pv)
 {
 	int t = pv->solo;
@@ -1057,6 +1058,9 @@ static void real_key(struct pcbv *pv)
 	pv->real = !pv->real;
 	pv->solo = pv->osolo;
 	pv->osolo = t;
+	t = pv->outline;
+	pv->outline = pv->ooutline;
+	pv->ooutline = t;
 	for (size_t i = 0; i < pv->nls; i++) {
 		struct layer *l = &pv->ls[i];
 		size_t r = l->rank;
@@ -3338,6 +3342,7 @@ int main(int argc, char **argv)
 	vg_setup(&ctx.vg, &ctx);
 	ctx.bar_on = 1;
 	ctx.outline = 1;
+	ctx.ooutline = 1;
 	a = vg_start(&ctx.vg, argc, argv, &v);
 
 	ctx.vg.top = (int)ceil(KEY_H); // The bar.
