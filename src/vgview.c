@@ -1794,12 +1794,70 @@ static void note_primary(struct vg *vg)
 	}
 }
 
+// The index a word jump from c moves to in text t (len long): back to
+// the start of the word before c, or on to the end of the word after
+// it, a word being characters other than spaces.
+static size_t note_word(const char *t, size_t len, size_t c, int back)
+{
+	if (back) {
+		while (c && t[c - 1] == ' ') {
+			c--;
+		}
+		while (c && t[c - 1] != ' ') {
+			c--;
+		}
+		return c;
+	}
+	while (c < len && t[c] == ' ') {
+		c++;
+	}
+	while (c < len && t[c] != ' ') {
+		c++;
+	}
+	return c;
+}
+
+// The index the cursor moves to by key k (Left, Right, Home or End)
+// with Ctrl (ctrl) or Alt (alt) held, from a selection a to b (not
+// collapsing it if shift): a character, with Ctrl or Alt a word; Home
+// and End the start and end of the cursor's line, with Ctrl of the text.
+static size_t note_move(const struct vg *vg, KeySym k, int ctrl, int alt,
+			int shift)
+{
+	const char *t = vg->note_text;
+	size_t len = strlen(t);
+	size_t c = vg->note_cur;
+	size_t a = 0;
+	size_t b = 0;
+
+	note_range(vg, &a, &b);
+	if ((k == XK_Home || k == XK_End) && ctrl) {
+		return k == XK_Home ? 0 : len;
+	}
+	if (k == XK_Home || k == XK_End) {
+		size_t at[NOTE_ROWS];
+		size_t end[NOTE_ROWS];
+		int nl = wrap_text(t, note_cols(vg), at, end);
+		int line = line_of(at, nl, c);
+
+		return k == XK_Home ? at[line] : end[line];
+	}
+	if (ctrl || alt) {
+		return note_word(t, len, c, k == XK_Left);
+	}
+	if (!shift && b > a) {
+		return k == XK_Left ? a : b;
+	}
+	return k == XK_Left ? (c ? c - 1 : 0) : (c < len ? c + 1 : len);
+}
+
 // A key while the box is open, with the modifiers of state: Enter OK,
-// Esc closes it; Left, Right, Home, End move the cursor (with Shift,
-// selecting); BackSpace and Delete take out the text selected, or the
-// character before or after the cursor; Ctrl-A selects all, Ctrl-C
-// copies, Ctrl-X cuts, Ctrl-V pastes; a printable character is typed
-// over the text selected.
+// Esc closes it; Left and Right move the cursor a character, with Ctrl
+// or Alt a word; Home and End to the start and end of its line, with
+// Ctrl of the text (each with Shift selecting); BackSpace and Delete
+// take out the text selected, or the character before or after the
+// cursor; Ctrl-A selects all, Ctrl-C copies, Ctrl-X cuts, Ctrl-V
+// pastes; a printable character is typed over the text selected.
 static void note_key(struct vg *vg, KeySym k, unsigned state)
 {
 	size_t len = strlen(vg->note_text);
@@ -1807,7 +1865,7 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 	size_t b = 0;
 	int shift = (state & (unsigned)ShiftMask) != 0;
 	int ctrl = (state & (unsigned)ControlMask) != 0;
-	size_t to = vg->note_cur;
+	int alt = (state & (unsigned)Mod1Mask) != 0;
 
 	note_range(vg, &a, &b);
 	k = k == XK_KP_Left   ? XK_Left :
@@ -1835,14 +1893,9 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 		clip_ask(vg, a_clipboard, a_utf8);
 	} else if (k == XK_Left || k == XK_Right || k == XK_Home ||
 		   k == XK_End) {
-		to = k == XK_Home    ? 0 :
-		     k == XK_End     ? len :
-		     !shift && b > a ? (k == XK_Left ? a : b) :
-		     k == XK_Left    ? (to ? to - 1 : 0) :
-				       (to < len ? to + 1 : len);
-		vg->note_cur = to;
+		vg->note_cur = note_move(vg, k, ctrl, alt, shift);
 		if (!shift) {
-			vg->note_mark = to;
+			vg->note_mark = vg->note_cur;
 		}
 		note_primary(vg);
 	} else if ((k == XK_BackSpace || k == XK_Delete) && b > a) {

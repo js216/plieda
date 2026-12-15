@@ -140,11 +140,14 @@ The o key opens a box at the pointer for a note: a remark on what is
 there, kept in the file of the notes (below) for whoever reads it.
 The text wraps at spaces to lines of 40 characters at most (fewer in
 a narrow window), the box growing down.
-Typing goes in at the cursor, over the text selected: Left, Right,
-Home and End move the cursor (with Shift, selecting), BackSpace and
-Delete take out the text selected or the character before or after
-the cursor; a click in the text puts the cursor there (with Shift,
-selecting to it), a drag selects, Ctrl-A selects all.
+Typing goes in at the cursor, over the text selected: Left and Right
+move the cursor a character, with Ctrl or Alt to the start of the word
+before it or the end of the word after it, across lines; Home and End
+move it to the start or end of its line, with Ctrl of the note; each
+with Shift selects as it moves.
+BackSpace and Delete take out the text selected or the character
+before or after the cursor; a click in the text puts the cursor there
+(with Shift, selecting to it), a drag selects, Ctrl-A selects all.
 Ctrl-C copies the text selected to the clipboard (CLIPBOARD), Ctrl-X
 cuts it, Ctrl-V pastes the clipboard; the text selected is the
 PRIMARY selection, which the middle button pastes where it is
