@@ -2692,7 +2692,7 @@ static int add_click(struct vg *vg, int x, int y)
 	const struct via *v = NULL;
 	const struct pad *p = NULL;
 	const char *n = NULL;
-	int z = -1;
+	int z;
 
 	if (bar_at(pv, x, y)) {
 		return 0;
