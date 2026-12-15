@@ -29,7 +29,9 @@
 #define LEAD 7.6 // from one of its lines to the next,
 #define DESCENT 1.8 // under the last line's baseline,
 #define GAP 2.5 // and off the body.
-#define FLAG_TEXT 4.0 // The size of the text of flags and labels.
+#define FLAG_TEXT 4.0 // The size of the text of flags and labels,
+#define FLAG_DESCENT (FLAG_TEXT / 3) // its descent,
+#define FLAG_GAP 2.0 // and a flag's text off its body or point.
 #define NUM_TEXT 3.25 // The size of pin numbers,
 #define NUM_ALONG 3.24 // the middle of one in from the end of its lead,
 #define NUM_CLEAR 1.0 // or less, to keep so far from the body,
@@ -44,6 +46,7 @@
 #define LINT_BODY 3.6 // Room between bodies, in points,
 #define LINT_TEXT 1.5 // and round a text,
 #define LINT_EDGE 0.01 // and how far a wire runs in a body to cross it.
+#define LINT_NC_NUM 0.5 // A pin number's room from an nc mark, at strokes.
 #define LINT_PEN 0.075 // Half the pen of the stroke font, of its size.
 #define LINT_STEPS 16 // Pieces of a circle, measured.
 #define LINE_LEN 4096
@@ -501,20 +504,42 @@ static void put_text(const struct text *t)
 // The number of a pin pointing way, its end at x v, its lead l long,
 // into t: above a lead across, centred on it, right of one up or down,
 // the middle of its height on it; NUM_ALONG in from the end, or less,
-// to keep NUM_CLEAR from the body.
-static void number_text(int way, double x, double v, double l, const char *num,
-			struct text *t)
+// to keep NUM_CLEAR from the body.  Of a pin with an nc mark (nc set),
+// in from the end far enough to keep NUM_CLEAR from the mark too, or,
+// on a lead too short for both, out past the end and the mark.
+static void number_text(int way, double x, double v, double l, int nc,
+			const char *num, struct text *t)
 {
 	int across = way == SCH_L || way == SCH_R;
 	double half = (across ? stroke_width(num, NUM_TEXT) : NUM_TEXT) / 2;
-	double d = l > 0 ? fmin(NUM_ALONG, l - NUM_CLEAR - half) : NUM_ALONG;
+	double far = l - NUM_CLEAR - half;
+	double near = NC_HALF + NUM_CLEAR + half;
+	double d = l > 0 ? fmin(NUM_ALONG, far) : NUM_ALONG;
+	double off = across ? NUM_OFF : NUM_RIGHT;
 
+	if (nc) {
+		d = l <= 0 || near <= far ? fmax(d, near) : -near;
+	}
 	t->s = num;
 	t->size = NUM_TEXT;
 	t->angle = 0;
 	t->just = across;
-	t->x = across ? x + (way == SCH_L ? d : -d) : x + NUM_RIGHT;
-	t->y = across ? v + NUM_OFF : v + (way == SCH_U ? -d : d) - half;
+	t->x = across ? x + (way == SCH_L ? d : -d) : x + off;
+	t->y = across ? v + off : v + (way == SCH_U ? -d : d) - half;
+}
+
+// Whether page k has an nc mark at x y, in grid units.
+static int nc_at(const struct sch *s, size_t k, double x, double y)
+{
+	for (size_t i = 0; i < s->nmark; i++) {
+		const struct sch_mark *m = &s->mark[i];
+
+		if (m->kind == SCH_NC && m->page == k &&
+		    same(m->x, m->y, x, y)) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
 // The name of a pin pointing way, its end at x v, into t: inside the
@@ -546,6 +571,7 @@ static int pin_texts(const struct sch *s, const struct sch_place *pl, size_t p,
 {
 	const struct sch_sym *y = s->part[pl->part].sym;
 	int way = sch_turn_way(pl, y->pin[p].way);
+	int nc = 0;
 	double x = 0;
 	double v = 0;
 
@@ -553,9 +579,10 @@ static int pin_texts(const struct sch *s, const struct sch_place *pl, size_t p,
 		return 0;
 	}
 	sch_pin_at(s, pl, p, &x, &v);
+	nc = nc_at(s, pl->page, x, v);
 	x *= G;
 	v *= G;
-	number_text(way, x, v, lead_len(way, x, v, b), y->pin[p].num, t);
+	number_text(way, x, v, lead_len(way, x, v, b), nc, y->pin[p].num, t);
 	name_text(way, x, v, b, y->pin[p].name, n);
 	return 1;
 }
@@ -813,11 +840,14 @@ static int flag_text(const struct sch_mark *m, struct text *t)
 		out = (sch_turn_way(&pl, m->sym->pin[0].way) + 2) % 4;
 		t->angle = 0;
 		t->just = out == SCH_R ? 0 : out == SCH_L ? 2 : 1;
-		t->x = out == SCH_R ? b[2] + 1.5 :
-		       out == SCH_L ? b[0] - 1.5 :
+		t->x = out == SCH_R ? b[2] + FLAG_GAP :
+		       out == SCH_L ? b[0] - FLAG_GAP :
 				      m->x * G;
-		t->y = out == SCH_U ? b[3] + 2 :
-		       out == SCH_D ? b[1] - 2 - FLAG_TEXT :
+		t->y = out == SCH_U ? b[3] + FLAG_GAP +
+					      (stroke_descends(m->name) ?
+						       FLAG_DESCENT :
+						       0) :
+		       out == SCH_D ? b[1] - FLAG_GAP - FLAG_TEXT :
 				      (m->y * G) - (FLAG_TEXT / 2);
 	}
 	return 1;
@@ -964,7 +994,8 @@ enum {
 	LINT_LABEL,
 	LINT_TEXT_ST,
 	LINT_BODY_PART,
-	LINT_BODY_FLAG
+	LINT_BODY_FLAG,
+	LINT_BODY_NC
 };
 struct lint {
 	int kind, line, angle;
@@ -1130,6 +1161,28 @@ static void add_body(struct lints *ts, const struct sch_sym *y,
 	PUSH(ts->t, ts->n, ts->cap, l);
 }
 
+// Adds the cross of the nc mark m, of mark index i, to ts.
+static void add_nc(struct lints *ts, const struct sch_mark *m, size_t i)
+{
+	struct lint l;
+	double x = m->x * G;
+	double y = m->y * G;
+
+	memset(&l, 0, sizeof l);
+	l.kind = LINT_BODY_NC;
+	l.line = m->line;
+	l.place = SIZE_MAX;
+	l.mark = i;
+	l.b[0] = x - NC_HALF;
+	l.b[1] = y - NC_HALF;
+	l.b[2] = x + NC_HALF;
+	l.b[3] = y + NC_HALF;
+	memcpy(l.sb, l.b, sizeof l.sb);
+	add_seg(&l, l.b[0], l.b[1], l.b[2], l.b[3]);
+	add_seg(&l, l.b[0], l.b[3], l.b[2], l.b[1]);
+	PUSH(ts->t, ts->n, ts->cap, l);
+}
+
 // The things of page k into ts: of each part its body, its text and
 // its pins' numbers and names as drawn; of each flag its body and text,
 // of each label and text statement its text.
@@ -1187,6 +1240,8 @@ static void lint_things(const struct sch *s, size_t k, struct lints *ts)
 
 			flag_place(m, &pl);
 			add_body(ts, m->sym, &pl, m->line, SIZE_MAX, i);
+		} else if (m->kind == SCH_NC) {
+			add_nc(ts, m, i);
 		}
 		if ((m->kind == SCH_FLAG || m->kind == SCH_LABEL) &&
 		    flag_text(m, &t)) {
@@ -1246,6 +1301,9 @@ static void lint_name(const struct sch *s, const struct lint *l, char *buf,
 		break;
 	case LINT_BODY_PART:
 		(void)snprintf(buf, n, "the body of %s", ref);
+		break;
+	case LINT_BODY_NC:
+		(void)snprintf(buf, n, "the nc mark at %g %g", m->x, m->y);
 		break;
 	default:
 		(void)snprintf(buf, n, "the %s %s", m->sym->flag, m->name);
@@ -1392,6 +1450,9 @@ static int own_text(const struct sch *s, const struct lint *bd,
 {
 	if (bd->kind == LINT_BODY_PART) {
 		return t->place == bd->place && t->kind >= LINT_NUM;
+	}
+	if (bd->kind == LINT_BODY_NC) {
+		return 0;
 	}
 	if (t->kind == LINT_NUM) {
 		const struct sch_mark *m = &s->mark[bd->mark];
@@ -1608,7 +1669,12 @@ static void lint_page(const struct sch *s, size_t k)
 				const struct lint *t = ba ? b : a;
 
 				if (!own_text(s, bd, t) &&
-				    (d = text_body(bd, t)) < LINT_TEXT) {
+				    (d = text_body(bd, t)) <
+					    (bd->kind == LINT_BODY_NC &&
+							     t->kind ==
+								     LINT_NUM ?
+						     LINT_NC_NUM :
+						     LINT_TEXT)) {
 					lint_warn(s, t, bd, d);
 				}
 			} else if (texts_crowd(a, b, !one_owner(a, b), &d) &&

@@ -117,7 +117,8 @@ A pin common to all units is drawn on each and is one pin.
 Its designator is drawn on the side of the body the symbol says,
 turned with the part, unless side or ref says otherwise; its value and
 fields under it, a line each, aligned as it is, unless val says where;
-and the pin numbers by the leads, short of the body.
+and the pin numbers by the leads, short of the body and clear of an nc mark
+(past the end, if the lead is too short for both).
 The library's symbols, pins as NAME X Y WAY:
 .PP
 .RS
@@ -143,7 +144,8 @@ runs the way rot says (0 right, 180 left, 90 up, 270 down).
 flag puts a flag symbol (ground, earth, common, chassis, frame, supply,
 port, global) with its pin's end at X Y, the symbol turned by rot
 (ground points down at 0, supply up, port and global left); it draws
-NAME but for ground and chassis.
+NAME but for ground and chassis, out past the flag the way it points,
+2 points off it.
 Labels and flags of one NAME are one net, on every page; the net is
 named so in the netlist, and a net named nowhere is named by its
 least pin, NAME.PIN.
