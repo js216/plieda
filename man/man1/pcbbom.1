@@ -11,13 +11,12 @@ pcbbom \- write the bill of materials of a board
 .I lib
 ] ...
 .I board.pcb
-.RI < board.layout
 .RI > bom.csv
 .SH DESCRIPTION
 .I Pcbbom
 writes the bill of materials of every part of the netlist, those of
-board no and of unplaced groups too, but not those of bom no or of a
-footprint of bom no, as CSV
+board no too, but not those of bom no or of a footprint of bom no, as
+CSV
 (RFC 4180, CRLF line ends).
 The columns are Designator (the row's designators, comma separated),
 Comment (the value: of a part whose designator's letters are C or L, a
@@ -34,7 +33,7 @@ with Quantity DNP.
 No field is interpreted.
 .SH EXAMPLES
 .nf
-pcbbom ps.pcb < ps.layout > bom.csv
+pcbbom ps.pcb > bom.csv
 .fi
 .PP
 .nf

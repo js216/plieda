@@ -13,7 +13,6 @@ pcbvec \- write the layers of a board as vectors
 .B \-o
 .I dir
 .I board.pcb
-.RI < board.layout
 .SH DESCRIPTION
 .I Pcbvec
 writes into
@@ -28,23 +27,15 @@ Each begins with its KiCad layer record; parts, nets and zones are
 bracketed, part boxes named, designators text records of their part,
 and each part's value, symbol, footprint, side, rot, place (at, in mm)
 and netlist fields (mpn, ...), and dnp and bom if set, field records.
-It draws the board's section of the layout, but each part at the
-newest place the layout knows: a block laid out anew since the round
-round it ran (its section no longer stands whole in that round's
-section) has its parts drawn as its own section has them, where that
-block stands on the board: by its fixed part, or by its root placed at
-an offset of a part whose place is known.
-Where that place is not known (a block placed near or next to a thing,
-a copy, or one in a block laid out anew so), its parts are drawn where
-the round round it left them, and a note on stderr, and a fault record
-at its first part in each file, name the block and the designators of
-its parts.
-Copper is drawn as the board's section has it.
-A part with no place is not drawn, is named on stderr, and the exit
-status is 1.
+A pour is a zone of its net, as filled.
+A text or silk statement's strokes are bracketed by source records of
+its line, so the viewer selects them by it.
+A fault of the source is told on stderr
+.RI ( pcb (5)),
+a part with no place is not drawn, and the exit status is 1.
 .SH EXAMPLES
 .nf
-pcbvec -o view ch1.pcb < ch1.layout
+pcbvec -o view ch1.pcb
 cd view && pcbview bottom.vec in1.vec top.vec topsilk.vec edge.vec drill.vec
 .fi
 .SH SEE ALSO

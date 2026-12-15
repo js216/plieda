@@ -54,9 +54,8 @@ copper of the board joins.
 A tie record, after the pads, makes the part a net tie: it names two
 pins or more, each on a net of its own, that the footprint's own
 copper joins, its pads of those pins touching.
-The nets stay apart in the netlist and in routing: each is routed
-alone, never through the tie
-.RI ( pcbroute (1)).
+The nets stay apart in the netlist and on the board: no track of
+one runs into the other's pad.
 The pads of one tie record keep no clearance or mask web from each
 other; other
 copper keeps clearance from them as from any pad, and any other copper
@@ -70,31 +69,23 @@ unplated hole, they are a fault
 .RI ( pcb (5)).
 A keepout record is a rule area, as KiCad's: a box, or a polygon of
 three points or more whose edges do not cross, where no track, via or
-pour (area or region of a plane) of any net may come, of those it
+pour of any net may come, of those it
 names (all three if it names none), on the part's side (top), the
 other side (bottom) or every copper layer (neither); turned and
 mirrored with the part as its pads are.
 Its copper may not reach into the area at all; parts and pads may
 stand in it.
-A track of a net to its own pad that the area holds some of (that
-the track's width from the area reaches) enters by the way in: its middle
-runs, within the track's width of the area, in the strip as wide as
-the pad, from it straight out of the area by the side of the area's
-box nearest the pad's center (of sides as near, the first of right,
-up, left, down), its copper as wide as it is.
-.IR pcbroute (1)
-routes no track or via there,
 .IR pcbcheck (1)
-faults one, naming the record's line and the part, and pours leave the
-area bare.
+faults a track or via there, naming the record's line and the part,
+and pours leave the area bare.
 A bad keepout record is a fault.
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
 court none, alone of court records, gives a part that stands over
 others (a heat sink, a shield can, a bracket) no courtyard, as KiCad's
 allow missing courtyard: it overlaps no courtyard, and the parts under
-it are kept apart by their own; its extent, by which it is placed and
-kept inside the edge rule, is the box of its pads and silk lines.
+it are kept apart by their own; its extent, the box of its pads and
+silk lines, places its designator.
 The assembly record gives the body for pick and place: its centre
 (DX, DY) and its zero, turned R degrees counterclockwise from the
 footprint's.
@@ -168,4 +159,4 @@ silk 0.15 -3.4 2.55 1.95 2.55
 silk 0.15 -1.95 -2.55 1.95 -2.55
 .fi
 .SH SEE ALSO
-pcb(5), pcbcheck(1), pcbroute(1)
+pcb(5), pcbcheck(1)

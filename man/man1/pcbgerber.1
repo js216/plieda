@@ -17,7 +17,6 @@ pcbgerber \- write the Gerber and drill files of a board
 .B \-o
 .I dir
 .I board.pcb
-.RI < board.layout
 .SH DESCRIPTION
 .I Pcbgerber
 writes into
@@ -48,19 +47,19 @@ silkgap
 .RI ( pcb (5),
 0.15) clear of each mask opening (round about a round pad, a box
 about any other) and unplated hole.
-Planes reach 0.3 mm in from the outline; regions and areas are drawn as
-.IR pcb (5)
-cuts them, as G36 regions with clear holes.
+Pours are drawn as filled
+.RI ( pcb (5)),
+as G36 regions with clear holes.
 Pads carry TO.C, objects TO.N.
 Each file names the PliEDA version that wrote it,
 .BR "git describe \-\-always \-\-dirty"
 of the tree built: in TF.GenerationSoftware, which a drill file carries
 in a comment after M48.
 .SH EXAMPLES
-pcbgerber -o gerber ch1.pcb < ch1.layout
+pcbgerber -o gerber ch1.pcb
 .br
-pcbgerber \-n ch1 \-o fab ch1.pcb < ch1.layout
+pcbgerber \-n ch1 \-o fab ch1.pcb
 .br
-pcbgerber \-n "" \-o fab ch1.pcb < ch1.layout
+pcbgerber \-n "" \-o fab ch1.pcb
 .SH SEE ALSO
 pcb(5), gbrvec(1)
