@@ -7412,6 +7412,26 @@ static int own_clear(const struct reader *rd, size_t k, long t)
 	return 1;
 }
 
+// Whether unit w is placed, through the blocks it is placed of, of
+// unit a: its block, or that of the block it is placed of, and so on,
+// is placed of a part of a.  Such a block shares a's room.
+static int placed_under(const struct reader *rd, size_t w, size_t a)
+{
+	for (size_t n = 0; n < rd->s->npart; n++) {
+		long s = rd->seed[w];
+
+		if (w == a) {
+			return 1;
+		}
+		if (s < 0 || rd->places[s].kind != OF ||
+		    !placed_out(rd, (size_t)s)) {
+			return 0;
+		}
+		w = target_unit(rd, (size_t)s);
+	}
+	return 0;
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -7420,10 +7440,12 @@ static int own_clear(const struct reader *rd, size_t k, long t)
 // of another group that shares no net with it centered on that part
 // across the way; then the block moves on the way said, a unit at a
 // time, to the first place where it is clear of all that stands, by
-// the room of units from the block it was placed of.  Nothing that
-// stands is moved.  A block that finds no such place within FAR is a
-// fault that names the part in its way at the last place tried, and
-// stays where it began.
+// the room of units from the block it was placed of.  Its steps to
+// where it stands clear of that block alone, and past the blocks placed
+// of that block (placed_under), are as said; past any other block they
+// are told in a warning.  Nothing that stands is moved.  A block that
+// finds no such place within FAR is a fault that names the part in its
+// way at the last place tried, and stays where it began.
 static void place_block(struct reader *rd, size_t k)
 {
 	const struct place *pl = &rd->places[k];
@@ -7502,7 +7524,8 @@ static void place_block(struct reader *rd, size_t k)
 			break;
 		}
 		if (of && !pl->group &&
-		    unit_of(rd, met) != unit_of(rd, pl->part) &&
+		    !placed_under(rd, unit_of(rd, met),
+				  unit_of(rd, pl->part)) &&
 		    (t < 0 || unit_of(rd, met) != (size_t)t)) {
 			third = (long)met;
 		}

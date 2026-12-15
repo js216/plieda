@@ -440,10 +440,12 @@ The blocks are placed in source order as their parts or groups come to
 stand, but one an align statement lines up with what stands already
 goes before the others, so the line it stands on is taken before a
 block placed after it could stand there.
-A block placed of a part that moves past a block other than that
-part's is told in a warning naming both, how far it moved, and how
-much of that is past the other block, beyond where it would stand were
-only the part's block in its way.
+A block placed of a part first stands where the whole block is clear
+of that part's block, past it on the way said; from there it moves on
+past the blocks placed of that part's block, or of those, as its room
+is theirs too.
+One that moves past any other block is told in a warning naming both,
+how far it moved, and how much of that is past the other block.
 .SS Wires and flags
 .B wire
 joins two pins, on side WAY if given; within one group it keeps its
