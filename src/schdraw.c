@@ -31,7 +31,7 @@
 #define GAP 2.5 // and off the body.
 #define FLAG_TEXT 4.0 // The size of the text of flags and labels,
 #define FLAG_DESCENT (FLAG_TEXT / 3) // its descent,
-#define FLAG_GAP 2.0 // and a flag's text off its body or point.
+#define FLAG_GAP 3.0 // and a flag's text off its body or point.
 #define NUM_TEXT 3.25 // The size of pin numbers,
 #define NUM_ALONG 3.24 // the middle of one in from the end of its lead,
 #define NUM_CLEAR 1.0 // or less, to keep so far from the body,
