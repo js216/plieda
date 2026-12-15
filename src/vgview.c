@@ -1588,12 +1588,14 @@ static void note_open(struct vg *vg)
 			       nt->text);
 		vg->note_cur = vg->note_mark = strlen(vg->note_text);
 		pixel_of(vg, nt->x, nt->y, &px, &py);
+		vg->note_goal = -1;
 	} else {
 		where_now(vg, vg->note_where);
 		vg->note_x = w.x;
 		vg->note_y = w.y;
 		*vg->note_text = 0;
 		vg->note_cur = vg->note_mark = 0;
+		vg->note_goal = -1;
 	}
 	free(vg->note_sel);
 	vg->note_sel = note_sel(vg, (int)lround(px), (int)lround(py));
@@ -2108,10 +2110,44 @@ static size_t note_move(const struct vg *vg, KeySym k, int ctrl, int alt,
 	return k == XK_Left ? (c ? c - 1 : 0) : (c < len ? c + 1 : len);
 }
 
+// The index Up (up) or Down moves the cursor to: on the line before or
+// after, at the column of the goal (the cursor's own, unless it is
+// where the last Up or Down left it), or the nearest that line has;
+// from the first or last line, the start or end of the text.  The goal
+// is kept for the next.
+static size_t note_line_move(struct vg *vg, int up)
+{
+	const char *t = vg->note_text;
+	size_t at[NOTE_ROWS];
+	size_t end[NOTE_ROWS];
+	int nl = wrap_text(t, note_cols(vg), at, end);
+	int line = line_of(at, nl, vg->note_cur);
+	size_t col = 0;
+	size_t most = 0;
+
+	if (vg->note_goal < 0 || vg->note_goal_at != vg->note_cur) {
+		vg->note_goal = (long)(vg->note_cur - at[line]);
+	}
+	line += up ? -1 : 1;
+	if (line < 0 || line >= nl) {
+		return line < 0 ? 0 : strlen(t);
+	}
+	col = (size_t)vg->note_goal;
+	most = end[line] - at[line];
+	// A line broken mid-word ends where the next starts: its end is
+	// shown on the next line, so its last character is its nearest.
+	if (line + 1 < nl && end[line] == at[line + 1] && most) {
+		most--;
+	}
+	return at[line] + (col < most ? col : most);
+}
+
 // A key while the box is open, with the modifiers of state: Enter OK,
 // Esc closes it; Left and Right move the cursor a character, with Ctrl
-// or Alt a word; Home and End to the start and end of its line, with
-// Ctrl of the text (each with Shift selecting); BackSpace and Delete
+// or Alt a word; Up and Down a line, keeping the column, from the first
+// or last line to the start or end of the text; Home and End to the
+// start and end of its line, with Ctrl of the text (each with Shift
+// selecting); BackSpace and Delete
 // take out the text selected, or the character before or after the
 // cursor; Ctrl-A selects all, Ctrl-C copies, Ctrl-X cuts, Ctrl-V
 // pastes; a printable character is typed over the text selected.
@@ -2127,6 +2163,8 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 	note_range(vg, &a, &b);
 	k = k == XK_KP_Left   ? XK_Left :
 	    k == XK_KP_Right  ? XK_Right :
+	    k == XK_KP_Up     ? XK_Up :
+	    k == XK_KP_Down   ? XK_Down :
 	    k == XK_KP_Home   ? XK_Home :
 	    k == XK_KP_End    ? XK_End :
 	    k == XK_KP_Delete ? XK_Delete :
@@ -2148,6 +2186,14 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 		}
 	} else if (ctrl && (k == XK_v || k == XK_V)) {
 		clip_ask(vg, a_clipboard, a_utf8);
+	} else if (k == XK_Up || k == XK_Down) {
+		vg->note_cur = note_line_move(vg, k == XK_Up);
+		vg->note_goal_at = vg->note_cur;
+		if (!shift) {
+			vg->note_mark = vg->note_cur;
+		}
+		note_primary(vg);
+		return;
 	} else if (k == XK_Left || k == XK_Right || k == XK_Home ||
 		   k == XK_End) {
 		vg->note_cur = note_move(vg, k, ctrl, alt, shift);
@@ -2167,6 +2213,10 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 		char c = (char)k;
 
 		note_insert(vg, &c, 1);
+	}
+	// Any key but Up, Down and a modifier ends their column.
+	if (!IsModifierKey(k)) {
+		vg->note_goal = -1;
 	}
 }
 

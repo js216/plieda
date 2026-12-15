@@ -354,7 +354,11 @@ struct vg {
 	// selected), and whether a drag of the left button selects; the
 	// time of the last key or click, for the X selections, and the text
 	// of PRIMARY and of CLIPBOARD while the window owns them (NULL).
+	// The column Up and Down keep (-1 none), while the cursor stays at
+	// note_goal_at where they left it.
 	size_t note_cur, note_mark;
+	long note_goal;
+	size_t note_goal_at;
 	int note_drag;
 	Time xtime;
 	char *clip[2];
