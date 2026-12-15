@@ -182,7 +182,7 @@ static void plane_relief(const struct plotter *pl, const struct reg *rg,
 {
 	struct pg_set gap = { NULL, 0, 0 };
 	struct pg_set spokes = { NULL, 0, 0 };
-	struct pg_set clear = { NULL, 0, 0 };
+	struct pg_set clear;
 	double in[PCB_SPOKES][2];
 	double out[PCB_SPOKES][2];
 
@@ -465,9 +465,10 @@ static void plane(const struct plotter *pl, const struct pcb_region *r)
 		const double *c = b->cut[i];
 		const double grown[4] = { c[0] - in, c[1] - in, c[2] + in,
 					  c[3] + in };
-		double cx[2 * RECT_PTS];
 
 		if (in_region(&rg, grown, 0)) {
+			double cx[2 * RECT_PTS];
+
 			box_outline(grown, cx);
 			p->region(pl->ctx, cx, RECT_PTS);
 		}
