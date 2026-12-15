@@ -1757,13 +1757,28 @@ static int add_name(char ***list, size_t *n, const char *w, size_t len)
 	return 1;
 }
 
+// Adds to the connections of the first try that found no way that of
+// the fault whose net's name starts at w and whose words after no way
+// from start at p: NET: A to B, its words up to the layer.
+static void noway_name(struct across *all, const char *w, const char *p)
+{
+	const char *on = strstr(p, " on ");
+	size_t nw = strcspn(w, ": ");
+	size_t np = on ? (size_t)(on - p) : strcspn(p, ",;:\n");
+	char *s = pcb_alloc(nw + np + 3);
+
+	(void)sprintf(s, "%.*s: %.*s", (int)nw, w, (int)np, p);
+	(void)add_name(&all->noway, &all->nnoway, s, strlen(s));
+	free(s);
+}
+
 // Reads the faults a try told, from their copy flt (pcb_fault_copy),
 // not from its stderr, which holds its verbose lines too (tries):
 // counts the lines that are neither notes nor warnings; adds the net of
 // each connection that found no way or was not laid (net NAME:) to
 // first, and it and what stood in its way (in the way: NAME, a track of
-// NAME) to anew.  Returns the
-// count; *grew 1 if a name was added.
+// NAME) to anew; of the first try (t 0), each connection with no way
+// to noway.  Returns the count; *grew 1 if a name was added.
 static size_t try_faults(FILE *flt, struct across *all, int t, int *grew,
 			 int *lgrew)
 {
@@ -1786,6 +1801,11 @@ static size_t try_faults(FILE *flt, struct across *all, int t, int *grew,
 
 			*grew |= add_name(&all->stitch, &all->nstitch, p,
 					  strcspn(p, " ;\n"));
+		}
+		if (w && t == 0 && strstr(line, ": no way from ")) {
+			noway_name(all, w + strlen(": net "),
+				   strstr(line, ": no way from ") +
+					   strlen(": no way from "));
 		}
 		if (!w || (!in && !trk && !strstr(line, "not laid"))) {
 			continue;
@@ -1952,9 +1972,15 @@ static int tries(struct pcb_run *r)
 	if (won) {
 		(void)fprintf(stderr,
 			      "%s: note: in source order connections found "
-			      "no way; try %d of the round laid their nets "
-			      "first:",
-			      r->file, won + 1);
+			      "no way",
+			      r->file);
+		for (size_t i = 0; i < all->nnoway; i++) {
+			(void)fprintf(stderr, "%s%s", i ? "; " : " (",
+				      all->noway[i]);
+		}
+		(void)fprintf(stderr,
+			      "%s; try %d of the round laid their nets first:",
+			      all->nnoway ? ")" : "", won + 1);
 		for (size_t i = 0; i < all->nfirst; i++) {
 			(void)fprintf(stderr, " %s", all->first[i]);
 		}
@@ -2013,5 +2039,9 @@ int main(int argc, char **argv)
 		free(all.stitch[k]);
 	}
 	free((void *)all.stitch);
+	for (size_t k = 0; k < all.nnoway; k++) {
+		free(all.noway[k]);
+	}
+	free((void *)all.noway);
 	return failed;
 }

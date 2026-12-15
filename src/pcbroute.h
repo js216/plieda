@@ -167,6 +167,10 @@ struct across {
 	// before: of an area's net, given a via of their own (area_vias).
 	char **stitch;
 	size_t nstitch;
+	// The connections that found no way in the first try, each NET: A
+	// to B by its pads: for the note of a later try that wins.
+	char **noway;
+	size_t nnoway;
 };
 
 // What a connection may end on, of the copper of its net joined so far:
