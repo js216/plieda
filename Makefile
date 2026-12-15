@@ -3,6 +3,9 @@ PROGS := schdraw schnet schcheck schgroups netdiff pcbplace pcbroute pcbcheck \
 
 LIB := util stroke schsrc pgon pcbsrc pcbgeom pcbplot vgview vecgl
 
+# The other files of pcbroute, which share pcbroute.h.
+ROUTE := routesearch routeconn routenet routevia routekeep routetidy
+
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
 	-Wwrite-strings -Wstrict-prototypes -Wmissing-prototypes \
@@ -44,6 +47,10 @@ build/libplieda.a: $(addprefix build/,$(addsuffix .o,$(LIB)))
 build/%: build/%.o build/libplieda.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+build/pcbroute: build/pcbroute.o $(addprefix build/,$(addsuffix .o,$(ROUTE))) \
+		build/libplieda.a
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 # Static Code Analysis
 
 SRCS := $(wildcard src/*.c)
@@ -54,8 +61,9 @@ check: format cppcheck analyze
 
 analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
 
-# One file at a time: the analyzer takes up to 3.5G on the largest
-# files, so two at once pass a 4G memory cap.
+# One file at a time: the analyzer takes up to 3.5G, on schdraw.c, so
+# two at once pass a 4G memory cap.  Each file of pcbroute takes 0.5G
+# at most; in one file it took 4G.
 .NOTPARALLEL: analyze
 
 # Without the sanitizer: its checks of the arguments, inserted after
