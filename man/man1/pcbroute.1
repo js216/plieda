@@ -47,9 +47,11 @@ others, where a way is found that, with the fewest runs that fit,
 keeps every tee on it; else its copper stays.
 .PP
 A round lays, in order: kept copper, decoupling tracks, plane vias and the vias of
-an area's pads its via statements ask,
-vias for on LAYER PIN PIN, track statements, then the tracks of fork,
-path, width PIN PIN and on LAYER PIN PIN in source order, then the
+an area's pads its via statements ask, off the copper of every track
+statement whose pins and part stand in the round's frame,
+track statements, then the tracks of fork,
+path, width PIN PIN and on LAYER PIN PIN in source order, each with
+the vias of its pads off its layer, then the
 other connections net by net; last, pads with no via room join their
 net's nearest copper.
 Before the other connections, the areas of each net with pads apart

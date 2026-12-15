@@ -100,10 +100,12 @@
 // first; a connection with no way is a fault, and all the rest is
 // routed and written.
 // A round lays, in order: the copper kept; the tracks of decoupling
-// capacitors at their pins; the vias of the plane nets' pads, then those
-// the on statements need (on_vias); the tracks the statements ask for,
-// of all nets in the order of the source, those of the track statements
-// first (stmt_tracks), a statement
+// capacitors at their pins; the vias of the plane nets' pads, keeping
+// off the copper of the track statements not laid yet (reserve); the
+// tracks the statements ask for, of all nets in the order of the
+// source, those of the track statements first (stmt_tracks), each pad
+// of an on statement off its layer getting its via as its turn comes
+// (end_spot), a statement
 // naming a block's pin and parts fixed outside it in that block's round
 // (pcb_stmt_home), a track statement again in a round round it whose kept
 // copper the block's track came too near; the other connections; the joins of pads with no room
@@ -214,6 +216,9 @@ enum {
 // The link of the copper of the rounds round this one, an obstacle
 // never written (as PCB_FOREIGN).
 #define OUTER (-3)
+// The link of the copper a track statement states, not laid yet, that
+// the vias a round places keep off (reserve).
+#define RESERVED (-4)
 
 #define NEAR_SQ 1e-9 // Squares this near, relatively, may differ by hypot.
 #define PI 3.14159265358979323846
@@ -11104,7 +11109,7 @@ static int touches_pad(const struct pcb_piece *o, const double *q, double w)
 
 // Where the ray from point p the way of run a to p first meets the
 // line of a run of track t (but in pad o), into h; its length along
-// the ray, or -1 if it meets none.
+// the ray, or -1 if it meets none (h then NAN).
 static double ray_meets(const double *a, const double *p,
 			const struct pcb_track *t, const struct pcb_piece *o,
 			double h[2])
@@ -11114,6 +11119,7 @@ static double ray_meets(const double *a, const double *p,
 	double l = hypot(dx, dy);
 	double best = -1;
 
+	h[0] = h[1] = NAN;
 	if (l < SAME) {
 		return -1;
 	}
@@ -12070,34 +12076,99 @@ static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
 	return net_in_scope(rt, (size_t)n);
 }
 
-// The vias the on statements of two pins laid in this round need, in
-// the order of the source: of each pin whose pad is not on the layer
-// of its connection (end_spot), the one it has (of its plane) or one
-// made now.  One with no room is told by its connection.
-static void on_vias(struct router *rt)
+// Whether part q stands in the frame of the round: placed, and of a
+// round laid out alone, of its group.
+static int in_frame(const struct router *rt, size_t q)
 {
-	for (size_t i = 0; i < rt->b.nstmt && !spent(rt); i++) {
-		const struct pcb_stmt *st = &rt->b.stmt[i];
-		int n = stmt_net(rt, st);
-		struct pcb_end e[2] = { { 0, 0 }, { 0, 0 } };
-		struct conn cn = { n, NAN, 0 };
-		char why[STUCK_LEN / 2];
+	return rt->b.part[q].placed &&
+	       (!alone(rt) || of_group(rt->b.part[q].name, rt->scope));
+}
 
-		if (n < 0 || strcmp(st->w[0], "on") != 0 ||
-		    net_waits(rt, (size_t)n) || !stmt_here(rt, st, n) ||
-		    !pcb_pin(&rt->b, st->w[2], &e[0]) ||
-		    !pcb_pin(&rt->b, st->w[3], &e[1])) {
+// Puts on the board, as copper of no connection (RESERVED), the copper
+// each track statement of the source states that is not laid yet, its
+// pins and part placed in the frame of the round, whatever round lays
+// it: so no via placed before it is laid stands on it (pcb(5), track).
+static void reserve(struct router *rt)
+{
+	struct pcb *b = &rt->b;
+
+	for (size_t i = 0; i < b->nstmt; i++) {
+		struct pcb_trackst t;
+		struct pcb_trackrun *run = NULL;
+		size_t nrun = 0;
+		char *ka = NULL;
+		char *kb = NULL;
+		double w = NAN;
+
+		if (strcmp(b->stmt[i].w[0], "track") != 0 ||
+		    !pcb_trackst(b, &b->stmt[i], &t, NULL, 0)) {
 			continue;
 		}
-		cn.layer = pcb_on_layer(&rt->b, n, e[0], e[1]);
-		for (int k = 0; k < 2; k++) {
-			struct pcb_spot s;
+		if (t.net < 0 || b->net[t.net].plane >= 0 ||
+		    net_waits(rt, (size_t)t.net) || !in_frame(rt, t.part) ||
+		    !in_frame(rt, t.pin[0].part) ||
+		    !in_frame(rt, t.pin[1].part)) {
+			pcb_free_trackst(&t);
+			continue;
+		}
+		ka = pcb_pad_key(b, t.pin[0].part, t.pin[0].pad);
+		kb = pcb_pad_key(b, t.pin[1].part, t.pin[1].pad);
+		run = pcb_alloc((t.n + 1) * sizeof *run);
+		if (link_of(rt, t.net, ka, kb) < 0 &&
+		    pcb_trackst_runs(b, &t, run, &nrun, NULL, 0)) {
+			w = pcb_link_width(b, t.net, ka, kb);
+		}
+		for (size_t r = 0; r < nrun; r++) {
+			struct pcb_track tr = { t.net, run[r].layer, RESERVED,
+						w,     run[r].xy,    run[r].n };
 
-			if (rt->b.part[e[k].part].placed) {
-				(void)end_spot(rt, &cn, &e[k], &s, why);
+			b->track_ = pcb_grow(b->track_, b->ntrack,
+					     sizeof *b->track_);
+			b->track_[b->ntrack++] = tr;
+			if (r + 1 < nrun) {
+				struct pcb_via v = {
+					t.net,
+					RESERVED,
+					run[r].xy[(2 * run[r].n) - 2],
+					run[r].xy[(2 * run[r].n) - 1],
+					b->via_dia,
+					b->via_drill
+				};
+
+				b->via = pcb_grow(b->via, b->nvia,
+						  sizeof *b->via);
+				b->via[b->nvia++] = v;
 			}
 		}
+		free(run);
+		free(ka);
+		free(kb);
+		pcb_free_trackst(&t);
 	}
+}
+
+// Takes the copper reserve put on the board off it.
+static void unreserve(struct router *rt)
+{
+	struct pcb *b = &rt->b;
+	size_t k = 0;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		if (b->track_[i].link == RESERVED) {
+			free(b->track_[i].xy);
+		} else {
+			b->track_[k++] = b->track_[i];
+		}
+	}
+	b->ntrack = k;
+	k = 0;
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (b->via[i].link != RESERVED) {
+			b->via[k++] = b->via[i];
+		}
+	}
+	b->nvia = k;
+	pcb_index_stale(b);
 }
 
 // Lays the tracks the statements ask for: first those of the track
@@ -12747,8 +12818,9 @@ static int pass(const struct pcb_run *r)
 	steps[0] = rt->steps;
 	rt->stage = "vias";
 	decap_tracks(rt);
+	reserve(rt);
 	plane_vias(rt, order, 0);
-	on_vias(rt);
+	unreserve(rt);
 	vias_made = !spent(rt);
 	stage[1] = cpu();
 	steps[1] = rt->steps;
