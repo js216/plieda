@@ -6752,6 +6752,36 @@ static const char *ref_of(struct draw *dr, size_t k)
 				     dr->sch.part[k].dev->shape->name;
 }
 
+// Tells as a fault each wire said whose two pins no group wires
+// together, so that it would not be drawn.
+static void check_said(struct draw *dr)
+{
+	for (size_t h = 0; h < dr->sch.nhint; h++) {
+		const struct sch_hint *hn = &dr->sch.hint[h];
+		int in = 0;
+
+		for (size_t g = 0; hn->line > 0 && !in && g < dr->ngroups;
+		     g++) {
+			in = hint_pin(dr, &dr->groups[g], hn, 0) >= 0 &&
+			     hint_pin(dr, &dr->groups[g], hn, 1) >= 0;
+		}
+		if (hn->line > 0 && !in) {
+			dr->failed = 1;
+			draw_fault(NAN, NAN,
+				   "%s:%d: the wire said from %s.%s to %s.%s "
+				   "is not drawn: its pins are not wired "
+				   "together",
+				   dr->sch.file, hn->line,
+				   ref_of(dr, hn->part[0]),
+				   sch_pnum(dr->sch.part[hn->part[0]].dev,
+					    hn->pin[0]),
+				   ref_of(dr, hn->part[1]),
+				   sch_pnum(dr->sch.part[hn->part[1]].dev,
+					    hn->pin[1]));
+		}
+	}
+}
+
 // Whether a pin of part k is on net.
 static int part_on_net(const struct draw *dr, size_t k, size_t net)
 {
@@ -12066,6 +12096,7 @@ static void draw_page(struct draw *ctx, size_t k)
 		regrid(ctx);
 	}
 	make_groups(ctx);
+	check_said(ctx);
 	check_buses(ctx);
 	route_all(ctx);
 	warn_buses(ctx);

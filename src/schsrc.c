@@ -10678,7 +10678,27 @@ static void name_by_pin(struct reader *rd, struct net_draft *nd, size_t j)
 	}
 }
 
-// Adds pin j to the net nd; *group is the next group free.
+// Whether a wire statement is said from or to pin j.
+static int said_wired(const struct reader *rd, size_t j)
+{
+	const struct pinrec *pj = &rd->pins[j];
+
+	for (size_t h = 0; h < rd->s->nhint; h++) {
+		const struct sch_hint *w = &rd->s->hint[h];
+
+		for (int e = 0; w->line > 0 && e < 2; e++) {
+			if (w->part[e] == pj->part && w->pin[e] == pj->pin) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Adds pin j to the net nd; *group is the next group free.  A pin with
+// a flag stands apart with it, in a group of its own, where another pin
+// of its set has a flag already, unless a wire is said to it: that wire
+// is drawn, so it stays with the rest.
 static void add_net_pin(struct reader *rd, struct net_draft *nd, size_t j,
 			int *group)
 {
@@ -10693,7 +10713,7 @@ static void add_net_pin(struct reader *rd, struct net_draft *nd, size_t j,
 	if (rd->s->part[pj->part].dev->shape->flag) {
 		return; // With the pin it flags, below.
 	}
-	if (pj->flag && set->rflag) {
+	if (pj->flag && set->rflag && !said_wired(rd, j)) {
 		g = (*group)++;
 	} else {
 		// The first pin with a flag joins the other pins of its
