@@ -1498,6 +1498,17 @@ static int jog_meet(const double a[2], const double b[2], const double e[2],
 	return t > 0 && ((e[0] - m[0]) * d2[0]) + ((e[1] - m[1]) * d2[1]) >= 0;
 }
 
+// Whether the run dx dy lies exactly along x or y or at 45 degrees, to
+// rounding: a way's run that is so only within PCB_SQUARE may leave a
+// pad off its axis once the layout's rounding moves its end.
+static int exact_run(double dx, double dy)
+{
+	double x = fabs(dx);
+	double y = fabs(dy);
+
+	return x < PCB_SLACK || y < PCB_SLACK || fabs(x - y) < PCB_SLACK;
+}
+
 size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		    struct pcb_jog_way *way, size_t max)
 {
@@ -1510,8 +1521,8 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		return 0;
 	}
 	jog_turns(xy, n, c);
-	// Joins, the fewest runs first: one straight run, then two at 45
-	// degrees, the run along x or y first or last.
+	// Joins, the fewest runs first: one straight run (exact_run), then
+	// two at 45 degrees, the run along x or y first or last.
 	for (size_t runs = 1; runs <= 2; runs++) {
 		for (size_t i = k >= 2 ? k - 2 : 0; i <= k; i++) {
 			for (size_t j = k + 1; j < n && j <= k + 3; j++) {
@@ -1527,7 +1538,8 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 				double s[2] = { lng - sht, 0 };
 
 				if (j - i <= runs ||
-				    (runs == 1) != pcb_square_run(dx, dy)) {
+				    (runs == 1 ? !exact_run(dx, dy) :
+						 pcb_square_run(dx, dy))) {
 					continue;
 				}
 				for (size_t f = 0; f < runs; f++) {
