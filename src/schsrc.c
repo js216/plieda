@@ -5501,6 +5501,7 @@ static int held_by(const struct reader *rd, size_t a, size_t k, char *in)
 			if ((pl->kind == OF || pl->kind == BESIDE) &&
 			    !pl->group) {
 				on[0] = (long)pl->part;
+				on[1] = on[0];
 			} else if (pl->kind == FROM || pl->kind == BETWEEN) {
 				on[0] = (long)rd->pins[pl->pid[0]].part;
 				on[1] = pl->kind == BETWEEN ?
@@ -7468,6 +7469,115 @@ static void pin_level(struct reader *rd, size_t u, const struct align_st *a,
 	held[ax] = 1;
 }
 
+// Whether a part marked in in is lined up on axis ax by an align
+// statement with a part that stands, marked in no in and of no unit u.
+static int lined_out(const struct reader *rd, const char *in, size_t u, int ax)
+{
+	for (size_t i = 0; i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int x = 0;
+		     a->way < 0 && align_axis(a->how) == ax && x < a->n * a->n;
+		     x++) {
+			long p = a->part[x / a->n];
+			long o = a->part[x % a->n];
+
+			if (p >= 0 && o >= 0 && in[p] && !in[o] &&
+			    rd->placed[o] && unit_of(rd, (size_t)o) != u) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether part r, of a block that stands, placed of a part of its own
+// block, slides d across the line of an align statement on axis ax out
+// its own way, with what is placed of it or hangs from it, onto the
+// line of a part of unit u, and stands clear there, none of them lined
+// up on that axis with a part that stays (lined_out); if not, it stays.
+static int of_out(struct reader *rd, size_t u, long r, int ax, int d)
+{
+	const struct place *pl = &rd->places[r];
+	int dx = ax ? 0 : d;
+	int dy = ax ? d : 0;
+	char *in = NULL;
+	int ok = 0;
+
+	if (pl->kind != OF || pl->group ||
+	    unit_of(rd, pl->part) != unit_of(rd, (size_t)r) ||
+	    (way_dx[pl->dir] * dx) + (way_dy[pl->dir] * dy) <= 0) {
+		return 0;
+	}
+	in = sch_alloc(rd->s->npart + 1);
+	if (held_by(rd, (size_t)r, (size_t)r, in) &&
+	    !lined_out(rd, in, u, ax)) {
+		ok = move_held(rd, in, dx, dy);
+		if (!ok) {
+			(void)move_held(rd, in, -dx, -dy);
+		}
+	}
+	free(in);
+	return ok;
+}
+
+// Takes the parts of other blocks that align statements line up on
+// axis ax with parts of unit u, which has moved off their lines, onto
+// those lines (of_out); returns whether all the lines on that axis
+// then hold.  If not, the parts that slid go back.
+static int slide_lines(struct reader *rd, size_t u, int ax)
+{
+	long *moved = NULL;
+	size_t n = 0;
+	int ok = 1;
+
+	for (size_t i = 0; ok && i < rd->naligns; i++) {
+		const struct align_st *a = &rd->aligns[i];
+
+		for (int x = 0; ok && a->way < 0 && x < a->n * a->n; x++) {
+			long m = a->part[x / a->n];
+			long r = a->part[x % a->n];
+			long p = a->pin[x % a->n];
+			size_t o = p >= 0 ? rd->pins[p].part : 0;
+			int d = 0;
+
+			if (m < 0 || unit_of(rd, (size_t)m) != u) {
+				continue;
+			}
+			if (p >= 0 && unit_of(rd, o) != u && rd->placed[o] &&
+			    level_pin(rd, a, (size_t)p, (size_t)m, &d) &&
+			    align_axis(a->how) == ax && d) {
+				ok = 0;
+			}
+			if (r < 0 || unit_of(rd, (size_t)r) == u ||
+			    !rd->placed[r] || align_axis(a->how) != ax) {
+				continue;
+			}
+			d = (int)lround(align_at(&rd->s->part[m], a->how) -
+					align_at(&rd->s->part[r], a->how));
+			if (d && !of_out(rd, u, r, ax, d)) {
+				ok = 0;
+			} else if (d) {
+				moved = grow(moved, n, 2 * sizeof *moved);
+				moved[2 * n] = r;
+				moved[(2 * n) + 1] = d;
+				n++;
+			}
+		}
+	}
+	while (!ok && n-- > 0) {
+		char *in = sch_alloc(rd->s->npart + 1);
+		int d = (int)moved[(2 * n) + 1];
+
+		(void)held_by(rd, (size_t)moved[2 * n], (size_t)moved[2 * n],
+			      in);
+		(void)move_held(rd, in, ax ? 0 : -d, ax ? -d : 0);
+		free(in);
+	}
+	free(moved);
+	return ok;
+}
+
 // Moves unit u, laid out and about to be placed, so that each part of it
 // an align statement names stands on the line of a part named with it
 // that stands (pair_line), or has its pin on the net of a pin named
@@ -7692,6 +7802,19 @@ static int placed_under(const struct reader *rd, size_t w, size_t a)
 	return 0;
 }
 
+// Tells that the block of part q cannot stand on its line, part met in
+// its way there, unless met is -1.
+static void tell_lost(struct reader *rd, const struct sch_part *q, long met)
+{
+	if (met >= 0) {
+		fault(rd->faults,
+		      "%s: the block of %s cannot stand on its line: "
+		      "%s (line %d) is in its way there",
+		      rd->where, q->name, rd->s->part[met].name,
+		      rd->s->part[met].line);
+	}
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -7703,9 +7826,12 @@ static int placed_under(const struct reader *rd, size_t w, size_t a)
 // the room of units from the block it was placed of.  Its steps to
 // where it stands clear of that block alone, and past the blocks placed
 // of that block (placed_under), are as said; past any other block they
-// are told in a warning.  Nothing that stands is moved.  A block that
-// finds no such place within FAR is a fault that names the part in its
-// way at the last place tried, and stays where it began.
+// are told in a warning.  Nothing that stands is moved, but a part
+// another block's align statement lines up with, which the block moves
+// on past the line of, slides after it onto the line (slide_lines), or
+// that is a fault.  A block that finds no such place within FAR is a
+// fault that names the part in its way at the last place tried, and
+// stays where it began.
 static void place_block(struct reader *rd, size_t k)
 {
 	const struct place *pl = &rd->places[k];
@@ -7723,6 +7849,7 @@ static void place_block(struct reader *rd, size_t k)
 	struct sch_at b = { 0, 0, 0 };
 	int turn = 0;
 	long third = -1;
+	long lost = -1;
 	int own = -1;
 
 	at_line(rd, pl->line);
@@ -7764,15 +7891,13 @@ static void place_block(struct reader *rd, size_t k)
 			own = steps;
 		}
 		if (held[d % 2]) {
-			// Told, it moves on as if no line held it.
-			fault(rd->faults,
-			      "%s: the block of %s cannot stand on its line: "
-			      "%s (line %d) is in its way there",
-			      rd->where, q->name, rd->s->part[met].name,
-			      rd->s->part[met].line);
+			// It moves on as if no line held it.
+			lost = (long)met;
 			held[0] = held[1] = 0;
 		}
 		if (of && steps == FAR) {
+			tell_lost(rd, q, lost);
+			lost = -1;
 			fault(rd->faults,
 			      "%s: no room for the block of %s within %d "
 			      "units %s of where it is placed: %s (line %d) "
@@ -7791,6 +7916,9 @@ static void place_block(struct reader *rd, size_t k)
 		}
 		shift_unit(rd, u, way_dx[d], way_dy[d]);
 		steps++;
+	}
+	if (lost >= 0 && !slide_lines(rd, u, d % 2)) {
+		tell_lost(rd, q, lost);
 	}
 	own = own < 0 ? steps : own;
 	if (third >= 0 && steps < FAR && steps > own) {
