@@ -488,6 +488,9 @@ void pcb_warn(const char *fmt, ...);
 // It begins with the name it is about, as pcb_named finds it in the
 // fault's own words (past the statement it quotes), else in all of it.
 void pcb_error(struct pcb *b, int line, const char *fmt, ...);
+// Copies each fault pcb_error prints, as printed, to f too (NULL: to
+// no copy): the faults alone, whatever else goes to stderr.
+void pcb_fault_copy(FILE *f);
 // Prints the message s to f after the first name of a thing of the
 // board (a net, a part or a group of parts, or of a pin, its part's) in
 // it from w on, so a grep of a net's or a group's name finds it;

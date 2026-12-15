@@ -12924,19 +12924,21 @@ static int add_name(char ***list, size_t *n, const char *w, size_t len)
 	return 1;
 }
 
-// Reads the faults a try told on err (tries): counts its lines that are
-// neither notes nor warnings; adds the net of each connection that found
-// no way or was not laid (net NAME:) to first, and it and what stood in
-// its way (in the way: NAME, a track of NAME) to anew.  Returns the
+// Reads the faults a try told, from their copy flt (pcb_fault_copy),
+// not from its stderr, which holds its verbose lines too (tries):
+// counts the lines that are neither notes nor warnings; adds the net of
+// each connection that found no way or was not laid (net NAME:) to
+// first, and it and what stood in its way (in the way: NAME, a track of
+// NAME) to anew.  Returns the
 // count; *grew 1 if a name was added.
-static size_t try_faults(FILE *err, struct across *all, int t, int *grew,
+static size_t try_faults(FILE *flt, struct across *all, int t, int *grew,
 			 int *lgrew)
 {
 	char line[4096];
 	size_t faults = 0;
 
-	rewind(err);
-	while (fgets(line, sizeof line, err)) {
+	rewind(flt);
+	while (fgets(line, sizeof line, flt)) {
 		const char *w = strstr(line, ": net ");
 		const char *in = strstr(line, "in the way: ");
 		const char *trk = strstr(line, "a track of ");
@@ -13037,6 +13039,7 @@ static int tries(struct pcb_run *r)
 		FILE *out = try_file();
 		FILE *err = try_file();
 		FILE *hint = try_file();
+		FILE *flt = try_file();
 		int grew = 0;
 		int lgrew = 0;
 		int better = 0;
@@ -13060,7 +13063,9 @@ static int tries(struct pcb_run *r)
 				r->in = len ? fmemopen(buf, len, "r") :
 					      fopen("/dev/null", "r");
 			}
+			pcb_fault_copy(flt);
 			st = pcb_round(r, pass);
+			(void)fflush(flt);
 			(void)fflush(stdout);
 			(void)fflush(stderr);
 			_exit(st);
@@ -13071,6 +13076,7 @@ static int tries(struct pcb_run *r)
 			(void)fclose(out);
 			(void)fclose(err);
 			(void)fclose(hint);
+			(void)fclose(flt);
 			all->hinted = NULL;
 			if (best_out) {
 				(void)fclose(best_out);
@@ -13080,10 +13086,11 @@ static int tries(struct pcb_run *r)
 			return 128 + (WIFSIGNALED(ws) ? WTERMSIG(ws) : 0);
 		}
 		faults = WEXITSTATUS(ws) ?
-				 try_faults(err, all, t, &grew, &lgrew) :
+				 try_faults(flt, all, t, &grew, &lgrew) :
 				 0;
 		better = best == (size_t)-1 || faults < best;
 		(void)fclose(hint);
+		(void)fclose(flt);
 		all->hinted = NULL;
 		if (better) {
 			if (best_out) {

@@ -182,6 +182,14 @@ int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w)
 	return 0;
 }
 
+// The stream each fault is copied to (pcb_fault_copy), or NULL.
+static FILE *fault_copy;
+
+void pcb_fault_copy(FILE *f)
+{
+	fault_copy = f;
+}
+
 void pcb_error(struct pcb *b, int line, const char *fmt, ...)
 {
 	va_list ap;
@@ -207,9 +215,13 @@ void pcb_error(struct pcb *b, int line, const char *fmt, ...)
 	(void)strcat(s, "\n");
 	// The fault's own words, past the statement it quotes.
 	own = strstr(s + n, ": ");
-	if (!(own && pcb_named(stderr, b, s, own + 2)) &&
-	    !pcb_named(stderr, b, s, s + n)) {
-		(void)fputs(s, stderr);
+	for (int k = 0; k < 2; k++) {
+		FILE *f = k ? fault_copy : stderr;
+
+		if (f && !(own && pcb_named(f, b, s, own + 2)) &&
+		    !pcb_named(f, b, s, s + n)) {
+			(void)fputs(s, f);
+		}
 	}
 	free(s);
 }
