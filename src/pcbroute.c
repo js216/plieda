@@ -12076,18 +12076,11 @@ static int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
 	return net_in_scope(rt, (size_t)n);
 }
 
-// Whether part q stands in the frame of the round: placed, and of a
-// round laid out alone, of its group.
-static int in_frame(const struct router *rt, size_t q)
-{
-	return rt->b.part[q].placed &&
-	       (!alone(rt) || of_group(rt->b.part[q].name, rt->scope));
-}
-
 // Puts on the board, as copper of no connection (RESERVED), the copper
 // each track statement of the source states that is not laid yet, its
-// pins and part placed in the frame of the round, whatever round lays
-// it: so no via placed before it is laid stands on it (pcb(5), track).
+// pins and part placed (of a round laid out alone, parts outside it
+// stand in its frame: pcb_read), whatever round lays it: so no via
+// placed before it is laid stands on it (pcb(5), track).
 static void reserve(struct router *rt)
 {
 	struct pcb *b = &rt->b;
@@ -12105,9 +12098,9 @@ static void reserve(struct router *rt)
 			continue;
 		}
 		if (t.net < 0 || b->net[t.net].plane >= 0 ||
-		    net_waits(rt, (size_t)t.net) || !in_frame(rt, t.part) ||
-		    !in_frame(rt, t.pin[0].part) ||
-		    !in_frame(rt, t.pin[1].part)) {
+		    net_waits(rt, (size_t)t.net) || !b->part[t.part].placed ||
+		    !b->part[t.pin[0].part].placed ||
+		    !b->part[t.pin[1].part].placed) {
 			pcb_free_trackst(&t);
 			continue;
 		}
