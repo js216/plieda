@@ -165,13 +165,16 @@ size_t stroke_text(const char *s, double h, double **seg)
 				continue;
 			}
 			if (n == cap) {
+				double *more = NULL;
+
 				cap *= 2;
-				*seg = realloc(*seg, 4 * cap * sizeof **seg);
-				if (!*seg) {
+				more = realloc(*seg, 4 * cap * sizeof **seg);
+				if (!more) {
 					(void)fprintf(stderr,
 						      "out of memory\n");
 					exit(2);
 				}
+				*seg = more;
 			}
 			// Narrowed about the middle of the grid, x 2.
 			(*seg)[4 * n] =
