@@ -31,7 +31,8 @@
 #define NUM_TEXT 3.25 // The size of pin numbers,
 #define NUM_IN 2.16 // their place along the lead,
 #define NUM_OFF 1.2 // and off it.
-#define NAME_TEXT 3.5 // The size of pin names, in the body.
+#define NAME_TEXT 3.5 // The size of pin names, in the body,
+#define NAME_IN 2.16 // in from its edge.
 #define NC_HALF 2.0 // Half the size of an nc mark's cross.
 #define CIRCLE_STEPS 48 // Pieces of a circle.
 #define NEAR 1e-6
@@ -459,6 +460,25 @@ static void body_box(const struct sch_sym *y, const struct sch_place *pl,
 	b[3] = (pl->y + fmax(y0, y1)) * G;
 }
 
+// Writes the name of a pin pointing way, its end at x v, inside the
+// body box b, NAME_IN in from the edge its lead meets, the middle of
+// its height on the line of the lead: of a lead across flat, of one
+// up or down turned to read upward.
+static void put_name(int way, double x, double v, const double b[4],
+		     const char *name)
+{
+	if (way == SCH_L || way == SCH_R) {
+		printf("text %.3f 0 %d %.3f %.3f %s\n", NAME_TEXT,
+		       way == SCH_L ? 0 : 2,
+		       way == SCH_L ? b[0] + NAME_IN : b[2] - NAME_IN,
+		       v - (NAME_TEXT / 2), name);
+	} else {
+		printf("text %.3f 90 %d %.3f %.3f %s\n", NAME_TEXT,
+		       way == SCH_U ? 2 : 0, x + (NAME_TEXT / 2),
+		       way == SCH_U ? b[3] - NAME_IN : b[1] + NAME_IN, name);
+	}
+}
+
 // Writes the pins of pl: their records, and their numbers by the
 // leads and names in the body if the symbol draws them.
 static void write_pins(const struct sch *s, const struct sch_place *pl,
@@ -492,17 +512,7 @@ static void write_pins(const struct sch *s, const struct sch_place *pl,
 			       y->pin[p].num);
 		}
 		if (y->names) {
-			printf("text %.3f 0 %d %.3f %.3f %s\n", NAME_TEXT,
-			       way == SCH_L ? 0 :
-			       way == SCH_R ? 2 :
-					      1,
-			       way == SCH_L ? b[0] + NUM_IN :
-			       way == SCH_R ? b[2] - NUM_IN :
-					      x,
-			       across	    ? v - (NAME_TEXT / 2) :
-			       way == SCH_U ? b[3] - NUM_IN - NAME_TEXT :
-					      b[1] + NUM_IN,
-			       y->pin[p].name);
+			put_name(way, x, v, b, y->pin[p].name);
 		}
 	}
 }
