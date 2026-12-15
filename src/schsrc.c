@@ -106,9 +106,9 @@ void sch_fault(double x, double y, const char *fmt, ...)
 	faults_told[nsaid++].y = y;
 }
 
-size_t sch_faults(const struct sch_said **list)
+size_t sch_faults(const struct sch_said **said)
 {
-	*list = faults_told;
+	*said = faults_told;
 	return nsaid;
 }
 
@@ -248,6 +248,25 @@ char *sch_default_lib(const char *argv0)
 	return s;
 }
 
+// Finds the file name of the library, or NULL.
+static char *lib_file(char **lib, size_t nlib, const char *name)
+{
+	for (size_t i = 0; i < nlib; i++) {
+		size_t room = strlen(lib[i]) + strlen(name) + 2;
+		char *p = sch_alloc(room);
+		FILE *f = NULL;
+
+		(void)snprintf(p, room, "%s/%s", lib[i], name);
+		f = fopen(p, "r");
+		if (f) {
+			(void)fclose(f);
+			return p;
+		}
+		free(p);
+	}
+	return NULL;
+}
+
 char *sch_sheet_path(const struct sch *s)
 {
 	static const char sheets[] = "/../sheets";
@@ -265,30 +284,12 @@ char *sch_sheet_path(const struct sch *s)
 		dirs[i] = sch_alloc(room);
 		(void)snprintf(dirs[i], room, "%s%s", s->lib[i], sheets);
 	}
-	p = sch_find(dirs, s->nlib, name);
+	p = lib_file(dirs, s->nlib, name);
 	for (size_t i = 0; i < s->nlib; i++) {
 		free(dirs[i]);
 	}
 	free((void *)dirs);
 	return p;
-}
-
-char *sch_find(char **lib, size_t nlib, const char *name)
-{
-	for (size_t i = 0; i < nlib; i++) {
-		size_t room = strlen(lib[i]) + strlen(name) + 2;
-		char *p = sch_alloc(room);
-		FILE *f = NULL;
-
-		(void)snprintf(p, room, "%s/%s", lib[i], name);
-		f = fopen(p, "r");
-		if (f) {
-			(void)fclose(f);
-			return p;
-		}
-		free(p);
-	}
-	return NULL;
 }
 
 static int side_of(const char *s)
@@ -524,7 +525,7 @@ static void sym_draw(struct sym_read *sr, char **w, int n, const int kw[2])
 	}
 	d.n = (size_t)(n - k - 1);
 	if (d.kind < 0 || (d.kind >= SCH_CIRCLE && d.n != 3) ||
-	    (d.kind >= 0 && d.kind < SCH_CIRCLE && (d.n < 4 || d.n % 2))) {
+	    (d.kind < SCH_CIRCLE && (d.n < 4 || d.n % 2))) {
 		sch_die("%s:%zu: bad record %s", sr->path, sr->ln, w[k]);
 	}
 	d.xy = sch_alloc(d.n * sizeof *d.xy);
@@ -679,7 +680,7 @@ static int way_to(const double *a, const double *b)
 // in, against the way it points.
 static int has_lead(const struct sch_shape *s, const struct sch_pin *p)
 {
-	double at[2] = { p->x * SCH_GRID, p->y * SCH_GRID };
+	const double at[2] = { p->x * SCH_GRID, p->y * SCH_GRID };
 
 	for (size_t i = 0; i < s->ndraw; i++) {
 		for (size_t j = 0; j < pieces(&s->draw[i]); j++) {
@@ -861,7 +862,7 @@ static struct sch_shape *shape(struct reader *rd, char **lib, size_t nlib,
 	}
 	file = sch_alloc(room);
 	(void)snprintf(file, room, "%s.sym", name);
-	path = sch_find(lib, nlib, file);
+	path = lib_file(lib, nlib, file);
 	if (!path) {
 		sch_die("%s: no symbol %s in the library", where, name);
 	}
@@ -1018,7 +1019,6 @@ static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 {
 	char *path = NULL;
 	struct sch_device *d = NULL;
-	int numbered = 0;
 
 	for (size_t i = 0; i < rd->lib->ndev; i++) {
 		if (strcmp(rd->lib->dev[i]->name, name) == 0) {
@@ -1027,8 +1027,10 @@ static struct sch_device *device(struct reader *rd, char **lib, size_t nlib,
 	}
 	d = sch_alloc(sizeof *d);
 	d->name = sch_strdup(name);
-	path = sch_find(lib, nlib, name);
+	path = lib_file(lib, nlib, name);
 	if (!path) {
+		int numbered = 0;
+
 		d->shape = shape(rd, lib, nlib, name, where);
 		d->prefix = d->shape->prefix;
 		d->pnum = (char **)sch_alloc(d->shape->npin * sizeof *d->pnum);
@@ -1193,7 +1195,15 @@ char *sch_designator(const struct sch_part *q)
 	return d;
 }
 
-struct sch_dims sch_label_size(const struct sch_part *q)
+// A width and a height, points.
+struct sch_dims {
+	double w, h;
+};
+
+// The size in points of the label of a part: its designator over the
+// lines of sch_value_lines.  The designator is taken as its prefix and
+// three digits until it is known.
+static struct sch_dims label_size(const struct sch_part *q)
 {
 	char *line[SCH_LINES - 1];
 	size_t n = sch_value_lines(q, line);
@@ -1418,7 +1428,7 @@ static void join_pins(struct reader *rd, size_t a, size_t b, int line)
 }
 
 // The full name of name in the group open now.
-static char *in_path(struct reader *rd, const char *name)
+static char *in_path(const struct reader *rd, const char *name)
 {
 	size_t n = strlen(rd->group_path) + strlen(name) + 2;
 	char *s = sch_alloc(n);
@@ -1428,7 +1438,7 @@ static char *in_path(struct reader *rd, const char *name)
 	return s;
 }
 
-static long part_named(struct reader *rd, const char *full)
+static long part_named(const struct reader *rd, const char *full)
 {
 	for (size_t i = 0; i < rd->s->npart; i++) {
 		if (strcmp(rd->s->part[i].name, full) == 0) {
@@ -1814,8 +1824,8 @@ static double flag_off(const char *fl)
 int sch_flag_text(const struct sch_part *q, double back, double descent,
 		  double b[4], double at[2], int *align)
 {
-	struct sch_at pin_at = sch_pin_at(q, 0);
-	int out = (pin_at.dir + 2) % 4;
+	struct sch_at pin_pos = sch_pin_at(q, 0);
+	int out = (pin_pos.dir + 2) % 4;
 	double px = NAN;
 	double py = NAN;
 	double off = NAN;
@@ -1839,8 +1849,8 @@ int sch_flag_text(const struct sch_part *q, double back, double descent,
 		return 1;
 	}
 	off = flag_off(fl);
-	px = (pin_at.x * SCH_GRID) + (way_dx[out] * off);
-	py = (pin_at.y * SCH_GRID) + (way_dy[out] * off);
+	px = (pin_pos.x * SCH_GRID) + (way_dx[out] * off);
+	py = (pin_pos.y * SCH_GRID) + (way_dy[out] * off);
 	if (q->turn && (out == SCH_U || out == SCH_D)) {
 		// Read upward, the capitals centred on the lead.
 		*align = 0;
@@ -1906,9 +1916,6 @@ int sch_too_near(const double t[4], const double c[4])
 static int label_box_at(const struct sch *s, const struct sch_part *q, int want,
 			double b[4])
 {
-	struct sch_dims d = { NAN, NAN };
-	double w = NAN;
-	double h = NAN;
 	double bx[4];
 	double g = SCH_GRID;
 	int side = want;
@@ -1919,9 +1926,10 @@ static int label_box_at(const struct sch *s, const struct sch_part *q, int want,
 	if (q->dev->shape->drawing) {
 		return 0;
 	}
-	d = sch_label_size(q);
-	w = d.w / g;
-	h = d.h / g;
+	struct sch_dims d = label_size(q);
+	double w = d.w / g;
+	double h = d.h / g;
+
 	sch_box(q, bx);
 	if (side < 0) {
 		side = sch_own_side(q);
@@ -1990,9 +1998,9 @@ static int label_clear(struct reader *rd, const struct sch_part *q,
 			int y = 0;
 
 			{
-				struct sch_at pin_at = sch_pin_at(o, p);
-				x = pin_at.x;
-				y = pin_at.y;
+				struct sch_at pin_pos = sch_pin_at(o, p);
+				x = pin_pos.x;
+				y = pin_pos.y;
 			}
 			if (in_box(la, x, y)) {
 				return 0;
@@ -2050,10 +2058,10 @@ static int pins_clear(const struct sch_part *q, struct sch_at at,
 		return 0;
 	}
 	for (size_t r = 0; r < q->dev->shape->npin; r++) {
-		struct sch_at pin_at = sch_pin_at(q, r);
-		int x2 = pin_at.x;
-		int y2 = pin_at.y;
-		int d2 = pin_at.dir;
+		struct sch_at pin_pos = sch_pin_at(q, r);
+		int x2 = pin_pos.x;
+		int y2 = pin_pos.y;
+		int d2 = pin_pos.dir;
 
 		// A pin keeps the point out from it free, for its wire or
 		// its flag.
@@ -2280,7 +2288,7 @@ static int leads(struct reader *rd, size_t i)
 		if (set_of(rd, j) != set_of(rd, i)) {
 			continue;
 		}
-		if (rd->pins[j].flagpart >= 0 && j < i) {
+		if (j < i && rd->pins[j].flagpart >= 0) {
 			return 0;
 		}
 		others = others ||
@@ -3259,11 +3267,11 @@ static void loop_box(struct reader *rd, const struct sch_hint *h, double b[4])
 	b[0] = b[1] = EMPTY_BOX;
 	b[2] = b[3] = -EMPTY_BOX;
 	for (int e = 0; e < 2; e++) {
-		struct sch_at pin_at =
+		struct sch_at pin_pos =
 			sch_pin_at(&rd->s->part[h->part[e]], h->pin[e]);
-		int x = pin_at.x;
-		int y = pin_at.y;
-		int d = pin_at.dir;
+		int x = pin_pos.x;
+		int y = pin_pos.y;
+		int d = pin_pos.dir;
 
 		b[0] = fmin(b[0], fmin(x, x + way_dx[d]));
 		b[1] = fmin(b[1], fmin(y, y + way_dy[d]));
@@ -3363,14 +3371,13 @@ static int down_int(double v);
 static int ahead(const struct reader *rd, size_t p, size_t q, int dir)
 {
 	const struct sch_part *o = &rd->s->part[rd->pins[p].part];
-	struct sch_at a = { 0, 0, 0 };
-	struct sch_at b = { 0, 0, 0 };
 
 	if (rd->pins[q].part != rd->pins[p].part) {
 		return 0;
 	}
-	a = sch_pin_at(o, rd->pins[p].pin);
-	b = sch_pin_at(o, rd->pins[q].pin);
+	struct sch_at a = sch_pin_at(o, rd->pins[p].pin);
+	struct sch_at b = sch_pin_at(o, rd->pins[q].pin);
+
 	return b.dir == a.dir &&
 	       (way_dx[dir] * (b.x - a.x)) + (way_dy[dir] * (b.y - a.y)) > 0;
 }
@@ -4459,7 +4466,6 @@ static int place_from(struct reader *rd, size_t k)
 	int dy = 0;
 	int len = stretch_of(rd, k, &mover, &anchor, &dx, &dy);
 	char *in = NULL;
-	int n = 0;
 
 	if (len < 0) {
 		return place_from_upto(rd, k, -1);
@@ -4469,7 +4475,7 @@ static int place_from(struct reader *rd, size_t k)
 	}
 	in = sch_alloc(rd->s->npart + 1);
 	if (held_by(rd, mover, k, in)) {
-		for (n = 1; n <= FAR; n++) {
+		for (int n = 1; n <= FAR; n++) {
 			if (!move_held(rd, in, dx, dy)) {
 				continue;
 			}
@@ -4480,7 +4486,8 @@ static int place_from(struct reader *rd, size_t k)
 				return 1;
 			}
 		}
-		(void)move_held(rd, in, -dx * (n - 1), -dy * (n - 1));
+		// Moved out FAR units and found no place: back in.
+		(void)move_held(rd, in, -dx * FAR, -dy * FAR);
 	}
 	free(in);
 	fault(rd->faults,
@@ -4515,11 +4522,11 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 		return 0;
 	}
 	{
-		struct sch_at pin_at =
+		struct sch_at pin_pos =
 			sch_pin_at(&rd->s->part[a->part], a->pin);
-		ft.x = pin_at.x;
-		ft.y = pin_at.y;
-		ft.pd = pin_at.dir;
+		ft.x = pin_pos.x;
+		ft.y = pin_pos.y;
+		ft.pd = pin_pos.dir;
 	}
 	// Past the leads of other pins, it keeps out of their loops so.
 	past = ft.dir != ft.pd && any_ahead(rd, pl->pid[0], ft.dir);
@@ -4534,9 +4541,9 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 	}
 	q->x = q->y = 0;
 	{
-		struct sch_at pin_at = sch_pin_at(q, entry);
-		ft.ex = pin_at.x;
-		ft.ey = pin_at.y;
+		struct sch_at pin_pos = sch_pin_at(q, entry);
+		ft.ex = pin_pos.x;
+		ft.ey = pin_pos.y;
 	}
 	ft.start = from_start(rd, pl->pid[0], ft.dir, ft.pd, pl->near);
 	if (pl->near && ft.dir != ft.pd) {
@@ -4677,12 +4684,12 @@ static int place_beside(struct reader *rd, size_t k)
 	int any = 0;
 
 	{
-		struct sch_at pin_at = sch_pin_at(o, 0);
-		y0 = pin_at.y;
+		struct sch_at pin_pos = sch_pin_at(o, 0);
+		y0 = pin_pos.y;
 	}
 	{
-		struct sch_at pin_at = sch_pin_at(o, o->dev->shape->npin - 1);
-		y1 = pin_at.y;
+		struct sch_at pin_pos = sch_pin_at(o, o->dev->shape->npin - 1);
+		y1 = pin_pos.y;
 	}
 	any = dir < 0;
 	if (any) {
@@ -4729,9 +4736,9 @@ static int place_beside(struct reader *rd, size_t k)
 		int ad = 0;
 
 		{
-			struct sch_at pin_at =
+			struct sch_at pin_pos =
 				sch_pin_at(&rd->s->part[a->part], a->pin);
-			ad = pin_at.dir;
+			ad = pin_pos.dir;
 		}
 		if (dir == ad && rd->along_of[b] + off > a->reach) {
 			a->reach = rd->along_of[b] + off;
@@ -4747,7 +4754,8 @@ static int place_beside(struct reader *rd, size_t k)
 
 // The group of the name, from the scope out, as its path and a dot, if
 // some part is in it.
-static char *group_of(struct reader *rd, const char *name, const char *scope)
+static char *group_of(const struct reader *rd, const char *name,
+		      const char *scope)
 {
 	size_t n = strlen(scope);
 	size_t size = n + strlen(name) + 3;
@@ -5211,13 +5219,12 @@ static void line_up(struct reader *rd, size_t k, size_t o, const size_t pr[2],
 		    struct of_place *op)
 {
 	struct sch_part *q = &rd->s->part[k];
-	struct sch_at a = { 0, 0, 0 };
-	struct sch_at b = { 0, 0, 0 };
 	int dir = rd->places[k].dir;
 
 	q->x = q->y = 0;
-	a = sch_pin_at(q, pr[0]);
-	b = sch_pin_at(&rd->s->part[o], pr[1]);
+	struct sch_at a = sch_pin_at(q, pr[0]);
+	struct sch_at b = sch_pin_at(&rd->s->part[o], pr[1]);
+
 	op->ox = b.x - a.x;
 	op->oy = b.y - a.y;
 	if (turns_to(rd, k, o, pr) || name_turns(rd, k, o, pr)) {
@@ -5534,7 +5541,7 @@ static int fits_by_unit(struct reader *rd, size_t k, struct of_place *op,
 	const struct place *pl = &rd->places[k];
 	struct sch_part *q = &rd->s->part[k];
 	size_t a = pl->part;
-	struct sch_part *o = &rd->s->part[a];
+	const struct sch_part *o = &rd->s->part[a];
 	const struct place *apl = &rd->places[a];
 	char *in = NULL;
 	int dx = 0;
@@ -5677,12 +5684,12 @@ static struct between between_span(const struct reader *rd,
 	const int *y = bt.y;
 
 	for (int i = 0; i < 2; i++) {
-		struct sch_at pin_at =
+		struct sch_at pin_pos =
 			sch_pin_at(&rd->s->part[rd->pins[pl->pid[i]].part],
 				   rd->pins[pl->pid[i]].pin);
 
-		bt.x[i] = pin_at.x;
-		bt.y[i] = pin_at.y;
+		bt.x[i] = pin_pos.x;
+		bt.y[i] = pin_pos.y;
 	}
 	if (pl->dir == SCH_U || pl->dir == SCH_D) {
 		bt.along = SCH_R;
@@ -5741,9 +5748,9 @@ static double part_edge(const struct sch *pg, const struct sch_part *o,
 		}
 	}
 	for (size_t p = 0; p < o->dev->shape->npin; p++) {
-		struct sch_at pin_at = sch_pin_at(o, p);
-		double s = bt->along == SCH_R ? pin_at.x : pin_at.y;
-		double t = bt->along == SCH_R ? pin_at.y : pin_at.x;
+		struct sch_at pin_pos = sch_pin_at(o, p);
+		double s = bt->along == SCH_R ? pin_pos.x : pin_pos.y;
+		double t = bt->along == SCH_R ? pin_pos.y : pin_pos.x;
 
 		if (s >= bt->lo - 1 && s <= bt->hi + 1) {
 			further(bt->dir, &edge, t);
@@ -5792,9 +5799,7 @@ static int place_between(struct reader *rd, size_t k)
 {
 	struct sch_part *q = &rd->s->part[k];
 	const struct place *pl = &rd->places[k];
-	struct between bt = { 0, 0, NAN, NAN, { 0, 0 }, { 0, 0 } };
 	int dir = pl->dir;
-	double edge = dir == SCH_U || dir == SCH_R ? -BIG : BIG;
 	int toward = 0;
 
 	if (q->dev->shape->npin != 2) {
@@ -5802,8 +5807,9 @@ static int place_between(struct reader *rd, size_t k)
 		      rd->where);
 		return 0;
 	}
-	bt = between_span(rd, pl);
-	edge = span_edge(rd, &bt);
+	struct between bt = between_span(rd, pl);
+	double edge = span_edge(rd, &bt);
+
 	// The pin that joins the first pin faces the end the first is at.
 	if (bt.along == SCH_R) {
 		toward = bt.x[0] <= bt.x[1] ? SCH_L : SCH_R;
@@ -6265,9 +6271,9 @@ static int rank(struct reader *rd, size_t k)
 		const struct pinrec *a = &rd->pins[pl->pid[0]];
 
 		{
-			struct sch_at pin_at =
+			struct sch_at pin_pos =
 				sch_pin_at(&rd->s->part[a->part], a->pin);
-			d = pin_at.dir;
+			d = pin_pos.dir;
 		}
 		return pl->dir == d ? 1 : 0;
 	}
@@ -6482,7 +6488,6 @@ static int wire_run(const struct reader *rd, size_t i)
 	const struct pinrec *r = &rd->pins[i];
 	const struct place *pl = &rd->places[r->part];
 	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
-	struct sch_at to = { 0, 0, 0 };
 
 	if (r->series) {
 		return r->reach;
@@ -6490,8 +6495,9 @@ static int wire_run(const struct reader *rd, size_t i)
 	if (pl->kind != FROM) {
 		return 0;
 	}
-	to = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
-			rd->pins[pl->pid[0]].pin);
+	struct sch_at to = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				      rd->pins[pl->pid[0]].pin);
+
 	if ((way_dx[at.dir] * (to.y - at.y)) -
 		    (way_dy[at.dir] * (to.x - at.x)) !=
 	    0) {
@@ -7257,7 +7263,6 @@ static void center_on(struct reader *rd, size_t k)
 	size_t pr[2] = { 0, 0 };
 	double b[4];
 	double o[4];
-	int sh = 0;
 
 	unit_box(rd, unit_of(rd, k), b);
 	sch_box(&rd->s->part[pl->part], o);
@@ -7265,7 +7270,9 @@ static void center_on(struct reader *rd, size_t k)
 		return;
 	}
 	if (!of_pins(rd, k, (long)pl->part, pr)) {
-		sh = (int)lround(((o[a] + o[a + 2]) - (b[a] + b[a + 2])) / 2);
+		int sh = (int)lround(((o[a] + o[a + 2]) - (b[a] + b[a + 2])) /
+				     2);
+
 		shift_unit(rd, unit_of(rd, k), a ? 0 : sh, a ? sh : 0);
 	}
 	for (size_t i = 0; i < rd->s->npart; i++) {
@@ -7795,7 +7802,7 @@ static int lined_now(const struct reader *rd, size_t u)
 // unit.
 static long next_block(const struct reader *rd, const int *done)
 {
-	long root = -1;
+	long lone = -1;
 	long first = -1;
 
 	for (size_t k = 0; k < rd->s->npart; k++) {
@@ -7807,7 +7814,7 @@ static long next_block(const struct reader *rd, const int *done)
 			continue;
 		}
 		if (pl->kind != OF) {
-			root = root < 0 ? (long)k : root;
+			lone = lone < 0 ? (long)k : lone;
 			continue;
 		}
 		for (size_t i = 0; pl->group && i < rd->s->npart; i++) {
@@ -7825,7 +7832,7 @@ static long next_block(const struct reader *rd, const int *done)
 		}
 		first = first < 0 ? (long)k : first;
 	}
-	return first >= 0 ? first : root;
+	return first >= 0 ? first : lone;
 }
 
 // Places the blocks against each other, each whole, one at a time.
@@ -7949,9 +7956,10 @@ static void hang_box(const struct reader *rd, size_t k, double b[4])
 	sch_box(&rd->s->part[k], b);
 	for (size_t p = 0; p < rd->s->part[k].dev->shape->npin; p++) {
 		long f = rd->pins[rd->base[k] + p].flagpart;
-		double c[4];
 
 		if (f >= 0) {
+			double c[4];
+
 			sch_box(&rd->s->part[f], c);
 			grow_box(b, c);
 		}
@@ -8148,7 +8156,7 @@ static int lead_through(const struct reader *rd, size_t j, struct sch_at pt)
 	const struct sch_part *q = &rd->s->part[j];
 	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
 	struct sch_at to = sch_pin_at(q, joining_pin(q, pl, (pl->dir + 2) % 4));
-	int c[2] = { at.dir % 2 ? at.x : to.x, at.dir % 2 ? to.y : at.y };
+	const int c[2] = { at.dir % 2 ? at.x : to.x, at.dir % 2 ? to.y : at.y };
 
 	return (x >= fmin(at.x, c[0]) && x <= fmax(at.x, c[0]) &&
 		y >= fmin(at.y, c[1]) && y <= fmax(at.y, c[1])) ||
@@ -8242,15 +8250,15 @@ static int turn_reach(struct reader *rd, const struct probe *pb, int n)
 		int from = along_x ? y : x;
 		int lo = from < to ? from : to;
 		int hi = from < to ? to : from;
-		int clear = 1;
+		int is_clear = 1;
 
-		for (int c = lo + 1; clear && c < hi; c++) {
+		for (int c = lo + 1; is_clear && c < hi; c++) {
 			struct sch_at pt = { along_x ? x : c, along_x ? c : y,
 					     0 };
 
-			clear = !point_taken(rd, pt, pb);
+			is_clear = !point_taken(rd, pt, pb);
 		}
-		if (clear) {
+		if (is_clear) {
 			return n;
 		}
 	}
@@ -8305,11 +8313,9 @@ static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
 	const struct place *pl = &rd->places[k];
 	struct sch_at p =
 		sch_pin_at(&rd->s->part[rd->pins[pid].part], rd->pins[pid].pin);
-	struct sch_at at = { 0, 0, 0 };
 	int ax = align_axis(a->how);
 	struct probe pb = { pid, (long)k, 0 };
 	int n = lead_reach(rd, &pb);
-	int line = ax ? p.y + (way_dy[p.dir] * n) : p.x + (way_dx[p.dir] * n);
 	int d = 0;
 	size_t e = 0;
 
@@ -8342,8 +8348,9 @@ static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
 		      rd->where, q->name);
 		return;
 	}
-	at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
-			rd->pins[pl->pid[0]].pin);
+	struct sch_at at = sch_pin_at(&rd->s->part[rd->pins[pl->pid[0]].part],
+				      rd->pins[pl->pid[0]].pin);
+
 	e = joining_pin(q, pl, (pl->dir + 2) % 4);
 	pb.to = ax ? at.x : at.y;
 	n = turn_reach(rd, &pb, n);
@@ -8354,7 +8361,8 @@ static void pin_line(struct reader *rd, const struct align_st *a, size_t pid,
 		      rd->where, q->name);
 		return;
 	}
-	line = ax ? p.y + (way_dy[p.dir] * n) : p.x + (way_dx[p.dir] * n);
+	int line = ax ? p.y + (way_dy[p.dir] * n) : p.x + (way_dx[p.dir] * n);
+
 	d = (int)lround(line - align_at(q, a->how));
 	if (d && at.dir % 2 != ax) {
 		fault(rd->faults,
@@ -8593,7 +8601,7 @@ static int edge_line(struct reader *rd, const struct align_st *a, size_t k,
 {
 	static const int far[4] = { ALIGN_RIGHT, ALIGN_TOP, ALIGN_LEFT,
 				    ALIGN_BOTTOM };
-	struct sch_part *q = &rd->s->part[k];
+	const struct sch_part *q = &rd->s->part[k];
 	const struct place *pl = &rd->places[k];
 	const struct sch_part *o = &rd->s->part[a->part[a->n - 1]];
 	int ax = align_axis(a->how);
@@ -8830,19 +8838,19 @@ static void place_all(struct reader *rd)
 // right after it (100R, 10.0K, 120P, 1.5U); any other kind's anything.
 static int value_ok(const struct sch_shape *sh, const char *v)
 {
-	const char *units = NULL;
+	const char *letters = NULL;
 	size_t n = strspn(v, "0123456789.");
 
 	if (!strcmp(sh->name, "resistor")) {
-		units = "RKM";
+		letters = "RKM";
 	} else if (!strcmp(sh->name, "capacitor")) {
-		units = "PNU";
+		letters = "PNU";
 	} else if (!strcmp(sh->name, "inductor")) {
-		units = "NU";
+		letters = "NU";
 	}
 
-	return !units ||
-	       (n && strspn(v, "0123456789") && v[n] && strchr(units, v[n]) &&
+	return !letters ||
+	       (n && strspn(v, "0123456789") && v[n] && strchr(letters, v[n]) &&
 		!v[n + 1] && strchr(v, '.') == strrchr(v, '.'));
 }
 
@@ -9435,7 +9443,7 @@ static int is_symbol(struct reader *rd, const char *name)
 
 	(void)snprintf(file, n, "%s.sym", name);
 
-	path = sch_find(rd->s->lib, rd->s->nlib, file);
+	path = lib_file(rd->s->lib, rd->s->nlib, file);
 	found = path != NULL;
 	free(file);
 	free(path);
@@ -9702,6 +9710,7 @@ static void read_bus(struct reader *rd, char **w, int n)
 static void read_centre(struct reader *rd, char **w, int n)
 {
 	struct sch_centre c = { NULL, NULL, -1, rd->line_no, 0 };
+	int over = 0;
 
 	if (!rd->depth) {
 		fault(rd->faults, "%s: centre is said in a group", rd->where);
@@ -9715,7 +9724,7 @@ static void read_centre(struct reader *rd, char **w, int n)
 	if (c.axis >= 0 && n == 3 && !strcmp(w[2], "low")) {
 		c.low = 1;
 	} else if (c.axis == 0 && n == 4 && !strcmp(w[2], "over")) {
-		c.over = sch_strdup(w[3]);
+		over = 1;
 	} else if (c.axis < 0 || n != 2) {
 		fault(rd->faults,
 		      "%s: centre horizontal [low | over GROUP] or "
@@ -9732,10 +9741,10 @@ static void read_centre(struct reader *rd, char **w, int n)
 			      rd->where, rd->group_path,
 			      c.axis ? "vertical" : "horizontal",
 			      rd->s->centre[i].line);
-			free(c.over);
 			return;
 		}
 	}
+	c.over = over ? sch_strdup(w[3]) : NULL;
 	c.group = sch_strdup(rd->group_path);
 	rd->s->centre =
 		grow(rd->s->centre, rd->s->ncentre, sizeof *rd->s->centre);
@@ -10162,7 +10171,6 @@ static void resolve_anchor(struct reader *rd, size_t k)
 	struct place *pl = &rd->places[k];
 	long a = 0;
 	long b = 0;
-	size_t e = 0;
 
 	at_line(rd, pl->line);
 	if (pl->kind == FROM || pl->kind == BETWEEN) {
@@ -10188,7 +10196,8 @@ static void resolve_anchor(struct reader *rd, size_t k)
 		return;
 	}
 	if (pl->kind == FROM) {
-		e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
+		size_t e = entry_pin(rd, &rd->s->part[k], pl->dir, pl);
+
 		pl->pid[0] = (size_t)a;
 		if (e == (size_t)-1 || !lie_ok(rd, k)) {
 			rd->dead[k] = 1;
@@ -10225,7 +10234,8 @@ static void resolve_anchor(struct reader *rd, size_t k)
 			return;
 		}
 		// Its joining pin joins the first, its other the second.
-		e = joining_pin(&rd->s->part[k], pl, -1);
+		size_t e = joining_pin(&rd->s->part[k], pl, -1);
+
 		join_pins(rd, rd->base[k] + e, pl->pid[0], pl->line);
 		join_pins(rd, rd->base[k] + 1 - e, pl->pid[1], pl->line);
 		rd->pins[rd->base[k]].led = rd->pins[rd->base[k] + 1].led = 1;
@@ -10770,14 +10780,13 @@ static void tell_misjoined(struct reader *rd)
 		    q->dev->shape->npin != 2) {
 			continue;
 		}
-		e = &rd->pins[rd->base[k]];
-		o = e + 1;
-		if (!e->led) {
-			const struct pinrec *t = e;
+		// e the pin the part was placed by if the first is, else
+		// the second; o the other.
+		size_t first = rd->base[k];
+		size_t by = rd->pins[first].led ? first : first + 1;
 
-			e = o;
-			o = t;
-		}
+		e = &rd->pins[by];
+		o = &rd->pins[by == first ? first + 1 : first];
 		kind = e->flag ? e->flag->flag : NULL;
 		if (!e->led || o->used || (q->nc && q->nc[o->pin]) || !kind ||
 		    !strcmp(kind, "label") || !strcmp(kind, "port") ||
@@ -11027,8 +11036,8 @@ static void add_page(struct reader *rd, char **w, int n,
 
 // Notes a sheet port of the page pg, a port outside any group, by the
 // words of a statement; open counts the groups open.
-static void note_port(struct reader *rd, struct sch_page *pg, char **w, int n,
-		      int *open)
+static void note_port(const struct reader *rd, struct sch_page *pg, char **w,
+		      int n, int *open)
 {
 	if (!strcmp(w[0], "group") && n == 2) {
 		(*open)++;
@@ -11051,7 +11060,8 @@ static void note_port(struct reader *rd, struct sch_page *pg, char **w, int n,
 
 // Notes the name a statement of the page pg gives a net, by its words:
 // of a name statement, or of a flag.
-static void note_names(struct reader *rd, struct sch_page *pg, char **w, int n)
+static void note_names(const struct reader *rd, struct sch_page *pg, char **w,
+		       int n)
 {
 	const char *f = NULL;
 
@@ -11263,7 +11273,8 @@ static void read_require(struct reader *rd, char **w, int n,
 }
 
 // Notes the revision of page pg, if w of n words is its field Rev.
-static void note_rev(struct reader *rd, struct sch_page *pg, char **w, int n)
+static void note_rev(const struct reader *rd, struct sch_page *pg, char **w,
+		     int n)
 {
 	if (n >= 3 && !strcmp(w[0], "field") && !strcmp(w[1], "Rev") &&
 	    !pg->rev) {
@@ -11337,7 +11348,7 @@ static void page_record(struct reader *rd, char **w, int n,
 // Reads the lines of the source f for its page ps->k.
 static void read_lines(struct reader *rd, FILE *f, struct page_read *ps)
 {
-	struct sch *s = rd->s;
+	const struct sch *s = rd->s;
 	char buf[LINE];
 	char *w[WORDS];
 

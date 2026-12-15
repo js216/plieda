@@ -376,13 +376,6 @@ void sch_box(const struct sch_part *q, double b[4]);
 const char *sch_pnum(const struct sch_device *d, size_t p);
 // The width in points of a text in the stroke font of the size.
 double sch_text_width(const char *s, double size);
-// The size in points of the label of a part: its designator over the
-// lines of sch_value_lines.  The designator is taken as its prefix and
-// three digits until it is known.
-struct sch_dims {
-	double w, h;
-};
-struct sch_dims sch_label_size(const struct sch_part *q);
 // The designator of part q as drawn, a new string: its designator, its
 // prefix and three digits until it is known, and the name of its unit.
 char *sch_designator(const struct sch_part *q);
@@ -430,8 +423,6 @@ int sch_too_near(const double t[4], const double c[4]);
 // The symbols of the library next to the program: ../lib/symbols from
 // the directory of argv0.
 char *sch_default_lib(const char *argv0);
-// Finds the file name of the library, or NULL.
-char *sch_find(char **lib, size_t nlib, const char *name);
 // The file of the sheet template of the source, from the sheets next to
 // each directory of symbols (LIB/symbols/../sheets), or NULL.
 char *sch_sheet_path(const struct sch *s);
