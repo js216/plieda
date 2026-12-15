@@ -783,10 +783,15 @@ static int group_alike(const struct check *ck, const struct shrunk *sh,
 	for (size_t i = 0; i < ss->nt; i++) {
 		size_t o = ss->t[i].part;
 		const char *ot = NULL;
-		char *src = sh->src[o] ?
-				    NULL :
-				    source_name(&ck->b, ck->b.part[o].name);
-		int in = in_group(sh->src[o] ? sh->src[o] : src, group, n);
+		const char *name = sh->src[o];
+		char *src = NULL;
+		int in = 0;
+
+		if (!name) {
+			src = source_name(&ck->b, ck->b.part[o].name);
+			name = src;
+		}
+		in = in_group(name, group, n);
 
 		free(src);
 		if (!in) {
@@ -986,6 +991,9 @@ static int inks_cross(const struct pcb_stroke *s, const struct pcb_stroke *t,
 		int n = 1 + (int)(len / STROKE_STEP);
 		double best = FAR;
 
+		// Its start, should no point come nearer than FAR.
+		at[0] = a.a.x;
+		at[1] = a.a.y;
 		for (int i = 0; i <= n; i++) {
 			struct pcb_pt p = { a.a.x + ((a.b.x - a.a.x) * i / n),
 					    a.a.y + ((a.b.y - a.a.y) * i / n) };
