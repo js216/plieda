@@ -11148,14 +11148,14 @@ static void read_lines(struct reader *rd, FILE *f, struct page_read *ps)
 // Makes the lists of the parts, of room for one each.
 static void start_parts(struct reader *rd)
 {
-	rd->s->part = grow(NULL, 0, sizeof *rd->s->part);
-	rd->base = grow(NULL, 0, sizeof *rd->base);
-	rd->placed = grow(NULL, 0, sizeof *rd->placed);
-	rd->dead = grow(NULL, 0, sizeof *rd->dead);
-	rd->besides = grow(NULL, 0, sizeof *rd->besides);
-	rd->anchor_of = grow(NULL, 0, sizeof *rd->anchor_of);
-	rd->along_of = grow(NULL, 0, sizeof *rd->along_of);
-	rd->places = grow(NULL, 0, sizeof *rd->places);
+	rd->s->part = sch_alloc(sizeof *rd->s->part);
+	rd->base = sch_alloc(sizeof *rd->base);
+	rd->placed = sch_alloc(sizeof *rd->placed);
+	rd->dead = sch_alloc(sizeof *rd->dead);
+	rd->besides = sch_alloc(sizeof *rd->besides);
+	rd->anchor_of = sch_alloc(sizeof *rd->anchor_of);
+	rd->along_of = sch_alloc(sizeof *rd->along_of);
+	rd->places = sch_alloc(sizeof *rd->places);
 }
 
 int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
