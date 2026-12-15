@@ -364,7 +364,7 @@ static double rule_reach(const struct pcb *b)
 // Room in p (of *cap items of size) for item n.
 static void *ix_room(void *p, size_t n, size_t *cap, size_t size)
 {
-	if (n < *cap) {
+	if (p && n < *cap) {
 		return p;
 	}
 	*cap = *cap ? 2 * *cap : (size_t)16;
@@ -387,17 +387,22 @@ static int ix_finite(const double c[4])
 	       isfinite(c[3]);
 }
 
+// The cell, of n along the axis from o, of coordinate v: the nearest
+// for one off the grid.
+static size_t ix_cell(const struct pcb_index *ix, double v, double o, size_t n)
+{
+	return (size_t)fmax(0,
+			    fmin(floor((v - o) / ix->cell), (double)(n - 1)));
+}
+
 // The cells of box c, i0 j0 i1 j1, into r: the grid's nearest for a box
 // off it, so two boxes that overlap share a cell.
 static void ix_span(const struct pcb_index *ix, const double c[4], size_t r[4])
 {
-	for (int i = 0; i < BOX; i++) {
-		double o = i % 2 ? ix->y0 : ix->x0;
-		double last = (double)((i % 2 ? ix->ny : ix->nx) - 1);
-		double v = floor((c[i] - o) / ix->cell);
-
-		r[i] = (size_t)fmax(0, fmin(v, last));
-	}
+	r[0] = ix_cell(ix, c[0], ix->x0, ix->nx);
+	r[1] = ix_cell(ix, c[1], ix->y0, ix->ny);
+	r[2] = ix_cell(ix, c[2], ix->x0, ix->nx);
+	r[3] = ix_cell(ix, c[3], ix->y0, ix->ny);
 }
 
 // Lists item id of kind in the cells of box c.
