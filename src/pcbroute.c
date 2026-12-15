@@ -106,7 +106,7 @@
 // (pcb_stmt_home), a track statement again in a round round it whose kept
 // copper the block's track came too near; the other connections; the joins of pads with no room
 // for a via.  With -v each connection and via is told on stderr, and
-// the CPU time of each stage.
+// the CPU time and steps of the round and the time of each stage.
 //
 // A run routes one round: GROUP names the group of a block statement,
 // or board the board's round, in its section of the layout (the layout from
@@ -138,10 +138,11 @@
 #include <unistd.h>
 
 #define CELL 0.05 // The grid of the router.
-// The CPU time a round may take, in seconds: a round is to take
-// milliseconds, and one past this stops (pcbroute(1)).  Nothing raises
-// it.
-#define ROUND_BUDGET 2.0
+// The work a round may do, in search steps (about 2 s of CPU): a round
+// is to take milliseconds, and one past this stops (pcbroute(1)).
+// Work, not time, so that a round gives the same whatever the load.
+// Nothing raises it.
+#define ROUND_STEPS 7000000UL
 // The tries of a round whose connections find no way (tries).
 #define TRIES 4
 // How far past the box of an on statement's pins its track may run, for
@@ -234,8 +235,10 @@ enum {
 #define STRAIGHT_RUNS 8
 // The most ways round a jog tried (pcb_jog_ways).
 #define JOG_WAYS 32
-// The share of the round's budget past which no copper is tidied.
-#define TIDY_BUDGET 0.75
+// The share of the round's budget past which no copper is tidied, and
+// the steps a connection tidied counts for (about 1 ms of CPU).
+#define TIDY_SHARE 0.75
+#define TIDY_STEPS 3500UL
 enum {
 	LABEL_LEN = 1100, // Room for a part's label,
 	PAD_LABEL_LEN = 1200, // for a pad's,
@@ -436,8 +439,8 @@ struct router {
 	// Of each net, the pads that the areas of its net join, poured
 	// before the free connections (zone_joins): of each end of the
 	// net, an end of its group, the least once found (zone_find); NULL
-	// for a net no area poured joins.  And the CPU time the pours took,
-	// which is not of the budget.
+	// for a net no area poured joins.  And the CPU time the pours took
+	// (told with -v): the pours do no steps, so are not of the budget.
 	size_t **zg;
 	double poured;
 	// The areas poured for zg, by region (zone_joins), or NULL; the
@@ -464,19 +467,20 @@ struct router {
 	// A net is routed on trial (pair_room): its first fault ends it,
 	// and is not told, nor the net done.
 	int trial;
-	// The CPU time the round began at; whether it is past its budget,
-	// and then stops; its stage, and the stage it was in then; the
-	// searches' steps, to look at the time; the connections made; and
-	// the two that took longest, their time and what they are.
+	// The CPU time the round began at (told with -v only); the work done
+	// (steps: the searches' steps, and TIDY_STEPS a connection tidied);
+	// whether it is past its budget, and then stops; its stage, and the
+	// stage it was in then; the connections made; and the two that took
+	// the most steps, their steps and what they are.
 	double t0;
+	unsigned long steps;
 	int over;
 	const char *stage, *over_in;
-	unsigned pops;
 	size_t made;
-	// The connections and hops tried, and the time they took in all.
+	// The connections and hops tried, and the steps they took in all.
 	size_t tried;
-	double tried_t;
-	double slow_t[2];
+	unsigned long tried_n;
+	unsigned long slow_n[2];
 	char slow[2][STUCK_LEN / 4];
 };
 
@@ -489,10 +493,10 @@ static double cpu(void)
 	return (double)ts.tv_sec + ((double)ts.tv_nsec * 1e-9);
 }
 
-// Whether the round is past its budget: then it stops.
+// Whether the round is past its budget of work: then it stops.
 static int spent(struct router *rt)
 {
-	if (!rt->over && cpu() - rt->t0 - rt->poured > ROUND_BUDGET) {
+	if (!rt->over && rt->steps > ROUND_STEPS) {
 		rt->over = 1;
 		rt->over_in = rt->stage;
 	}
@@ -500,22 +504,22 @@ static int spent(struct router *rt)
 }
 
 // Notes that the connection of net n from pad a, told by its label, to
-// what (the words after "to") took t seconds, if it is of the two
-// slowest so far; with what NULL, a is the statement whose copper took
-// that long.
+// what (the words after "to") took t steps, if it is of the two that
+// took the most so far; with what NULL, a is the statement whose copper
+// took that many.
 static void note_slow(struct router *rt, int n, const char *a, const char *what,
-		      double t)
+		      unsigned long t)
 {
-	int k = t > rt->slow_t[0] ? 0 : 1;
+	int k = t > rt->slow_n[0] ? 0 : 1;
 
-	if (t <= rt->slow_t[1]) {
+	if (t <= rt->slow_n[1]) {
 		return;
 	}
 	if (!k) {
-		rt->slow_t[1] = rt->slow_t[0];
+		rt->slow_n[1] = rt->slow_n[0];
 		memcpy(rt->slow[1], rt->slow[0], sizeof rt->slow[1]);
 	}
-	rt->slow_t[k] = t;
+	rt->slow_n[k] = t;
 	if (!what) {
 		(void)snprintf(rt->slow[k], sizeof rt->slow[k],
 			       "%s, its statement %.400s,", rt->b.net[n].name,
@@ -1863,7 +1867,7 @@ static int search_to(struct router *rt, int *best)
 		int c = s / WAYS;
 		double e = estimate(rt, c);
 
-		if (!(++rt->pops & 0xfffU) && spent(rt)) {
+		if (!(++rt->steps & 0xfffUL) && spent(rt)) {
 			return -1;
 		}
 		if (rt->gb[c] && rt->cost[s] > 0) {
@@ -3015,12 +3019,12 @@ static void tell_neck(struct router *rt, const struct conn *cn, double w,
 // Joins pad a to pad b, as connect_once, at the widest of the
 // connection's width and its narrowings (neck_widths) that finds a way,
 // noting the narrowing; none once the round is past its budget; the
-// time it takes is noted (note_slow).
+// steps it takes are noted (note_slow).
 static int connect(struct router *rt, const struct conn *cn,
 		   const struct pcb_end *a, const struct pcb_end *b,
 		   const double *at)
 {
-	double t = cpu();
+	unsigned long t = rt->steps;
 	int ok = 0;
 	char la[PAD_LABEL_LEN];
 	double nw[NECK_TRIES];
@@ -3052,9 +3056,9 @@ static int connect(struct router *rt, const struct conn *cn,
 	}
 	rt->made += (size_t)ok;
 	rt->tried++;
-	rt->tried_t += cpu() - t;
+	rt->tried_n += rt->steps - t;
 	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
-	note_slow(rt, cn->net, la, pad_label(rt, b), cpu() - t);
+	note_slow(rt, cn->net, la, pad_label(rt, b), rt->steps - t);
 	return ok;
 }
 
@@ -3202,11 +3206,11 @@ static int connect_to_once(struct router *rt, const struct conn *cn,
 }
 
 // Joins pad a to the copper of am, as connect_to_once, but not once the
-// round is past its budget; the time it takes is noted (note_slow).
+// round is past its budget; the steps it takes are noted (note_slow).
 static int connect_to(struct router *rt, const struct conn *cn,
 		      const struct pcb_end *a, struct aims *am)
 {
-	double t = cpu();
+	unsigned long t = rt->steps;
 	int ok = 0;
 	char la[PAD_LABEL_LEN];
 	char to[PAD_LABEL_LEN + 20];
@@ -3239,11 +3243,11 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	}
 	rt->made += (size_t)ok;
 	rt->tried++;
-	rt->tried_t += cpu() - t;
+	rt->tried_n += rt->steps - t;
 	(void)snprintf(la, sizeof la, "%s", pad_label(rt, a));
 	(void)snprintf(to, sizeof to, "the copper of %s",
 		       pad_label(rt, am->to));
-	note_slow(rt, cn->net, la, to, cpu() - t);
+	note_slow(rt, cn->net, la, to, rt->steps - t);
 	return ok;
 }
 
@@ -3851,7 +3855,7 @@ static void track_stmt(struct router *rt, struct net_ends *ne,
 	char why[STUCK_LEN / 2] = "";
 	char *ka = NULL;
 	char *kb = NULL;
-	double t0 = cpu();
+	unsigned long t0 = rt->steps;
 	double w = NAN;
 	int ok = 0;
 	long l = -1;
@@ -3876,9 +3880,9 @@ static void track_stmt(struct router *rt, struct net_ends *ne,
 			track_fault(rt, st, si, why);
 		} else {
 			(void)snprintf(why, sizeof why,
-				       "the round took over %.0f s before it "
-				       "(pcbroute(1))",
-				       ROUND_BUDGET);
+				       "the round was past its budget of "
+				       "%lu steps before it (pcbroute(1))",
+				       ROUND_STEPS);
 			track_fault(rt, st, si, why);
 		}
 		ne->lost++;
@@ -3944,8 +3948,8 @@ static void track_stmt(struct router *rt, struct net_ends *ne,
 	}
 	ne->lost += !ok;
 	rt->tried++;
-	rt->tried_t += cpu() - t0;
-	note_slow(rt, ne->net, ka, kb, cpu() - t0);
+	rt->tried_n += rt->steps - t0;
+	note_slow(rt, ne->net, ka, kb, rt->steps - t0);
 	free(ka);
 	free(kb);
 	free(run);
@@ -5004,7 +5008,7 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 	char nets[STUCK_LEN / 4] = "";
 	char *ka = NULL;
 	char *kb = NULL;
-	double t0 = 0;
+	unsigned long t0 = 0;
 	int ok = u && hop_ends(rt, ne, st, u, e);
 
 	for (int k = u + 1; ok && k < end; k++) {
@@ -5055,9 +5059,9 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 	if (spent(rt)) {
 		return;
 	}
-	// Timed from here, the crossed nets' own connections told by
+	// Counted from here, the crossed nets' own connections told by
 	// themselves.
-	t0 = cpu();
+	t0 = rt->steps;
 	ka = pcb_pad_key(b, ne->e[e[0]].part, ne->e[e[0]].pad);
 	kb = pcb_pad_key(b, ne->e[e[1]].part, ne->e[e[1]].pad);
 	cn.w = pcb_pads_width(b, ne->net, ne->e[e[0]], ka, kb);
@@ -5221,9 +5225,9 @@ static void hop_net(struct router *rt, struct net_ends *ne,
 			(void)snprintf(words + len, sizeof words - len, "%s%s",
 				       k ? " " : "", st->w[k]);
 		}
-		note_slow(rt, ne->net, words, NULL, cpu() - t0);
+		note_slow(rt, ne->net, words, NULL, rt->steps - t0);
 		rt->tried++;
-		rt->tried_t += cpu() - t0;
+		rt->tried_n += rt->steps - t0;
 	}
 }
 
@@ -6740,13 +6744,13 @@ static void vias(struct router *rt, int n, int join)
 	for (size_t j = 0; j < rt->b.net[n].nend && !spent(rt); j++) {
 		const struct pcb_end *e = &rt->b.net[n].end[j];
 		char la[PAD_LABEL_LEN];
-		double t = cpu();
+		unsigned long t = rt->steps;
 
 		pad_via(rt, n, e, join);
 		(void)snprintf(la, sizeof la, "%s",
 			       rt->b.part[e->part].placed ? pad_label(rt, e) :
 							    "");
-		note_slow(rt, n, la, "its via", cpu() - t);
+		note_slow(rt, n, la, "its via", rt->steps - t);
 	}
 }
 
@@ -10163,7 +10167,8 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 // Tidies the round's copper, kept or laid anew, connection by
 // connection (tidy_link): a first pass, then passes cutting anew while
 // a cut changes, MITER_PASSES at most.  Stops short of the round's
-// budget: what is left is tidied in the next round.
+// budget (TIDY_SHARE of it, each connection tidied TIDY_STEPS): what is
+// left is tidied in the next round.
 static void tidy(struct router *rt)
 {
 	struct net_pads np;
@@ -10175,12 +10180,12 @@ static void tidy(struct router *rt)
 		size_t had = got[2];
 
 		for (size_t l = 0; l < rt->b.nlink; l++) {
-			if (cpu() - rt->t0 - rt->poured >
-			    TIDY_BUDGET * ROUND_BUDGET) {
+			if ((double)rt->steps > TIDY_SHARE * ROUND_STEPS) {
 				break;
 			}
 			if (may_tidy(rt, (long)l)) {
 				tidy_link(rt, &np, l, pass, got);
+				rt->steps += TIDY_STEPS;
 			}
 		}
 		recut = pass ? got[2] - had : 1;
@@ -10449,7 +10454,7 @@ static void zone_marks(const struct router *rt, size_t l,
 // round), round the copper laid so far, and marks in zg the pads each
 // joins, as pcbcheck(1) does (zone_marks): the free connections take
 // them as joined.  None is poured for a round with no such net; the
-// time the pours take is not of the budget.
+// pours do no steps, so are not of the budget.
 static void zone_joins(struct router *rt)
 {
 	struct pcb *b = &rt->b;
@@ -10888,35 +10893,36 @@ static void free_padnet(struct router *rt)
 }
 
 // Tells the fault of a round past its budget by the end of its stages
-// (stage, the CPU time each ended at): the copper made so far is kept,
-// the rest left, left nets not tried; the time of each stage; and the
-// two connections that took longest.  What follows the stages, the
-// faults and the areas as laid, is not of the budget.
-static void over_budget(struct router *rt, size_t left, const double *stage)
+// (stage, the steps done when each ended): the copper made so far is
+// kept, the rest left, left nets not tried; the steps of each stage;
+// and the two connections that took the most.  What follows the
+// stages, the faults and the areas as laid, is not of the budget.
+static void over_budget(struct router *rt, size_t left,
+			const unsigned long *stage)
 {
 	char slow[STUCK_LEN] = "";
 
 	if (!rt->over) {
 		return;
 	}
-	for (int k = 0; k < 2 && rt->slow_t[k] > 0; k++) {
+	for (int k = 0; k < 2 && rt->slow_n[k] > 0; k++) {
 		size_t len = strlen(slow);
 
 		(void)snprintf(slow + len, sizeof slow - len,
-			       "%s%s took %.2f s", k ? "; " : "", rt->slow[k],
-			       rt->slow_t[k]);
+			       "%s%s took %lu steps", k ? "; " : "",
+			       rt->slow[k], rt->slow_n[k]);
 	}
 	pcb_error(&rt->b, 0,
-		  "the round of %s took over %.0f s, in its stage %s (keep "
-		  "%.2f s, vias %.2f s, statement tracks %.2f s, free "
-		  "connections %.2f s); %zu connections made of %zu tried in "
-		  "%.2f s, %zu nets not routed: a round is to take "
+		  "the round of %s passed its budget of %lu steps, in its "
+		  "stage %s (keep %lu steps, vias %lu, statement tracks %lu, "
+		  "free connections %lu); %zu connections made of %zu tried "
+		  "in %lu steps, %zu nets not routed: a round is to take "
 		  "milliseconds: lay out smaller blocks, or say the way (path, "
 		  "pass, on) of the connections that search long: %s",
-		  rt->scope ? rt->scope : "the board", ROUND_BUDGET,
-		  rt->over_in, stage[0] - rt->t0, stage[1] - stage[0],
-		  stage[2] - stage[1], stage[3] - stage[2], rt->made, rt->tried,
-		  rt->tried_t, left, *slow ? slow : "none was slow alone");
+		  rt->scope ? rt->scope : "the board", ROUND_STEPS, rt->over_in,
+		  stage[0], stage[1] - stage[0], stage[2] - stage[1],
+		  stage[3] - stage[2], rt->made, rt->tried, rt->tried_n, left,
+		  *slow ? slow : "none was slow alone");
 	// Each pad of a plane's net the stop left with no way to its plane
 	// is a fault of its own: a connection lost is never silent.
 	for (size_t n = 0; n < rt->b.nnet; n++) {
@@ -11306,6 +11312,7 @@ static int pass(const struct pcb_run *r)
 	int status = 0;
 	int vias_made = 0;
 	double stage[4] = { 0, 0, 0, 0 };
+	unsigned long steps[4] = { 0, 0, 0, 0 };
 
 	rt->t0 = cpu();
 	rt->stage = "keep";
@@ -11403,15 +11410,18 @@ static int pass(const struct pcb_run *r)
 	outer_copper(rt);
 	net_order(rt, order);
 	stage[0] = cpu();
+	steps[0] = rt->steps;
 	rt->stage = "vias";
 	decap_tracks(rt);
 	plane_vias(rt, order, 0);
 	on_vias(rt);
 	vias_made = !spent(rt);
 	stage[1] = cpu();
+	steps[1] = rt->steps;
 	rt->stage = "statement tracks";
 	stmt_tracks(rt);
 	stage[2] = cpu();
+	steps[2] = rt->steps;
 	rt->stage = "free connections";
 	zone_joins(rt);
 	left = route_all(rt, order);
@@ -11422,6 +11432,7 @@ static int pass(const struct pcb_run *r)
 	lost_faults(rt);
 	(void)spent(rt);
 	stage[3] = cpu();
+	steps[3] = rt->steps;
 	if (vias_made) {
 		by_faults(rt);
 	}
@@ -11434,13 +11445,15 @@ static int pass(const struct pcb_run *r)
 	layer_hints(rt);
 	hints_told(rt, words);
 	tell_lock(rt, words);
-	over_budget(rt, left, stage);
+	over_budget(rt, left, steps);
 	if (rt->all->verbose) {
 		(void)fprintf(stderr, "%s: %zu connections made anew\n",
 			      rt->b.file, nfresh);
-		(void)fprintf(stderr, "%s: the round of %s took %.3f s CPU\n",
+		(void)fprintf(stderr,
+			      "%s: the round of %s took %.3f s CPU, %lu "
+			      "steps\n",
 			      rt->b.file, rt->scope ? rt->scope : "the board",
-			      cpu() - rt->t0);
+			      cpu() - rt->t0, rt->steps);
 		(void)fprintf(stderr,
 			      "%s: its stages: keep %.3f s, vias %.3f s, "
 			      "statement tracks %.3f s, free connections "

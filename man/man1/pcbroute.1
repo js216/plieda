@@ -123,7 +123,7 @@ Copper); else a try that does no better than the best before it is
 the last; the
 try with the fewest faults, the first of those, is written, and a note names the nets a winning retry laid
 first.
-Each try has the round's time.
+Each try has the round's budget.
 A connection of a net with a least width (pcb(5), width NET W min M)
 that finds no way at W is laid narrower, as pcb(5) Widths says, before
 it is a fault.
@@ -135,24 +135,29 @@ keeps none of it, so running the round again gives what it gives from
 no copper of those nets.
 A net with a pin on a part with no place waits unrouted; the parts of
 a round with no place are one fault.
-A round may take 2 s of CPU time to the end of its free connections,
-but for the areas poured, a limit nothing raises; past it the round
-stops, writes what it made, and names the time of each stage and the
-slow connections: lay out smaller blocks, or give their way by path,
-pass or on.
+A round has a budget of work to the end of its free connections:
+7000000 search steps (about 2 s of CPU), each connection tidied
+counting 3500; the areas poured are not of it, and nothing raises it.
+It counts work, not time, so the same input gives the same output
+whatever the load.
+Tidying stops at three quarters of the budget; what is left is tidied
+in the next round.
+Past the budget the round stops, writes what it made, and names the
+steps of each stage and the connections that took the most: lay out
+smaller blocks, or give their way by path, pass or on.
 With
 .B \-v
 each net, via, decoupling join laid as a stub and a 45, kept
 connection laid anew or kept unsquare, round's runs taken off, corners
-cut and cuts laid anew concentric, and round's time, of it the areas
-poured, is told on stderr.
+cut and cuts laid anew concentric, and round's CPU time and steps, the
+time of each stage and of the areas poured, is told on stderr.
 A copy is not routed but copied from its source.
 .SH DIAGNOSTICS
 Each fault is a line, FILE: net NAME:, then what failed and the
 answers, plainest first: no way (move, pass, hop, last on LAYER PIN
 PIN), no room for a via, copper not laid, a track statement not laid,
 a via in no region, a connection lost to a block, a pair with no room,
-a part with no place, a round over 2 s.
+a part with no place, a round past its budget.
 A pass of a net that found no way is named only if the net, its
 copper laid so far kept, joins whole without it on trial.
 A net in the way that was laid before in the round, or by a block's
