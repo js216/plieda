@@ -98,6 +98,14 @@ Each connection keeps clearance and the edge rule, stays out of pass
 strips, clear courtyards and, for other nets, screw keep-outs
 .RI ( pcbfp (5)),
 and is tested by the checker's rules before it is kept.
+Copper that would leave a pad in a zone of another net on its layer
+joined by fewer than rule spokes, where as many joined without it
+(a starved thermal,
+.IR pcbcheck (1)),
+is not laid: for the rest of the round that pad's relief, grown by
+twice rule spokewidth, is closed to the tracks of other nets, and the
+connection is searched again, eight times at most; tidying lays no
+such copper either.
 Long connections are searched on coarse cells, so a gap with less room
 to spare than a cell (the fault tells it) may be missed.
 The router never chooses a layer or hops by itself; but of a signal

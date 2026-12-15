@@ -301,6 +301,11 @@ struct aims {
 // A pass under way: what lasts over the passes; the board and the
 // library of its footprints; the group routed alone, or NULL; the net of
 // each pad of each part, worked out once; and the search.
+// A pad of part q, pad k, whose spokes to region r a way starved.
+struct guard {
+	size_t q, k, r;
+};
+
 struct router {
 	struct across *all;
 	struct pcb b;
@@ -482,6 +487,13 @@ struct router {
 	unsigned long tried_n;
 	unsigned long slow_n[2];
 	char slow[2][STUCK_LEN / 4];
+	// The pads a way of another net starved of spokes (starves): their
+	// reliefs are closed to the tracks of other nets for the rest of
+	// the round (window_guards); guarded is set when one is added, so
+	// the connection is searched again (connect_guarded).
+	struct guard *guard;
+	size_t nguard;
+	int guarded;
 };
 
 // The CPU time of the process, in seconds.
@@ -952,6 +964,43 @@ static void window_closed(struct router *rt, const struct conn *cn,
 	}
 }
 
+// The box of the relief of pad k of part q, its spokes and the copper
+// they reach: the pad's box grown by rule thermalgap and twice rule
+// spokewidth.
+static void relief_box(const struct pcb *b, size_t q, size_t k, double box[4])
+{
+	struct pcb_spot s;
+	double m = 0;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	m = (fmax(s.w, s.h) / 2) + b->thermalgap + (2 * b->spokewidth);
+	box[0] = s.x - m;
+	box[1] = s.y - m;
+	box[2] = s.x + m;
+	box[3] = s.y + m;
+}
+
+// Marks the reliefs of the pads guarded (struct router: guard) on the
+// layer of cn, of a zone of another net, kept clear of its track.
+static void window_guards(struct router *rt, const struct conn *cn,
+			  const struct win_of *wo)
+{
+	for (size_t i = 0; i < rt->nguard; i++) {
+		const struct guard *g = &rt->guard[i];
+		const struct pcb_region *r = &rt->b.region[g->r];
+		struct mark mk = { { 0 },
+				   0,
+				   hypot(cn->w / 2, wo->h) + rt->b.clearance +
+					   SNAP };
+
+		if (r->net == cn->net || r->layer != cn->layer) {
+			continue;
+		}
+		relief_box(&rt->b, g->q, g->k, mk.box);
+		mark_box(rt, &mk);
+	}
+}
+
 // Marks the rule areas forbidding the track of cn (pcb_in_rulearea),
 // but the ways in through them to the pads of its net.
 static void window_ruleareas(struct router *rt, const struct conn *cn,
@@ -1061,6 +1110,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	window_npth(rt, cn, &wo);
 	window_copper(rt, cn, &wo);
 	window_closed(rt, cn, &wo);
+	window_guards(rt, cn, &wo);
 	window_ruleareas(rt, cn, &wo);
 	window_edge(rt, cn->w);
 }
@@ -2344,9 +2394,125 @@ static void unzone(struct router *rt)
 	pcb_free_areas(&rt->b, a);
 }
 
+// Whether track t of connection l starves pad g->k of part g->q of
+// spokes to region g->r (starves).
+static int starves_pad(struct router *rt, long l, const struct pcb_track *t,
+		       const struct guard *g)
+{
+	struct pcb *b = &rt->b;
+	const struct pcb_region *r = &b->region[g->r];
+	double box[4];
+	double m = (t->w / 2) + b->clearance;
+	int near = 0;
+	int all = 0;
+	int was = 0;
+
+	if (!pcb_spoked(b, r, g->q, g->k)) {
+		return 0;
+	}
+	relief_box(b, g->q, g->k, box);
+	for (size_t j = 1; !near && j < t->n; j++) {
+		const double *a = t->xy + (2 * j) - 2;
+
+		near = fmin(a[0], a[2]) - m < box[2] &&
+		       fmax(a[0], a[2]) + m > box[0] &&
+		       fmin(a[1], a[3]) - m < box[3] &&
+		       fmax(a[1], a[3]) + m > box[1];
+	}
+	if (!near ||
+	    pcb_spokes_joined(b, r, NULL, g->q, g->k, &all) >= b->spokes ||
+	    all < 0) {
+		return 0;
+	}
+	// The copper of l on no layer: as it was without it.
+	for (size_t i = 0; i < b->ntrack; i++) {
+		if (b->track_[i].link == l) {
+			b->track_[i].layer += (int)b->nlayer;
+		}
+	}
+	was = pcb_spokes_joined(b, r, NULL, g->q, g->k, &all);
+	for (size_t i = 0; i < b->ntrack; i++) {
+		if (b->track_[i].link == l) {
+			b->track_[i].layer -= (int)b->nlayer;
+		}
+	}
+	return was >= b->spokes;
+}
+
+// Whether the copper of connection l starves a pad of a zone of another
+// net on its layer of spokes, as pcbcheck(1) finds a starved thermal
+// (pcb_spokes_joined, of the zone poured round the pad): fewer than
+// rule spokes join it, and as many joined without the copper.  The
+// first such pad, and its zone, into *g.
+static int starves(struct router *rt, long l, struct guard *g)
+{
+	struct pcb *b = &rt->b;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t ri = 0; t->link == l && ri < b->nregion; ri++) {
+			const struct pcb_region *r = &b->region[ri];
+
+			if (r->open || r->net < 0 || r->net == t->net ||
+			    r->layer != t->layer) {
+				continue;
+			}
+			for (size_t q = 0; q < b->npart; q++) {
+				const struct pcb_part *p = &b->part[q];
+
+				for (size_t k = 0;
+				     p->placed && p->fp && k < p->fp->npad;
+				     k++) {
+					*g = (struct guard){ q, k, ri };
+					if (starves_pad(rt, l, t, g)) {
+						return 1;
+					}
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+// Tells in stuck that the copper of the connection cn from the pad of
+// key ka to that of kb starves pad g of spokes (starves), so it is not
+// laid.
+static void tell_starved(struct router *rt, const struct conn *cn,
+			 const char *ka, const char *kb, const struct guard *g)
+{
+	const struct pcb_part *p = &rt->b.part[g->q];
+
+	(void)snprintf(rt->stuck, sizeof rt->stuck,
+		       "the copper from %s to %s on %s, %.3f wide, is not "
+		       "laid: it starves the thermal of pad %s.%s (%s) to %s "
+		       "of spokes, fewer than rule spokes %d; try: move the "
+		       "part or what is in the way",
+		       ka, kb, rt->b.layer[cn->layer].name, cn->w, p->name,
+		       p->fp->pad[g->k].name, pcb_ref(p), rt->b.region[g->r].by,
+		       rt->b.spokes);
+	rt->stuck_cell = 0;
+}
+
+// Guards pad g (struct router: guard), if it is not yet, and marks the
+// connection to be searched again.
+static void guard(struct router *rt, const struct guard *g)
+{
+	for (size_t i = 0; i < rt->nguard; i++) {
+		if (rt->guard[i].q == g->q && rt->guard[i].k == g->k &&
+		    rt->guard[i].r == g->r) {
+			return;
+		}
+	}
+	rt->guard = pcb_grow(rt->guard, rt->nguard, sizeof *rt->guard);
+	rt->guard[rt->nguard++] = *g;
+	rt->guarded = 1;
+}
+
 static int add_link_track(struct router *rt, const struct conn *cn,
 			  const char *ka, const char *kb, struct path all)
 {
+	struct guard g;
 	int l = pcb_add_link(&rt->b, cn->net, ka, kb, cn->w);
 	struct pcb_track t;
 	struct pcb_breach br;
@@ -2363,6 +2529,12 @@ static int add_link_track(struct router *rt, const struct conn *cn,
 	if (!pcb_link_legal(&rt->b, l, !alone(rt), &br)) {
 		tell_illegal(rt, cn, ka, kb, &br);
 		rip(rt, cn->net, l);
+		return -1;
+	}
+	if (starves(rt, l, &g)) {
+		tell_starved(rt, cn, ka, kb, &g);
+		rip(rt, cn->net, l);
+		guard(rt, &g);
 		return -1;
 	}
 	return l;
@@ -3064,6 +3236,30 @@ static void tell_neck(struct router *rt, const struct conn *cn, double w,
 		      rt->b.net[cn->net].minwidth, cn->w, was);
 }
 
+// The most times a connection is searched again round the pads its ways
+// starved (connect_guarded).
+#define GUARD_TRIES 8
+
+// Joins pad a to pad b as connect_once, searched again while a way
+// found starves a pad newly guarded (starves), GUARD_TRIES times at
+// most.
+static int connect_guarded(struct router *rt, const struct conn *cn,
+			   const struct pcb_end *a, const struct pcb_end *b,
+			   const double *at)
+{
+	int ok = 0;
+
+	for (int i = 0; !ok && i < GUARD_TRIES; i++) {
+		rt->guarded = 0;
+		ok = connect_once(rt, cn, a, b, at);
+		if (!rt->guarded) {
+			break;
+		}
+	}
+	rt->guarded = 0;
+	return ok;
+}
+
 // Joins pad a to pad b, as connect_once, at the widest of the
 // connection's width and its narrowings (neck_widths) that finds a way,
 // noting the narrowing; none once the round is past its budget; the
@@ -3083,7 +3279,7 @@ static int connect(struct router *rt, const struct conn *cn,
 	if (spent(rt)) {
 		return 0;
 	}
-	ok = connect_once(rt, cn, a, b, at);
+	ok = connect_guarded(rt, cn, a, b, at);
 	nn = ok ? 0 : neck_widths(rt, cn, nw);
 	if (nn) {
 		char *was = pcb_strdup(rt->stuck);
@@ -3092,7 +3288,7 @@ static int connect(struct router *rt, const struct conn *cn,
 			struct conn c = *cn;
 
 			c.w = nw[i];
-			ok = connect_once(rt, &c, a, b, at);
+			ok = connect_guarded(rt, &c, a, b, at);
 			if (ok) {
 				tell_neck(rt, cn, nw[i], was);
 			}
@@ -3253,6 +3449,24 @@ static int connect_to_once(struct router *rt, const struct conn *cn,
 	return 1;
 }
 
+// Joins pad a to the copper of am as connect_to_once, searched again
+// while a way found starves a pad newly guarded, as connect_guarded.
+static int connect_to_guarded(struct router *rt, const struct conn *cn,
+			      const struct pcb_end *a, struct aims *am)
+{
+	int ok = 0;
+
+	for (int i = 0; !ok && i < GUARD_TRIES; i++) {
+		rt->guarded = 0;
+		ok = connect_to_once(rt, cn, a, am);
+		if (!rt->guarded) {
+			break;
+		}
+	}
+	rt->guarded = 0;
+	return ok;
+}
+
 // Joins pad a to the copper of am, as connect_to_once, but not once the
 // round is past its budget; the steps it takes are noted (note_slow).
 static int connect_to(struct router *rt, const struct conn *cn,
@@ -3270,7 +3484,7 @@ static int connect_to(struct router *rt, const struct conn *cn,
 	if (spent(rt)) {
 		return 0;
 	}
-	ok = connect_to_once(rt, cn, a, am);
+	ok = connect_to_guarded(rt, cn, a, am);
 	nn = ok ? 0 : neck_widths(rt, cn, nw);
 	if (nn) {
 		char *was = pcb_strdup(rt->stuck);
@@ -3279,7 +3493,7 @@ static int connect_to(struct router *rt, const struct conn *cn,
 			struct conn c = *cn;
 
 			c.w = nw[i];
-			ok = connect_to_once(rt, &c, a, am);
+			ok = connect_to_guarded(rt, &c, a, am);
 			if (ok) {
 				tell_neck(rt, cn, nw[i], was);
 			}
@@ -10152,13 +10366,15 @@ static int tidier(const struct router *rt, size_t l,
 // moving a run out (push_track), and the corners that leaves cut; in
 // later passes each cut cut anew concentric with the one inside it
 // (recut_track).  The connection is then held to every rule of its
-// copper as a whole (pcb_link_legal), and each track to no more sharp
+// copper as a whole (pcb_link_legal) and to starve no pad of spokes
+// (starves), and each track to no more sharp
 // turns or short runs (no_worse), else laid back as it was.  Adds the
 // runs taken off, the corners cut, those cut anew, the jogs gone and
 // the runs laid on others to got.
 static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 		      int pass, size_t got[5])
 {
+	struct guard g;
 	struct pcb_track *was = NULL;
 	size_t nwas = 0;
 	size_t did[4] = { 0, 0, 0, 0 };
@@ -10189,7 +10405,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	}
 	if ((did[0] || did[1] || did[2] || did[3]) &&
 	    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
-	     !tidier(rt, l, was))) {
+	     !tidier(rt, l, was) || starves(rt, (long)l, &g))) {
 		size_t k = 0;
 
 		for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -11538,6 +11754,7 @@ static int pass(const struct pcb_run *r)
 	free(rt->first);
 	free((void *)rt->hint_w0);
 	free(rt->failed_at);
+	free(rt->guard);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}
