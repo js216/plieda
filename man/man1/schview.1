@@ -87,6 +87,14 @@ after its pin), and
 .B path
 .I "X Y X Y ..."
 (its points along the drawing, in points).
+A click on a wire, a dot, a pin's end or a net's name (not on a flag)
+selects too the straight segment of that path nearest the click, drawn
+in amber (a darker red in the light view), and a fourth line
+follows:
+.B segment
+.I "K X0 Y0 X1 Y1"
+(its number along the path, from 1, and its two ends, as in
+.BR path ).
 A click on a printed text of the source, a group's text statement or a
 field of the title block (a title or field statement; not the file or
 page filled in), out of any part and net, selects that text alone,
@@ -268,6 +276,7 @@ pins C102.1 C103.1 U101.3 U102.1
 wire power_test.sch:251 supply +5V at cdec.1
 ends C108.1 global:+5V
 path 192.820 259.300 192.820 266.500 164.020 266.500
+segment 2 192.820 266.500 164.020 266.500
 .fi
 and a part, a net and a title text together:
 .PP
@@ -364,7 +373,7 @@ note: its marker goes.
 For example:
 .PP
 .nf
-note 1 add 2026-12-14T22:13:43Z page 1 at 307.875 650.249 sel net +5V ; pins C102.1 U101.3 U102.1 ; wire power_test.sch:87 resistor rled 1.00K down from u.OUT ; ends R101.1 U101.3 ; path 319.170 633.700 319.170 648.100 268.770 648.100 text "this wire should be straight"
+note 1 add 2026-12-14T22:13:43Z page 1 at 307.875 650.249 sel net +5V ; pins C102.1 U101.3 U102.1 ; wire power_test.sch:87 resistor rled 1.00K down from u.OUT ; ends R101.1 U101.3 ; path 319.170 633.700 319.170 648.100 268.770 648.100 ; segment 2 319.170 648.100 268.770 648.100 text "this wire should be straight"
 note 2 add 2026-12-14T22:13:46Z page 1 at 855.300 91.875 under none text "empty corner: \e"quoted\e" \e\eback"
 note 1 edit 2026-12-14T22:13:53Z page 1 at 307.875 650.249 sel select fixture.power.local.dfeed text "this wire should be level"
 note 2 delete 2026-12-14T22:15:28Z page 1 at 855.300 91.875

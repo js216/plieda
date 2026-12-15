@@ -23,7 +23,9 @@
 // (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout, then
 // "pins PIN..." of its wires (vec(5) wire records), and the nearest
 // wire of the net, yellow, by its statement, ends and path: "wire
-// FILE:LINE TEXT", "ends END END" and "path X Y ...".  A click on a
+// FILE:LINE TEXT", "ends END END" and "path X Y ..."; and the straight
+// segment of that path nearest the click, amber: "segment K X0
+// Y0 X1 Y1", K counted from 1.  A click on a
 // text of a source bracket (vec(5): a group's text statement, a field
 // of the title block) out of parts and nets selects it alone, yellow,
 // and prints "text FILE:LINE TEXT".  A click with Ctrl takes what a
@@ -107,17 +109,20 @@ enum {
 static const double khaki[3] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0 };
 static const double magenta[3] = { 1, 0x80 / 255.0, 1 };
 static const double orange[3] = { 1, 0xb0 / 255.0, 0x60 / 255.0 };
-// Yellow (#FFE040) for the wire clicked, over its net's light cyan.
+// Yellow (#FFE040) for the wire clicked, over its net's light cyan, and
+// amber (#FFB000) for the segment of it clicked.
 static const double yellow[3] = { 1, 0xe0 / 255.0, 0x40 / 255.0 };
+static const double amber[3] = { 1, 0xb0 / 255.0, 0 };
 // In a light view: the text and the frame black as the rest, the notes
 // a dark khaki (#77775A), the note open purple (#B000B0), the parts it
-// speaks of dark orange (#D06000), the wire clicked red (#E00000) over
-// its net's blue (#0050E0).
+// speaks of dark orange (#D06000), the wire clicked red (#E00000), its
+// segment clicked dark red (#900000), over its net's blue (#0050E0).
 static const double dark_khaki[3] = { 0x77 / 255.0, 0x77 / 255.0,
 				      0x5a / 255.0 };
 static const double purple[3] = { 0xb0 / 255.0, 0, 0xb0 / 255.0 };
 static const double dark_orange[3] = { 0xd0 / 255.0, 0x60 / 255.0, 0 };
 static const double red[3] = { 0xe0 / 255.0, 0, 0 };
+static const double dark_red[3] = { 0x90 / 255.0, 0, 0 };
 static const double blue[3] = { 0, 0x50 / 255.0, 0xe0 / 255.0 };
 
 static const char *const help[] = {
@@ -220,11 +225,13 @@ struct about {
 // wire in its own), a text of the source (a its index, b 0).
 enum { ITEM_NET, ITEM_TEXT };
 
-// What the viewer keeps of an item: the wire of a net (-1 none), and
-// the drawing of the wire or the text, yellow (NULL none).
+// What the viewer keeps of an item: the wire of a net (-1 none) and the
+// straight segment of its path clicked (from point seg to the next, -1
+// none), the drawing of the wire or the text, yellow, and of the
+// segment, amber (NULL none).
 struct own {
-	long wire;
-	struct vg_file *f;
+	long wire, seg;
+	struct vg_file *f, *sf;
 };
 
 // The sheet shown: the viewer; its file; the pages, each read from its
@@ -507,6 +514,14 @@ static void wire_color(struct vg *vg, const struct vg_run *r)
 	vg_color(&sv->vg, sv->vg.light ? red : yellow, 1);
 }
 
+static void seg_color(struct vg *vg, const struct vg_run *r)
+{
+	struct schv *sv = vg->user;
+
+	(void)r;
+	vg_color(&sv->vg, sv->vg.light ? dark_red : amber, 1);
+}
+
 // A drawing of records, from a temporary file, for an item selected.
 static struct vg_file *drawn(struct schv *sv, FILE *out)
 {
@@ -522,8 +537,10 @@ static struct vg_file *drawn(struct schv *sv, FILE *out)
 	return f;
 }
 
-// The drawing of wire wr, as its line.
-static struct vg_file *wire_drawn(struct schv *sv, const struct wire *wr)
+// The drawing of wire wr, as its line, from point k0 of its path to
+// point k1 (k1 past it).
+static struct vg_file *wire_drawn(struct schv *sv, const struct wire *wr,
+				  size_t k0, size_t k1)
 {
 	FILE *out = tmpfile();
 
@@ -532,7 +549,7 @@ static struct vg_file *wire_drawn(struct schv *sv, const struct wire *wr)
 	}
 	// An error of a write shows as the file is read back.
 	(void)fprintf(out, "line %.3f", wr->w);
-	for (size_t k = 0; k < wr->n; k++) {
+	for (size_t k = k0; k < k1; k++) {
 		(void)fprintf(out, " %.3f %.3f", wr->xy[2 * k],
 			      wr->xy[(2 * k) + 1]);
 	}
@@ -566,6 +583,9 @@ static void draw_items(struct schv *sv)
 
 		if (o->f && page == sv->now) {
 			vg_draw(&sv->vg, o->f, all, wire_color);
+		}
+		if (o->sf && page == sv->now) {
+			vg_draw(&sv->vg, o->sf, all, seg_color);
 		}
 	}
 }
@@ -861,6 +881,29 @@ static long wire_at(const struct schv *sv, int n, double x, double y)
 	return best;
 }
 
+// The straight segment of the path of wire wire (-1 none) nearest
+// (x, y), from its point k to point k + 1, of two as near the first;
+// -1 for none.
+static long seg_at(const struct schv *sv, long wire, double x, double y)
+{
+	long best = -1;
+	double bd = FAR;
+
+	for (size_t k = 0; wire >= 0 && k + 1 < sv->wires[wire].n; k++) {
+		struct wire one = sv->wires[wire];
+		double d = NAN;
+
+		one.xy += 2 * k;
+		one.n = 2;
+		d = wire_dist(&one, x, y);
+		if (d < bd - PIN_TOL) {
+			best = (long)k;
+			bd = d;
+		}
+	}
+	return best;
+}
+
 // Compares two pins, a run of digits by its number (U1.9 before
 // U1.10).
 static int pin_cmp(const void *pa, const void *pb)
@@ -902,8 +945,9 @@ static int pin_cmp(const void *pa, const void *pb)
 // Prints net n selected, net NAME (vg_report_net), then pins and the
 // pins of its wires on every page (REF.PIN, a flag's aside), in order;
 // and of its wire selected, if any (not -1): wire FILE:LINE TEXT, ends
-// END END and path X Y ....
-static void report_net(struct schv *sv, int n, long wire)
+// END END and path X Y ...; and of its segment seg clicked, if any (not
+// -1): segment K X0 Y0 X1 Y1, K counted from 1 along the path.
+static void report_net(struct schv *sv, int n, long wire, long seg)
 {
 	const char **pin = NULL;
 	size_t np = 0;
@@ -943,6 +987,12 @@ static void report_net(struct schv *sv, int n, long wire)
 		}
 		vg_say(&sv->vg, "\n");
 	}
+	if (wire >= 0 && seg >= 0) {
+		const double *p = &sv->wires[wire].xy[2 * seg];
+
+		vg_say(&sv->vg, "segment %ld %.3f %.3f %.3f %.3f\n", seg + 1,
+		       p[0], p[1], p[2], p[3]);
+	}
 }
 
 // The text a text record r prints, past its numbers.
@@ -954,9 +1004,10 @@ static const char *rec_text(const char *r)
 	return r + at;
 }
 
-// Net n into the selection, its wire wire (-1 none) yellow; with flip,
-// out of it if in.  A net of none (-1) is none.
-static void net_put(struct schv *sv, int n, long wire, int flip)
+// Net n into the selection, its wire wire (-1 none) yellow, the segment
+// seg of it clicked (-1 none) amber; with flip, out of it if in.
+// A net of none (-1) is none.
+static void net_put(struct schv *sv, int n, long wire, long seg, int flip)
 {
 	long k = vg_item_find(&sv->vg, ITEM_NET, n, 0);
 	const char *name = n >= 0 ? vg_net_name(&sv->vg, n) : "";
@@ -977,7 +1028,13 @@ static void net_put(struct schv *sv, int n, long wire, int flip)
 		fail("out of memory", 0);
 	}
 	o->wire = wire;
-	o->f = wire >= 0 ? wire_drawn(sv, &sv->wires[wire]) : NULL;
+	o->seg = wire >= 0 ? seg : -1;
+	o->f = wire >= 0 ?
+		       wire_drawn(sv, &sv->wires[wire], 0, sv->wires[wire].n) :
+		       NULL;
+	o->sf = o->seg >= 0 ? wire_drawn(sv, &sv->wires[wire], (size_t)seg,
+					 (size_t)seg + 2) :
+			      NULL;
 	// CLASS:NET, or NET for a net of no class.
 	(void)snprintf(line, size, "%s%s%s", c ? c : "", c ? ":" : "", name);
 	vg_item_add(&sv->vg, ITEM_NET, n, 0, name, line, o);
@@ -1006,7 +1063,7 @@ static void text_put(struct schv *sv, size_t i, int flip)
 	if (!o || !line) {
 		fail("out of memory", 0);
 	}
-	o->wire = -1;
+	o->wire = o->seg = -1;
 	o->f = text_drawn(sv, i);
 	(void)snprintf(line, size, "%s  %s", t->src, text);
 	vg_item_add(&sv->vg, ITEM_TEXT, (long)i, 0, t->src, line, o);
@@ -1024,7 +1081,7 @@ static void tell(struct vg *vg, const struct vg_item *it)
 	if (it->kind == ITEM_NET) {
 		const struct own *o = it->own;
 
-		report_net(sv, (int)it->a, o->wire);
+		report_net(sv, (int)it->a, o->wire, o->seg);
 	} else {
 		report_item(sv, (size_t)it->a);
 	}
@@ -1047,6 +1104,10 @@ static void item_free(struct vg *vg, struct vg_item *it)
 		vg_free(vg, o->f);
 		free(o->f);
 	}
+	if (o && o->sf) {
+		vg_free(vg, o->sf);
+		free(o->sf);
+	}
 	free(o);
 }
 
@@ -1067,7 +1128,7 @@ static int flag_click(struct schv *sv, double x, double y, double tol)
 			int n = vg_net(&sv->vg, f->net);
 
 			vg_select(&sv->vg, -1);
-			net_put(sv, n, wire_at(sv, n, f->x, f->y), 0);
+			net_put(sv, n, wire_at(sv, n, f->x, f->y), -1, 0);
 			report(sv);
 		} else if (at == 0) {
 			size_t p = first_other(sv, f);
@@ -1217,9 +1278,10 @@ static int click(struct vg *vg, int px, int py)
 	}
 	i = hit_at(sv, x, y, tol);
 	if (i < sv->nhits) {
+		long wire = wire_at(sv, sv->hits[i].net, x, y);
+
 		vg_select(&sv->vg, -1);
-		net_put(sv, sv->hits[i].net, wire_at(sv, sv->hits[i].net, x, y),
-			0);
+		net_put(sv, sv->hits[i].net, wire, seg_at(sv, wire, x, y), 0);
 		report(sv);
 		return 1;
 	}
@@ -1251,14 +1313,16 @@ static int toggle(struct vg *vg, int px, int py)
 		int n = vg_net(vg, sv->flags[f].net);
 
 		net_put(sv, n, wire_at(sv, n, sv->flags[f].x, sv->flags[f].y),
-			1);
+			-1, 1);
 	} else if (f >= 0) {
 		return 1;
 	} else if (pick(vg, w.x, w.y, tol) >= 0) {
 		return 0;
 	} else if ((i = hit_at(sv, w.x, w.y, tol)) < sv->nhits) {
-		net_put(sv, sv->hits[i].net,
-			wire_at(sv, sv->hits[i].net, w.x, w.y), 1);
+		long wire = wire_at(sv, sv->hits[i].net, w.x, w.y);
+
+		net_put(sv, sv->hits[i].net, wire, seg_at(sv, wire, w.x, w.y),
+			1);
 	} else if ((i = item_at(sv, w.x, w.y, tol)) < sv->nitems) {
 		text_put(sv, i, 1);
 	}
@@ -1300,7 +1364,7 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 			continue;
 		}
 		seen[wr->net] = 1;
-		net_put(sv, wr->net, (long)i, flip);
+		net_put(sv, wr->net, (long)i, -1, flip);
 	}
 	free(seen);
 	for (size_t i = 0; i < sv->nitems; i++) {
@@ -1324,6 +1388,7 @@ static int under(struct vg *vg, int px, int py)
 	long f = flag_at(sv, w, tol, &at);
 	int net = -1;
 	long wire = -1;
+	long seg = -1;
 	size_t i;
 
 	if (f >= 0 && sv->flags[f].port) {
@@ -1337,13 +1402,14 @@ static int under(struct vg *vg, int px, int py)
 	} else if ((i = hit_at(sv, w.x, w.y, tol)) < sv->nhits) {
 		net = sv->hits[i].net;
 		wire = wire_at(sv, net, w.x, w.y);
+		seg = seg_at(sv, wire, w.x, w.y);
 	} else {
 		if ((i = item_at(sv, w.x, w.y, tol)) < sv->nitems) {
 			report_item(sv, i);
 		}
 		return 1;
 	}
-	report_net(sv, net, wire);
+	report_net(sv, net, wire, seg);
 	return 1;
 }
 
@@ -1959,7 +2025,7 @@ static void net(struct vg *vg, const char *name)
 	struct schv *sv = vg->user;
 	int n = vg_net_find(&sv->vg, name);
 
-	net_put(sv, n, -1, 0);
+	net_put(sv, n, -1, -1, 0);
 	if (n >= 0 && vg_alone(vg)) {
 		turn(sv, net_page(sv, n));
 	}
