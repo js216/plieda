@@ -10,9 +10,10 @@
 // bill of materials alone (board no) and of unplaced groups among them,
 // but none the schematic leaves off it (bom no).
 // The columns are Designator (the designators of the set, comma
-// separated), Comment (the value), Footprint, Quantity, and then one
-// for each name of a field of any part, headed by the name, in the
-// order the netlist first gives them; a part without the field leaves
+// separated), Comment (the value as shown_value has it by the
+// designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity, and
+// then one for each name of a field of any part, headed by the name, in
+// the order the netlist first gives them; a part without the field leaves
 // it empty.  The rows are in the order of their first parts in the
 // netlist, and the designators of a row too; the rows of the parts not
 // fitted (dnp) come last, their Quantity DNP.  No field is interpreted.
@@ -143,6 +144,7 @@ static void write_row(const struct bom *m, size_t r)
 	const struct pcb_part *q = m->part[r];
 	FILE *t = text_stream("", 0);
 	char *refs = NULL;
+	char *comment = NULL;
 	size_t n = 0;
 
 	if (!t) {
@@ -162,7 +164,9 @@ static void write_row(const struct bom *m, size_t r)
 	csv_put(stdout, refs);
 	free(refs);
 	(void)putchar(',');
-	csv_put(stdout, value_of(q));
+	comment = shown_value(pcb_ref(q), value_of(q));
+	csv_put(stdout, comment);
+	free(comment);
 	(void)putchar(',');
 	csv_put(stdout, footprint_of(q));
 	if (q->dnp) {

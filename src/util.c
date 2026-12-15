@@ -344,3 +344,28 @@ void csv_put(FILE *out, const char *s)
 	}
 	(void)putc('"', out);
 }
+
+char *shown_value(const char *ref, const char *value)
+{
+	static const char letter[] = "PNUM"; // Of the prefixes, in turn.
+	static const char *const prefix[] = { "p", "n", "\316\274", "m" };
+	size_t nl = strspn(ref, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+	size_t n = strspn(value, "0123456789.");
+	const char *u = strchr(letter, value[n]);
+	const char *dot = strchr(value, '.');
+	char *s = NULL;
+	size_t size = 0;
+
+	if (nl != 1 || (*ref != 'C' && *ref != 'L') ||
+	    !strspn(value, "0123456789") ||
+	    (dot && dot != strrchr(value, '.')) ||
+	    (value[n] && (!u || value[n + 1]))) {
+		return xstrdup(value);
+	}
+	size = n + strlen("\316\274F") + 1;
+	s = xmalloc(size);
+	(void)snprintf(s, size, "%.*s%s%c", (int)n, value,
+		       value[n] ? prefix[u - letter] : "",
+		       *ref == 'C' ? 'F' : 'H');
+	return s;
+}

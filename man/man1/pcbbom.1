@@ -20,7 +20,12 @@ board no and of unplaced groups too, but not those of bom no or of a
 footprint of bom no, as CSV
 (RFC 4180, CRLF line ends).
 The columns are Designator (the row's designators, comma separated),
-Comment (the value), Footprint, Quantity, then one for each field name
+Comment (the value: of a part whose designator's letters are C or L, a
+capacitor or an inductor, a number and
+a capital P, N, U or M or nothing as the number, its SI prefix and F or
+H, 10U as 10\(*mF, 1.2U of L as 1.2\(*mH, \(*m U+03BC in UTF-8; any
+other as written),
+Footprint, Quantity, then one for each field name
 of any part, headed by the name, in the order the netlist first gives
 it, empty where a part lacks the field.
 A row holds the parts of one value, footprint and fields; rows are in
@@ -35,7 +40,7 @@ pcbbom ps.pcb < ps.layout > bom.csv
 .nf
 Designator,Comment,Footprint,Quantity,mpn,rating
 "R101,R102",10.0K,r0603,2,RC0603FR-0710KL,
-C101,0.1U,c0603,1,CL10B104KB8NNNC,50V
+C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,50V
 .fi
 .SH SEE ALSO
 pcb(5), netlist(5), sch(5), pcbcpl(1)
