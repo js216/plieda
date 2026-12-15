@@ -11853,11 +11853,12 @@ static void fault_records(size_t n)
 	}
 }
 
-// What stdout and stderr write while held: files aside, and the
-// streams they stand for.
+// What stdout and stderr write while held: files aside, the streams
+// they stand for, and the descriptors of the streams on the files.
 struct held {
 	FILE *f[2];
 	int fd[2];
+	int on[2];
 };
 
 // What is held now, if anything: written on if schdraw dies holding.
@@ -11872,8 +11873,10 @@ static void hold(struct held *h)
 	for (int k = 0; k < 2; k++) {
 		h->f[k] = tmpfile();
 		h->fd[k] = dup(k + 1);
-		if (!h->f[k] || h->fd[k] < 0 ||
-		    dup2(fileno(h->f[k]), k + 1) < 0) {
+		h->on[k] = h->f[k] && h->fd[k] >= 0 ?
+				   dup2(fileno(h->f[k]), k + 1) :
+				   -1;
+		if (h->on[k] < 0) {
 			sch_die("schdraw: cannot hold its output");
 		}
 	}
@@ -11890,7 +11893,7 @@ static void let_go(struct held *h, int keep)
 	for (int k = 0; k < 2; k++) {
 		size_t n = 0;
 
-		if (dup2(h->fd[k], k + 1) < 0) {
+		if (dup2(h->fd[k], h->on[k]) < 0) {
 			sch_die("schdraw: cannot let go its output");
 		}
 		(void)close(h->fd[k]);
