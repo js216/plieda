@@ -1267,8 +1267,10 @@ struct pinrec {
 	// (tie_of), whether it finds no room past the turn of the tie.
 	int tie_short;
 	// Of a supply that stands as a T and would stand across a wire
-	// said from the pin (name_tees), its device as a T; else NULL.
+	// said from the pin (name_tees), or is said plain, its device as a
+	// T; else NULL.
 	struct sch_device *tee_dev;
+	int plain; // Whether its supply is said plain.
 };
 
 struct alias {
@@ -1284,6 +1286,7 @@ struct later {
 	char *ref[2], *scope, *name;
 	long pid; // Of a class, its pin once known, or -1.
 	int straight; // Of a wire, whether it is said straight.
+	int plain; // Of a supply, whether it is said plain.
 };
 
 enum { WIRE, FLAG, NC, CLASS, ABOUT, BADGE, NAME, TEXT };
@@ -2565,7 +2568,7 @@ static void name_tees(struct reader *rd)
 	}
 }
 
-// Of a supply name_tees marks on pin i: on a pin across, as it stands
+// Of a supply name_tees marks, or said plain, on pin i: on a pin across, as it stands
 // now, it stands as its name over the wire, as a supply that draws
 // nothing does; else as the T it is.
 static void settle_tee(struct reader *rd, size_t i)
@@ -9494,7 +9497,8 @@ static int is_symbol(struct reader *rd, const char *name)
 static struct later new_later(const struct reader *rd, int kind)
 {
 	struct later l = { kind, -1,   rd->line_no, { NULL, NULL },
-			   NULL, NULL, -1,	    0 };
+			   NULL, NULL, -1,	    0,
+			   0 };
 
 	l.scope = sch_strdup(rd->group_path);
 	return l;
@@ -9629,11 +9633,15 @@ static void read_wire(struct reader *rd, char **w, int n)
 }
 
 // Whether w[0] .. w[n-1] is a flag statement: ground at PIN, chassis at
-// PIN, supply NAME at PIN, global NAME at PIN or label NAME at PIN.
+// PIN, supply NAME at PIN [plain], global NAME at PIN or label NAME at
+// PIN.
 static int is_flag(char **w, int n)
 {
 	if (!strcmp(w[0], "ground") || !strcmp(w[0], "chassis")) {
 		return n == 3 && !strcmp(w[1], "at");
+	}
+	if (!strcmp(w[0], "supply") && n == 5) {
+		return !strcmp(w[2], "at") && !strcmp(w[4], "plain");
 	}
 	if (!strcmp(w[0], "supply") || !strcmp(w[0], "global") ||
 	    !strcmp(w[0], "label")) {
@@ -9647,10 +9655,11 @@ static void read_flag(struct reader *rd, char **w, int n)
 	struct later l = new_later(rd, FLAG);
 	const char *name = w[1];
 
-	if (n != 4) {
+	if (n < 4) {
 		name = !strcmp(w[0], "ground") ? "GND" : "CHASSIS";
 	}
-	l.ref[0] = sch_strdup(w[n - 1]);
+	l.ref[0] = sch_strdup(w[n < 4 ? n - 1 : 3]);
+	l.plain = n == 5;
 	l.ref[1] = sch_strdup(w[0]);
 	l.name = sch_strdup(name);
 	push_later(rd, &l);
@@ -9942,6 +9951,7 @@ static void read_statement(struct reader *rd, char **w, int n)
 struct flag_of {
 	const char *flag;
 	const char *name;
+	int plain; // A supply said plain.
 };
 
 // The shape and the device of a label, of no file: its text alone, at
@@ -10020,6 +10030,10 @@ static void flag_pin(struct reader *rd, size_t pid, struct flag_of fo)
 	memset(&pl, 0, sizeof pl);
 	r->flag = shape(rd, rd->s->lib, rd->s->nlib, flag, rd->where);
 	f.dev = device(rd, rd->s->lib, rd->s->nlib, flag, rd->where);
+	if (fo.plain && tee(r->flag)) {
+		r->tee_dev = f.dev;
+		r->plain = 1;
+	}
 	f.name = sch_strdup(name);
 	f.text = f.name;
 	f.side = -1;
@@ -10409,7 +10423,8 @@ static void resolve_later(struct reader *rd, size_t i)
 	} else if (l->kind == TEXT) {
 		text_pin(rd, (size_t)a, l);
 	} else {
-		flag_pin(rd, (size_t)a, (struct flag_of){ l->ref[1], l->name });
+		flag_pin(rd, (size_t)a,
+			 (struct flag_of){ l->ref[1], l->name, l->plain });
 	}
 }
 
@@ -10463,8 +10478,9 @@ static void unit_copies(struct reader *rd)
 					&rd->s->part[rd->pins[op].flagpart];
 
 				flag_pin(rd, c,
-					 (struct flag_of){ fl->dev->shape->name,
-							   fl->text });
+					 (struct flag_of){
+						 fl->dev->shape->name, fl->text,
+						 rd->pins[op].plain });
 				q = &rd->s->part[j];
 				o = &rd->s->part[f];
 			} else if (rd->pins[op].used) {
@@ -10500,8 +10516,8 @@ static void resolve_all(struct reader *rd)
 			at_line(rd, rd->aliases[i].line);
 			rd->line_no = rd->aliases[i].line;
 			flag_pin(rd, (size_t)rd->aliases[i].pid,
-				 (struct flag_of){ "port",
-						   rd->aliases[i].name });
+				 (struct flag_of){ "port", rd->aliases[i].name,
+						   0 });
 		}
 	}
 	join_named(rd);
@@ -11136,7 +11152,7 @@ static void note_names(const struct reader *rd, struct sch_page *pg, char **w,
 	if (!is_flag(w, n) || !strcmp(w[0], "label")) {
 		return;
 	}
-	f = n == 4 ? w[1] : !strcmp(w[0], "ground") ? "GND" : "CHASSIS";
+	f = n >= 4 ? w[1] : !strcmp(w[0], "ground") ? "GND" : "CHASSIS";
 	pg->flagname = (char **)grow((void *)pg->flagname, pg->nflagname,
 				     sizeof *pg->flagname);
 	pg->flagname[pg->nflagname++] = sch_strdup(f);

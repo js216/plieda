@@ -82,7 +82,10 @@ pin across; one that draws, as a bar across the end of its wire with
 its pin pointing down (the power port of KiCad), stands as a T on every
 pin, its name beyond the bar.
 The library's supply draws nothing; a project chooses the T with a
-supply.sym of its own.
+supply.sym of its own, and a supply statement ends in
+.B plain
+to draw that one as one that draws nothing
+.RI ( sch (5)).
 .B numbers
 draws pin numbers by the leads, as a part with a pin table or a shape
 that numbers a pin always has them;
