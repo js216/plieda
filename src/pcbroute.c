@@ -80,7 +80,9 @@
 // the cells, and from the edge; a bend costs a little more than its
 // length.  Every run is along x or y or at 45 degrees, and the track
 // leaves and enters each pad square (pcb_track_square): across its
-// edge along its axis (of a long pad, its length), straight on for the
+// edge along its axis (of a long pad, its length, or across it where
+// three times as wide as the track and the track clear of its ends:
+// pcb_exit_axes), straight on for the
 // track's width past it (mark_square); inside the pad, legs along x
 // and y join the grid to the pad's point (end_legs).  So pads in line
 // are joined by one straight track.  A long pad (twice as long as wide
@@ -158,6 +160,10 @@
 // in cells: so it crosses them square, and runs beside them no more
 // than it must.
 #define CROSS_COST 4.0
+// What leaving or entering a long pad across its length (pcb(5) Shape)
+// costs more than along it, in mm: so a track crosses a long side only
+// where that is the shorter way by more.
+#define SIDE_COST 1.0
 enum {
 	WIN = 256, // The side of the window of the router, in cells: 12.8 mm.
 	MARGIN = 24, // Cells between a section's ends and the window's sides.
@@ -356,6 +362,7 @@ struct router {
 	// for any); and the cells about one, nearer than the track's width
 	// past its edge, where a track runs straight on.
 	unsigned char okway[WIN * WIN];
+	unsigned char side[WIN * WIN]; // Of okway, the ways across a length.
 	unsigned char stub[WIN * WIN];
 	// The cells a connection may leave its first end at and end at its
 	// second: a point, or along a long pad.
@@ -1384,21 +1391,19 @@ static void mark_pad(const struct router *rt, unsigned char *in,
 
 // Marks pad s (NULL: none) of an end of a track w wide for its square
 // way out (pcb_track_square): in okway the ways along its axes
-// (pcb_exit_axes) in its cells, and in stub the cells nearer than w
-// past its edge, where the track may not turn: so the run that crosses
-// its edge goes along an axis and on straight past it by w; inside the
-// pad, legs join its end to the pad's point (end_legs).
+// (pcb_exit_axes, of each cell) in its cells, in side those of them
+// across a long pad's length, and in stub the cells
+// nearer than w past its edge, where the track may not turn: so the
+// run that crosses its edge goes along an axis and on straight past it
+// by w; inside the pad, legs join its end to the pad's point
+// (end_legs).
 static void mark_square(struct router *rt, const struct pcb_spot *s, double w)
 {
-	int axes = 0;
-	unsigned ways = 0;
 	double r = w - (PCB_SQUARE / 2);
 
 	if (!s) {
 		return;
 	}
-	axes = pcb_exit_axes(s);
-	ways = ((axes & 1) ? 0x11U : 0) | ((axes & 2) ? 0x44U : 0);
 	int i0 = down_int((s->x - (s->w / 2) - r - rt->ox) / rt->cell) - rt->x0;
 	int i1 = up_int((s->x + (s->w / 2) + r - rt->ox) / rt->cell) - rt->x0;
 	int j0 = down_int((s->y - (s->h / 2) - r - rt->oy) / rt->cell) - rt->y0;
@@ -1407,10 +1412,21 @@ static void mark_square(struct router *rt, const struct pcb_spot *s, double w)
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
 			int c = (j * WIN) + i;
-			double d = pcb_spot_dist(s, cx(rt, i), cy(rt, j));
+			const double q[2] = { cx(rt, i), cy(rt, j) };
+			double d = pcb_spot_dist(s, q[0], q[1]);
 
 			if (d <= 0) {
+				// Of a long pad, its length alone (no track
+				// is three times as wide), and the ways besides.
+				int axes = pcb_exit_axes(s, w, q);
+				int along = pcb_exit_axes(s, INFINITY, q);
+				unsigned ways = (axes & 1) ? 0x11U : 0;
+				unsigned len = (along & 1) ? 0x11U : 0;
+
+				ways |= (axes & 2) ? 0x44U : 0;
+				len |= (along & 2) ? 0x44U : 0;
 				rt->okway[c] |= (unsigned char)ways;
+				rt->side[c] |= (unsigned char)(ways & ~len);
 			}
 			if (d < r) {
 				rt->stub[c] = 1;
@@ -1741,6 +1757,7 @@ static void new_search(struct router *rt)
 	memset(rt->ga, 0, sizeof rt->ga);
 	memset(rt->gb, 0, sizeof rt->gb);
 	memset(rt->okway, 0, sizeof rt->okway);
+	memset(rt->side, 0, sizeof rt->side);
 	memset(rt->stub, 0, sizeof rt->stub);
 	rt->tb[0] = rt->tb[1] = WIN;
 	rt->tb[2] = rt->tb[3] = -1;
@@ -1810,6 +1827,12 @@ static int start_ok(const struct router *rt, int c, int d)
 static int way_ok(const struct router *rt, int c, int d)
 {
 	return !rt->okway[c] || ((rt->okway[c] >> d) & 1U);
+}
+
+// Whether way d of cell c crosses a long pad's side (mark_square).
+static int side_way(const struct router *rt, int c, int d)
+{
+	return (rt->side[c] >> d) & 1;
 }
 
 // In line: the section sc from cell ca to cell cb as one straight track,
@@ -1905,6 +1928,11 @@ static void expand(struct router *rt, int s)
 		       tee_cost(rt, nc);
 		if (rt->cross[nc]) {
 			to.c += CROSS_COST;
+		}
+		// Across a long pad's side, out of it or into it.
+		if ((side_way(rt, c, nd) && !rt->okway[nc]) ||
+		    (side_way(rt, nc, nd) && !rt->okway[c])) {
+			to.c += SIDE_COST / rt->cell;
 		}
 		to.d = d;
 		reach(rt, to);
@@ -3074,7 +3102,7 @@ static int decap_bend(struct router *rt, const struct conn *cn,
 		int from = (pin == 1) == !k ? 1 : 0;
 		const double *p = from ? sn->pb : sn->pa;
 		const double *q = from ? sn->pa : sn->pb;
-		int axes = pcb_exit_axes(&sp[from]);
+		int axes = pcb_exit_axes(&sp[from], cn->w, p);
 
 		for (int ax = 1; ax <= 2; ax++) {
 			double xy[6];

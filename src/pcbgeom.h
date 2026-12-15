@@ -117,7 +117,7 @@ int pcb_track_keepout(const struct pcb *b, const struct pcb_piece *p, char *why,
 // dy), and a track ending at a pad of its net (its center, or a point of
 // a long pad's line) leaves it square: the run that crosses the pad's
 // edge goes along one of its axes (pcb_exit_axes: of a long pad,
-// pcb_pad_ends, its length alone) and on straight past the edge by the
+// pcb_pad_ends, its length, or across it where wide enough) and on straight past the edge by the
 // track's width before a bend, or straight to the track's other end,
 // or to a bend in the ring of the via it ends at; runs inside the pad
 // are the pad's copper; a bridge (pcb_bridge) is square as it is.
@@ -184,8 +184,13 @@ struct pcb_jog_way {
 // first; returns their number.
 size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		    struct pcb_jog_way *way, size_t max);
-// The axes a track leaves pad s along: 1 x, 2 y, 3 either.
-int pcb_exit_axes(const struct pcb_spot *s);
+// The axes a track w wide leaves pad s along, its run across the edge
+// through point p of the pad (NULL: its center): 1 x, 2 y, 3 either;
+// of a long pad (pcb_pad_ends) its length, and across it too where the
+// pad is PCB_SIDE_ENTRY times w wide or more and p a width w or more
+// clear of its ends along it, so the track crosses its long side.
+#define PCB_SIDE_ENTRY 3.0
+int pcb_exit_axes(const struct pcb_spot *s, double w, const double *p);
 // How far a track w wide from point p of pad s runs straight the way
 // (ux, uy), of x or y, before a bend: to the pad's edge, and w on.
 double pcb_stub(const struct pcb_spot *s, const double p[2], double ux,

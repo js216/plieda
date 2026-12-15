@@ -1666,14 +1666,21 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 	return got;
 }
 
-int pcb_exit_axes(const struct pcb_spot *s)
+int pcb_exit_axes(const struct pcb_spot *s, double w, const double *p)
 {
 	double e[2][2];
+	int alx = s->w > s->h; // Long along x.
+	double len = alx ? s->w : s->h;
+	double off = p ? fabs(alx ? p[0] - s->x : p[1] - s->y) : 0;
 
 	if (pcb_pad_ends(s, e) < 2) {
 		return 3;
 	}
-	return s->w > s->h ? 1 : 2;
+	if (fmin(s->w, s->h) >= (PCB_SIDE_ENTRY * w) - PCB_SQUARE &&
+	    off <= (len / 2) - w + PCB_SQUARE) {
+		return 3;
+	}
+	return alx ? 1 : 2;
 }
 
 double pcb_stub(const struct pcb_spot *s, const double p[2], double ux,
@@ -1691,7 +1698,7 @@ size_t pcb_neck_path(const struct pcb_spot *s, const double p[2],
 {
 	double dx = v[0] - p[0];
 	double dy = v[1] - p[1];
-	int axes = pcb_exit_axes(s);
+	int axes = pcb_exit_axes(s, w, p);
 	int first = fabs(dx) >= fabs(dy) ? 1 : 2; // The nearer axis first.
 
 	for (int k = 0; k < 2; k++) {
@@ -1823,8 +1830,8 @@ int pcb_bridge(const struct pcb *b, const struct pcb_track *t)
 		last = on;
 	}
 	// Of a long pad left across its length, one at least.
-	if ((pcb_exit_axes(&s[0]) & (alx ? 1 : 2)) &&
-	    (pcb_exit_axes(&s[1]) & (alx ? 1 : 2))) {
+	if ((pcb_exit_axes(&s[0], t->w, NULL) & (alx ? 1 : 2)) &&
+	    (pcb_exit_axes(&s[1], t->w, NULL) & (alx ? 1 : 2))) {
 		return 0;
 	}
 	const double len[2] = { alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h };
@@ -1875,7 +1882,7 @@ static int exit_square(const struct pcb *b, const struct pcb_track *t, size_t e,
 	}
 	double dx = out[0] - in[0];
 	double dy = out[1] - in[1];
-	int axes = pcb_exit_axes(&s);
+	int axes = pcb_exit_axes(&s, t->w, in);
 
 	if (br) {
 		const struct pcb_part *q = &b->part[at.part];
@@ -2030,7 +2037,7 @@ static int decap_straight(const struct pcb *b, const struct pcb_track *t,
 		*oblique = at[1];
 	}
 	for (int k = 0; oblique && k < 2; k++) {
-		if (!(pcb_exit_axes(&s[k]) & ax)) {
+		if (!(pcb_exit_axes(&s[k], t->w, NULL) & ax)) {
 			*oblique = at[k];
 		}
 	}
