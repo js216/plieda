@@ -46,7 +46,12 @@ unit UNIT               the unit it places, of a symbol of units
 side right|up|left|down
                         the side of the body its text stands on
                         (above and below are up and down)
-ref X Y                 its text's place: left end, middle height
+ref X Y [left|middle|right]
+                        the place of its text (only its designator
+                        with val), the middle of its height: at its
+                        left end (by default), middle or right end
+val X Y [left|middle|right]
+                        the place of its value and fields shown, so
 .fi
 .RE
 .SS Coordinates
@@ -107,9 +112,10 @@ A part of units is placed by one statement each unit, of one REF, NAME
 and SYMBOL; the first says its value, fields, dnp and nobom, and those
 after it only unit.
 A pin common to all units is drawn on each and is one pin.
-Its designator and value are drawn on the side of the body the symbol
-says, turned with the part, unless side or ref says otherwise, and the
-pin numbers by the leads, short of the body.
+Its designator is drawn on the side of the body the symbol says,
+turned with the part, unless side or ref says otherwise; its value and
+fields under it, a line each, aligned as it is, unless val says where;
+and the pin numbers by the leads, short of the body.
 The library's symbols, pins as NAME X Y WAY:
 .PP
 .RS

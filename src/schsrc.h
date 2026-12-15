@@ -82,11 +82,12 @@ struct sch_part {
 
 // A unit of a part placed on a page: its origin in grid units, turned
 // rot degrees counterclockwise after mirroring (x to -x) if mirror; the
-// side of its text, or its text's place (has_ref).
+// side of its text, or its text's place (has_ref) and its value's
+// (has_val), each with its alignment, 0 left, 1 middle, 2 right.
 struct sch_place {
 	size_t part, unit, page;
-	int line, rot, mirror, side, has_ref;
-	double x, y, ref[2];
+	int line, rot, mirror, side, has_ref, has_val, ref_just, val_just;
+	double x, y, ref[2], val[2];
 };
 
 // A wire: its points in grid units, its statement and its net.

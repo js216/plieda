@@ -856,9 +856,24 @@ static void st_page(struct reader *rd)
 // The options of a part statement, read from its words past X Y.
 struct part_opts {
 	const char *value, *unit;
-	int rot, mirror, dnp, nobom, side, has_ref, own;
-	double ref[2];
+	int rot, mirror, dnp, nobom, side, has_ref, has_val, ref_just, val_just,
+		own;
+	double ref[2], val[2];
 };
+
+// The alignment of a text the word w says: 0 left, 1 middle, 2 right;
+// -1 for none.
+static int just_word(const char *w)
+{
+	static const char *const just[] = { "left", "middle", "right" };
+
+	for (int k = 0; w && k < 3; k++) {
+		if (!strcmp(w, just[k])) {
+			return k;
+		}
+	}
+	return -1;
+}
 
 // Reads the options of a part statement into o, its fields into q;
 // returns 0 on a fault.
@@ -896,10 +911,14 @@ static int part_options(struct reader *rd, struct part_opts *o,
 		} else if (!strcmp(w, "side") && (o->side = way_word(a)) >= 0 &&
 			   strlen(a) > 1) {
 			continue;
-		} else if (!strcmp(w, "ref") && k + 1 < l->n &&
-			   numbers(l, k, o->ref, 2)) {
-			o->has_ref = 1;
-			k++;
+		} else if ((!strcmp(w, "ref") || !strcmp(w, "val")) &&
+			   numbers(l, k, w[0] == 'r' ? o->ref : o->val, 2)) {
+			int j = just_word(k + 2 < l->n ? l->w[k + 2] : NULL);
+
+			*(w[0] == 'r' ? &o->has_ref : &o->has_val) = 1;
+			*(w[0] == 'r' ? &o->ref_just : &o->val_just) =
+				j < 0 ? 0 : j;
+			k += j < 0 ? 1 : 2;
 		} else if (!strcmp(w, "field") && k + 1 < l->n) {
 			q->field = xrealloc((void *)q->field,
 					    (2 * q->nfield + 2) *
@@ -1025,7 +1044,8 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 static void st_part(struct reader *rd)
 {
 	struct sch *s = rd->s;
-	struct part_opts o = { NULL, NULL, 0, 0, 0, 0, -1, 0, 0, { 0, 0 } };
+	struct part_opts o = { NULL, NULL, 0, 0, 0, 0,	      -1,
+			       0,    0,	   0, 0, 0, { 0, 0 }, { 0, 0 } };
 	struct sch_part q;
 	struct sch_place pl;
 	size_t j = SIZE_MAX;
@@ -1079,7 +1099,11 @@ static void st_part(struct reader *rd)
 	pl.mirror = o.mirror;
 	pl.side = o.side;
 	pl.has_ref = o.has_ref;
+	pl.has_val = o.has_val;
+	pl.ref_just = o.ref_just;
+	pl.val_just = o.val_just;
 	memcpy(pl.ref, o.ref, sizeof pl.ref);
+	memcpy(pl.val, o.val, sizeof pl.val);
 	s->place = more(s->place, s->nplace, sizeof *s->place);
 	s->place[s->nplace++] = pl;
 }

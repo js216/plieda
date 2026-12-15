@@ -36,6 +36,7 @@
 #define NUM_RIGHT 1.5 // or its left end right of one up or down.
 #define NAME_TEXT 3.5 // The size of pin names, in the body,
 #define NAME_IN 2.16 // in from its edge.
+#define LABEL_LINES 16 // The most lines of a part's text.
 #define NC_HALF 2.0 // Half the size of an nc mark's cross.
 #define CIRCLE_STEPS 48 // Pieces of a circle.
 #define NEAR 1e-6
@@ -555,16 +556,44 @@ static int shown(const struct sch *s, const char *name)
 	return 0;
 }
 
-// Writes the text of pl: its designator, value and fields shown, a line
-// each, on its side of the body box b or at its ref.
-static void write_label(const struct sch *s, const struct sch_place *pl,
-			const double b[4])
+// A line of the text of a part: what it says, its baseline's place and
+// its alignment (0 left, 1 middle, 2 right), in points.
+struct label_line {
+	char text[LINE_LEN];
+	double x, y;
+	int just;
+};
+
+// The height of a block of n lines of text, from the top of the first
+// line's capitals to the bottom of the last's descent.
+static double block_height(size_t n)
+{
+	return TEXT + ((double)(n - 1) * LEAD) + DESCENT;
+}
+
+// Sets the places of the n lines of l as a block whose first baseline
+// is at x y, aligned just.
+static void set_block(struct label_line *l, size_t n, double x, double y,
+		      int just)
+{
+	for (size_t i = 0; i < n; i++) {
+		l[i].x = x;
+		l[i].y = y - ((double)i * LEAD);
+		l[i].just = just;
+	}
+}
+
+// The lines of the text of pl into l, at most LABEL_LINES, their number
+// returned: its designator, and its value and the fields shown, a line
+// each.  The designator stands on its side of the body box b, or at its
+// ref; the value and fields under it, aligned as it is, or at its val.
+// Each block at a place given stands with the middle of its height there.
+static size_t label_lines(const struct sch *s, const struct sch_place *pl,
+			  const double b[4], struct label_line *l)
 {
 	const struct sch_part *q = &s->part[pl->part];
-	const char *line[16];
-	char ref[LINE_LEN];
-	char value[LINE_LEN];
 	size_t n = 0;
+	size_t nd = 0;
 	int side = pl->side >= 0 ?
 			   pl->side :
 			   sch_turn_way(pl, q->sym->unit[pl->unit].side);
@@ -573,19 +602,18 @@ static void write_label(const struct sch *s, const struct sch_place *pl,
 	double y = 0;
 	int just = side == SCH_R ? 0 : side == SCH_L ? 2 : 1;
 
-	sch_unit_ref(s, pl, ref, sizeof ref);
-	line[n++] = ref;
+	sch_unit_ref(s, pl, l[n++].text, sizeof l[0].text);
 	if (q->value || q->dnp) {
-		xsnprintf(value, "%s%s%s", q->value ? q->value : "",
+		xsnprintf(l[n++].text, "%s%s%s", q->value ? q->value : "",
 			  q->value && q->dnp ? " " : "", q->dnp ? "DNP" : "");
-		line[n++] = value;
 	}
-	for (size_t i = 0; i < q->nfield && n < 16; i++) {
+	for (size_t i = 0; i < q->nfield && n < LABEL_LINES; i++) {
 		if (shown(s, q->field[2 * i])) {
-			line[n++] = q->field[(2 * i) + 1];
+			xsnprintf(l[n++].text, "%s", q->field[(2 * i) + 1]);
 		}
 	}
-	h = TEXT + ((double)(n - 1) * LEAD) + DESCENT;
+	nd = pl->has_val ? 1 : n;
+	h = block_height(nd);
 	x = side == SCH_R ? b[2] + GAP :
 	    side == SCH_L ? b[0] - GAP :
 			    (b[0] + b[2]) / 2;
@@ -595,11 +623,27 @@ static void write_label(const struct sch *s, const struct sch_place *pl,
 	if (pl->has_ref) {
 		x = pl->ref[0] * G;
 		y = (pl->ref[1] * G) + (h / 2) - TEXT;
-		just = 0;
+		just = pl->ref_just;
 	}
+	set_block(l, nd, x, y, just);
+	if (nd < n) {
+		set_block(l + nd, n - nd, pl->val[0] * G,
+			  (pl->val[1] * G) + (block_height(n - nd) / 2) - TEXT,
+			  pl->val_just);
+	}
+	return n;
+}
+
+// Writes the text of pl, its body box b.
+static void write_label(const struct sch *s, const struct sch_place *pl,
+			const double b[4])
+{
+	struct label_line l[LABEL_LINES];
+	size_t n = label_lines(s, pl, b, l);
+
 	for (size_t i = 0; i < n; i++) {
-		printf("text %.3f 0 %d %.3f %.3f %s\n", TEXT, just, x,
-		       y - ((double)i * LEAD), line[i]);
+		printf("text %.3f 0 %d %.3f %.3f %s\n", TEXT, l[i].just, l[i].x,
+		       l[i].y, l[i].text);
 	}
 }
 
