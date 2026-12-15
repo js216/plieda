@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// schsrc.h -- The schematic source, its symbols and its nets
+// Copyright (c) 2026 Jakob Kastelic
+
+// The reader of schdraw, schnet and schgroups: see sch(5) and
+// schsym(5).  It reads the source and the symbols it names, and joins
+// the pins into nets where the source puts them.
+
+#ifndef SCHSRC_H
+#define SCHSRC_H
+
+#include <stddef.h>
+
+enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
+
+#define SCH_GRID 7.2 // Points to a unit of the grid.
+
+// A pin of a symbol: its name, its electrical type (in, out, ... as
+// schsym(5) has them; NULL for passive), its number (the symbol's, a
+// pin table's, else its name), its end in grid units from the origin,
+// the way a wire leaves it, and its unit (-1: common to every unit).
+struct sch_pin {
+	char *name, *type, *num;
+	double x, y;
+	int way;
+	long unit;
+};
+
+// A record of the drawing of a symbol, in points from its origin: a
+// line (open, or closed as a loop) of width w, a polygon filled dark or
+// blank (the paper's color), a circle or a disk (center and radius); of
+// one unit, or of every unit (-1).
+enum { SCH_LINE, SCH_LOOP, SCH_FILL, SCH_BLANK, SCH_CIRCLE, SCH_DISK };
+struct sch_draw {
+	int kind;
+	long unit;
+	double w, *xy;
+	size_t n;
+};
+
+// A unit of a symbol: its name (NULL for a symbol of one), the box of
+// its body in grid units and the side of its text.
+struct sch_unit {
+	char *name;
+	double box[4];
+	int side;
+};
+
+// A symbol, or a symbol with a pin table: its name (the table's,
+// maker/part, for the netlist), its pins, drawing and units (one at
+// least), the letters of its designators, its flag kind (ground,
+// chassis, supply, port or global; NULL for a part), the pins that may
+// trade places and the package pins on no pin (blank-separated, or
+// NULL); of a pin table, the symbol it draws as.
+struct sch_sym {
+	char *name, *prefix, *flag, *swap, *nc;
+	const struct sch_sym *shape;
+	struct sch_pin *pin;
+	size_t npin;
+	struct sch_draw *draw;
+	size_t ndraw;
+	struct sch_unit *unit;
+	size_t nunit;
+	int numbers; // Whether its pins' numbers are drawn.
+	int names; // Whether its pins' names are drawn in its body.
+	int offboard; // Whether it is of the bill of materials alone.
+};
+
+// A part: its designator, its full name, its value, fields (name and
+// value pairs), whether it is not fitted or off the bill of materials,
+// its line, the net of each pin (SIZE_MAX for none), and which pins are
+// marked nc.
+struct sch_part {
+	char *ref, *name, *value;
+	const struct sch_sym *sym;
+	char **field;
+	size_t nfield;
+	int dnp, nobom, line;
+	size_t *net;
+	int *nc;
+};
+
+// A unit of a part placed on a page: its origin in grid units, turned
+// rot degrees counterclockwise after mirroring (x to -x) if mirror; the
+// side of its text, or its text's place (has_ref).
+struct sch_place {
+	size_t part, unit, page;
+	int line, rot, mirror, side, has_ref;
+	double x, y, ref[2];
+};
+
+// A wire: its points in grid units, its statement and its net.
+struct sch_wire {
+	size_t page, n, net;
+	int line;
+	double *xy;
+	char *text;
+};
+
+// What stands at a point: a label, a flag, an nc mark, a text, a note
+// or a layout note.  name is the net of a label or a flag, the group of
+// a note (NULL for none); text is the text, or the statement.
+enum { SCH_LABEL, SCH_FLAG, SCH_NC, SCH_TEXT, SCH_NOTE, SCH_LAYOUT };
+struct sch_mark {
+	int kind, line, rot;
+	size_t page, net;
+	char *name, *text;
+	const struct sch_sym *sym;
+	double x, y;
+};
+
+// A field of the title block, by the line that sets it.
+struct sch_field {
+	char *key, *text;
+	int line;
+};
+
+// A page: its title, sheet template and fields.
+struct sch_page {
+	char *title, *sheet;
+	int line;
+	struct sch_field *field;
+	size_t nfield;
+};
+
+// A pin of a part, and a net: its name, class, whether a flag names it,
+// and its pins.
+struct sch_end {
+	size_t part, pin;
+};
+struct sch_net {
+	char *name, *klass;
+	int global;
+	struct sch_end *end;
+	size_t nend;
+};
+
+// A fault, at x y of a page in grid units, or of none (SIZE_MAX).
+struct sch_fault {
+	size_t page;
+	double x, y;
+	char *text;
+};
+
+struct sch {
+	const char *file;
+	char **root; // The libraries, each of symbols/ and sheets/.
+	size_t nroot;
+	struct sch_page *page;
+	size_t npage;
+	struct sch_part *part;
+	size_t npart;
+	struct sch_place *place;
+	size_t nplace;
+	struct sch_wire *wire;
+	size_t nwire;
+	struct sch_mark *mark;
+	size_t nmark;
+	struct sch_net *net;
+	size_t nnet;
+	char **show, **require;
+	size_t nshow, nrequire;
+	struct sch_fault *fault;
+	size_t nfault;
+	struct sch_sym **sym;
+	size_t nsym;
+};
+
+// Reads the options of argv: -L LIB, a library, into s, and those of
+// the letters of flags (a letter then : takes a word) into opt[k] for
+// flags[k] (its word, or ""); the default library is by argv[0].
+// Returns the index of the source's name, or dies with usage.
+int sch_options(struct sch *s, int argc, char **argv, const char *flags,
+		const char **opt, const char *usage);
+
+// Reads the source file and the symbols it names, and joins its nets.
+// Faults are told on stderr and kept; returns their number.
+int sch_read(struct sch *s, const char *file);
+
+// Tells a fault on stderr, as FILE:LINE: TEXT, and keeps it, at x y of
+// page (SIZE_MAX for none).
+void sch_fault(struct sch *s, int line, size_t page, double x, double y,
+	       const char *fmt, ...) __attribute__((format(printf, 6, 7)));
+
+// Turns x y, of the symbol of pl, as pl stands, about its origin.
+void sch_turn(const struct sch_place *pl, double x, double y, double *ox,
+	      double *oy);
+
+// The way a pin pointing way points as pl stands.
+int sch_turn_way(const struct sch_place *pl, int way);
+
+// Whether pin p of the symbol of pl is on its unit.
+int sch_on_unit(const struct sch *s, const struct sch_place *pl, size_t p);
+
+// The end of pin p of pl, in grid units.
+void sch_pin_at(const struct sch *s, const struct sch_place *pl, size_t p,
+		double *x, double *y);
+
+// The path of the file NAME in DIR of the first library that has it, a
+// new string; or NULL.
+char *sch_lib_file(const struct sch *s, const char *dir, const char *name);
+
+// The name of a part as drawn: its designator and its unit's name.
+void sch_unit_ref(const struct sch *s, const struct sch_place *pl, char *buf,
+		  size_t n);
+
+void sch_free(struct sch *s);
+
+#endif
