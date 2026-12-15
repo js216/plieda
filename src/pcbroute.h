@@ -490,8 +490,9 @@ struct net_ends {
 	size_t *g;
 	int lost; // Its connections that found no way.
 	char **held; // Where the next fault is kept, not told, or NULL.
-	// Whether its pads an area joins (zone_joins) are of one group:
-	// for the free connections.
+	// Whether its pads an area joins (zone_joins), and those the
+	// copper of a connection touches (touch_groups), are of one
+	// group: for the free connections.
 	int zoned;
 };
 
@@ -532,6 +533,11 @@ int net_waits(struct router *rt, size_t n);
 // way so, from pad to pad.
 int connect_pin(struct router *rt, const struct conn *cn,
 		const struct pcb_end *a, const struct pcb_end *b);
+
+// Whether a run of the tracks of the connections of net n from first on
+// runs along a run of another track of the net on its layer, its line
+// off by off or more (runs_along): with off 0, on its line or off it.
+int lies_beside(const struct router *rt, int n, size_t first, double off);
 
 // The net of statement st if it asks for tracks (fork, path, width PIN
 // PIN, on LAYER PIN PIN), or -1.

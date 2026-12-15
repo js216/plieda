@@ -593,10 +593,7 @@ static void clip_aims(const struct router *rt, const struct pcb_link *k,
 	am->n = m;
 }
 
-// Whether a run of the tracks of the connections of net n from first on
-// runs along a run of another track of the net on its layer, on its
-// line or off it (runs_along).
-static int lies_beside(const struct router *rt, int n, size_t first)
+int lies_beside(const struct router *rt, int n, size_t first, double off)
 {
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		const struct pcb_track *t = &rt->b.track_[i];
@@ -624,7 +621,7 @@ static int lies_beside(const struct router *rt, int n, size_t first)
 
 					if (runs_along(t->xy + (2 * k) - 2,
 						       t->xy + (2 * k), t->w,
-						       &o) >= 0) {
+						       &o) >= off) {
 						return 1;
 					}
 				}
@@ -710,7 +707,7 @@ int connect_pin(struct router *rt, const struct conn *cn,
 		copper |= am.n > had;
 	}
 	ok = connect(rt, cn, a, b, NULL);
-	if (ok && copper && !lies_beside(rt, cn->net, first) &&
+	if (ok && copper && !lies_beside(rt, cn->net, first, 0) &&
 	    bent_from(rt, first)) {
 		// A decoupling join bent for want of a square one: the way
 		// round, if it lies on the copper of b, ends there instead,
@@ -719,7 +716,7 @@ int connect_pin(struct router *rt, const struct conn *cn,
 		rt->unbent = 1;
 		ok = connect(rt, cn, a, b, NULL);
 		rt->unbent = 0;
-		ok = ok && lies_beside(rt, cn->net, first);
+		ok = ok && lies_beside(rt, cn->net, first, 0);
 		if (ok) {
 			unmade(rt, first);
 			ok = connect_to(rt, cn, a, &am) &&
@@ -735,7 +732,7 @@ int connect_pin(struct router *rt, const struct conn *cn,
 		}
 		unmade(rt, first);
 		ok = connect(rt, cn, a, b, NULL);
-	} else if (ok && copper && lies_beside(rt, cn->net, first)) {
+	} else if (ok && copper && lies_beside(rt, cn->net, first, 0)) {
 		unmade(rt, first);
 		ok = connect_to(rt, cn, a, &am);
 		if (ok) {

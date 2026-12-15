@@ -157,6 +157,91 @@ static void zone_groups(const struct router *rt, struct net_ends *ne)
 	free(mark);
 }
 
+// Whether copper c, a run of a track or a via, joins pad a: on a layer
+// they share, they overlap, as pcbcheck(1) joins copper, and soundly,
+// not by a graze or a nick of a corner: their overlap holds a disk
+// half as wide as the narrower of the two.
+static int joins_pad(struct pcb_piece a, struct pcb_piece c)
+{
+	double side = a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 2 * a.r;
+	double in = fmin(side, 2 * c.r) / 4;
+	double ab[4];
+	double cb[4];
+
+	if (a.rect) {
+		a.ax += in;
+		a.ay += in;
+		a.bx -= in;
+		a.by -= in;
+	} else {
+		a.r -= in;
+	}
+	c.r -= in;
+	ab[0] = fmin(a.ax, a.bx) - a.r;
+	ab[1] = fmin(a.ay, a.by) - a.r;
+	ab[2] = fmax(a.ax, a.bx) + a.r;
+	ab[3] = fmax(a.ay, a.by) + a.r;
+	cb[0] = fmin(c.ax, c.bx) - c.r;
+	cb[1] = fmin(c.ay, c.by) - c.r;
+	cb[2] = fmax(c.ax, c.bx) + c.r;
+	cb[3] = fmax(c.ay, c.by) + c.r;
+	return pcb_box_gap(ab, cb) <= PCB_TOUCH && pcb_same_layer(&a, &c) &&
+	       pcb_gap(&a, &c) <= PCB_TOUCH;
+}
+
+// Merges, with ne zoned, the group of each end of ne whose pad the
+// copper of a connection of its net overlaps (joins_pad) into the
+// connection's: the pad is joined by it, whatever pads it names.
+// The statements' connections are joined by name alone, as pcbcheck(1)
+// checks them.
+static void touch_groups(const struct router *rt, struct net_ends *ne,
+			 char **keys)
+{
+	size_t m = ne->m;
+	struct pcb_piece *pad = pcb_alloc((m + 1) * sizeof *pad);
+	size_t *of = pcb_alloc((rt->b.nlink + 1) * sizeof *of);
+
+	for (size_t j = 0; j < m; j++) {
+		pad[j] = pcb_pad_piece(&rt->b, ne->e[j].part, ne->e[j].pad);
+	}
+	// The end of each connection of the net: its first pad's.
+	for (size_t l = 0; l < rt->b.nlink; l++) {
+		of[l] = m;
+		for (size_t j = 0; rt->b.link[l].net == ne->net && j < m; j++) {
+			of[l] = !strcmp(keys[j], rt->b.link[l].a) ? j : of[l];
+		}
+	}
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+		size_t x = t->link >= 0 ? of[t->link] : m;
+
+		for (size_t k = 1; x < m && t->net == ne->net && k < t->n;
+		     k++) {
+			struct pcb_piece p = pcb_seg_piece(&rt->b, t, k);
+
+			for (size_t j = 0; j < m; j++) {
+				if (ne->g[j] != ne->g[x] &&
+				    joins_pad(pad[j], p)) {
+					(void)merge(ne, x, j);
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		const struct pcb_via *v = &rt->b.via[i];
+		size_t x = v->link >= 0 ? of[v->link] : m;
+		struct pcb_piece p = pcb_via_piece(&rt->b, v);
+
+		for (size_t j = 0; x < m && v->net == ne->net && j < m; j++) {
+			if (ne->g[j] != ne->g[x] && joins_pad(pad[j], p)) {
+				(void)merge(ne, x, j);
+			}
+		}
+	}
+	free(of);
+	free(pad);
+}
+
 void groups(const struct router *rt, struct net_ends *ne)
 {
 	size_t m = ne->m;
@@ -191,6 +276,9 @@ void groups(const struct router *rt, struct net_ends *ne)
 				changed = 1;
 			}
 		}
+	}
+	if (ne->zoned) {
+		touch_groups(rt, ne, keys);
 	}
 	zone_groups(rt, ne);
 	for (size_t j = 0; j < m; j++) {
@@ -329,12 +417,49 @@ static void gather_aims(const struct router *rt, const struct net_ends *ne,
 	am->to = &ne->e[j];
 }
 
+// Joins end i of ne, of a group with copper, to end j, alone, as join
+// does, pad to pad; but where that track would lie on copper of the
+// net, beside it off its line (lies_beside: pcbcheck(1) notes it), j
+// joins the copper of the group of i on the layer instead, as join_to:
+// a tee on it, or to a pad of the group, whichever way is shortest.
+// With no way so, pad to pad.
+static int join_own(struct router *rt, struct net_ends *ne, size_t i, size_t j)
+{
+	struct aims am = { NULL, 0, 0, NULL };
+	size_t first = rt->b.nlink;
+	char *ka = NULL;
+	char *kb = NULL;
+	struct conn cn = { ne->net, NAN, 0 };
+	int ok = 0;
+
+	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
+	gather_aims(rt, ne, i, &am, cn.layer);
+	ok = join(rt, ne, i, j);
+	if (ok && am.n && lies_beside(rt, ne->net, first, PCB_SQUARE)) {
+		(void)unmade(rt, first);
+		groups(rt, ne);
+		ka = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
+		kb = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
+		cn.w = pcb_link_width(&rt->b, ne->net, ka, kb);
+		free(ka);
+		free(kb);
+		ok = connect_to(rt, &cn, &ne->e[j], &am);
+		if (ok) {
+			groups(rt, ne);
+		} else {
+			ok = join(rt, ne, i, j);
+		}
+	}
+	free(am.a);
+	return ok;
+}
+
 // Joins end i of ne to the copper of the group of end j, if not joined
 // yet, on the layer of the connection (pcb_on_layer): at whichever of
 // its pads or point of its tracks on that layer, or of its vias, makes
 // the cheapest path; a connection named by pad i and pad j, its width
-// theirs.  To pad j alone as join does, while no copper joins it, or
-// none on that layer.
+// theirs.  To pad j alone as join does, while no copper joins it (as
+// join_own, while copper joins pad i), or none on that layer.
 static int join_to(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 {
 	struct aims am = { NULL, 0, 0, NULL };
@@ -347,7 +472,8 @@ static int join_to(struct router *rt, struct net_ends *ne, size_t i, size_t j)
 		return 1;
 	}
 	if (lone(ne, j)) {
-		return join(rt, ne, i, j);
+		return lone(ne, i) ? join(rt, ne, i, j) :
+				     join_own(rt, ne, i, j);
 	}
 	cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
 	gather_aims(rt, ne, j, &am, cn.layer);

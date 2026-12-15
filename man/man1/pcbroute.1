@@ -63,6 +63,10 @@ Before the other connections, the areas of each net with pads apart
 yet are poured round the copper laid so far, and pads an area joins
 .RI ( pcb (5),
 area) are joined: no connection is routed between them.
+So is a pad that the copper of a connection of its net, laid by a
+statement or before, overlaps on its layer, the overlap holding a
+disk half as wide as the narrower of the pad and the track or via:
+no connection is routed to it.
 Where the copper laid after may cut such an area, it is poured again,
 and pads it no longer joins are joined by connections.
 A pad of an area's net that found no way in a try, where an area of
@@ -88,6 +92,11 @@ of those tracks; then it ends on the pin's pad or on one of those
 tracks (a tee; the connection still names the pin), whichever way is
 shortest: its width or more past the pad that track leaves, or nearer
 by a single straight run square to it.
+A connection from a pad its net's copper reaches to a pad no copper
+reaches yet goes pad to pad unless its track would then lie beside
+copper of the net, off its line; then the lone pad joins the copper of
+the other's pad instead, at a pad, track or via, whichever way is
+shortest (a tee on a track or via).
 A track ending on another track of its net comes into it, not along
 it, its last run going on or back to meet that track's line.
 A plane pad's via goes on a neck at the nearest clear place straight
