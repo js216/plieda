@@ -165,7 +165,7 @@ static int of_group(const char *name, const char *group)
 	return !strncmp(name, group, n) && name[n] == '.';
 }
 
-static int in_scope(struct placer *pl, size_t k)
+static int in_scope(const struct placer *pl, size_t k)
 {
 	return !pl->scope || of_group(pl->b.part[k].name, pl->scope);
 }
@@ -187,7 +187,7 @@ static int way_word(const char *s)
 	return -1;
 }
 
-static long part_named(struct placer *pl, const char *name)
+static long part_named(const struct placer *pl, const char *name)
 {
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		if (!strcmp(pl->b.part[i].name, name)) {
@@ -362,7 +362,7 @@ static int stated_meet(const struct placer *pl, size_t k)
 
 // Whether part k stands where a search may put it: clear, and clear of
 // the parts an overlap statement pairs it with too.
-static int clear(struct placer *pl, size_t k)
+static int clear(const struct placer *pl, size_t k)
 {
 	char why[WHY_LEN];
 
@@ -372,7 +372,7 @@ static int clear(struct placer *pl, size_t k)
 
 // Whether part k, which is not moved, comes on no other part or
 // keep-out: the board's edge is pcbcheck's, by its rule.
-static int clear_why(struct placer *pl, size_t k, char *why, size_t n)
+static int clear_why(const struct placer *pl, size_t k, char *why, size_t n)
 {
 	return clear_on(pl, k, why, n);
 }
@@ -718,7 +718,7 @@ static int block_clear_on(const struct placer *pl, size_t b, int board,
 }
 
 // Whether block b stands where a search may put it, as clear's.
-static int block_clear(struct placer *pl, size_t b)
+static int block_clear(const struct placer *pl, size_t b)
 {
 	char why[NAME_LEN];
 
@@ -730,7 +730,8 @@ static int block_clear(struct placer *pl, size_t b)
 	return block_clear_on(pl, b, 1, why, sizeof why);
 }
 
-static int block_clear_why(struct placer *pl, size_t b, char *why, size_t n)
+static int block_clear_why(const struct placer *pl, size_t b, char *why,
+			   size_t n)
 {
 	return block_clear_on(pl, b, 0, why, n);
 }
@@ -1351,7 +1352,7 @@ static int form_ok(struct placer *pl, const struct pcb_stmt *st)
 }
 
 // The parts of a group, a dot after its name.
-static int group_has(struct placer *pl, const char *g)
+static int group_has(const struct placer *pl, const char *g)
 {
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		if (of_group(pl->b.part[i].name, g) && pl->b.part[i].fp) {
@@ -1482,7 +1483,7 @@ struct mover {
 	long b;
 };
 
-static int set_clear(struct placer *pl, struct mover m)
+static int set_clear(const struct placer *pl, struct mover m)
 {
 	return m.b >= 0 ? block_clear(pl, (size_t)m.b) : clear(pl, m.k);
 }
@@ -1512,7 +1513,7 @@ static int keeps_edge(const struct placer *pl, size_t k)
 
 // Whether what m moves stands clear, a spot of a near statement: its
 // courtyards inside the board by the edge rule too.
-static int near_clear(struct placer *pl, struct mover m)
+static int near_clear(const struct placer *pl, struct mover m)
 {
 	for (size_t i = 0; i < pl->b.npart; i++) {
 		if ((m.b >= 0 ? pl->block_of[i] == m.b : i == m.k) &&
@@ -1734,7 +1735,7 @@ static int known_turn(struct placer *pl, size_t a)
 {
 	const char *name = pl->b.part[a].name;
 	long s = pcb_block_stmt(&pl->b, name);
-	char *text = NULL;
+	const char *text = NULL;
 	FILE *f = NULL;
 	struct pcb lk;
 	int rot = -1;
@@ -1947,7 +1948,7 @@ static int place_of_stmt(struct placer *pl, struct placing *pg)
 static int nearest_turn(struct placer *pl, size_t k, struct pcb_end pin,
 			int way)
 {
-	struct pcb_part *q = &pl->b.part[k];
+	const struct pcb_part *q = &pl->b.part[k];
 	int net = pcb_net_of(&pl->b, pin.part, pin.pad);
 	double best = FAR;
 	int br = 0;
@@ -2581,7 +2582,7 @@ static int top_block(const struct placer *pl, size_t s)
 // out alone.
 static void read_block(struct placer *pl, const struct pcb_stmt *st)
 {
-	char *text = pcb_section(&pl->b, st->w[1]);
+	const char *text = pcb_section(&pl->b, st->w[1]);
 	FILE *f = text ? text_stream(text, strlen(text)) : NULL;
 	struct block bl;
 
@@ -2703,7 +2704,7 @@ static size_t difficulty(struct placer *pl)
 // One pass: the parts of the group (the board, for NULL) placed, from
 // its section of the layout read from in; the whole layout written to out.
 // Whether a block statement names the group.
-static int is_block(struct placer *pl, const char *group)
+static int is_block(const struct placer *pl, const char *group)
 {
 	for (size_t s = 0; s < pl->b.nstmt; s++) {
 		if (!strcmp(pl->b.stmt[s].w[0], "block") &&
@@ -2716,7 +2717,7 @@ static int is_block(struct placer *pl, const char *group)
 }
 
 // The part named, else the first part of the group; or -1.
-static long part_or_group(struct placer *pl, const char *th)
+static long part_or_group(const struct placer *pl, const char *th)
 {
 	long k = part_named(pl, th);
 
@@ -2731,7 +2732,7 @@ static long part_or_group(struct placer *pl, const char *th)
 // The part a near statement is placed against, for the order and the
 // layout: the part, the pin's part, the first part of the group; or -1
 // (a cutout, the edge).
-static long near_anchor(struct placer *pl, const struct pcb_stmt *st)
+static long near_anchor(const struct placer *pl, const struct pcb_stmt *st)
 {
 	char name[WHY_LEN];
 	char *dot = NULL;
