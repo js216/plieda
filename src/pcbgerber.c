@@ -420,5 +420,8 @@ int main(int argc, char **argv)
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
 	npth_drill(&g);
-	return b.failed;
+	free(g.aps);
+	i = b.failed;
+	pcb_free(&b);
+	return i;
 }

@@ -455,5 +455,8 @@ int main(int argc, char **argv)
 	pcb_read(&b, argv[i]);
 	pcb_plot(&b, &vec, &v);
 	holes(&v);
-	return b.failed;
+	free((void *)v.box);
+	i = b.failed;
+	pcb_free(&b);
+	return i;
 }

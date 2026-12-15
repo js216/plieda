@@ -1402,5 +1402,16 @@ int main(int argc, char **argv)
 	if (fflush(stdout) || ferror(stdout)) {
 		pcb_die("pcbcheck: cannot write");
 	}
-	return ck.faults || ck.b.failed;
+	i = ck.faults || ck.b.failed;
+	for (size_t k = 0; k < ck.ntold; k++) {
+		free(ck.told[k]);
+	}
+	free((void *)ck.told);
+	free(ck.it);
+	free(ck.padbase);
+	free(ck.up);
+	free(ck.pbase);
+	pcb_free_pours(&ck.b, ck.pours);
+	pcb_free(&ck.b);
+	return i;
 }
