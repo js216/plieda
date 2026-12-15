@@ -441,7 +441,9 @@ stand, but one an align statement lines up with what stands already
 goes before the others, so the line it stands on is taken before a
 block placed after it could stand there.
 A block placed of a part that moves past a block other than that
-part's is told in a warning naming both and how far it moved.
+part's is told in a warning naming both, how far it moved, and how
+much of that is past the other block, beyond where it would stand were
+only the part's block in its way.
 .SS Wires and flags
 .B wire
 joins two pins, on side WAY if given; within one group it keeps its
@@ -480,6 +482,10 @@ put a flag on a pin, joining the net GND, CHASSIS or NAME by name on any
 page; a global is drawn as a diamond, and a supply on a pin across as
 NAME over its wire, run on to underline it, as a name; a wire said
 from that pin runs on from the underline.
+A ground or chassis on a pin that points aside hangs from the end of a
+lead a unit out from the pin, or two where a wire is said from the pin
+a unit over it, on another net, to a part above, so that wire turns up
+clear of it.
 A supply whose symbol draws (a bar,
 .IR schsym (5))
 stands as a T on any pin instead: at the end of a lead out of the pin,

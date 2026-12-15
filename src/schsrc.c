@@ -2306,23 +2306,51 @@ static int wired_pin(struct reader *rd, size_t k, size_t p)
 	return 0;
 }
 
+// Whether the pin a unit over pin pid, of its part and pointing the
+// same way, is on another net and has a wire said to a pin of a part
+// placed above it: that wire leaves the pin and turns up a unit out
+// from its end, in line with the lead of a ground under it there.
+static int wired_over(struct reader *rd, size_t pid)
+{
+	size_t k = rd->pins[pid].part;
+	const struct sch_part *q = &rd->s->part[k];
+	struct sch_at at = sch_pin_at(q, rd->pins[pid].pin);
+
+	for (size_t i = 0; at.dir % 2 == 0 && i < rd->s->nhint; i++) {
+		const struct sch_hint *h = &rd->s->hint[i];
+
+		for (int e = 0; e < 2; e++) {
+			size_t o = h->part[1 - e];
+			struct sch_at a;
+			struct sch_at b;
+
+			if (h->part[e] != k || o == k || !rd->placed[o]) {
+				continue;
+			}
+			a = sch_pin_at(q, h->pin[e]);
+			b = sch_pin_at(&rd->s->part[o], h->pin[1 - e]);
+			if (a.dir == at.dir && a.x == at.x && a.y == at.y + 1 &&
+			    b.y > a.y &&
+			    root(rd, rd->base[k] + h->pin[e]) != root(rd, pid)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Where the ground (or chassis) flag of a pin stands: one unit under a
 // pin that points down (two if a wire is said to it), one out and one
-// down from a pin that points aside.
+// down from a pin that points aside, or two out where the wire said to
+// the pin a unit over it turns up there (wired_over), so that wire runs
+// clear of the flag's lead.
 static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 {
-	int x = 0;
-	int y = 0;
-	int d = 0;
+	size_t k = rd->pins[pid].part;
+	struct sch_at at = sch_pin_at(&rd->s->part[k], rd->pins[pid].pin);
+	int out = wired_over(rd, pid) ? FIRST : 1;
 
-	{
-		struct sch_at pin_at = sch_pin_at(
-			&rd->s->part[rd->pins[pid].part], rd->pins[pid].pin);
-		x = pin_at.x;
-		y = pin_at.y;
-		d = pin_at.dir;
-	}
-	if (d == SCH_U) {
+	if (at.dir == SCH_U) {
 		at_line(rd, rd->pins[pid].line);
 		fault(rd->faults,
 		      "%s: a %s on a pin that points up: it hangs down, so "
@@ -2331,11 +2359,10 @@ static void ground_spot(struct reader *rd, size_t pid, int *fx, int *fy)
 		      "by its other pin)",
 		      rd->where, rd->pins[pid].flag->flag);
 	}
-	*fx = x + (d == SCH_D ? 0 : way_dx[d]);
+	*fx = at.x + (at.dir == SCH_D ? 0 : way_dx[at.dir] * out);
 	// Under a pin that points down, past the junction of a wire said.
-	*fy = y - 1 -
-	      (d == SCH_D &&
-	       wired_pin(rd, rd->pins[pid].part, rd->pins[pid].pin));
+	*fy = at.y - 1 -
+	      (at.dir == SCH_D && wired_pin(rd, k, rd->pins[pid].pin));
 }
 
 // Whether the flag of pin i is a ground or a chassis that hangs under
@@ -7313,6 +7340,34 @@ static void to_corner(struct reader *rd, size_t k)
 	}
 }
 
+// Whether the block part k started stands clear of the block it is
+// placed of, and of the parts of the group it is placed of (unit t, or
+// -1), as block_clear has it: where it would stand were nothing else in
+// its way.
+static int own_clear(const struct reader *rd, size_t k, long t)
+{
+	const struct place *pl = &rd->places[k];
+	size_t u = unit_of(rd, k);
+	size_t n = rd->s->npart;
+	long a = pl->group ? -1 : (long)unit_of(rd, pl->part);
+
+	for (size_t i = 0; i < n; i++) {
+		if (!in_units(rd, i) || unit_of(rd, i) != u) {
+			continue;
+		}
+		for (size_t m = 0; m < n; m++) {
+			long o = in_units(rd, m) ? (long)unit_of(rd, m) : -1;
+
+			if (o >= 0 && (size_t)o != u && (o == t || o == a) &&
+			    (!parts_apart(rd, i, m, o == t ? UNIT_ROOM : 0) ||
+			     !leads_apart(rd, i, m))) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 // Places the block that part k started, laid out already, against the
 // blocks placed before it, whole: its first part where its statement
 // says (next to the part or the group it is placed of, by the pins of
@@ -7342,7 +7397,7 @@ static void place_block(struct reader *rd, size_t k)
 	struct sch_at b = { 0, 0, 0 };
 	int turn = 0;
 	long third = -1;
-	int third_at = 0;
+	int own = -1;
 
 	at_line(rd, pl->line);
 	for (size_t i = 0; i < rd->s->npart; i++) {
@@ -7377,6 +7432,11 @@ static void place_block(struct reader *rd, size_t k)
 	while (!block_clear(rd, u, t, &met) ||
 	       (of && !pl->group && !exits_clear(rd, k, pl->part, d)) ||
 	       (turn && !past_pin(rd, u, b, d))) {
+		if (own < 0 && of && own_clear(rd, k, t) &&
+		    (pl->group || exits_clear(rd, k, pl->part, d)) &&
+		    (!turn || past_pin(rd, u, b, d))) {
+			own = steps;
+		}
 		if (held[d % 2]) {
 			// Told, it moves on as if no line held it.
 			fault(rd->faults,
@@ -7401,18 +7461,18 @@ static void place_block(struct reader *rd, size_t k)
 		    unit_of(rd, met) != unit_of(rd, pl->part) &&
 		    (t < 0 || unit_of(rd, met) != (size_t)t)) {
 			third = (long)met;
-			third_at = steps + 1;
 		}
 		shift_unit(rd, u, way_dx[d], way_dy[d]);
 		steps++;
 	}
-	if (third >= 0 && steps < FAR) {
+	own = own < 0 ? steps : own;
+	if (third >= 0 && steps < FAR && steps > own) {
 		const struct sch_part *w = &rd->s->part[flag_owner(rd, third)];
 
 		sch_warn("%s: warning: the block of %s stands %d units %s "
 			 "of where it says, %d of them past the block of %s "
 			 "(line %d), placed before it, which was in its way",
-			 rd->where, q->name, steps, way_name[d], third_at,
+			 rd->where, q->name, steps, way_name[d], steps - own,
 			 w->name, w->line);
 	}
 	if (rd->lib->verbose) {
