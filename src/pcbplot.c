@@ -12,7 +12,6 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-#define MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
 	FN_LEN = 300, // Room for the function of a copper layer.
@@ -27,18 +26,19 @@ struct plotter {
 	struct pcb_area *pour; // The areas and regions as laid, pcb_areas.
 };
 
-// A layer of the pads of one side: its file, how far each pad grows on
-// each side, whether it takes only pads of its side and only those that
-// take paste, and whether its side is the bottom.
+// A layer of the pads of one side: its file, whether each pad grows
+// on each side by its mask (fp_pad) or not at all, whether it takes
+// only pads of its side and only those that take paste, and whether
+// its side is the bottom.
 struct pad_layer {
 	struct plot_file f;
-	double grow;
+	int grow;
 	int smd_only;
 	int bottom;
 };
 
 static const struct pad_layer top_mask = { { "topmask", "Soldermask,Top" },
-					   MASK_GROW,
+					   1,
 					   0,
 					   0 };
 static const struct pad_layer top_paste = { { "toppaste", "Paste,Top" },
@@ -47,7 +47,7 @@ static const struct pad_layer top_paste = { { "toppaste", "Paste,Top" },
 					    0 };
 static const struct pad_layer bottom_mask = { { "bottommask",
 						"Soldermask,Bot" },
-					      MASK_GROW,
+					      1,
 					      0,
 					      1 };
 static const struct pad_layer bottom_paste = { { "bottompaste", "Paste,Bot" },
@@ -597,7 +597,7 @@ static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 			     (s.layer < 0 && !t->smd_only)) &&
 			    !(t->smd_only && pt->fp->pad[k].nopaste)) {
 				p->part(pl->ctx, pt->name);
-				pad(pl, &s, t->grow);
+				pad(pl, &s, t->grow ? pt->fp->pad[k].mask : 0);
 				p->part(pl->ctx, NULL);
 			}
 		}

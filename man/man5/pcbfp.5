@@ -13,7 +13,7 @@ Turning and mirroring are as in
 .PP
 .RS
 .nf
-pad NAME rect|rrect|circle X Y W H [nopaste]
+pad NAME rect|rrect|circle X Y W H [nopaste] [mask M]
 hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]
 drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
@@ -31,6 +31,9 @@ cpl no
 .RE
 .PP
 A pad is soldered copper; nopaste makes a contact pad.
+The solder mask opens over a pad in its shape, M wider than it on
+each side (KiCad's pad solder mask margin; negative, narrower), the
+opening wider and higher than nothing; without mask M, 0.05.
 A hole is plated, drill DRILL, its land on every copper layer, the
 mask open over it, round, D across; or, as KiCad's pads through holes,
 rect (square, or rectangular), rrect (its corners rounded) or oval (a
@@ -150,6 +153,17 @@ pad 1 rect -0.5 0 1.0 1.0 nopaste
 pad 2 rect 0.5 0 1.0 1.0 nopaste
 tie 1 2
 court -1.25 -0.75 1.25 0.75
+bom no
+cpl no
+.fi
+.PP
+A global fiducial: a copper dot 1 mm across, no paste, the mask open
+2 mm across, tracks and pours kept 1 mm off the dot:
+.PP
+.nf
+pad F circle 0 0 1 1 nopaste mask 0.5
+court circle 0 0 1.5
+keepout tracks pours rect -1.5 -1.5 1.5 1.5
 bom no
 cpl no
 .fi

@@ -80,7 +80,6 @@ enum {
 #define THERMALGAP 0.5
 #define SPOKEWIDTH 0.5
 #define SPOKES 2
-#define MASK_GROW 0.05 // The mask's growth round a pad.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 #define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 #define OUT 1e4 // Past the edge of any board, in mm.
@@ -403,27 +402,47 @@ static int hole_rest(char **w, int n, struct fp_pad *p)
 	return i == n;
 }
 
-// Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste]) or a hole
-// (hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]) of the n words w
-// into p; returns 0 if it is neither.
+// Reads the words of a pad record past its box (w[0] on, n of them:
+// [nopaste] [mask M]) into pad p; returns 0 if they are bad, or if the
+// opening would be no wider or higher than nothing.
+static int pad_rest(char **w, int n, struct fp_pad *p)
+{
+	int i = 0;
+
+	p->mask = PCB_MASK_GROW;
+	if (i < n && !strcmp(w[i], "nopaste")) {
+		p->nopaste = 1;
+		i++;
+	}
+	if (i + 2 == n && !strcmp(w[i], "mask") && number(w[i + 1], &p->mask) &&
+	    fmin(p->w, p->h) + (2 * p->mask) > 0) {
+		i += 2;
+	}
+	return i == n;
+}
+
+// Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste] [mask M]) or
+// a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]) of the n
+// words w into p; returns 0 if it is neither.
 static int pad_record(char **w, int n, struct fp_pad *p)
 {
 	double v[4];
 
-	if (!strcmp(w[0], "pad") &&
-	    (n == PAD_REC_WORDS || (n == PAD_REC_WORDS + 1 &&
-				    !strcmp(w[PAD_REC_WORDS], "nopaste"))) &&
+	if (!strcmp(w[0], "pad") && n >= PAD_REC_WORDS &&
 	    numbers(w + 3, 4, v)) {
-		p->nopaste = n == PAD_REC_WORDS + 1;
+		p->w = v[2];
+		p->h = v[3];
+		if (!pad_rest(w + PAD_REC_WORDS, n - PAD_REC_WORDS, p)) {
+			return 0;
+		}
 		p->shape = pad_shape(w[2]);
 		p->x = v[0];
 		p->y = v[1];
-		p->w = v[2];
-		p->h = v[3];
 		return 1;
 	}
 	if (!strcmp(w[0], "hole") && n >= HOLE_REC_WORDS &&
 	    numbers(w + 2, 4, v)) {
+		p->mask = PCB_MASK_GROW;
 		p->w = p->h = v[2];
 		if (!hole_rest(w + HOLE_REC_WORDS, n - HOLE_REC_WORDS, p)) {
 			return 0;
@@ -3598,6 +3617,9 @@ static void st_footprint(struct pcb *b, const struct pcb_stmt *st,
 			q->given = f;
 			q->fprank = r;
 		}
+	}
+	for (size_t k = 0; used && f && k < f->npad; k++) {
+		b->maskgrow = fmax(b->maskgrow, f->pad[k].mask - PCB_MASK_GROW);
 	}
 	for (size_t i = 0; i < b->noff; i++) {
 		struct pcb_part *q = &b->off[i];
@@ -8816,15 +8838,17 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4])
 {
 	struct pcb_spot s;
+	double mask = 0;
 
 	pcb_spot(b, &b->part[at.part], at.pad, &s);
 	if (s.layer >= 0 && (s.layer != 0) != bottom) {
 		return 0;
 	}
-	box[0] = s.x - (s.w / 2) - MASK_GROW;
-	box[1] = s.y - (s.h / 2) - MASK_GROW;
-	box[2] = s.x + (s.w / 2) + MASK_GROW;
-	box[3] = s.y + (s.h / 2) + MASK_GROW;
+	mask = b->part[at.part].fp->pad[at.pad].mask;
+	box[0] = s.x - (s.w / 2) - mask;
+	box[1] = s.y - (s.h / 2) - mask;
+	box[2] = s.x + (s.w / 2) + mask;
+	box[3] = s.y + (s.h / 2) + mask;
 	return 1;
 }
 
@@ -8900,10 +8924,10 @@ static int part_in_way(const struct pcb *b, size_t q, int bottom,
 		return 1;
 	}
 	// The openings of a part far from the box are no matter.
-	g[0] = oc[0] - NEAR_PADS;
-	g[1] = oc[1] - NEAR_PADS;
-	g[2] = oc[2] + NEAR_PADS;
-	g[3] = oc[3] + NEAR_PADS;
+	g[0] = oc[0] - NEAR_PADS - b->maskgrow;
+	g[1] = oc[1] - NEAR_PADS - b->maskgrow;
+	g[2] = oc[2] + NEAR_PADS + b->maskgrow;
+	g[3] = oc[3] + NEAR_PADS + b->maskgrow;
 	for (size_t k = 0; overlap(t, g) && k < o->fp->npad; k++) {
 		struct pcb_end at = { p, k };
 

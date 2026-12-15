@@ -10,7 +10,8 @@
 
 enum { BOX = 4, BOX_XY = 2 * BOX };
 // Beyond what any rule reaches past the copper, in mm: a mask opening
-// past its pad, a drill's wall inside its ring.
+// past its pad (more by the board's maskgrow), a drill's wall inside
+// its ring.
 #define REACH 1.0
 #define ZONE_STEP 0.05 // The least step along a track that tests it in a zone.
 
@@ -248,7 +249,7 @@ static double reach(const struct pcb *b)
 	return fmax(fmax(fmax(b->clearance, b->viagap),
 			 fmax(b->maskweb, b->drillgap)),
 		    b->holegap) +
-	       REACH;
+	       REACH + b->maskgrow;
 }
 
 // The gap between the boxes of pieces p and o.

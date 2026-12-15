@@ -17,6 +17,7 @@
 enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
 enum { LAYER_SIGNAL, LAYER_PLANE }; // The kinds of copper layers.
 enum { PCB_CUTS = 8 }; // The most cutouts of a board.
+#define PCB_MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 
 // A pad of a footprint: its name (the pin number), its shape and its
 // box from the origin of the footprint, as seen from the top; a hole
@@ -27,11 +28,13 @@ enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // Joined, its pin's pads are joined inside the part (joined NAME...).
 // Of a net tie (tie NAME NAME...), tie is the number of its tie record,
 // from 1 (0 for none): the footprint's own copper may join the pads of
-// one tie record's pins, of different nets.
+// one tie record's pins, of different nets.  Mask is how far the
+// solder mask opens round the pad on each side (mask M, as KiCad's pad
+// solder mask margin; else PCB_MASK_GROW).
 struct fp_pad {
 	char *name;
 	int shape, hole, nopaste, joined, tie;
-	double x, y, w, h, drill, keep;
+	double x, y, w, h, drill, keep, mask;
 };
 
 // An unplated hole of a footprint (drill X Y DRILL [keep K]): its
@@ -334,6 +337,9 @@ struct pcb {
 	// to it by a neck track), and the least web of solder mask between
 	// two openings, or between an opening and a via, which is tented.
 	double viagap, maskweb;
+	// How much farther than PCB_MASK_GROW the mask opens round any pad
+	// of the parts' footprints, 0 for none.
+	double maskgrow;
 	// The least web of board between the walls of two drills, of any
 	// nets: vias, plated and unplated holes.
 	double drillgap;
