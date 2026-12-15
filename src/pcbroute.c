@@ -303,6 +303,15 @@ struct guard {
 	size_t q, k, r;
 };
 
+// The stretch from the supply pad of a decoupling capacitor, part cap,
+// to the pin it decouples, of part pin, on layer: box, closed to the
+// tracks of the nets with no pad on either part (decap_strips).
+struct strip {
+	double box[4];
+	int layer;
+	size_t cap, pin;
+};
+
 // A connection of net net laid w wide, narrowed from its width full:
 // its links first to last (not past), and where it found no way at
 // its width (was, the fault).
@@ -508,6 +517,9 @@ struct router {
 	// they may once the round's copper is tidied (widen_necks).
 	struct neck *neck;
 	size_t nneck;
+	// The stretches from decoupling capacitors to their pins.
+	struct strip *strip;
+	size_t nstrip;
 };
 
 // The CPU time of the process, in seconds.
@@ -978,6 +990,146 @@ static void window_closed(struct router *rt, const struct conn *cn,
 	}
 }
 
+// Whether net n has a pad on part q.
+static int net_on_part(const struct router *rt, size_t q, int n)
+{
+	const struct fp *f = rt->b.part[q].fp;
+
+	for (size_t k = 0; f && k < f->npad; k++) {
+		if (rt->padnet[q][k] == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether strip st is closed to net n.
+static int strip_to(const struct router *rt, const struct strip *st, int n)
+{
+	return !net_on_part(rt, st->cap, n) && !net_on_part(rt, st->pin, n);
+}
+
+// The stretch of each decoupling capacitor (pcb_decap) no farther from
+// its pin than rule decap, the two pads on one layer: the box spanned
+// by the centers of its supply pad and the pin's pad, grown by half the
+// narrower side of the capacitor's pad.
+static void decap_strips(struct router *rt)
+{
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		struct pcb_decap dc;
+		struct pcb_spot a;
+		struct pcb_spot c;
+		struct strip st;
+		double m = 0;
+
+		memset(&dc, 0, sizeof dc);
+		if (!pcb_decap(&rt->b, q, &dc) || dc.far > rt->b.decap ||
+		    !rt->b.part[dc.pin.part].placed) {
+			continue;
+		}
+		a = rt->spot[q][dc.pad];
+		c = rt->spot[dc.pin.part][dc.pin.pad];
+		st.layer = a.layer >= 0 ? a.layer : c.layer;
+		if (st.layer < 0 || (c.layer >= 0 && c.layer != st.layer)) {
+			continue;
+		}
+		m = fmin(a.w, a.h) / 2;
+		st.box[0] = fmin(a.x, c.x) - m;
+		st.box[1] = fmin(a.y, c.y) - m;
+		st.box[2] = fmax(a.x, c.x) + m;
+		st.box[3] = fmax(a.y, c.y) + m;
+		st.cap = q;
+		st.pin = dc.pin.part;
+		rt->strip = pcb_grow(rt->strip, rt->nstrip, sizeof *rt->strip);
+		rt->strip[rt->nstrip++] = st;
+	}
+}
+
+// Marks the stretches of decoupling capacitors closed to the net of cn
+// (decap_strips), for its track.
+static void window_strips(struct router *rt, const struct conn *cn,
+			  const struct win_of *wo)
+{
+	for (size_t i = 0; i < rt->nstrip; i++) {
+		const struct strip *st = &rt->strip[i];
+		struct mark mk = { { 0 }, 0, hypot(cn->w / 2, wo->h) + SNAP };
+
+		if (st->layer == cn->layer && strip_to(rt, st, cn->net)) {
+			memcpy(mk.box, st->box, sizeof mk.box);
+			mark_box(rt, &mk);
+		}
+	}
+}
+
+// The distance from the segment a (its two ends) to box.
+static double seg_box_dist(const double *a, const double box[4])
+{
+	struct pcb_seg sg = { { a[0], a[1] }, { a[2], a[3] } };
+	double d = FAR;
+	int in = 0;
+
+	// A segment crossing the box: clipped to it, something is left.
+	double t0 = 0;
+	double t1 = 1;
+	double p[4] = { a[0] - a[2], a[2] - a[0], a[1] - a[3], a[3] - a[1] };
+	double q[4] = { a[0] - box[0], box[2] - a[0], a[1] - box[1],
+			box[3] - a[1] };
+
+	in = 1;
+	for (int k = 0; k < 4 && in; k++) {
+		if (p[k] == 0) {
+			in = q[k] > 0;
+		} else if (p[k] < 0) {
+			t0 = fmax(t0, q[k] / p[k]);
+		} else {
+			t1 = fmin(t1, q[k] / p[k]);
+		}
+	}
+	in = in && t0 < t1;
+	if (in) {
+		return 0;
+	}
+	for (int k = 0; k < 2; k++) {
+		double x = fmin(fmax(a[2 * k], box[0]), box[2]);
+		double y = fmin(fmax(a[(2 * k) + 1], box[1]), box[3]);
+
+		d = fmin(d, hypot(a[2 * k] - x, a[(2 * k) + 1] - y));
+	}
+	for (int k = 0; k < 4; k++) {
+		struct pcb_pt c = { box[k == 0 || k == 3 ? 0 : 2],
+				    box[k < 2 ? 1 : 3] };
+
+		d = fmin(d, pcb_seg_dist(c, sg));
+	}
+	return d;
+}
+
+// Whether a track of connection l crosses a stretch of a decoupling
+// capacitor closed to its net (decap_strips).
+static int in_strip(const struct router *rt, long l)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		for (size_t k = 0; t->link == l && k < rt->nstrip; k++) {
+			const struct strip *st = &rt->strip[k];
+			double m = t->w / 2;
+
+			if (st->layer != t->layer ||
+			    !strip_to(rt, st, t->net)) {
+				continue;
+			}
+			for (size_t j = 1; j < t->n; j++) {
+				if (seg_box_dist(t->xy + (2 * j) - 2, st->box) <
+				    m - SNAP) {
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
 // The box of the relief of pad k of part q, its spokes and the copper
 // they reach: the pad's box grown by rule thermalgap and twice rule
 // spokewidth.
@@ -1125,6 +1277,7 @@ static void window(struct router *rt, const struct conn *cn, struct pcb_pt mid,
 	window_copper(rt, cn, &wo);
 	window_closed(rt, cn, &wo);
 	window_guards(rt, cn, &wo);
+	window_strips(rt, cn, &wo);
 	window_ruleareas(rt, cn, &wo);
 	window_edge(rt, cn->w);
 }
@@ -10540,6 +10693,7 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	struct pcb_track *was = NULL;
 	size_t nwas = 0;
 	size_t did[4] = { 0, 0, 0, 0 };
+	int was_in = in_strip(rt, (long)l);
 
 	for (size_t i = 0; i < rt->b.ntrack; i++) {
 		struct pcb_track t = rt->b.track_[i];
@@ -10567,7 +10721,8 @@ static void tidy_link(struct router *rt, const struct net_pads *np, size_t l,
 	}
 	if ((did[0] || did[1] || did[2] || did[3]) &&
 	    (!pcb_link_legal(&rt->b, (long)l, !alone(rt), NULL) ||
-	     !tidier(rt, l, was) || starves(rt, (long)l, &g))) {
+	     !tidier(rt, l, was) || starves(rt, (long)l, &g) ||
+	     (!was_in && in_strip(rt, (long)l)))) {
 		size_t k = 0;
 
 		for (size_t i = 0; i < rt->b.ntrack; i++) {
@@ -11785,6 +11940,10 @@ static int pass(const struct pcb_run *r)
 		}
 	}
 	pcb_closed(&rt->b);
+	free(rt->strip);
+	rt->strip = NULL;
+	rt->nstrip = 0;
+	decap_strips(rt);
 	pcb_regions(&rt->b, !rt->scope);
 	pcb_index_build(&rt->b);
 	rt->told = pcb_alloc((rt->b.nstmt + 1) * sizeof *rt->told);
@@ -11918,6 +12077,7 @@ static int pass(const struct pcb_run *r)
 	free((void *)rt->hint_w0);
 	free(rt->failed_at);
 	free(rt->guard);
+	free(rt->strip);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}
