@@ -488,13 +488,10 @@ void pcb_warn(const char *fmt, ...);
 // It begins with the name it is about, as pcb_named finds it in the
 // fault's own words (past the statement it quotes), else in all of it.
 void pcb_error(struct pcb *b, int line, const char *fmt, ...);
-// The length of the name of a thing of the board that word w, n long,
-// is or starts: a net, a part or a group of parts, or of a pin, its
-// part's; 0 for none.
-size_t pcb_names(const struct pcb *b, const char *w, size_t n);
 // Prints the message s to f after the first name of a thing of the
-// board (pcb_names) in it from w on, so a grep of a net's or a group's
-// name finds it; returns 0, printing nothing, if there is none.
+// board (a net, a part or a group of parts, or of a pin, its part's) in
+// it from w on, so a grep of a net's or a group's name finds it;
+// returns 0, printing nothing, if there is none.
 int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w);
 
 // Reads the source, its netlist and footprints (from the directory
@@ -569,11 +566,12 @@ const char *pcb_stmt_home(const struct pcb *b, const struct pcb_stmt *st);
 // The statement that places part k: a place or fix statement naming it
 // (the last), else one placing a group of it whole (the first), or NULL.
 const struct pcb_stmt *pcb_placed_by(const struct pcb *b, size_t k);
-// Reads the words w of the command line from w[i] on (n in all):
-// GROUP, the source and the layout (the file, stdin for none, NULL for a
-// file that is not there: nothing laid out yet) into r; dies with usage
-// on any other, and on a GROUP that is a file, the group left out.
-void pcb_round_args(struct pcb_run *r, int n, char **w, int i, const char *u);
+// Reads the words argv of the command line from argv[i] on (argc in
+// all): GROUP, the source and the layout (the file, stdin for none, NULL
+// for a file that is not there: nothing laid out yet) into r; dies with
+// usage on any other, and on a GROUP that is a file, the group left out.
+void pcb_round_args(struct pcb_run *r, int argc, char **argv, int i,
+		    const char *usage);
 // Whether connection l (or -1) has a pad that stands elsewhere than
 // when its copper was made, by its net's record of its pads: the router
 // makes it anew, so its copper is no obstacle to placing.
@@ -725,12 +723,11 @@ void pcb_rulearea_name(const struct pcb *b, const struct pcb_rulearea *a,
 // holes, the top.
 int pcb_on_layer(const struct pcb *b, int n, struct pcb_end a,
 		 struct pcb_end c);
-// The statement on LAYER PIN PIN whose first pin is the pin of pad k of
-// part q, or via PIN by PIN2 naming it, or NULL: the pad is joined by
-// the track of that statement, or of the one via PIN by PIN2 asks for.
-const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k);
-// The same of every pad at once, t[q][k], made in one pass over the
-// statements; freed by pcb_free_on_table.
+// Of every pad, t[q][k] of pad k of part q, the statement on LAYER PIN
+// PIN whose first pin is the pad's pin, or via PIN by PIN2 naming it, or
+// NULL: the pad is joined by the track of that statement, or of the one
+// via PIN by PIN2 asks for; made in one pass over the statements, freed
+// by pcb_free_on_table.
 const struct pcb_stmt ***pcb_on_table(const struct pcb *b);
 void pcb_free_on_table(const struct pcb *b, const struct pcb_stmt ***t);
 // The distance a via statement via PIN WAY DIST says, in mm, or NAN
@@ -780,9 +777,6 @@ int pcb_is_stmt_track(const struct pcb *b, long l);
 // The point (x, y) of the frame of part q on the board: turned and
 // moved with the part as its pads are.
 struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
-// The layer a track statement's run goes on to at a via, from layer l:
-// the bottom from the top, else the top.
-int pcb_trackst_other(const struct pcb *b, int l);
 // A run of the copper of a track statement: its layer and its n points
 // on the board, x and y by turns.
 struct pcb_trackrun {
@@ -1026,9 +1020,6 @@ int pcb_relieved(const struct pcb *b, size_t q, size_t k);
 // The spokes of a thermal relief drawn round a pad, and the width of
 // each, 0 for none.
 #define PCB_SPOKES 4
-// Whether pad k of part q joins its zone solid: a solid statement names
-// it or its part.
-int pcb_solid(const struct pcb *b, size_t q, size_t k);
 // Whether pad k of placed part q joins zone r (an area, a region of a
 // plane or a whole plane) by a thermal relief: of r's net, on r's layer
 // or a hole, not solid, and not relieved by a neck (pcb_relieved).

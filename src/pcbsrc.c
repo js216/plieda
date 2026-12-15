@@ -133,7 +133,10 @@ void pcb_warn(const char *fmt, ...)
 	(void)fputc('\n', stderr);
 }
 
-size_t pcb_names(const struct pcb *b, const char *w, size_t n)
+// The length of the name of a thing of the board that word w, n long,
+// is or starts: a net, a part or a group of parts, or of a pin, its
+// part's; 0 for none.
+static size_t name_len(const struct pcb *b, const char *w, size_t n)
 {
 	size_t d = n;
 
@@ -169,7 +172,7 @@ int pcb_named(FILE *f, const struct pcb *b, const char *s, const char *w)
 		while (n && strchr(":,;)", w[n - 1])) {
 			n--;
 		}
-		m = n ? pcb_names(b, w, n) : 0;
+		m = n ? name_len(b, w, n) : 0;
 		if (m) {
 			(void)fprintf(f, "%.*s: %s", (int)m, w, s);
 			return 1;
@@ -1397,10 +1400,11 @@ static int keep_in(const struct pcb *b, const struct pcb_part *h,
 	}
 	for (size_t k = 0; k < h->fp->nnpth; k++) {
 		struct pcb_disk d = { NAN, NAN, NAN };
-		char hole[WHY_LEN];
 
 		if (pcb_npth_keepout(h, k, &d) &&
 		    pcb_court_dist(o, d.x, d.y) < d.r - EPS) {
+			char hole[WHY_LEN];
+
 			pcb_npth_name(h, hole, sizeof hole);
 			(void)snprintf(
 				why, n,
@@ -1464,10 +1468,11 @@ int pcb_keeps(const struct pcb *b, const struct pcb_part *o, double x, double y,
 	}
 	for (size_t k = 0; o->placed && o->fp && k < o->fp->nnpth; k++) {
 		struct pcb_disk d = { NAN, NAN, NAN };
-		char hole[WHY_LEN];
 
 		if (pcb_npth_keepout(o, k, &d) &&
 		    hypot(x - d.x, y - d.y) < d.r + rad - EPS) {
+			char hole[WHY_LEN];
+
 			pcb_npth_name(o, hole, sizeof hole);
 			(void)snprintf(why, n, "the keep-out of %s", hole);
 			return 1;
@@ -1888,7 +1893,7 @@ char *pcb_net_settled(const char *by)
 	s = pcb_strdup(by);
 	// The marks come last, each a piece of its own.
 	for (char *p = s; p; p = strstr(p, " ; ")) {
-		char *w = p == s ? p : p + 3;
+		const char *w = p == s ? p : p + 3;
 
 		if (mark_word(w)) {
 			*p = 0;
@@ -2449,7 +2454,9 @@ int pcb_relieved(const struct pcb *b, size_t q, size_t k)
 	return s.layer >= 0 && pcb_region_at(b, n, s.layer, s.x, s.y, 0);
 }
 
-int pcb_solid(const struct pcb *b, size_t q, size_t k)
+// Whether pad k of part q joins its zone solid: a solid statement names
+// it or its part.
+static int solid_pad(const struct pcb *b, size_t q, size_t k)
 {
 	const struct fp *f = b->part[q].fp;
 
@@ -2475,7 +2482,7 @@ int pcb_spoked(const struct pcb *b, const struct pcb_region *r, size_t q,
 		return 0;
 	}
 	pcb_spot(b, &b->part[q], k, &s);
-	return (s.layer < 0 || s.layer == r->layer) && !pcb_solid(b, q, k) &&
+	return (s.layer < 0 || s.layer == r->layer) && !solid_pad(b, q, k) &&
 	       !pcb_relieved(b, q, k);
 }
 
@@ -4187,10 +4194,10 @@ static void own_pin(const struct pcb *b, const char *thing,
 
 void pcb_closed_box(const struct pcb_closed *c, double r, double box[4])
 {
-	int near = (c->way + 2) % 4;
-
 	memcpy(box, c->box, 4 * sizeof *box);
 	if (c->own) {
+		int near = (c->way + 2) % 4;
+
 		box[near] = c->way < 2 ? fmin(box[near], c->mid - r) :
 					 fmax(box[near], c->mid + r);
 	}
@@ -4279,8 +4286,8 @@ static int st_clear(struct pcb *b, const struct pcb_stmt *st)
 // not lie on the side of THING its strip runs to.
 static void pass_wrong(struct pcb *b, const struct pcb_stmt *st)
 {
-	static const char *const sides[] = { "left of", "below", "right of",
-					     "above" };
+	static const char *const beside[] = { "left of", "below", "right of",
+					      "above" };
 	static const char *const ways[] = { "right", "up", "left", "down" };
 	int way = 0;
 	int to = PASS_WORDS;
@@ -4296,7 +4303,7 @@ static void pass_wrong(struct pcb *b, const struct pcb_stmt *st)
 	pcb_error(b, st->line,
 		  "%s does not lie %s %s, where the strip the statement "
 		  "closes runs; name a thing on that side",
-		  two, sides[way], st->w[4]);
+		  two, beside[way], st->w[4]);
 	free(two);
 }
 
@@ -4560,6 +4567,7 @@ const struct pcb_rulearea *pcb_in_rulearea(const struct pcb *b, int n, int l,
 {
 	double here[2];
 
+	at = at ? at : here;
 	for (size_t i = 0; i < b->nrulearea; i++) {
 		const struct pcb_rulearea *a = &b->rulearea[i];
 		const double v[4] = { s[0], s[1], l < 0 ? s[0] : s[2],
@@ -4573,7 +4581,7 @@ const struct pcb_rulearea *pcb_in_rulearea(const struct pcb *b, int n, int l,
 		    fmax(v[1], v[3]) < a->box[1] - r) {
 			continue;
 		}
-		if (poly_seg_dist(a->xy, a->n, v, at ? at : here) < r - EPS &&
+		if (poly_seg_dist(a->xy, a->n, v, at) < r - EPS &&
 		    (l < 0 || !way_in(b, a, n, l, v, r))) {
 			return a;
 		}
@@ -4653,6 +4661,7 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 {
 	double here[2];
 
+	at = at ? at : here;
 	for (size_t i = 0; i < b->nclosed; i++) {
 		const struct pcb_closed *c = &b->closed[i];
 		double x[4];
@@ -4665,7 +4674,7 @@ const struct pcb_closed *pcb_in_closed(const struct pcb *b, int n, int l,
 		box[5] = box[7] = x[3];
 
 		if ((c->layer < 0 || c->layer == l) &&
-		    shapes_dist(s, 2, box, BOX_PTS, at ? at : here) < r - EPS &&
+		    shapes_dist(s, 2, box, BOX_PTS, at) < r - EPS &&
 		    pcb_closed_to(b, c, n)) {
 			return c;
 		}
@@ -5023,8 +5032,12 @@ void pcb_round_args(struct pcb_run *r, int argc, char **argv, int i,
 		    const char *usage)
 {
 	FILE *f = i + 2 == argc || i + 3 == argc ? fopen(argv[i], "r") : NULL;
+	const int file = f != NULL; // GROUP left out, the source named first.
 
-	if (f || (i + 2 != argc && i + 3 != argc)) {
+	if (f) {
+		(void)fclose(f);
+	}
+	if (file || (i + 2 != argc && i + 3 != argc)) {
 		pcb_die("%s; GROUP, named first, is one group as schgroups(1) "
 			"names it, or board for the board's round",
 			usage);
@@ -5164,13 +5177,14 @@ static int thing_box(const struct pcb *b, const char *thing, double box[4])
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		double t[4];
 
 		if (strcmp(p->name, thing) != 0 && !of_group(p->name, thing)) {
 			continue;
 		}
 		any = 1;
 		if (p->placed && p->fp) {
+			double t[4];
+
 			pcb_court(p, t);
 			box[0] = fmin(box[0], t[0]);
 			box[1] = fmin(box[1], t[1]);
@@ -5474,84 +5488,6 @@ static int capacitor(const struct pcb *b, size_t q)
 	       !strcmp(p->type, CAPACITOR);
 }
 
-// The word of statement st, an on or path statement, naming the pin a
-// via statement (via PIN WAY) names; 0 for none.
-static int via_named(const struct pcb *b, const struct pcb_stmt *st)
-{
-	for (int j = 2; j < st->n; j++) {
-		struct pcb_end p = { 0, 0 };
-
-		for (size_t i = 0; pcb_pin(b, st->w[j], &p) && i < b->nstmt;
-		     i++) {
-			const struct pcb_stmt *v = &b->stmt[i];
-			struct pcb_end o = { 0, 0 };
-
-			if (pcb_is_via(v) && pcb_pin(b, v->w[1], &o) &&
-			    same_pin(b, o, p)) {
-				return j;
-			}
-		}
-	}
-	return 0;
-}
-
-const struct pcb_stmt *pcb_on_from(const struct pcb *b, size_t q, size_t k)
-{
-	const struct pcb_end e = { q, k };
-
-	for (size_t i = 0; i < b->nstmt; i++) {
-		const struct pcb_stmt *st = &b->stmt[i];
-		struct pcb_end p = { 0, 0 };
-
-		if (pcb_is_via_by(st) && pcb_pin(b, st->w[1], &p) &&
-		    (pcb_one_pad(st->w[1]) ? p.pad == e.pad :
-					     same_pin(b, p, e))) {
-			return st; // It shares PIN2's via.
-		}
-	}
-	for (size_t i = 0; i < b->nstmt; i++) {
-		const struct pcb_stmt *st = &b->stmt[i];
-		int on = !strcmp(st->w[0], "on") && st->n == ON_WORDS;
-		long n = st->n >= 2 ? net_named(b, st->w[1]) : -1;
-		int path = !strcmp(st->w[0], "path") && st->n >= 4 && n >= 0 &&
-			   b->net[n].plane >= 0;
-		struct pcb_end p = { 0, 0 };
-		int other = 0; // A pin of it on no capacitor.
-		int mine = 0; // Its pin of e, on a capacitor.
-		int named = (on || path) ? via_named(b, st) : 0;
-
-		// The pin a via statement names has the via, whatever the
-		// order of the pins; the others are joined to it.
-		for (int j = 2; named && j < st->n; j++) {
-			if (j != named && pcb_pin(b, st->w[j], &p) &&
-			    same_pin(b, p, e)) {
-				return st;
-			}
-		}
-		if (named) {
-			continue;
-		}
-		for (int j = 2; (on || path) && j < st->n; j++) {
-			if (!pcb_pin(b, st->w[j], &p)) {
-				continue;
-			}
-			other = other || !capacitor(b, p.part);
-			mine = mine || (same_pin(b, p, e) && capacitor(b, q));
-		}
-		if (mine && other) {
-			return st; // A capacitor joined to its pin.
-		}
-		// Else the first pin of an on statement, but one whose
-		// second is a capacitor's, joined instead.
-		if (on && pcb_pin(b, st->w[2], &p) && same_pin(b, p, e) &&
-		    !(pcb_pin(b, st->w[3], &p) && capacitor(b, p.part) &&
-		      !capacitor(b, q))) {
-			return st;
-		}
-	}
-	return NULL;
-}
-
 // Gives the pads of part p.part of the pin of p statement st in t, but
 // those that have one.
 static void on_mark(const struct pcb *b, const struct pcb_stmt ***t,
@@ -5667,7 +5603,9 @@ void pcb_free_trackst(struct pcb_trackst *t)
 	t->n = 0;
 }
 
-int pcb_trackst_other(const struct pcb *b, int l)
+// The layer a track statement's run goes on to at a via, from layer l:
+// the bottom from the top, else the top.
+static int trackst_other(const struct pcb *b, int l)
 {
 	return l == 0 ? (int)b->nlayer - 1 : 0;
 }
@@ -5829,7 +5767,7 @@ int pcb_trackst_runs(const struct pcb *b, const struct pcb_trackst *t,
 		run_add(r, p);
 		if (t->via[i]) {
 			r = &run[(*nrun)++];
-			r->layer = pcb_trackst_other(b, r[-1].layer);
+			r->layer = trackst_other(b, r[-1].layer);
 			r->n = 0;
 			r->xy = pcb_alloc(2 * m * sizeof *r->xy);
 			run_add(r, p);
@@ -6044,7 +5982,7 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 {
 	struct pcb_end p[2] = { { 0, 0 }, { 0, 0 } };
 	int n[2] = { -1, -1 };
-	int joined = 0;
+	int linked = 0;
 
 	if (!pcb_pin(b, st->w[1], &p[0]) || !pcb_pin(b, st->w[3], &p[1])) {
 		pcb_error(b, st->line, "via PIN by PIN2: two pins");
@@ -6070,7 +6008,7 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 	}
 	// Two pads of one pin join inside the part (pcbfp(5)): the tab
 	// takes the via of its lead with no statement.
-	joined = same_pin(b, p[0], p[1]);
+	linked = same_pin(b, p[0], p[1]);
 	for (size_t i = 0; i < b->nstmt; i++) {
 		const struct pcb_stmt *o = &b->stmt[i];
 		struct pcb_end e = { 0, 0 };
@@ -6086,9 +6024,9 @@ static void read_via_by(struct pcb *b, const struct pcb_stmt *st)
 				  st->w[1], st->w[3], st->w[3], o->line);
 			return;
 		}
-		joined = joined || joins_pins(b, o, p[0], p[1]);
+		linked = linked || joins_pins(b, o, p[0], p[1]);
 	}
-	if (!joined) {
+	if (!linked) {
 		pcb_error(b, st->line,
 			  "via %s by %s: no statement joins them; write one "
 			  "(decap/on/track)",
@@ -6378,7 +6316,7 @@ double pcb_relief(const struct pcb *b, const struct pcb_region *r, size_t q,
 				fmin(fabs(dx) > EPS ? s.w / 2 / fabs(dx) : FAR,
 				     fabs(dy) > EPS ? s.h / 2 / fabs(dy) : FAR);
 		double len = e + g + w;
-		double xy[2 * BOX_PTS] = {
+		const double xy[2 * BOX_PTS] = {
 			s.x - (dy * w / 2),
 			s.y + (dx * w / 2),
 			s.x + (dy * w / 2),
@@ -6567,7 +6505,6 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	}
 	for (size_t i = 0; i < cut->n; i++) {
 		struct pg_set piece = { &rs[i], 1, 1 };
-		struct pg_set both = { NULL, 0, 0 };
 		const int64_t *o = cut->r[i].box;
 
 		while (i + piece.n < cut->n && cut->r[i + piece.n].hole) {
@@ -6577,7 +6514,8 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    (double)o[2] * PG_UNIT > c[0] &&
 		    (double)o[1] * PG_UNIT < c[3] &&
 		    (double)o[3] * PG_UNIT > c[1]) {
-			both = pg_op(&core, &piece, PG_COMMON);
+			struct pg_set both = pg_op(&core, &piece, PG_COMMON);
+
 			on[cut->r[i].piece] = both.n > 0;
 			pg_free(&both);
 		}
@@ -6612,7 +6550,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_region *r,
 	struct pcb_area a = { { NULL, 0, 0 }, NULL };
 	struct pg_set shape = { NULL, 0, 0 };
 	struct pg_set edge = { NULL, 0, 0 };
-	struct pg_set on = { NULL, 0, 0 };
+	struct pg_set on;
 	struct pg_set less = { NULL, 0, 0 };
 	double e = r->area ? b->edge : PCB_PLANE_INSET;
 	// A block laid out alone stands in its own frame, where the
@@ -6734,7 +6672,7 @@ int pcb_spokes_joined(const struct pcb *b, const struct pcb_region *r,
 	struct pcb_area near = { { NULL, 0, 0 }, NULL };
 	double in[PCB_SPOKES][2];
 	double out[PCB_SPOKES][2];
-	int joined = 0;
+	int held = 0;
 	int inside = 1;
 
 	pcb_spot(b, &b->part[q], k, &s);
@@ -6771,13 +6709,13 @@ int pcb_spokes_joined(const struct pcb *b, const struct pcb_region *r,
 		long p = pg_piece_at(&a->cut, in[i][0], in[i][1]);
 		long o = pg_piece_at(&a->cut, out[i][0], out[i][1]);
 
-		joined += p >= 0 && p == o && a->kept[p];
+		held += p >= 0 && p == o && a->kept[p];
 	}
 	pg_free(&gap);
 	pg_free(&spokes);
 	pg_free(&near.cut);
 	free(near.kept);
-	return joined;
+	return held;
 }
 
 void pcb_free_areas(const struct pcb *b, struct pcb_area *a)
@@ -7684,7 +7622,7 @@ struct pcb_stale *pcb_newest(struct pcb *b, size_t *n)
 
 	*n = 0;
 	for (size_t k = 0; k < b->npart; k++) {
-		struct pcb_part *p = &b->part[k];
+		const struct pcb_part *p = &b->part[k];
 		struct sec_part want = { p->name, strlen(p->name), 0, 0, 0, 0 };
 		const struct sec_part *rec = NULL;
 		struct sec_part *q = NULL;
@@ -9265,7 +9203,7 @@ static int ref_framed(const struct pcb *b, const struct pcb_stmt *rs,
 {
 	long t = part_named(b, rs->w[rs->n - 1 - (ref_layer(rs) >= 0)]);
 	long r = !strcmp(rs->w[5], "rot") ? strtol(rs->w[6], NULL, DECIMAL) : 0;
-	struct pcb_pt c = { 0, 0 };
+	struct pcb_pt c;
 
 	if (t < 0 || !b->part[t].placed || strcmp(rs->w[1], name) != 0) {
 		return 0;
@@ -9291,7 +9229,6 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 		const char *ref = p->ref ? p->ref : "";
 		const struct pcb_stmt *rs = ref_of(b, p->name);
 		struct place *at = &sk->at[q];
-		double c[4];
 		double ra[2];
 
 		if (!p->placed || !p->fp || !*ref || ref_off(rs)) {
@@ -9308,6 +9245,8 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 				continue;
 			}
 		} else {
+			double c[4];
+
 			ref_frame(p, c);
 			at->rot = ref_turned(rs);
 			place_dims(at, ref);
@@ -9737,7 +9676,7 @@ static struct way side_best(const struct pcb *b, size_t q, int sd,
 	ref_frame(p, c);
 	for (int i = 0; i < SIDE_TRIES && best.n != 0; i++) {
 		double t[4];
-		struct way w = { 0, "" };
+		struct way w;
 
 		full_box(b, p, c, sd, am[i % 3], i / 3, t);
 		w = way_of(b, q, t, done);
@@ -9756,16 +9695,16 @@ static void ref_stated(const struct pcb *b, const struct pcb_part *p,
 		       struct place *at)
 {
 	const struct pcb_stmt *rs = ref_of(b, p->name);
-	long r = 0;
 
 	if (!rs) {
 		return;
 	}
 	at->size = ref_size(b, rs);
 	if (rs->n > 2 && !strcmp(rs->w[2], "at")) {
-		r = rs->n > 6 && !strcmp(rs->w[5], "rot") ?
-			    strtol(rs->w[6], NULL, DECIMAL) :
-			    0;
+		const long r = rs->n > 6 && !strcmp(rs->w[5], "rot") ?
+				       strtol(rs->w[6], NULL, DECIMAL) :
+				       0;
+
 		at->rot = (int)(((p->rot + r) / QUARTER) % 2);
 	} else {
 		at->rot = ref_turned(rs);
