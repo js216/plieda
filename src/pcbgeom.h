@@ -145,7 +145,9 @@ size_t pcb_track_breaks(const struct pcb *b, const struct pcb_track *t,
 // out of one of the two pads (pcb_track_square) and from the end of the
 // stub one run at 45 degrees into the other, its runs inside the pads
 // as they may be; the pad entered at 45 degrees into oblique (NULL:
-// not wanted).  pcbroute(1) lays it only where it finds no square join.
+// not wanted); or one straight run along x or y from the center of the
+// one pad to that of the other, 2, the pad it leaves off its axis into
+// oblique.  pcbroute(1) lays it only where it finds no square join.
 int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 		   struct pcb_end *oblique);
 int pcb_square_run(double dx, double dy);

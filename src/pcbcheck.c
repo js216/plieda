@@ -2789,7 +2789,8 @@ static void check_ends(struct check *ck)
 // pads; but a track statement's, the source's own copper, is as the
 // source lays it, and so is the neck to a via a statement places (a
 // note), and the join of a decoupling capacitor to its pin of
-// a stub and one run at 45 degrees (pcb_decap_bend) is a note.
+// a stub and one run at 45 degrees, or of one straight run
+// (pcb_decap_bend), is a note.
 static void check_shapes(struct check *ck)
 {
 	for (size_t i = 0; i < ck->b.ntrack; i++) {
@@ -2797,6 +2798,7 @@ static void check_shapes(struct check *ck)
 		const char *net = ck->b.net[t->net].name;
 		struct pcb_breach br[SHAPE_BREAKS];
 		struct pcb_end ob;
+		int bend = 0;
 		size_t nb = pcb_track_breaks(&ck->b, t, br, SHAPE_BREAKS);
 		char msg[MSG_LEN];
 
@@ -2818,15 +2820,19 @@ static void check_shapes(struct check *ck)
 		if (!nb || stated) {
 			continue;
 		}
-		if (pcb_decap_bend(&ck->b, t, &ob)) {
+		bend = pcb_decap_bend(&ck->b, t, &ob);
+		if (bend) {
 			const struct pcb_part *q = &ck->b.part[ob.part];
 
 			tell(ck,
 			     "%s: note: net %s: the join of a decoupling "
-			     "capacitor to its pin enters pad %s.%s (%s) at "
-			     "45 degrees, at %.3f %.3f\n",
-			     ck->b.file, net, q->name, q->fp->pad[ob.pad].name,
-			     pcb_ref(q), br[0].at[0], br[0].at[1]);
+			     "capacitor to its pin %s pad %s.%s (%s)%s, at "
+			     "%.3f %.3f\n",
+			     ck->b.file, net, bend == 2 ? "leaves" : "enters",
+			     q->name, q->fp->pad[ob.pad].name, pcb_ref(q),
+			     bend == 2 ? " straight, off its axis" :
+					 " at 45 degrees",
+			     br[0].at[0], br[0].at[1]);
 			continue;
 		}
 		for (size_t k = 0; k < nb; k++) {

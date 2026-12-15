@@ -110,8 +110,10 @@ Between a decoupling capacitor no farther from its pin than rule decap
 .RI ( pcb (5))
 and that pin, both on one layer, the box spanned by the centers of the
 capacitor's supply pad and the pin's pad, grown by half the narrower
-side of the capacitor's pad, takes no track of a net with no pad on
-either part.
+side of the capacitor's pad, takes no track of a net but the
+capacitor's own and those with a pad reaching into it; and of a signal
+net, each such capacitor is joined pad to pad to its pin before the
+net's other pads join, where a way is found.
 Long connections are searched on coarse cells, so a gap with less room
 to spare than a cell (the fault tells it) may be missed.
 The router never chooses a layer or hops by itself; but of a signal
@@ -162,7 +164,7 @@ steps of each stage and the connections that took the most: lay out
 smaller blocks, or give their way by path, pass or on.
 With
 .B \-v
-each net, via, decoupling join laid as a stub and a 45, kept
+each net, via, decoupling join laid straight or as a stub and a 45, kept
 connection laid anew or kept unsquare, round's runs taken off, corners
 cut and cuts laid anew concentric, and round's CPU time and steps, the
 time of each stage and of the areas poured, is told on stderr.

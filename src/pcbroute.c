@@ -305,11 +305,11 @@ struct guard {
 
 // The stretch from the supply pad of a decoupling capacitor, part cap,
 // to the pin it decouples, of part pin, on layer: box, closed to the
-// tracks of the nets with no pad on either part (decap_strips).
+// tracks of other nets (strip_to, decap_strips).
 struct strip {
 	double box[4];
 	int layer;
-	size_t cap, pin;
+	int *open; // The nets it is open to, -1 last.
 };
 
 // A connection of net net laid w wide, narrowed from its width full:
@@ -990,29 +990,53 @@ static void window_closed(struct router *rt, const struct conn *cn,
 	}
 }
 
-// Whether net n has a pad on part q.
-static int net_on_part(const struct router *rt, size_t q, int n)
+// Whether strip st is closed to net n.
+static int strip_to(const struct strip *st, int n)
 {
-	const struct fp *f = rt->b.part[q].fp;
-
-	for (size_t k = 0; f && k < f->npad; k++) {
-		if (rt->padnet[q][k] == n) {
-			return 1;
+	for (const int *o = st->open; *o >= 0; o++) {
+		if (*o == n) {
+			return 0;
 		}
 	}
-	return 0;
+	return 1;
 }
 
-// Whether strip st is closed to net n.
-static int strip_to(const struct router *rt, const struct strip *st, int n)
+// The nets strip st, of capacitor cap, is open to, into st: those of
+// the capacitor's pads and those with a pad reaching into its box.
+static void strip_open(const struct router *rt, size_t cap, struct strip *st)
 {
-	return !net_on_part(rt, st->cap, n) && !net_on_part(rt, st->pin, n);
+	size_t n = 0;
+
+	st->open = pcb_alloc(sizeof *st->open);
+	st->open[0] = -1;
+	for (size_t q = 0; q < rt->b.npart; q++) {
+		const struct pcb_part *p = &rt->b.part[q];
+
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+			const struct pcb_spot *s = &rt->spot[q][k];
+			int m = rt->padnet[q][k];
+
+			if (m < 0 || !strip_to(st, m) ||
+			    (q != cap &&
+			     ((s->layer >= 0 && s->layer != st->layer) ||
+			      s->x - (s->w / 2) >= st->box[2] ||
+			      s->x + (s->w / 2) <= st->box[0] ||
+			      s->y - (s->h / 2) >= st->box[3] ||
+			      s->y + (s->h / 2) <= st->box[1]))) {
+				continue;
+			}
+			st->open = pcb_grow(st->open, n + 1, sizeof *st->open);
+			st->open[n++] = m;
+			st->open[n] = -1;
+		}
+	}
 }
 
 // The stretch of each decoupling capacitor (pcb_decap) no farther from
 // its pin than rule decap, the two pads on one layer: the box spanned
 // by the centers of its supply pad and the pin's pad, grown by half the
-// narrower side of the capacitor's pad.
+// narrower side of the capacitor's pad, open to the nets strip_open
+// says.
 static void decap_strips(struct router *rt)
 {
 	for (size_t q = 0; q < rt->b.npart; q++) {
@@ -1038,11 +1062,21 @@ static void decap_strips(struct router *rt)
 		st.box[1] = fmin(a.y, c.y) - m;
 		st.box[2] = fmax(a.x, c.x) + m;
 		st.box[3] = fmax(a.y, c.y) + m;
-		st.cap = q;
-		st.pin = dc.pin.part;
+		strip_open(rt, q, &st);
 		rt->strip = pcb_grow(rt->strip, rt->nstrip, sizeof *rt->strip);
 		rt->strip[rt->nstrip++] = st;
 	}
+}
+
+// Frees the stretches of decoupling capacitors.
+static void free_strips(struct router *rt)
+{
+	for (size_t i = 0; i < rt->nstrip; i++) {
+		free(rt->strip[i].open);
+	}
+	free(rt->strip);
+	rt->strip = NULL;
+	rt->nstrip = 0;
 }
 
 // Marks the stretches of decoupling capacitors closed to the net of cn
@@ -1054,7 +1088,7 @@ static void window_strips(struct router *rt, const struct conn *cn,
 		const struct strip *st = &rt->strip[i];
 		struct mark mk = { { 0 }, 0, hypot(cn->w / 2, wo->h) + SNAP };
 
-		if (st->layer == cn->layer && strip_to(rt, st, cn->net)) {
+		if (st->layer == cn->layer && strip_to(st, cn->net)) {
 			memcpy(mk.box, st->box, sizeof mk.box);
 			mark_box(rt, &mk);
 		}
@@ -1115,8 +1149,7 @@ static int in_strip(const struct router *rt, long l)
 			const struct strip *st = &rt->strip[k];
 			double m = t->w / 2;
 
-			if (st->layer != t->layer ||
-			    !strip_to(rt, st, t->net)) {
+			if (st->layer != t->layer || !strip_to(st, t->net)) {
 				continue;
 			}
 			for (size_t j = 1; j < t->n; j++) {
@@ -3194,9 +3227,10 @@ static int bend_path(const struct pcb_spot *s, const double p[2],
 
 // Where no square join of a decoupling capacitor to its pin fits (the
 // capacitor at a pin of a fine pitch, in front of others): the join of
-// pads a and b of cn, spots sp, at the points of sn, square out of the
-// pin, or else of the capacitor's pad, and one run at 45 degrees into
-// the other (pcb_decap_bend), as the first of those that is legal;
+// pads a and b of cn, spots sp, at the points of sn: of centers in line
+// along x or y, one straight run; else square out of the pin, or else
+// of the capacitor's pad, and one run at 45 degrees into the other
+// (pcb_decap_bend), as the first of those that is legal;
 // returns its connection, or -1.
 static int decap_bend(struct router *rt, const struct conn *cn,
 		      const struct pcb_end *a, const struct pcb_end *b,
@@ -3205,6 +3239,22 @@ static int decap_bend(struct router *rt, const struct conn *cn,
 {
 	int pin = decap_pin(rt, a, b);
 
+	// The two centers in line along x or y: one straight run.
+	if (pin && (fabs(sp[0].x - sp[1].x) < PCB_SLACK ||
+		    fabs(sp[0].y - sp[1].y) < PCB_SLACK)) {
+		struct path all = { NULL, 2 };
+		int l = -1;
+
+		all.xy = pcb_alloc(4 * sizeof *all.xy);
+		all.xy[0] = sp[0].x;
+		all.xy[1] = sp[0].y;
+		all.xy[2] = sp[1].x;
+		all.xy[3] = sp[1].y;
+		l = add_link_track(rt, cn, ka, kb, all);
+		if (l >= 0) {
+			return l;
+		}
+	}
 	for (int k = 0; pin && k < 2; k++) {
 		// From the pin first.
 		int from = (pin == 1) == !k ? 1 : 0;
@@ -3320,7 +3370,8 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	} else if (!at && decap_pin(rt, a, b) &&
 		   path_len(&sn.all) > decap_room(rt, a, b) + PCB_SLACK) {
 		// A way round, longer than the decoupling join may be: the
-		// stub and the run at 45 degrees, if one fits, else it.
+		// straight run or the stub and the run at 45 degrees, if one
+		// fits, else it.
 		l = decap_bend(rt, cn, a, b, sp, &sn, ka, kb);
 		if (l < 0) {
 			l = add_link_track(rt, cn, ka, kb, sn.all);
@@ -3328,8 +3379,9 @@ static int connect_once(struct router *rt, const struct conn *cn,
 			free(sn.all.xy);
 			if (rt->all->verbose) {
 				(void)fprintf(stderr,
-					      "%s: %s to %s, %.3f wide, a stub "
-					      "and one run at 45 degrees\n",
+					      "%s: %s to %s, %.3f wide, laid "
+					      "straight or as a stub and one "
+					      "run at 45 degrees\n",
 					      rt->b.net[cn->net].name,
 					      pad_label(rt, a),
 					      pad_label(rt, b), cn->w);
@@ -3350,8 +3402,9 @@ static int connect_once(struct router *rt, const struct conn *cn,
 			memcpy(rt->stuck, was, sizeof rt->stuck);
 		} else if (rt->all->verbose) {
 			(void)fprintf(stderr,
-				      "%s: %s to %s, %.3f wide, a stub and "
-				      "one run at 45 degrees\n",
+				      "%s: %s to %s, %.3f wide, laid straight "
+				      "or as a stub and one run at 45 "
+				      "degrees\n",
 				      rt->b.net[cn->net].name, pad_label(rt, a),
 				      pad_label(rt, b), cn->w);
 		}
@@ -5818,8 +5871,46 @@ static int goes_on(const struct router *rt, const struct net_ends *ne)
 	return (!rt->trial || !ne->lost) && !rt->over;
 }
 
+// Joins each decoupling capacitor's pad of ne (pcb_decap_any) to the
+// pin it decouples, of ne too, no farther than rule decap from it and
+// apart from it yet, pad to pad first; one that finds no way is left to
+// the nearest pairs, untold.
+static void decap_joins(struct router *rt, struct net_ends *ne)
+{
+	for (size_t i = 0; goes_on(rt, ne) && i < ne->m; i++) {
+		struct pcb_decap dc;
+		struct conn cn = { ne->net, NAN, 0 };
+		char *ka = NULL;
+		char *kb = NULL;
+		size_t j = 0;
+
+		memset(&dc, 0, sizeof dc);
+		if (!pcb_decap_any(&rt->b, ne->e[i].part, &dc) ||
+		    dc.pad != ne->e[i].pad || dc.far > rt->b.decap) {
+			continue;
+		}
+		while (j < ne->m && (ne->e[j].part != dc.pin.part ||
+				     ne->e[j].pad != dc.pin.pad)) {
+			j++;
+		}
+		if (j == ne->m || ne->g[i] == ne->g[j]) {
+			continue;
+		}
+		ka = pcb_pad_key(&rt->b, ne->e[i].part, ne->e[i].pad);
+		kb = pcb_pad_key(&rt->b, ne->e[j].part, ne->e[j].pad);
+		cn.w = pcb_pads_width(&rt->b, ne->net, ne->e[i], ka, kb);
+		cn.layer = pcb_on_layer(&rt->b, ne->net, ne->e[i], ne->e[j]);
+		free(ka);
+		free(kb);
+		if (connect(rt, &cn, &ne->e[i], &ne->e[j], NULL)) {
+			groups(rt, ne);
+		}
+	}
+}
+
 // Joins the groups of the pads of ne, of a signal net, that are apart
 // yet, the pads an area of the net joins taken as joined (ne zoned):
+// each decoupling capacitor to its pin first (decap_joins), then
 // the nearest pad not joined to the nearest joined, the pads out
 // left out, as are those that find no way, which then join each other
 // where they can (join_left).
@@ -5833,6 +5924,7 @@ static void free_pairs(struct router *rt, struct net_ends *ne,
 
 	ne->zoned = 1;
 	groups(rt, ne);
+	decap_joins(rt, ne);
 	while (goes_on(rt, ne) && nearest_pair(rt, ne, out, ij)) {
 		ne->held = &why[ij[0]];
 		out[ij[0]] = !join_to(rt, ne, ij[0], ij[1]);
@@ -11963,9 +12055,7 @@ static int pass(const struct pcb_run *r)
 		}
 	}
 	pcb_closed(&rt->b);
-	free(rt->strip);
-	rt->strip = NULL;
-	rt->nstrip = 0;
+	free_strips(rt);
 	decap_strips(rt);
 	pcb_regions(&rt->b, !rt->scope);
 	pcb_index_build(&rt->b);
@@ -12100,7 +12190,7 @@ static int pass(const struct pcb_run *r)
 	free((void *)rt->hint_w0);
 	free(rt->failed_at);
 	free(rt->guard);
-	free(rt->strip);
+	free_strips(rt);
 	for (size_t n = 0; rt->zg && n < rt->b.nnet; n++) {
 		free(rt->zg[n]);
 	}

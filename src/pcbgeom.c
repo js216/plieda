@@ -1976,6 +1976,60 @@ static int end_cross(const struct pcb *b, const struct pcb_track *t, size_t e,
 	return 0;
 }
 
+// Whether pad at[k] is the decoupling capacitor's pad (pcb_decap_any)
+// of the pin at[1 - k], of either k.
+static int decap_pair(const struct pcb *b, const struct pcb_end at[2])
+{
+	for (int k = 0; k < 2; k++) {
+		struct pcb_decap dc;
+
+		if (pcb_decap_any(b, at[k].part, &dc) && dc.pad == at[k].pad &&
+		    dc.pin.part == at[1 - k].part &&
+		    dc.pin.pad == at[1 - k].pad) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track t is the straight join of a decoupling capacitor to its
+// pin (pcb_decap_bend): one run exactly along x or y from the center of
+// the one pad to that of the other; the pad it leaves off its axis into
+// *oblique.
+static int decap_straight(const struct pcb *b, const struct pcb_track *t,
+			  struct pcb_end *oblique)
+{
+	struct pcb_spot s[2];
+	struct pcb_end at[2];
+	double dx = t->n == 2 ? t->xy[2] - t->xy[0] : 0;
+	double dy = t->n == 2 ? t->xy[3] - t->xy[1] : 0;
+	int ax = fabs(dy) < PCB_SLACK ? 1 : 2;
+
+	if (t->n != 2 || (fabs(dx) >= PCB_SLACK && fabs(dy) >= PCB_SLACK)) {
+		return 0;
+	}
+	for (int k = 0; k < 2; k++) {
+		if (!end_pad(b, t->net, t->layer, t->xy + (2 * k), &s[k],
+			     &at[k]) ||
+		    fabs(t->xy[2 * k] - s[k].x) > PCB_SLACK ||
+		    fabs(t->xy[(2 * k) + 1] - s[k].y) > PCB_SLACK) {
+			return 0;
+		}
+	}
+	if (!decap_pair(b, at)) {
+		return 0;
+	}
+	if (oblique) {
+		*oblique = at[1];
+	}
+	for (int k = 0; oblique && k < 2; k++) {
+		if (!(pcb_exit_axes(&s[k]) & ax)) {
+			*oblique = at[k];
+		}
+	}
+	return 1;
+}
+
 int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 		   struct pcb_end *oblique)
 {
@@ -1984,6 +2038,9 @@ int pcb_decap_bend(const struct pcb *b, const struct pcb_track *t,
 	size_t out[2] = { 0, 0 };
 	int cap = -1;
 
+	if (decap_straight(b, t, oblique)) {
+		return 2;
+	}
 	if (t->n < 3 || !end_cross(b, t, 0, &s[0], &at[0], &out[0]) ||
 	    !end_cross(b, t, 1, &s[1], &at[1], &out[1]) || out[0] != out[1]) {
 		return 0;
