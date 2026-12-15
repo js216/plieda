@@ -9717,6 +9717,11 @@ static int centre_block(struct draw *dr, const struct sch_centre *ce,
 	double u = GRID * dr->sc;
 
 	centre_parts(dr, ce, in);
+	if (!memchr(in, 2, dr->sch.npart)) {
+		// No part of the group stands on the sheet (none was placed):
+		// there is no block to stand.
+		return 0;
+	}
 	out = wired_out(dr, in);
 	centre_flags(dr, in);
 	block_wires(dr, in, win);
