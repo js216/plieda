@@ -11,6 +11,7 @@
 // nc marks, texts and notes; and a fault record for each fault.
 
 #include "schsrc.h"
+#include "stroke.h"
 #include "util.h"
 #include <math.h>
 #include <stdio.h>
@@ -29,8 +30,10 @@
 #define GAP 2.5 // and off the body.
 #define FLAG_TEXT 4.0 // The size of the text of flags and labels.
 #define NUM_TEXT 3.25 // The size of pin numbers,
-#define NUM_IN 2.16 // their place along the lead,
-#define NUM_OFF 1.2 // and off it.
+#define NUM_ALONG 3.24 // the middle of one in from the end of its lead,
+#define NUM_CLEAR 1.0 // or less, to keep so far from the body,
+#define NUM_OFF 1.2 // and its baseline above a lead across,
+#define NUM_RIGHT 1.5 // or its left end right of one up or down.
 #define NAME_TEXT 3.5 // The size of pin names, in the body,
 #define NAME_IN 2.16 // in from its edge.
 #define NC_HALF 2.0 // Half the size of an nc mark's cross.
@@ -460,6 +463,38 @@ static void body_box(const struct sch_sym *y, const struct sch_place *pl,
 	b[3] = (pl->y + fmax(y0, y1)) * G;
 }
 
+// How far the lead of a pin pointing way, its end at x v, runs from
+// the body box b to its end, in points; 0 for one that stands in the
+// body.
+static double lead_len(int way, double x, double v, const double b[4])
+{
+	double l = way == SCH_L ? b[0] - x :
+		   way == SCH_R ? x - b[2] :
+		   way == SCH_U ? v - b[3] :
+				  b[1] - v;
+
+	return fmax(l, 0);
+}
+
+// Writes the number of a pin pointing way, its end at x v, its lead l
+// long: above a lead across, centred on it, right of one up or down,
+// the middle of its height on it; NUM_ALONG in from the end, or less,
+// to keep NUM_CLEAR from the body.
+static void put_number(int way, double x, double v, double l, const char *num)
+{
+	int across = way == SCH_L || way == SCH_R;
+	double half = (across ? stroke_width(num, NUM_TEXT) : NUM_TEXT) / 2;
+	double d = l > 0 ? fmin(NUM_ALONG, l - NUM_CLEAR - half) : NUM_ALONG;
+
+	if (across) {
+		printf("text %.3f 0 1 %.3f %.3f %s\n", NUM_TEXT,
+		       x + (way == SCH_L ? d : -d), v + NUM_OFF, num);
+	} else {
+		printf("text %.3f 0 0 %.3f %.3f %s\n", NUM_TEXT, x + NUM_RIGHT,
+		       v + (way == SCH_U ? -d : d) - half, num);
+	}
+}
+
 // Writes the name of a pin pointing way, its end at x v, inside the
 // body box b, NAME_IN in from the edge its lead meets, the middle of
 // its height on the line of the lead: of a lead across flat, of one
@@ -491,7 +526,6 @@ static void write_pins(const struct sch *s, const struct sch_place *pl,
 		double x = 0;
 		double v = 0;
 		int way = sch_turn_way(pl, y->pin[p].way);
-		int across = way == SCH_L || way == SCH_R;
 
 		if (!sch_on_unit(s, pl, p)) {
 			continue;
@@ -501,15 +535,8 @@ static void write_pins(const struct sch *s, const struct sch_place *pl,
 		v *= G;
 		printf("pin %s.%s %.3f %.3f\n", q->ref, y->pin[p].num, x, v);
 		if (y->numbers) {
-			printf("text %.3f 0 %d %.3f %.3f %s\n", NUM_TEXT,
-			       way == SCH_R ? 2 : 0,
-			       x + (way == SCH_L ? NUM_IN :
-				    way == SCH_R ? -NUM_IN :
-						   NUM_OFF + 0.3),
-			       v + (across	 ? NUM_OFF :
-				    way == SCH_U ? -NUM_IN - NUM_TEXT :
-						   NUM_IN - 0.5),
-			       y->pin[p].num);
+			put_number(way, x, v, lead_len(way, x, v, b),
+				   y->pin[p].num);
 		}
 		if (y->names) {
 			put_name(way, x, v, b, y->pin[p].name);
