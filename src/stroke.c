@@ -12,7 +12,11 @@
 enum {
 	FIRST_GLYPH = ' ', // The first character with a glyph,
 	END_GLYPH = 127, // and the one past the last.
-	SEG_START = 64 // The first room for segments.
+	SEG_START = 64, // The first room for segments.
+	UTF8_TOP = 0xC0, // The top bits of a byte of UTF-8, and those of
+	UTF8_ON = 0x80, // a byte that goes on a character;
+	UTF8_BITS = 6, // the bits of the code point such a byte holds;
+	UTF8_LONGEST = 4 // the most bytes of a character.
 };
 
 // The strokes of the characters from the space to the tilde: a string of
@@ -116,23 +120,105 @@ static const char *const glyph[95] = {
 	"05163445", // ~
 };
 
-static const char *glyph_of(unsigned char c)
+// The characters past ASCII the font has, by their code points, drawn
+// as the glyphs above are.
+static const struct {
+	unsigned long code;
+	const char *glyph;
+} past_ascii[] = {
+	{ 0xB0, "1618383616" }, // degree sign
+	{ 0xB5, "0600 03123243 4642" }, // micro sign
+	{ 0x3A9, "021213040718384744333242" }, // capital omega
+	{ 0x3BC, "0600 03123243 4642" }, // small mu
+	{ 0x2126, "021213040718384744333242" }, // ohm sign
+};
+
+size_t stroke_char(const char *s)
 {
-	return c >= FIRST_GLYPH && c < END_GLYPH ? glyph[c - FIRST_GLYPH] :
-						   glyph['?' - FIRST_GLYPH];
+	size_t n = 0;
+
+	if (*s) {
+		n++;
+		while (((unsigned char)s[n] & UTF8_TOP) == UTF8_ON) {
+			n++;
+		}
+	}
+	return n;
+}
+
+size_t stroke_count(const char *s, size_t n)
+{
+	size_t c = 0;
+
+	for (size_t k = 0; k < n && s[k]; c++) {
+		k += stroke_char(s + k);
+	}
+	return c;
+}
+
+size_t stroke_bytes(const char *s, size_t c, size_t n)
+{
+	size_t k = 0;
+
+	for (size_t l = 0; c && s[k] && k + (l = stroke_char(s + k)) <= n;
+	     c--) {
+		k += l;
+	}
+	return k;
+}
+
+size_t stroke_back(const char *s, size_t i)
+{
+	if (i) {
+		i--;
+	}
+	while (i && ((unsigned char)s[i] & UTF8_TOP) == UTF8_ON) {
+		i--;
+	}
+	return i;
+}
+
+// The glyph of the character of n bytes at s (stroke_char): of its code
+// point if UTF-8 is well formed there and the font has it, else ?.
+static const char *glyph_of(const char *s, size_t n)
+{
+	unsigned c = (unsigned char)*s;
+	unsigned long code = 0;
+
+	if (n == 1) {
+		return c >= FIRST_GLYPH && c < END_GLYPH ?
+			       glyph[c - FIRST_GLYPH] :
+			       glyph['?' - FIRST_GLYPH];
+	}
+	// A lead byte of n bytes: n ones and a zero over its bits.
+	if (n > UTF8_LONGEST || (c >> (7 - n)) != (0xFFu >> (7 - n)) - 1) {
+		return glyph['?' - FIRST_GLYPH];
+	}
+	code = c & (0x7Fu >> n);
+	for (size_t k = 1; k < n; k++) {
+		code = (code << UTF8_BITS) |
+		       ((unsigned char)s[k] & ~(unsigned)UTF8_TOP);
+	}
+	for (size_t k = 0; k < sizeof past_ascii / sizeof *past_ascii; k++) {
+		if (past_ascii[k].code == code) {
+			return past_ascii[k].glyph;
+		}
+	}
+	return glyph['?' - FIRST_GLYPH];
 }
 
 double stroke_width(const char *s, double h)
 {
-	size_t n = strlen(s);
+	size_t n = stroke_count(s, strlen(s));
 
 	return n ? (((STROKE_ADVANCE * (double)n) - 1) * h) / STROKE_HEIGHT : 0;
 }
 
 int stroke_descends(const char *s)
 {
-	for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-		for (const char *g = glyph_of(*p); *g; g++) {
+	for (size_t l = 0; *s; s += l) {
+		l = stroke_char(s);
+		for (const char *g = glyph_of(s, l); *g; g++) {
 			if (*g != ' ' && g[1] && g[1] != ' ' && g[1] < '2') {
 				return 1;
 			}
@@ -153,8 +239,8 @@ size_t stroke_text(const char *s, double h, double **seg)
 		(void)fprintf(stderr, "out of memory\n");
 		exit(2);
 	}
-	for (size_t k = 0; s[k]; k++) {
-		const char *g = glyph_of((unsigned char)s[k]);
+	for (size_t k = 0, l = 0; *s; k++, s += l) {
+		const char *g = glyph_of(s, l = stroke_char(s));
 		double x0 = STROKE_ADVANCE * u * (double)k;
 
 		// A stroke a run of points up to a blank; a segment between

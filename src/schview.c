@@ -80,10 +80,10 @@ enum {
 	SRC_LEN = 512, // Room for FILE:LINE of a source bracket.
 	RECORD_NUMS = 8, // Room for the numbers of a record,
 	WIRE_FIELDS = 5, // and those of a wire read: its width, two points.
-	NOTE_LINES = 16, // The lines of a note's text shown, the most, and
-	NOTE_LINE_LEN = 80, // room for one.
 	WRAP = 60, // A note's text wraps at a space at about WRAP
 	WRAP_LEAST = 20, // characters, no fewer than WRAP_LEAST.
+	NOTE_LINES = 16, // The lines of a note's text shown, the most, and
+	NOTE_LINE_LEN = (4 * WRAP) + 1, // room for one (4 bytes a character).
 	NOTE_SLACK =
 		24, // A line of a note is narrower than the window by this.
 	PAD_X = 8, // The margin of text in a box, left of it,
@@ -625,13 +625,17 @@ static void note_text(struct schv *sv, const char *t)
 		size_t cut = len;
 		char *sp = NULL;
 
-		if (len > WRAP) {
-			cut = WRAP;
-			while (cut > WRAP_LEAST && t[cut] != ' ') {
-				cut--;
+		// In bytes, of whole characters of UTF-8.
+		if (stroke_count(t, len) > WRAP) {
+			size_t wrap = stroke_bytes(t, WRAP, len);
+			size_t least = stroke_bytes(t, WRAP_LEAST, len);
+
+			cut = wrap;
+			while (cut > least && t[cut] != ' ') {
+				cut = stroke_back(t, cut);
 			}
 			if (t[cut] != ' ') {
-				cut = WRAP;
+				cut = wrap;
 			}
 		}
 		// It fits: cut is WRAP at most.
@@ -1494,8 +1498,7 @@ static int span_record(struct page_reader *pr, const char *line)
 	}
 	sp = &pr->sp[pr->nsp];
 	// The text, cut at the room of a span.
-	n = strlen(line + at);
-	n = n < sizeof sp->t - 1 ? n : sizeof sp->t - 1;
+	n = stroke_bytes(line + at, strlen(line + at), sizeof sp->t - 1);
 	memcpy(sp->t, line + at, n);
 	sp->t[n] = 0;
 	w = stroke_width(sp->t, sz);

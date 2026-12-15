@@ -183,7 +183,8 @@ Ctrl-C copies the text selected to the clipboard (CLIPBOARD), Ctrl-X
 cuts it, Ctrl-V pastes the clipboard; the text selected is the
 PRIMARY selection, which the middle button pastes where it is
 clicked in the box.
-A pasted line's end becomes a space, a character not ASCII a ?.
+A pasted line's end becomes a space; a character of UTF-8 is kept, one
+the stroke font has not drawn as ?.
 Enter or the box's OK button keeps the note, Esc closes the box, its
 Delete button deletes the note.
 While the box is open, the keys go to it, and the left button to it

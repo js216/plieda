@@ -149,15 +149,43 @@ struct pt {
 	double x, y;
 };
 
+// The bytes the invisible text writes for the characters past ASCII
+// the stroke font has (in the encoding the prolog gives Helvetica),
+// by their UTF-8.
+static const struct {
+	const char *utf8, *code;
+} past_ascii[] = {
+	{ "\302\260", "\\260" }, // degree sign
+	{ "\302\265", "\\265" }, // micro sign
+	{ "\316\274", "\\265" }, // small mu
+	{ "\316\251", "\\177" }, // capital omega
+	{ "\342\204\246", "\\177" }, // ohm sign
+};
+
 // Writes s as a PostScript string, its parentheses and backslashes
-// escaped; with ascii, each byte out of printable ASCII as ?, as the
-// stroke font draws it.
+// escaped; with ascii, each character (stroke_char) as the stroke font
+// draws it: of printable ASCII as it is, of those past it the font has
+// as past_ascii writes it, any other as ?.
 static void ps_string(const char *s, int ascii)
 {
 	putchar('(');
-	for (; *s; s++) {
-		char c = ascii && (*s < ' ' || *s > '~') ? '?' : *s;
+	for (size_t l = 0; *s; s += l) {
+		char c = *s;
+		size_t k = 0;
 
+		l = ascii ? stroke_char(s) : 1;
+		while (l > 1 && k < sizeof past_ascii / sizeof *past_ascii &&
+		       (strlen(past_ascii[k].utf8) != l ||
+			strncmp(s, past_ascii[k].utf8, l) != 0)) {
+			k++;
+		}
+		if (l > 1 && k < sizeof past_ascii / sizeof *past_ascii) {
+			(void)fputs(past_ascii[k].code, stdout);
+			continue;
+		}
+		if (ascii && (l > 1 || c < ' ' || c > '~')) {
+			c = '?';
+		}
 		if (c == '(' || c == ')' || c == '\\') {
 			putchar('\\');
 		}
@@ -168,8 +196,10 @@ static void ps_string(const char *s, int ascii)
 
 // Writes the prolog: pdfmark for interpreters without it, no turning of
 // a page by the run of its text (a distiller's AutoRotatePages), and
-// the invisible text of a page.  Itext keeps a string, how much
-// Helvetica is stretched for it to be as wide as given (measured now:
+// the invisible text of a page.  HelvI is Helvetica in its standard
+// encoding but for the characters of past_ascii, degree at 260, mu at
+// 265 and the ohm sign at 177 (octal).  Itext keeps a string, how much
+// HelvI is stretched for it to be as wide as given (measured now:
 // measured in mode 3, a PDF would keep the text measured too), its
 // size for capitals as high as given, and where it is written from
 // (the current matrix).  Iflush writes all kept at the end of the page,
@@ -183,13 +213,18 @@ static void prolog(void)
 	       "put } ifelse\n"
 	       "/setdistillerparams where { pop << /AutoRotatePages /None >> "
 	       "setdistillerparams } if\n"
+	       "/Helvetica findfont dup length dict begin { 1 index /FID ne "
+	       "{ def } { pop pop } ifelse } forall /Encoding StandardEncoding "
+	       "256 array copy dup 8#260 /degree put dup 8#265 /mu put dup "
+	       "8#177 /uni2126 put def currentdict end /HelvI exch definefont "
+	       "pop\n"
 	       "/Ibuf 64 dict def\n"
-	       "/Itext { %g div exch 2 index /Helvetica findfont setfont "
+	       "/Itext { %g div exch 2 index /HelvI findfont setfont "
 	       "stringwidth pop div exch 3 array astore matrix currentmatrix "
 	       "2 array astore Ibuf dup length 3 -1 roll put } bind def\n"
 	       "/Iflush { /.settextrenderingmode where { pop gsave initclip "
 	       "3 .settextrenderingmode 0 1 Ibuf length 1 sub { Ibuf exch get "
-	       "aload pop setmatrix aload pop /Helvetica findfont "
+	       "aload pop setmatrix aload pop /HelvI findfont "
 	       "[ 4 -1 roll 0 0 6 -1 roll 0 0 ] makefont setfont 0 0 moveto "
 	       "show } for grestore } if /Ibuf 64 dict def } bind def\n",
 	       HELV_CAP);

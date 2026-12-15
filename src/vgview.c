@@ -95,6 +95,19 @@ enum {
 	TEXT_NUMS = 5, // The numbers of a text record before its text.
 	UTF8_TOP = 0xC0, // The top bits of a byte of UTF-8, and those of
 	UTF8_ON = 0x80, // a byte that goes on a character.
+	UNICODE_KEY = 0x1000000, // The keysym of code point 0, of X.
+	UNICODE_END = 0x10FFFF, // The last code point,
+	NBSP = 0xA0, // the first past ASCII and its controls, as a keysym
+	LATIN1_END = 0xFF, // of Latin-1 too, to the last of Latin-1;
+	GREEK_MU = 0x3BC, // small mu, and capital omega;
+	GREEK_OMEGA = 0x3A9,
+	UTF8_TWO = 0x80, // the first of UTF-8 of two bytes, of three,
+	UTF8_THREE = 0x800,
+	UTF8_FOUR = 0x10000, // and of four;
+	UTF8_MOST = 4, // the most bytes;
+	UTF8_BITS = 6, // the bits a byte going on a character holds,
+	UTF8_LOW = 0x3F, // as a mask;
+	UTF8_FULL = 0xFF, // a byte of ones.
 	RULER_TICK = 6, // The pixels of a tick of the ruler from its line,
 	RULER_GAP = 16, // and of its numbers from the pointer.
 	RULER_LINES = 4, // The lines of its numbers, and room for each.
@@ -1811,6 +1824,12 @@ static double advance(void)
 	return stroke_width("xx", VG_CAP) - stroke_width("x", VG_CAP);
 }
 
+// The characters of t from byte a to byte b, as a number of advances.
+static double cols_to(const char *t, size_t a, size_t b)
+{
+	return (double)stroke_count(t + a, b - a);
+}
+
 // Whether a word is a word of capitals alone ("MFG", "PN").
 static int capitals(const char *s, size_t n)
 {
@@ -1955,27 +1974,29 @@ static size_t note_cols(const struct vg *vg)
 	return n > NOTE_COLS ? NOTE_COLS : n < NOTE_LEAST ? NOTE_LEAST : n;
 }
 
-// The lines of text t, at most n characters each: line k from at[k] to
-// end[k], the space it breaks at not in it; their number, at least
-// one, at most NOTE_ROWS (the last then as long as is left).
+// The lines of text t, at most n characters each (a character of
+// UTF-8 one, stroke_char): line k from byte at[k] to end[k], the space
+// it breaks at not in it; their number, at least one, at most
+// NOTE_ROWS (the last then as long as is left).
 static int wrap_text(const char *t, size_t n, size_t *at, size_t *end)
 {
 	size_t len = strlen(t);
 	size_t s = 0;
 
 	for (int k = 0;; k++) {
-		size_t sp = s + n;
+		size_t cut = s + stroke_bytes(t + s, n, len - s);
+		size_t sp = cut;
 
 		at[k] = s;
-		if (len - s <= n || k == NOTE_ROWS - 1) {
+		if (cut >= len || k == NOTE_ROWS - 1) {
 			end[k] = len;
 			return k + 1;
 		}
 		while (sp > s && t[sp] != ' ') {
-			sp--;
+			sp = stroke_back(t, sp);
 		}
-		end[k] = sp > s ? sp : s + n;
-		s = sp > s ? sp + 1 : s + n;
+		end[k] = sp > s ? sp : cut;
+		s = sp > s ? sp + 1 : cut;
 	}
 }
 
@@ -2011,7 +2032,9 @@ static void note_erase(struct vg *vg)
 
 // The n bytes of s typed or pasted at the cursor over the text
 // selected: a line's end, a tab or any control as a space, a character
-// not ASCII as ?, as much as there is room for.
+// of UTF-8 (a byte from 0xC0 up and the bytes going on it) as it is,
+// another byte not ASCII as ?, as many whole characters as there is
+// room for.
 static void note_insert(struct vg *vg, const char *s, size_t n)
 {
 	size_t len = 0;
@@ -2021,18 +2044,30 @@ static void note_insert(struct vg *vg, const char *s, size_t n)
 
 	for (size_t i = 0; i < n; i++) {
 		unsigned char c = (unsigned char)s[i];
+		size_t l = 1;
 
+		while (i + l < n &&
+		       ((unsigned char)s[i + l] & UTF8_TOP) == UTF8_ON) {
+			l++;
+		}
+		if (c >= UTF8_TOP && l > 1) {
+			memcpy(in + k, s + i, l);
+			k += l;
+			i += l - 1;
+			continue;
+		}
 		if (c >= UTF8_ON && c < UTF8_TOP) {
-			continue; // A byte going on a character.
+			continue; // A byte going on no character.
 		}
 		in[k++] = c >= UTF8_TOP	      ? '?' :
 			  c < ' ' || c == DEL ? ' ' :
 						(char)c;
 	}
+	in[k] = 0;
 	note_erase(vg);
 	len = strlen(vg->note_text);
 	room = sizeof vg->note_text - 1 - len;
-	k = k < room ? k : room;
+	k = stroke_bytes(in, k, room);
 	memmove(vg->note_text + vg->note_cur + k, vg->note_text + vg->note_cur,
 		len - vg->note_cur + 1);
 	memcpy(vg->note_text + vg->note_cur, in, k);
@@ -2107,7 +2142,34 @@ static size_t note_move(const struct vg *vg, KeySym k, int ctrl, int alt,
 	if (!shift && b > a) {
 		return k == XK_Left ? a : b;
 	}
-	return k == XK_Left ? (c ? c - 1 : 0) : (c < len ? c + 1 : len);
+	return k == XK_Left ? stroke_back(t, c) : c + stroke_char(t + c);
+}
+
+// The UTF-8 of the character past ASCII key k types, into u (room for
+// UTF8_MOST and a 0): of a keysym of Latin-1 or of Unicode, mu or
+// capital omega; its length, 0 for none.
+static size_t typed_utf8(KeySym k, char *u)
+{
+	unsigned long c = k == XK_Greek_mu	       ? GREEK_MU :
+			  k == XK_Greek_OMEGA	       ? GREEK_OMEGA :
+			  k > UNICODE_KEY	       ? k - UNICODE_KEY :
+			  k >= NBSP && k <= LATIN1_END ? k :
+							 0;
+	size_t n = c < UTF8_TWO	  ? 1 :
+		   c < UTF8_THREE ? 2 :
+		   c < UTF8_FOUR  ? 3 :
+				    4;
+
+	if (c < NBSP || c > UNICODE_END) {
+		return 0;
+	}
+	// The lead byte n ones over the top bits, each other byte six more.
+	for (size_t i = n - 1; i > 0; i--, c >>= UTF8_BITS) {
+		u[i] = (char)(UTF8_ON | (c & UTF8_LOW));
+	}
+	u[0] = (char)(((UTF8_FULL << (UTF8_BITS + 2 - n)) & UTF8_FULL) | c);
+	u[n] = 0;
+	return n;
 }
 
 // The index Up (up) or Down moves the cursor to: on the line before or
@@ -2153,6 +2215,7 @@ static size_t note_line_move(struct vg *vg, int up)
 // pastes; a printable character is typed over the text selected.
 static void note_key(struct vg *vg, KeySym k, unsigned state)
 {
+	char u[UTF8_MOST + 1];
 	size_t len = strlen(vg->note_text);
 	size_t a = 0;
 	size_t b = 0;
@@ -2204,15 +2267,17 @@ static void note_key(struct vg *vg, KeySym k, unsigned state)
 	} else if ((k == XK_BackSpace || k == XK_Delete) && b > a) {
 		note_erase(vg);
 	} else if (k == XK_BackSpace && a) {
-		vg->note_mark = a - 1;
+		vg->note_mark = stroke_back(vg->note_text, a);
 		note_erase(vg);
 	} else if (k == XK_Delete && a < len) {
-		vg->note_mark = a + 1;
+		vg->note_mark = a + stroke_char(vg->note_text + a);
 		note_erase(vg);
 	} else if (!ctrl && k >= XK_space && k <= XK_asciitilde) {
 		char c = (char)k;
 
 		note_insert(vg, &c, 1);
+	} else if (!ctrl && typed_utf8(k, u)) {
+		note_insert(vg, u, strlen(u));
 	}
 	// Any key but Up, Down and a modifier ends their column.
 	if (!IsModifierKey(k)) {
@@ -2281,16 +2346,18 @@ static double line_y(const struct note_box *nb, int k)
 	return nb->field[3] - PAD_Y - VG_CAP - (k * HELP_LEAD);
 }
 
-// The index of the text nearest pixel (x, y) of the frame in the field.
-static size_t note_index_at(const struct note_box *nb, double x, double y)
+// The index of text t nearest pixel (x, y) of the frame in the field.
+static size_t note_index_at(const struct note_box *nb, const char *t, double x,
+			    double y)
 {
 	int k = (int)floor((nb->field[3] - PAD_Y - y) / HELP_LEAD);
 	double c = 0;
 
 	k = k < 0 ? 0 : k >= nb->nl ? nb->nl - 1 : k;
 	c = floor(((x - nb->field[0] - PAD_X) / advance()) + PIXEL_MIDDLE);
-	c = fmax(0, fmin(c, (double)(nb->end[k] - nb->at[k])));
-	return nb->at[k] + (size_t)c;
+	c = fmax(0, c);
+	return nb->at[k] +
+	       stroke_bytes(t + nb->at[k], (size_t)c, nb->end[k] - nb->at[k]);
 }
 
 // Whether pixel (x, y) of the frame is in box b.
@@ -2328,7 +2395,7 @@ static int note_mouse(struct vg *vg, const XEvent *e)
 		} else if (in_box(nb.del, x, y)) {
 			note_delete(vg);
 		} else if (in_box(nb.field, x, y)) {
-			vg->note_cur = note_index_at(&nb, x, y);
+			vg->note_cur = note_index_at(&nb, vg->note_text, x, y);
 			if (!(e->xbutton.state & (unsigned)ShiftMask)) {
 				vg->note_mark = vg->note_cur;
 			}
@@ -2338,15 +2405,16 @@ static int note_mouse(struct vg *vg, const XEvent *e)
 	}
 	if (e->type == ButtonPress && b == BUTTON_RULER && in_box(nb.b, x, y)) {
 		vg->note_cur = vg->note_mark =
-			in_box(nb.field, x, y) ? note_index_at(&nb, x, y) :
-						 vg->note_cur;
+			in_box(nb.field, x, y) ?
+				note_index_at(&nb, vg->note_text, x, y) :
+				vg->note_cur;
 		clip_ask(vg, XA_PRIMARY, a_utf8);
 		return 1;
 	}
 	if (e->type == MotionNotify && vg->note_drag) {
 		x = e->xmotion.x;
 		y = vg->h - e->xmotion.y;
-		vg->note_cur = note_index_at(&nb, x, y);
+		vg->note_cur = note_index_at(&nb, vg->note_text, x, y);
 		return 1;
 	}
 	if (e->type == ButtonRelease && b == BUTTON_SELECT && vg->note_drag) {
@@ -2404,9 +2472,15 @@ static void note_box_draw(struct vg *vg)
 		size_t t = b < nb.end[k] ? b : nb.end[k];
 
 		if (t > s) {
-			glRectd(x0 + ((double)(s - nb.at[k]) * adv) - 1,
+			glRectd(x0 +
+					(cols_to(vg->note_text, nb.at[k], s) *
+					 adv) -
+					1,
 				line_y(&nb, k) - (VG_CAP / 3),
-				x0 + ((double)(t - nb.at[k]) * adv) - 1,
+				x0 +
+					(cols_to(vg->note_text, nb.at[k], t) *
+					 adv) -
+					1,
 				line_y(&nb, k) + VG_CAP + 2);
 		}
 	}
@@ -2421,9 +2495,11 @@ static void note_box_draw(struct vg *vg)
 	// The cursor, before the character it is at.
 	k = line_of(nb.at, nb.nl, vg->note_cur);
 	glBegin(GL_LINES);
-	glVertex2d(x0 + ((double)(vg->note_cur - nb.at[k]) * adv) - 1,
+	glVertex2d(x0 + (cols_to(vg->note_text, nb.at[k], vg->note_cur) * adv) -
+			   1,
 		   line_y(&nb, k) - (VG_CAP / 3));
-	glVertex2d(x0 + ((double)(vg->note_cur - nb.at[k]) * adv) - 1,
+	glVertex2d(x0 + (cols_to(vg->note_text, nb.at[k], vg->note_cur) * adv) -
+			   1,
 		   line_y(&nb, k) + VG_CAP + 2);
 	glEnd();
 }
@@ -2444,7 +2520,7 @@ static void note_show(struct vg *vg, size_t i, const double mb[4])
 	(void)snprintf(head, sizeof head, "note %ld", vg->notes[i].id);
 	w = stroke_width(head, VG_CAP);
 	for (int k = 0; k < nl; k++) {
-		w = fmax(w, (double)(end[k] - at[k]) * advance());
+		w = fmax(w, cols_to(t, at[k], end[k]) * advance());
 	}
 	w += 2 * PAD_X;
 	h = ((nl + 1) * HELP_LEAD) + (2 * PAD_Y);
