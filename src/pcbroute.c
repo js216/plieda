@@ -335,7 +335,7 @@ struct router {
 	// parts stand the whole round.
 	struct pcb_spot **spot;
 	// Of each pad, the on or path statement whose track joins it
-	// (pcb_on_from), or NULL.
+	// (pcb_on_table), or NULL.
 	const struct pcb_stmt ***onfrom;
 	// The via PIN by PIN2 statements, nby of them; the pins joined by a
 	// statement's track from pad to pad, in pairs, nline pairs
@@ -6186,7 +6186,7 @@ static int decap_link(const struct router *rt, size_t l)
 
 // Whether connection l, of a plane's net, ends on a pad that has no
 // via of its own, joined by the track of an on or path statement
-// (pcb_on_from): then it is that pad's way to the plane, not its first
+// (pcb_on_table): then it is that pad's way to the plane, not its first
 // pad's, whose via the pad shares.
 static int to_viafree(const struct router *rt, size_t l)
 {
@@ -7047,7 +7047,7 @@ static int end_spot(struct router *rt, const struct conn *cn,
 
 // Tells each via and each plated hole of a plane's net that stands in
 // no region of the plane, and so joins nothing there; but for a pad
-// that the track of an on statement joins (pcb_on_from).
+// that the track of an on statement joins (pcb_on_table).
 static void region_faults(struct router *rt)
 {
 	for (size_t i = 0; !rt->scope && i < rt->b.nvia; i++) {

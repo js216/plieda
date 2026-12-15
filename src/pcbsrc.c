@@ -6405,9 +6405,9 @@ static void set_box(const struct pg_set *s, double c[4])
 	}
 }
 
-// Takes into s the pieces of a kept grown by g (pg_grown), as far as
-// they reach box c: each ring of them that comes within g of c, and a
-// stadium along each of its edges that does; the rest is off c.
+// Takes into s the pieces of a kept grown by g, as far as they reach
+// box c: each ring of them that comes within g of c, and a stadium
+// along each of its edges that does; the rest is off c.
 static void kept_grown(const struct pcb_area *a, double g, const double c[4],
 		       struct pg_set *s)
 {
