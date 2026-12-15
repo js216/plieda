@@ -114,7 +114,7 @@ static const char *const help[] = {
 	"s k             top, bottom silkscreen on and off",
 	"y e d           courtyards, edge, holes on and off",
 	"m p             solder mask, paste on and off",
-	"z               zones filled or outlined (at first outlined)",
+	"z               zones filled or outlined (at first outlined; realistic filled)",
 	"a A             all layers on, all off",
 	"0               the layer on top alone; again, as before",
 	"PageDown PageUp the board from below, from above",
@@ -3341,8 +3341,8 @@ int main(int argc, char **argv)
 	memset(&ctx, 0, sizeof ctx);
 	vg_setup(&ctx.vg, &ctx);
 	ctx.bar_on = 1;
-	ctx.outline = 1;
-	ctx.ooutline = 1;
+	ctx.outline = 1; // The layers' view: zones outlined.
+	ctx.ooutline = 0; // The realistic view: filled, as made.
 	a = vg_start(&ctx.vg, argc, argv, &v);
 
 	ctx.vg.top = (int)ceil(KEY_H); // The bar.
