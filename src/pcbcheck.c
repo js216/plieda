@@ -233,7 +233,7 @@ static void gather(struct check *ck)
 	}
 }
 
-static int is_except(struct check *ck, const char *name)
+static int is_except(const struct check *ck, const char *name)
 {
 	for (size_t i = 0; i < ck->b.nexcept; i++) {
 		if (!strcmp(ck->b.edge_except[i], name)) {
@@ -335,10 +335,10 @@ static void check_parts(struct check *ck)
 		}
 	}
 	for (size_t v = 0; v < ck->b.nvia; v++) {
-		char msg[NAME_LEN];
-
 		if (pcb_in_keepout(&ck->b, ck->b.via[v].x, ck->b.via[v].y,
 				   ck->b.via[v].dia / 2, why, sizeof why)) {
+			char msg[NAME_LEN];
+
 			(void)snprintf(msg, sizeof msg, "a via of %s in %s",
 				       ck->b.net[ck->b.via[v].net].name, why);
 			fault(ck, msg, ck->b.via[v].x, ck->b.via[v].y);
@@ -1581,7 +1581,6 @@ static void lost_vias(struct check *ck, size_t base)
 {
 	for (size_t i = 0; i < ck->nitems; i++) {
 		const struct pcb_piece *a = &ck->items[i];
-		char msg[MSG_LEN];
 		int in = 0;
 
 		if (!a->via || ck->b.net[a->net].plane < 0) {
@@ -1592,6 +1591,8 @@ static void lost_vias(struct check *ck, size_t base)
 			     find(ck, i) == find(ck, base + l);
 		}
 		if (!in) {
+			char msg[MSG_LEN];
+
 			(void)snprintf(msg, sizeof msg,
 				       "a via of %s stands in no region of "
 				       "its plane, and no track joins it to "
@@ -1602,18 +1603,19 @@ static void lost_vias(struct check *ck, size_t base)
 	}
 }
 
-// Whether the connection between the pads of keys k, either way round,
-// lies whole on an area of its net on layer ly: it is in the layout, has
-// no track left, and its net has an area there, which took its track
-// off.
-static int on_in_area(const struct pcb *b, char *const k[2], int ly)
+// Whether the connection between the pads of keys ka and kb, either way
+// round, lies whole on an area of its net on layer ly: it is in the
+// layout, has no track left, and its net has an area there, which took
+// its track off.
+static int on_in_area(const struct pcb *b, const char *ka, const char *kb,
+		      int ly)
 {
 	for (size_t i = 0; i < b->nlink; i++) {
 		const struct pcb_link *l = &b->link[i];
 		int bare = 1;
 
-		if (!((!strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) ||
-		      (!strcmp(l->a, k[1]) && !strcmp(l->b, k[0])))) {
+		if (!((!strcmp(l->a, ka) && !strcmp(l->b, kb)) ||
+		      (!strcmp(l->a, kb) && !strcmp(l->b, ka)))) {
 			continue;
 		}
 		for (size_t t = 0; bare && t < b->ntrack; t++) {
@@ -1710,7 +1712,7 @@ static void check_on(struct check *ck)
 			}
 		}
 		if (k[0] && !made) {
-			made = on_in_area(b, k, ly);
+			made = on_in_area(b, k[0], k[1], ly);
 		}
 		if (k[0] && !made) {
 			struct pcb_spot sp;
@@ -1982,7 +1984,7 @@ static void check_shorts(struct check *ck)
 static int regions_meet(const struct check *ck, const struct pcb_region *o,
 			const struct pcb_region *r)
 {
-	struct pg_set both = { NULL, 0, 0 };
+	struct pg_set both;
 	int meet = 0;
 
 	if (o->net != r->net || o->layer != r->layer || o->area || r->area ||
@@ -2081,12 +2083,13 @@ static void check_ties(struct check *ck)
 		reach = pcb_alloc(f->npad + 1);
 		for (size_t k = 0; k < f->npad; k++) {
 			int n = pcb_net_of(&ck->b, q, k);
-			char msg[MSG_LEN];
 
 			if (!f->pad[k].tie) {
 				continue;
 			}
 			if (n < 0) {
+				char msg[MSG_LEN];
+
 				(void)snprintf(msg, sizeof msg,
 					       "pin %s of net tie %s is on no "
 					       "net",
@@ -2550,9 +2553,9 @@ struct track_end {
 };
 
 // Whether the end te is on the copper of net n's connection between the
-// pads of keys k[0] and k[1], on its layer.
+// pads of keys ka and kb, on its layer.
 static int on_link(const struct pcb *b, const struct track_end *te,
-		   char *const k[2])
+		   const char *ka, const char *kb)
 {
 	for (size_t j = 0; j < b->ntrack; j++) {
 		const struct pcb_track *t = &b->track_[j];
@@ -2560,8 +2563,8 @@ static int on_link(const struct pcb *b, const struct track_end *te,
 							  NULL;
 
 		if (t->net != te->net || t->layer != te->layer || !l ||
-		    !((!strcmp(l->a, k[0]) && !strcmp(l->b, k[1])) ||
-		      (!strcmp(l->a, k[1]) && !strcmp(l->b, k[0])))) {
+		    !((!strcmp(l->a, ka) && !strcmp(l->b, kb)) ||
+		      (!strcmp(l->a, kb) && !strcmp(l->b, ka)))) {
 			continue;
 		}
 		for (size_t e = 1; e < t->n; e++) {
@@ -2599,7 +2602,7 @@ static int on_fork(const struct check *ck, const struct track_end *te)
 		}
 		k[0] = pcb_pad_key(b, p[0].part, p[0].pad);
 		k[1] = pcb_pad_key(b, p[1].part, p[1].pad);
-		on = on_link(b, te, k);
+		on = on_link(b, te, k[0], k[1]);
 		free(k[0]);
 		free(k[1]);
 		if (on) {
@@ -3128,11 +3131,12 @@ static void check_keepouts(struct check *ck)
 		for (size_t j = 1; j < t->n; j++) {
 			struct pcb_piece p = pcb_seg_piece(&ck->b, t, j);
 			char hole[NAME_LEN];
-			char msg[MSG_LEN];
 			double at[2];
 
 			if (pcb_track_keepout(&ck->b, &p, hole, sizeof hole,
 					      at)) {
+				char msg[MSG_LEN];
+
 				(void)snprintf(msg, sizeof msg,
 					       "a track of %s runs in the "
 					       "keep-out of %s",
@@ -3155,7 +3159,6 @@ static void check_closed(struct check *ck)
 		const struct pcb_track *t = &ck->b.track_[i];
 		const struct pcb_closed *c = NULL;
 		double at[2];
-		char msg[MSG_LEN];
 
 		for (size_t j = 1; !c && j < t->n; j++) {
 			c = pcb_in_closed(&ck->b, t->net, t->layer,
@@ -3163,6 +3166,7 @@ static void check_closed(struct check *ck)
 		}
 		if (c) {
 			const struct pcb_stmt *st = NULL;
+			char msg[MSG_LEN];
 
 			for (size_t k = 0; !st && k < ck->b.nstmt; k++) {
 				st = ck->b.stmt[k].line == c->line &&
@@ -3257,8 +3261,8 @@ static int box_off(const struct pcb *b, const double c[4], double r,
 		   double at[2])
 {
 	const double *o = b->board;
-	double in[4] = { fmax(c[0], o[0]), fmax(c[1], o[1]), fmin(c[2], o[2]),
-			 fmin(c[3], o[3]) };
+	const double in[4] = { fmax(c[0], o[0]), fmax(c[1], o[1]),
+			       fmin(c[2], o[2]), fmin(c[3], o[3]) };
 
 	if (c[0] < o[0] - SLACK || c[1] < o[1] - SLACK || c[2] > o[2] + SLACK ||
 	    c[3] > o[3] + SLACK) {
@@ -3304,7 +3308,6 @@ static void check_outline(struct check *ck)
 
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		const struct pcb_part *p = &ck->b.part[q];
-		char msg[MSG_LEN];
 		char what[NAME_LEN] = "its courtyard";
 		double c[4];
 		double at[2] = { 0, 0 };
@@ -3340,6 +3343,8 @@ static void check_outline(struct check *ck)
 				       p->fp->pad[k].name);
 		}
 		if (off) {
+			char msg[MSG_LEN];
+
 			(void)snprintf(msg, sizeof msg,
 				       "%s (%s), on the %s: %s lies %s",
 				       p->name, pcb_ref(p),
@@ -3678,27 +3683,25 @@ static size_t node_of(const struct check *ck, struct pcb_end at)
 // *path; their number, 0 if there is none.
 static size_t reach(struct check *ck, int n, struct pcb_end at, double **path)
 {
-	size_t *prev = NULL;
 	size_t src = (size_t)-1;
-	size_t goal = (size_t)-1;
 	size_t m = 0;
 
 	net_graph(ck, n);
 	src = node_of(ck, at);
-	if (src == (size_t)-1) {
-		return 0;
-	}
-	prev = pcb_alloc(ck->nnodes * sizeof *prev);
-	goal = nearest_end(ck, src, at.part, 1, prev);
-	if (goal != (size_t)-1) {
-		*path = pcb_alloc(2 * (ck->nnodes + 1) * sizeof **path);
-		for (size_t u = goal; u != (size_t)-1; u = prev[u]) {
-			(*path)[2 * m] = ck->nodes[u].x;
-			(*path)[(2 * m) + 1] = ck->nodes[u].y;
-			m++;
+	if (src != (size_t)-1) {
+		size_t *prev = pcb_alloc(ck->nnodes * sizeof *prev);
+		size_t goal = nearest_end(ck, src, at.part, 1, prev);
+
+		if (goal != (size_t)-1) {
+			*path = pcb_alloc(2 * (ck->nnodes + 1) * sizeof **path);
+			for (size_t u = goal; u != (size_t)-1; u = prev[u]) {
+				(*path)[2 * m] = ck->nodes[u].x;
+				(*path)[(2 * m) + 1] = ck->nodes[u].y;
+				m++;
+			}
 		}
+		free(prev);
 	}
-	free(prev);
 	return m;
 }
 
@@ -3715,10 +3718,8 @@ static void loops(struct check *ck)
 		int n1 = 0;
 		double *a = NULL;
 		double *b = NULL;
-		double area = 0;
 		size_t na = 0;
 		size_t nb = 0;
-		size_t m = 0;
 
 		if (!p->placed || !p->fp || p->fp->npad != 2 || p->fp->ntie) {
 			continue;
@@ -3734,6 +3735,8 @@ static void loops(struct check *ck)
 			// a runs from its far end to pad 0, b from its far end to
 			// pad 1: a, then b backward, closes the loop.
 			double *v = pcb_alloc(2 * (na + nb) * sizeof *v);
+			const size_t m = na + nb;
+			double area = 0;
 
 			memcpy(v, a, 2 * na * sizeof *v);
 			for (size_t i = 0; i < nb; i++) {
@@ -3741,7 +3744,6 @@ static void loops(struct check *ck)
 				v[(2 * (na + i)) + 1] =
 					b[(2 * (nb - 1 - i)) + 1];
 			}
-			m = na + nb;
 			for (size_t i = 0; i < m; i++) {
 				size_t j = (i + 1) % m;
 
@@ -3869,7 +3871,7 @@ static int in_series(const struct pcb *b, const struct pcb_decap *dc, size_t p)
 	if (n0 == dc->net) {
 		return n1 != g && n1 != dc->net;
 	}
-	return n1 == dc->net && n0 != g && n0 != dc->net;
+	return n1 == dc->net && n0 != g;
 }
 
 // Notes each series part with a pad on the supply of dc nearer the
@@ -4188,13 +4190,14 @@ static void decaps(struct check *ck)
 	}
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		struct pcb_decap dc;
-		long first = -1;
 
 		memset(&dc, 0, sizeof dc);
 		if (!pcb_decap(&ck->b, q, &dc)) {
 			continue;
 		}
 		if (!decap_far(ck, &dc, a)) {
+			const long first = first_part(ck, &dc);
+
 			if (dc.far > dc.len) {
 				tell(ck,
 				     "%s: note: %s decouples %s from %.1f mm "
@@ -4202,7 +4205,6 @@ static void decaps(struct check *ck)
 				     ck->b.file, label(ck, &ck->b.part[q]),
 				     pin_label(ck, dc.pin), dc.far);
 			}
-			first = first_part(ck, &dc);
 			if (first >= 0 && (size_t)first != q &&
 			    in_series(&ck->b, &dc, (size_t)first)) {
 				tell(ck,
@@ -4547,8 +4549,8 @@ static int overlap(const struct pcb *b, const struct pcb_track *t, size_t j,
 {
 	const double *a = t->xy + (2 * j) - 2;
 	const double *c = u->xy + (2 * k) - 2;
-	double d[2] = { a[2] - a[0], a[3] - a[1] };
-	double e[2] = { c[2] - c[0], c[3] - c[1] };
+	const double d[2] = { a[2] - a[0], a[3] - a[1] };
+	const double e[2] = { c[2] - c[0], c[3] - c[1] };
 	double l = hypot(d[0], d[1]);
 	double m = hypot(e[0], e[1]);
 	double w = fmin(t->w, u->w);
@@ -4667,8 +4669,9 @@ static void sharp(const struct check *ck)
 				 (fabs(a[0] - a[2]) <= SLACK && a[1] > a[3]);
 
 			if (k + 1 < t->n && pcb_sharp_turn(t->xy, k)) {
-				double d[4] = { a[0] - a[2], a[1] - a[3],
-						a[4] - a[2], a[5] - a[3] };
+				const double d[4] = { a[0] - a[2], a[1] - a[3],
+						      a[4] - a[2],
+						      a[5] - a[3] };
 				double ang =
 					atan2(fabs((d[0] * d[3]) -
 						   (d[1] * d[2])),
@@ -5755,7 +5758,6 @@ static void check_zonegap(struct check *ck)
 			const struct pcb_region *o = &b->region[j];
 			double at[2] = { 0, 0 };
 			double d = NAN;
-			char msg[LONG_MSG_LEN];
 
 			if (o->layer != r->layer || !z[j].cut.n ||
 			    !strcmp(o->name, r->name) ||
@@ -5764,6 +5766,8 @@ static void check_zonegap(struct check *ck)
 			}
 			d = zone_gap(&drawn[i], &drawn[j], most, at);
 			if (d < most) {
+				char msg[LONG_MSG_LEN];
+
 				(void)snprintf(msg, sizeof msg,
 					       "%s and %s on %s are %.3f mm "
 					       "apart, nearer than rule "
@@ -5927,7 +5931,6 @@ static void npth_area(struct check *ck, const struct pcb_region *r,
 	double far = FAR;
 	double at[2] = { d->x, d->y };
 	long in = pg_piece_at(&a->cut, d->x, d->y);
-	char msg[LONG_MSG_LEN];
 
 	for (size_t k = 0; k < a->cut.n; k++) {
 		const struct pg_ring *g = &a->cut.r[k];
@@ -5940,6 +5943,8 @@ static void npth_area(struct check *ck, const struct pcb_region *r,
 	}
 	if ((in >= 0 && a->kept[in]) ||
 	    far - d->r < ck->b.holegap - ZONE_SLACK) {
+		char msg[LONG_MSG_LEN];
+
 		(void)snprintf(msg, sizeof msg,
 			       "%s: its copper is %.3f mm from %s, under rule "
 			       "holegap %.3f",
@@ -6066,12 +6071,13 @@ static void check_probes(struct check *ck)
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 		int from = p->probebottom;
-		char msg[LONG_MSG_LEN];
 
 		if (!p->placed || !p->fp || !is_testpoint(p)) {
 			continue;
 		}
 		if (p->bottom != from) {
+			char msg[LONG_MSG_LEN];
+
 			(void)snprintf(msg, sizeof msg,
 				       "test point %s is on the %s: a probe "
 				       "reaches it from the %s",
