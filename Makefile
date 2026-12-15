@@ -54,6 +54,10 @@ check: format cppcheck analyze
 
 analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
 
+# One file at a time: the analyzer takes up to 3.5G on the largest
+# files, so two at once pass a 4G memory cap.
+.NOTPARALLEL: analyze
+
 # Without the sanitizer: its checks of the arguments, inserted after
 # the code has used them, read to the analyzer as checks for NULL too
 # late.
