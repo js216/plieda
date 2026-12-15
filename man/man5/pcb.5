@@ -287,6 +287,10 @@ Each pad of a plane net gets a via
 .RI ( pcbroute (1))
 joining the plane where it stands whole in a region of its net; a pad
 whose middle is in a region on its own layer needs none.
+A pad whose neck to its via would cross a pad of its net on its layer
+that has a via joins that pad instead, by a track straight on along
+the neck into it and on to its middle, where that keeps every rule;
+a pad a via statement names keeps a via of its own.
 A via in no region is a fault: name another thing in over, or turn the
 via.
 A block with no fixed part lays no regions; one with a fixed part lays

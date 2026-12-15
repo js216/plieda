@@ -449,6 +449,13 @@ struct router {
 	// Giving a pad a stitch via (area_vias): none in the pour of its own
 	// layer, and no fault for want of room.
 	int stitching;
+	// Of a plane net's vias (vias): whether a pad whose neck crosses a
+	// pad of its net with no via yet waits, for a second sweep; the
+	// pad it waits for (crossed), and in the second sweep the one the
+	// pad waited for (cross_to), their index in the net's ends, or -1.
+	int wait_crossed;
+	long crossed;
+	long cross_to;
 	int collect;
 	struct pcb_via *pend;
 	size_t npend;
@@ -6124,6 +6131,9 @@ struct via_pad {
 	struct pcb_pt pt;
 	int narrow;
 	int got; // The way its via was found, or -1.
+	// Whether its neck keeps off the necks of its net too, not only
+	// its other tracks (neck_ok).
+	int apart;
 	const struct pcb_stmt *bare; // Its statement via PIN, if so.
 };
 
@@ -6309,7 +6319,7 @@ static int neck_ok(const struct router *rt, const struct via_pad *vp,
 		const struct pcb_track *u = &rt->b.track_[i];
 
 		if (u->net == vp->net && u->layer == vp->s.layer &&
-		    !pcb_is_neck(&rt->b, u->link) &&
+		    (vp->apart || !pcb_is_neck(&rt->b, u->link)) &&
 		    pcb_side_by_side(t, u, NULL)) {
 			*who = "a track of its own net, which it would double";
 			return 0;
@@ -6696,8 +6706,8 @@ static int pad_way(const struct via_pad *vp)
 // other ways along x and y (via_along), and no other.  Returns 0 if
 // none is, what is in the way straight out (or the way the source says)
 // into who, of PAD_LABEL_LEN.
-static int via_spot(const struct router *rt, struct via_pad *vp, double at[2],
-		    char *who)
+static int via_spot_once(const struct router *rt, struct via_pad *vp,
+			 double at[2], char *who)
 {
 	vp->narrow = exact(vp);
 	vp->got = -1;
@@ -6725,6 +6735,20 @@ static int via_spot(const struct router *rt, struct via_pad *vp, double at[2],
 		}
 	}
 	return best <= NEAR_FAR;
+}
+
+// The place for the via of the pad of vp, as via_spot_once: but for
+// one its statement places exactly, first one whose neck keeps off the
+// necks of its net too (apart), else any.
+static int via_spot(const struct router *rt, struct via_pad *vp, double at[2],
+		    char *who)
+{
+	vp->apart = !exact(vp);
+	if (vp->apart && via_spot_once(rt, vp, at, NULL)) {
+		return 1;
+	}
+	vp->apart = 0;
+	return via_spot_once(rt, vp, at, who);
 }
 
 // Takes the copper of the rounds round this one off the board (on 0)
@@ -6869,6 +6893,7 @@ static int end_spot(struct router *rt, const struct conn *cn,
 	vp.q = &rt->b.part[e->part];
 	vp.net = n;
 	vp.narrow = 0;
+	vp.apart = 0;
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
 	*s = vp.s;
 	if (vp.s.layer < 0 || vp.s.layer == cn->layer) {
@@ -7073,6 +7098,80 @@ static int has_via_link(const struct router *rt, int n, const char *key)
 	return 0;
 }
 
+// The step, in mm, a neck is walked in for pads it crosses.
+#define CROSS_STEP 0.01
+
+// The first other pad of the net of vp on its layer that its neck to a
+// via at at crosses: its index in the net's ends, or -1.
+static long crossed_pad(const struct router *rt, const struct via_pad *vp,
+			const double at[2])
+{
+	int n = vp->net;
+	double dx = at[0] - vp->s.x;
+	double dy = at[1] - vp->s.y;
+	int k = steps_upto(hypot(dx, dy), CROSS_STEP);
+
+	for (int i = 1; i <= k; i++) {
+		double t = (double)i / k;
+		double x = vp->s.x + (t * dx);
+		double y = vp->s.y + (t * dy);
+
+		for (size_t j = 0; j < rt->b.net[n].nend; j++) {
+			const struct pcb_end *e = &rt->b.net[n].end[j];
+			const struct pcb_part *q = &rt->b.part[e->part];
+			struct pcb_spot s;
+
+			if ((e->part == vp->e->part && e->pad == vp->e->pad) ||
+			    !q->placed || q->outside) {
+				continue;
+			}
+			pcb_spot(&rt->b, q, e->pad, &s);
+			if (s.layer == vp->s.layer &&
+			    pcb_spot_dist(&s, x, y) <= 0) {
+				return (long)j;
+			}
+		}
+	}
+	return -1;
+}
+
+// Joins the pad of vp (key) to pad j of its net, which has its via, in
+// the stead of a via of its own: a run straight on along the axis
+// toward that pad, to the line through its middle, then within it to
+// its middle.  Not where the track breaks a rule.  Returns whether it
+// did.
+static int join_pad(struct router *rt, const struct via_pad *vp,
+		    const char *key, long j)
+{
+	int n = vp->net;
+	const struct pcb_end *e = &rt->b.net[n].end[j];
+	struct pcb_spot s;
+	struct conn cn = { n, vp->w, vp->s.layer };
+	struct path all = { NULL, 0 };
+	char *kb = pcb_pad_key(&rt->b, e->part, e->pad);
+	int alx = 0;
+	int l = -1;
+
+	if (!has_via_link(rt, n, kb)) {
+		free(kb);
+		return 0;
+	}
+	pcb_spot(&rt->b, &rt->b.part[e->part], e->pad, &s);
+	alx = fabs(s.x - vp->s.x) >= fabs(s.y - vp->s.y);
+	all.xy = pcb_alloc(6 * sizeof *all.xy);
+	all.xy[0] = vp->s.x;
+	all.xy[1] = vp->s.y;
+	all.xy[2] = alx ? s.x : vp->s.x;
+	all.xy[3] = alx ? vp->s.y : s.y;
+	all.xy[4] = s.x;
+	all.xy[5] = s.y;
+	all.n = hypot(all.xy[4] - all.xy[2], all.xy[5] - all.xy[3]) < SAME ? 2 :
+									     3;
+	l = add_link_track(rt, &cn, key, kb, all);
+	free(kb);
+	return l >= 0;
+}
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
@@ -7090,6 +7189,7 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	vp.q = &rt->b.part[e->part];
 	vp.net = n;
 	vp.narrow = 0;
+	vp.apart = 0;
 	if (!vp.q->placed || vp.q->outside) {
 		return 1;
 	}
@@ -7136,7 +7236,28 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 			free(pkey);
 			return 1;
 		}
+		// A neck over a pad of its net ends there (vias): in the
+		// second sweep at the pad it waited for, which has its via by
+		// then, if it joins it.
+		long over = area || vp.at || vp.bare ? -1 : rt->cross_to;
+
+		if (over >= 0 && join_pad(rt, &vp, pkey, over)) {
+			free(pkey);
+			return 1;
+		}
 		if (place_via(rt, &vp, at, who)) {
+			over = area || vp.at || vp.bare ?
+				       -1 :
+				       crossed_pad(rt, &vp, at);
+			if (over >= 0 && join_pad(rt, &vp, pkey, over)) {
+				free(pkey);
+				return 1;
+			}
+			if (over >= 0 && rt->wait_crossed) {
+				rt->crossed = over;
+				free(pkey);
+				return 1;
+			}
 			add_via(rt, &vp, pkey, at);
 			via_chosen(rt, &vp, at);
 		} else if (exact(&vp)) {
@@ -7279,17 +7400,41 @@ static void area_vias(struct router *rt, int n, int join)
 // pins, joined to it by a neck.
 static void vias(struct router *rt, int n, int join)
 {
-	for (size_t j = 0; j < rt->b.net[n].nend && !spent(rt); j++) {
-		const struct pcb_end *e = &rt->b.net[n].end[j];
-		char la[PAD_LABEL_LEN];
-		unsigned long t = rt->steps;
+	long *wait = pcb_alloc((2 * rt->b.net[n].nend + 1) * sizeof *wait);
+	size_t nwait = 0;
 
-		pad_via(rt, n, e, join);
-		(void)snprintf(la, sizeof la, "%s",
-			       rt->b.part[e->part].placed ? pad_label(rt, e) :
-							    "");
-		note_slow(rt, n, la, "its via", rt->steps - t);
+	// A pad whose neck crosses a pad of its net with no via yet waits
+	// for the second sweep: by then that pad has its via, or it gets
+	// one of its own.
+	for (int sweep = 0; sweep < 2; sweep++) {
+		size_t m = sweep ? nwait : rt->b.net[n].nend;
+
+		rt->wait_crossed = !sweep;
+		for (size_t i = 0; i < m && !spent(rt); i++) {
+			size_t j = sweep ? (size_t)wait[2 * i] : i;
+			const struct pcb_end *e = &rt->b.net[n].end[j];
+			char la[PAD_LABEL_LEN];
+			unsigned long t = rt->steps;
+
+			rt->crossed = -1;
+			rt->cross_to = sweep ? wait[(2 * i) + 1] : -1;
+			pad_via(rt, n, e, join);
+			if (rt->crossed >= 0) {
+				wait[2 * nwait] = (long)j;
+				wait[(2 * nwait) + 1] = rt->crossed;
+				nwait++;
+			}
+			(void)snprintf(la, sizeof la, "%s",
+				       rt->b.part[e->part].placed ?
+					       pad_label(rt, e) :
+					       "");
+			note_slow(rt, n, la, "its via", rt->steps - t);
+		}
 	}
+	rt->wait_crossed = 0;
+	rt->crossed = -1;
+	rt->cross_to = -1;
+	free(wait);
 }
 
 // Whether a pad of the pin of p, of plane net n, reaches its plane
@@ -11843,6 +11988,8 @@ static int pass(const struct pcb_run *r)
 	rt->lib = r->lib;
 	rt->scope = r->group;
 	rt->cell = CELL;
+	rt->crossed = -1;
+	rt->cross_to = -1;
 	pcb_read(&rt->b, r->file, r->lib, r->in, rt->scope);
 	if (!rt->scope && rt->b.loose) {
 		// Laid out in one go: the board's round is not routed.
