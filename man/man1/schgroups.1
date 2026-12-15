@@ -24,21 +24,22 @@ reads a schematic source,
 and prints its groups, a name a line, in the order a board is laid out:
 the deepest first, one depth in source order, then
 .BR board .
-Groups with no part on the board (a label, the bare board) are left
-out.
+A group is a prefix of the dotted name of a part, past its first word
+and short of the part's own (fixture.power.input.j: fixture.power and
+fixture.power.input).
+Groups with no part on the board (board no) are left out.
 Every group is printed; the board source says which are blocks
 .RI ( pcb (5)).
-To lay out a group before its sibling, write it first.
+To lay out a group before its sibling, place a part of it first.
 With
 .BR \-l ,
 it prints instead the layout notes of the group of that name (of
 .BR board ,
-those outside any group), a text a line, in source order.
+those of group \-), a text a line, in source order.
 With
 .BR \-r ,
 it prints instead the board's revision, the text of its pages'
-.B field Rev
-(they agree, or the schematic is at fault); a schematic with none is a
+Rev field (they agree, or the schematic is at fault); a schematic with none is a
 fault.
 On a fault it prints nothing.
 .SH EXAMPLES

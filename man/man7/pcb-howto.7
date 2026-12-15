@@ -15,7 +15,7 @@ otherwise.
 .PD 0
 .IP 1. 3
 Read the group notes, the designer's intent:
-grep -nE '^ *(group|note|layout|end)' board.sch; a group's layout
+grep -nE '^(note|layout) ' board.sch; a group's layout
 notes, its brief: schgroups \-l GROUP board.sch.
 Look for a reference: a board of the same designer, or the datasheet.
 .IP 2. 3

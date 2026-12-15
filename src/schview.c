@@ -26,7 +26,7 @@
 // FILE:LINE TEXT", "ends END END" and "path X Y ..."; and the straight
 // segment of that path nearest the click, amber: "segment K X0
 // Y0 X1 Y1", K counted from 1.  A click on a
-// text of a source bracket (vec(5): a group's text statement, a field
+// text of a source bracket (vec(5): a text statement, a field
 // of the title block) out of parts and nets selects it alone, yellow,
 // and prints "text FILE:LINE TEXT".  A click with Ctrl takes what a
 // click there selects (a part, a net, a text) in or out of the

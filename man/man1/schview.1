@@ -77,8 +77,7 @@ follow, of the wire's
 records:
 .B wire
 .I FILE:LINE TEXT
-(the statement that makes it: a wire, a flag, a part placed against
-a pin),
+(the wire statement that draws it),
 .B ends
 .I END END
 (the pins it joins, a flag as
@@ -95,8 +94,8 @@ follows:
 .I "K X0 Y0 X1 Y1"
 (its number along the path, from 1, and its two ends, as in
 .BR path ).
-A click on a printed text of the source, a group's text statement or a
-field of the title block (a title or field statement; not the file or
+A click on a printed text of the source, a text statement or a
+field of the title block (a page or field statement; not the file or
 page filled in), out of any part and net, selects that text alone,
 yellow, and prints
 .B text
@@ -272,12 +271,12 @@ For example:
 .nf
 time 2026-12-14T20:45:33Z
 page 1
-net +5V
-pins C102.1 C103.1 U101.3 U102.1
-wire power_test.sch:251 supply +5V at cdec.1
-ends C108.1 global:+5V
-path 192.820 259.300 192.820 266.500 164.020 266.500
-segment 2 192.820 266.500 164.020 266.500
+net +24V_SMPS
+pins D101.2 J101.2 R105.1 R115.1 TP106.1
+wire power_test.sch:382 wire 13.5 74 54.5 74
+ends J101.2 -
+path 97.200 532.800 392.400 532.800
+segment 1 97.200 532.800 392.400 532.800
 .fi
 and a part, a net and a title text together:
 .PP
@@ -288,9 +287,9 @@ select
 add fixture.power.loads.r6
 add net GND
 pins C101.2 C102.2 H101.1 J101.1
-wire power_test.sch:89 ground at r6.2
-ends R102.2 global:GND
-path 312.970 460.900 312.970 453.700
+wire power_test.sch:121 wire 89.5 9 89.5 10
+ends global:GND U109.4
+path 644.400 64.800 644.400 72.000
 text power_test.sch:15 Power Supply Test
 .fi
 .PP
@@ -374,7 +373,7 @@ note: its marker goes.
 For example:
 .PP
 .nf
-note 1 add 2026-12-14T22:13:43Z page 1 at 307.875 650.249 sel net +5V ; pins C102.1 U101.3 U102.1 ; wire power_test.sch:87 resistor rled 1.00K down from u.OUT ; ends R101.1 U101.3 ; path 319.170 633.700 319.170 648.100 268.770 648.100 ; segment 2 319.170 648.100 268.770 648.100 text "this wire should be straight"
+note 1 add 2026-12-14T22:13:43Z page 1 at 307.875 650.249 sel net +5V ; pins C102.1 U101.3 U102.1 ; wire power_test.sch:135 wire 89.5 22 89.5 34 ; ends U109.8 - ; path 644.400 158.400 644.400 244.800 ; segment 1 644.400 158.400 644.400 244.800 text "this wire should be straight"
 note 2 add 2026-12-14T22:13:46Z page 1 at 855.300 91.875 under none text "empty corner: \e"quoted\e" \e\eback"
 note 1 edit 2026-12-14T22:13:53Z page 1 at 307.875 650.249 sel select fixture.power.local.dfeed text "this wire should be level"
 note 2 delete 2026-12-14T22:15:28Z page 1 at 855.300 91.875

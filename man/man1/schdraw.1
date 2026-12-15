@@ -15,81 +15,26 @@ schdraw \- draw the pages of a schematic
 .I sheet.sch
 .SH DESCRIPTION
 .I Schdraw
-places the parts of a schematic source,
+writes the pages of a schematic source,
 .IR sch (5),
-routes its wires and writes its pages as
+as
 .IR vec (5)
-on stdout: template and title block, nets, symbols, text, with part and
-net brackets, field records of each part (value, symbol, page, its
-fields, dnp and bom if set), pin and flag records of what each wire
-meets, and note and layout records placed at a clear corner of their
-group (or beside it, by a badge statement; a note with no room is left
-out with a warning).
-Symbols and sheets come from symbols/ and sheets/ by the source, then
+on stdout, each thing where the source puts it: the sheet's frame and
+title block with its fields, the wires in the brackets of their nets
+with a dot where three ways meet, the parts in part brackets (field
+records of value, symbol, page, its fields, dnp and bom; pin records;
+the designator, value and fields shown; the pin numbers by the leads),
+the flags and labels with flag records, nc marks as crosses, texts,
+and note and layout records.
+A wire record gives each wire's statement and what its two ends meet.
+Symbols and sheets come from symbols/ and sheets/ beside the source,
+then
 .IB lib /symbols
 and
 .IB lib /sheets
-per
-.BR \-L ,
-then ../lib by the program.
-.B \-v
-tells on stderr where each part was placed and by which rule.
-.PP
-The drawing follows
-.IR "The Art of Electronics" :
-one thin line weight, signal left to right, supplies up, ground down,
-dots at junctions, no four-way junctions, in the stroke font (4.5 points
-to a capital at scale 1, 4 for flags).
-Each set of joined pins is wired to its own flag, on a 0.1 in grid, at
-right angles, round text and off the drawings of parts and flags but
-at their pins; where a wire comes within the text room of a
-part's label, the page is drawn again with the wires keeping off that
-label where it stood.
-A wire crosses another only where the way round is longer by more
-than the length of a crossing, 16 units (a bend weighs 3).
-A wire running along the side of a part's body keeps at least a unit
-from the body's box, the room two bodies keep apart, as it keeps off
-text.
-A wire ends a unit short of a wire of another net running on along its
-line, with nothing between, only where the way round is
-longer by more than a crossing, for the two would read as one line.
-A pin that faces a pin of its net on one line, with nothing between
-but wires of that net, is wired along that line.
-A wire may join its net at the end of a pin whose one wire runs
-straight on from its lead, coming in across it, with a dot as on any
-wire, but next to no other junction.
-A wire that bends between two pins or junctions is drawn straight
-from one of them, the way a pin's wire leaves it or a way no other
-wire of a junction takes, where that straight wire, no longer, would
-join the net on the far side of the bend with nothing else in the way.
-A wire does not step off its line and back where the line is free.
-On the line between two pins of a net that face each other, where a
-pin of the net a few units off the line, pointing across it, would
-join it straight, no wire of the net turns there to or from the far
-side: that pin's wire meets the line as a T, not stepping round a
-junction.
-Blocks are spread over the sheet's room, off the title block and the
-foot; the bottom row goes to the foot, wrapped to its width.
-Where the drawing, standing so, still reaches over the foot, what is
-over it rises off it, two units clear, with what is wired to it or lined
-up with it by align, and with whatever stands above in its way, as far
-as the room above them lets them; what cannot rise so far is warned of,
-naming what is in its way.
-It keeps the room the template's clear records give (sch_a: 3.6 points
-body, 1.5 text, 2.5 label).
-Where a place on its sides allows, each line of a part's text keeps
-three spaces (a space is the height of its capitals) end to end from
-other text that shares half a line with it, so the two do not read as
-one phrase, and a space from any other text beside, above or below it.
-A part's text stands centred on its side where that keeps these
-rooms; else it slides along the side, the least it can, or stands out
-from it or on another side; a place nearer its own body than any other
-part's wins over one that is not.
-A name stands under its wire rather than over it where over it would
-stand within the room of text of other text, or level with it nearer
-than a space.
-The wires of a part placed across two lines run straight on through
-its pins, with a dot at each.
+per \-L, then ../lib by the program.
+\-v tells on stderr where each pin's end stands, FILE:LINE: REF.NUMBER
+NAME X Y, in grid units.
 For print, use
 .IR vecps (1)
 and
@@ -98,49 +43,14 @@ and
 .nf
 schdraw ch1.sch > ch1.vec && vecps ch1.vec > ch1.ps && ps2pdf ch1.ps
 schview ch1.vec
-schdraw -v ch1.sch 2>&1 >/dev/null | grep rf
+schdraw \-v ch1.sch 2>&1 >/dev/null | grep U3
 .fi
 .SH SEE ALSO
-sch(5), schsym(5), vec(5), schnet(1), netdiff(1), schview(1), vecps(1)
+sch(5), schsym(5), vec(5), schnet(1), schview(1), vecps(1)
 .SH DIAGNOSTICS
-FILE:LINE: and the fault, one a line, with where on the page; exit
-status 1 on any.
-Each fault is also written into the page it is of, as a fault record
-.RI ( vec (5)),
-so the viewers and
+FILE:LINE: and the fault, one a line, on stderr, and in the drawing
+as a fault record at its place, so the viewers and
 .IR vecps (1)
-show the page as faulted.
-A fault leaves out what it touches.
-Faults: statements that cannot be followed, nets that cannot be routed
-(one fault for each piece of a net that finds no way, naming its pins
-and, where taking one part or two away would let it through, the
-nearest that would, its pins not told again one by one),
-things nearer than their room, a wire over the drawing of a part or a
-flag (its records, not its box), whatever its net, but within 2.5
-points of the end of a pin of it the wire meets, anything out of the
-frame or over the
-title block, anything but the bottom row over the foot, a bottom row
-too tall or too wide, and any difference between what the
-drawn wires join and the nets.
-A warning (FILE: warning:) is no fault, as when the drawing overfills
-the sheet, or a part's block outline (its largest straight-sided
-outline, not filled) is not 0.75 pt.
-.PP
-Warnings of how a page reads (FILE: warning: page N:), each naming
-both things in words:
-two texts of different parts or names (designators, values, pin
-numbers and names, the text of flags and name statements) side by
-side on one line less than a space apart, or else nearer than the text
-room, measured from their strokes;
-a wire that bends where a straight wire from its pin or junction,
-no longer and clear of bodies, pins, text and other nets, would join
-its net;
-a wire that steps off its line and back, two units or less each way,
-naming what a straight wire along the line there would meet;
-a wire that ends a unit short of a wire of another net on its line,
-with no pin or body between;
-a group standing between two parts it is wired to, at least 2 units
-from each, one gap 3 times the other and 4 units more;
-a part pressed against another's text, or at the body room from
-another body, with 2 units or more free on its other side;
-a part's text that stands nearer another part's body than its own.
+show it; exit status 1 on any.
+The faults are those of
+.IR sch (5).

@@ -4,196 +4,140 @@
 
 // Usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch
 //
-// Reads the source (sch(5)), every page of it, and its symbols, as
-// schnet does, and prints its groups one name a line, as pcbplace(1)
-// and pcbroute(1) take them: the deepest first, those of one depth in
-// the order of the source (of the pages, then of their first parts),
-// and last the board's round, board.  A group is known by its parts on
-// the board (not of the bill of materials alone): its name is that of
-// a part, past the page, short of the part's own.  With -l GROUP it
-// prints instead the layout notes said in the group of that name (of
-// board, those outside any group), a text a line, in source order.
-// With -r it prints instead the board's revision, the Rev of its pages,
-// and nothing but faults if there is none or the source has any.
+// Reads the source (sch(5)) and prints its groups one name a line, as
+// pcbplace(1) and pcbroute(1) take them: the deepest first, those of
+// one depth in the order of the source, then board.  A group is a
+// prefix of the name of a part on the board, past its first word and
+// short of the part's own.  With -l GROUP it prints instead the layout
+// notes of that group (of board, those of none), a text a line, in
+// source order; with -r, the board's revision, the Rev of its pages.
+// On a fault it prints nothing.
 
 #include "schsrc.h"
+#include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define USAGE "usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch"
 
-// A group: its name and depth (the dots in it), and its place in the
-// source.
+// A group: its name and the dots in it.
 struct group {
 	char *name;
-	size_t depth, at;
+	size_t depth;
 };
 
-// Reads the options; *argi is set to the sheet's argument, *layout to
-// the group of -l (NULL without), *rev to whether -r is given.
-static struct sch_lib read_options(int argc, char **argv, int *argi,
-				   const char **layout, int *rev)
+// Prints the groups of the parts on the board.
+static void groups(const struct sch *s)
 {
-	struct sch_lib sl = { NULL, 0, NULL, 0, NULL, 0, 0, NULL, NULL, 0 };
-	int i = 1;
+	struct group *g = NULL;
+	size_t n = 0;
 
-	for (; i < argc && argv[i][0] == '-'; i++) {
-		if (strcmp(argv[i], "-L") == 0 && i + 1 < argc) {
-			size_t n = strlen(argv[i + 1]) + sizeof "/symbols";
-			char **more = (char **)realloc(
-				(void *)sl.dir, (sl.ndir + 1) * sizeof *sl.dir);
+	for (size_t j = 0; j < s->npart; j++) {
+		const char *name = s->part[j].name;
+		const char *dot = strchr(name, '.');
+		size_t depth = 0;
 
-			if (!more) {
-				sch_die("out of memory");
+		if (s->part[j].sym->offboard) {
+			continue;
+		}
+		while (dot && (dot = strchr(dot + 1, '.')) != NULL) {
+			size_t len = (size_t)(dot - name);
+			size_t k = 0;
+
+			depth++;
+			while (k < n && (strlen(g[k].name) != len ||
+					 strncmp(g[k].name, name, len))) {
+				k++;
 			}
-			sl.dir = more;
-			sl.dir[sl.ndir] = sch_alloc(n);
-			(void)snprintf(sl.dir[sl.ndir++], n, "%s/symbols",
-				       argv[++i]);
-		} else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
-			*layout = argv[++i];
-		} else if (strcmp(argv[i], "-r") == 0) {
-			*rev = 1;
-		} else {
-			sch_die(USAGE);
+			if (k == n) {
+				g = xrealloc(g, (n + 1) * sizeof *g);
+				g[n].name = xmalloc(len + 1);
+				memcpy(g[n].name, name, len);
+				g[n].name[len] = 0;
+				g[n++].depth = depth;
+			}
 		}
 	}
-	if (i != argc - 1 || (*rev && *layout)) {
-		sch_die(USAGE);
-	}
-	if (!sl.ndir) {
-		sl.dir = (char **)sch_alloc(sizeof *sl.dir);
-		sl.dir[0] = sch_default_lib(argv[0]);
-		sl.ndir = 1;
-	}
-	*argi = i;
-	return sl;
-}
+	// The deepest first, those of one depth kept in order.
+	for (size_t k = 1; k < n; k++) {
+		for (size_t m = k; m > 0 && g[m - 1].depth < g[m].depth; m--) {
+			struct group t = g[m];
 
-// Adds the group of the first len characters of name, of depth d, if
-// it is not there yet.
-static void add(struct group **g, size_t *ng, const char *name, size_t len,
-		size_t d)
-{
-	struct group *more = NULL;
-
-	for (size_t k = 0; k < *ng; k++) {
-		if (strlen((*g)[k].name) == len &&
-		    !strncmp((*g)[k].name, name, len)) {
-			return;
+			g[m] = g[m - 1];
+			g[m - 1] = t;
 		}
 	}
-	more = realloc(*g, (*ng + 1) * sizeof **g);
-	if (!more) {
-		sch_die("out of memory");
+	for (size_t k = 0; k < n; k++) {
+		printf("%s\n", g[k].name);
+		free(g[k].name);
 	}
-	*g = more;
-	(*g)[*ng].name = sch_alloc(len + 1);
-	memcpy((*g)[*ng].name, name, len);
-	(*g)[*ng].name[len] = 0;
-	(*g)[*ng].depth = d;
-	(*g)[*ng].at = *ng;
-	(*ng)++;
+	printf("board\n");
+	free(g);
 }
 
-// The groups of a part's name: each name past the page, short of the
-// part's own (ref10m.fctl and ref10m.fctl.sel of ref10m.fctl.sel.sw).
-static void add_groups(struct group **g, size_t *ng, const char *name)
+// The board's revision: the Rev of every page, alike; NULL on a fault.
+static const char *revision(struct sch *s)
 {
-	const char *dot = strchr(name, '.');
-	size_t d = 1;
+	const char *rev = NULL;
 
-	for (dot = dot ? strchr(dot + 1, '.') : NULL; dot;
-	     dot = strchr(dot + 1, '.')) {
-		add(g, ng, name, (size_t)(dot - name), d++);
-	}
-}
+	for (size_t k = 0; k < s->npage; k++) {
+		const struct sch_page *pg = &s->page[k];
+		const char *r = NULL;
 
-// Prints the layout notes of page s said in group g, by its name as
-// printed (board: outside any group).
-static void print_layout(const struct sch *s, const char *g)
-{
-	for (size_t j = 0; j < s->nnote; j++) {
-		const struct sch_note *nt = &s->note[j];
-
-		if (nt->layout && !strcmp(nt->group ? nt->group : "board", g)) {
-			printf("%s\n", nt->text);
+		for (size_t i = 0; i < pg->nfield; i++) {
+			if (!strcmp(pg->field[i].key, "Rev")) {
+				r = pg->field[i].text;
+			}
 		}
+		if (!r) {
+			sch_fault(s, pg->line, k, 0, 0,
+				  "page %zu has no field Rev", k + 1);
+			return NULL;
+		}
+		if (rev && strcmp(r, rev) != 0) {
+			sch_fault(s, pg->line, k, 0, 0,
+				  "page %zu is of Rev %s, not %s", k + 1, r,
+				  rev);
+			return NULL;
+		}
+		rev = r;
 	}
-}
-
-// The deepest first, then by the place in the source.
-static int by_depth(const void *lhs, const void *rhs)
-{
-	const struct group *a = lhs;
-	const struct group *b = rhs;
-
-	if (a->depth != b->depth) {
-		return a->depth > b->depth ? -1 : 1;
-	}
-	return a->at < b->at ? -1 : a->at > b->at;
+	return rev;
 }
 
 int main(int argc, char **argv)
 {
-	int i = 0;
-	const char *layout = NULL;
-	int rev = 0;
-	struct sch_lib sl = read_options(argc, argv, &i, &layout, &rev);
-	struct sch first;
-	struct group *g = NULL;
-	size_t ng = 0;
-	int faults = sch_read(&first, argv[i], 0, &sl);
-	size_t npage = first.npages ? first.npages : 1;
+	struct sch s;
+	const char *opt[2] = { NULL, NULL };
+	int i = sch_options(&s, argc, argv, "l:r", opt, USAGE);
+	int faults = sch_read(&s, argv[i]);
+	const char *rev = NULL;
 
-	if (rev) {
-		if (!first.rev) {
-			sch_warn("%s: no page has a field Rev", argv[i]);
-			return 1;
-		}
-		if (faults) {
-			return 1;
-		}
-		printf("%s\n", first.rev);
-		return 0;
+	if (opt[0] && opt[1]) {
+		die("%s", USAGE);
 	}
+	if (opt[1]) {
+		rev = revision(&s);
+		faults += !rev;
+	}
+	if (!faults && rev) {
+		printf("%s\n", rev);
+	} else if (!faults && opt[0]) {
+		int board = !strcmp(opt[0], "board");
 
-	for (size_t k = 0; k < npage; k++) {
-		struct sch s;
+		for (size_t m = 0; m < s.nmark; m++) {
+			const struct sch_mark *mk = &s.mark[m];
 
-		if (k) {
-			faults += sch_read(&s, argv[i], k, &sl);
-		} else {
-			s = first;
-		}
-		if (layout) {
-			print_layout(&s, layout);
-			continue;
-		}
-		for (size_t j = 0; j < s.npart; j++) {
-			const struct sch_part *q = &s.part[j];
-
-			if (!q->dev->shape->flag && !q->dev->shape->drawing &&
-			    !q->dev->shape->offboard) {
-				add_groups(&g, &ng, q->name);
+			if (mk->kind == SCH_LAYOUT &&
+			    (board ? !mk->name :
+				     mk->name && !strcmp(mk->name, opt[0]))) {
+				printf("%s\n", mk->text);
 			}
 		}
+	} else if (!faults) {
+		groups(&s);
 	}
-	if (!layout) {
-		if (ng) { // qsort wants a pointer to items, even of none.
-			qsort(g, ng, sizeof *g, by_depth);
-		}
-		for (size_t k = 0; k < ng; k++) {
-			printf("%s\n", g[k].name);
-			free(g[k].name);
-		}
-		printf("board\n");
-	}
-	free(g);
-	for (size_t k = 0; k < sl.ndir; k++) {
-		free(sl.dir[k]);
-	}
-	free((void *)sl.dir);
-	return faults > 0;
+	sch_free(&s);
+	return faults > 0 || fflush(stdout) != 0;
 }
