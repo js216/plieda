@@ -1304,7 +1304,7 @@ static const char *const way_name[4] = { "right", "up", "left", "down" };
 #define LABEL_GAP_X 0.3 // From a body to its label beside it,
 #define LABEL_GAP_Y 0.4 // and above or below it.
 #define EXIT_ROOM 0.5 // Round the first step out of a pin, in grid units.
-#define CLEAR_PAD 0.5 // How far apart bodies keep,
+#define CLEAR_PAD SCH_CLEAR_PAD // How far apart bodies keep,
 #define UNIT_ROOM 3.0 // and those of two units more, in grid units.
 #define SCALE_MIN 0.1 // The least scale of a page, past it,
 #define SCALE_MAX 10.0 // and the most.

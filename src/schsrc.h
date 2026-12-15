@@ -26,6 +26,9 @@ enum { SCH_CORNER_LEFT = 1, SCH_CORNER_RIGHT }; // Top corners of a sheet.
 #define SCH_NAME_PAD (SCH_GRID / 2)
 #define SCH_NAME_GAP 1.0 // and off it, in points.
 #define SCH_LW 0.5 // The weight of every line but the bold ones.
+// The room a body keeps round its box, in grid units, so two bodies
+// keep twice that apart.
+#define SCH_CLEAR_PAD 0.5
 
 // A pin of a shape: its name, where its end lies in grid units from the
 // origin of the shape, the way a wire leaves it, its electrical type

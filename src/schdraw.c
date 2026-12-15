@@ -34,6 +34,9 @@
 // its own tree where that makes a T and nowhere else, so there are no
 // four-way junctions; on a pin only where the pin's one wire runs on
 // straight from its lead and the path comes in across it (pin_tee).
+// A wire running along the side of a body keeps from its box at least
+// the room two bodies keep apart, at the cost of a step within the
+// room of a text.
 // Bends, crossings, running next to a body or a foreign wire, a
 // junction next to another or next to a pin (or on one) and, for a
 // wire the source gives a side, straying off that side, and a turn at
@@ -268,7 +271,8 @@ struct draw {
 	// The grid of the router: the bodies, the pins (the net of each, -1
 	// none, -2 a pin on no net) and the edges (the group whose wire
 	// takes each, -1 none): edge 2a runs right from point a, edge 2a+1
-	// up; and the edges within the room of a text (etext).  The points
+	// up; and the edges within the room of a text, or along the side of
+	// a body nearer than two bodies keep apart (etext).  The points
 	// of the lead of a part hung near its pin (lead): a wire crosses
 	// there at no cost.  The points out from a named pin short of the
 	// run its name needs (namerun): a wire turns there at a cost.  The
@@ -7297,10 +7301,68 @@ static void said_label_edges(struct draw *dr, size_t i)
 	text_box_edges(dr, b, none);
 }
 
+// Whether a pin of part q ends at (x, y).
+static int own_pin_at(const struct sch_part *q, int x, int y)
+{
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at at = sch_pin_at(q, p);
+
+		if (at.x == x && at.y == y) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Marks the edges of the grid that run along a side of the body of part
+// i, beside it, nearer its box than two bodies keep apart (twice
+// SCH_CLEAR_PAD): a wire there runs pressed against the body.  Edges at
+// its own pins are left out.
+static void body_side_edges(struct draw *dr, size_t i)
+{
+	const struct sch_part *q = &dr->sch.part[i];
+	const double r = (2 * SCH_CLEAR_PAD) - (ROOM_SLACK / GRID);
+	double b[4];
+
+	sch_box(q, b);
+	for (int y = lo(b[1] - r) - 1; y <= hi(b[3] + r); y++) {
+		for (int x = lo(b[0] - r) - 1; x <= hi(b[2] + r); x++) {
+			for (int d = 0; d < 2; d++) {
+				// Across the edge, and along it, from
+				// its start to its end.
+				double c = d ? x : y;
+				double s0 = d ? y : x;
+				double lo_b = d ? b[0] : b[1];
+				double hi_b = d ? b[2] : b[3];
+				double s_lo = d ? b[1] : b[0];
+				double s_hi = d ? b[3] : b[2];
+				int a = 0;
+				int e = 0;
+
+				if (!inside(dr, x, y) ||
+				    !inside(dr, x + way_dx[d], y + way_dy[d]) ||
+				    !(s0 < s_hi && s0 + 1 > s_lo) ||
+				    !((c < lo_b && lo_b - c < r) ||
+				      (c > hi_b && c - hi_b < r))) {
+					continue;
+				}
+				a = idx(dr, x, y);
+				e = edge(dr, (struct gstep){ a, d });
+				if (!own_pin_at(q, x, y) &&
+				    !own_pin_at(q, x + way_dx[d],
+						y + way_dy[d])) {
+					dr->etext[e] = 1;
+				}
+			}
+		}
+	}
+}
+
 // Marks the edges of the grid within the room of the texts known before
 // the wires: the text of each flag, the number of each pin, the label
 // of each part slid along its lead so its text fits on the side its
-// source says, there, and the title of each group (title_edges); the router keeps off them at a cost, the labels
+// source says, there, and the title of each group (title_edges), and
+// those along the side of a body (body_side_edges); the router keeps off them at a cost, the labels
 // keep off the wires.  Those of parts skip and skip2 are left out.
 static void text_edges_but(struct draw *dr, long skip, long skip2)
 {
@@ -7339,6 +7401,9 @@ static void text_edges_but(struct draw *dr, long skip, long skip2)
 			if (pin_number_box(q, p, b)) {
 				text_box_edges(dr, b, sch_pin_at(q, p));
 			}
+		}
+		if (!q->dev->shape->flag) {
+			body_side_edges(dr, i);
 		}
 	}
 	title_edges(dr);
