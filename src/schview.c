@@ -347,7 +347,7 @@ static int all(const struct vg *vg, const struct vg_run *r)
 }
 
 // The page holding part k, or now.
-static size_t page_of(struct schv *sv, int k)
+static size_t page_of(const struct schv *sv, int k)
 {
 	for (size_t p = 0; k >= 0 && p < sv->npages; p++) {
 		for (size_t e = 0; e < sv->pages[p]->nelem; e++) {
@@ -674,9 +674,10 @@ static void overlay(struct vg *vg)
 					       TYPING_GRAY };
 	static const double typing_dark[3] = { 1 - TYPING_GRAY, 1 - TYPING_GRAY,
 					       1 - TYPING_GRAY };
-	char t[GO_LEN];
 
 	if (sv->typing >= 0) {
+		char t[GO_LEN];
+
 		// It fits: the text and an int.
 		(void)snprintf(t, sizeof t, "go to:");
 		if (sv->typing > 0) {
@@ -752,7 +753,7 @@ static void go_to(struct schv *sv, size_t p, const char *net)
 }
 
 // The page of a number, or npages.
-static size_t page_numbered(struct schv *sv, int n)
+static size_t page_numbered(const struct schv *sv, int n)
 {
 	for (size_t p = 0; p < sv->npages; p++) {
 		if (sv->numbers[p] == n) {
@@ -763,7 +764,7 @@ static size_t page_numbered(struct schv *sv, int n)
 }
 
 // The first page a port lists other than the one shown, or npages.
-static size_t first_other(struct schv *sv, const struct flag *f)
+static size_t first_other(const struct schv *sv, const struct flag *f)
 {
 	for (int k = 1; k < f->nspan; k++) {
 		if (isdigit((unsigned char)f->span[k].t[0]) &&
@@ -1161,7 +1162,7 @@ static int under(struct vg *vg, int px, int py)
 	long f = flag_at(sv, w, tol, &at);
 	int net = sv->sel_net;
 	long wire = sv->sel_wire;
-	size_t i = 0;
+	size_t i;
 
 	if (f >= 0 && sv->flags[f].port) {
 		return 1;
@@ -1310,7 +1311,7 @@ static void about_record(struct schv *sv, const char *line)
 {
 	char *s = xstrdup(line + strlen("about "));
 	char *save = NULL;
-	char *g = strtok_r(s, " \t", &save);
+	const char *g = strtok_r(s, " \t", &save);
 
 	for (char *p = g ? strtok_r(NULL, " \t", &save) : NULL; p;
 	     p = strtok_r(NULL, " \t", &save)) {
@@ -1707,7 +1708,6 @@ static void load(struct schv *sv, FILE *in)
 	size_t cap = 0;
 	size_t len = 0;
 	size_t bcap = 0;
-	long n = 0;
 	int paged = 0;
 
 	sv->npages = 0;
@@ -1738,7 +1738,8 @@ static void load(struct schv *sv, FILE *in)
 	sv->sel_net = -1;
 	sv->vg.unknown = 0;
 	for (int more = 1; more;) {
-		n = get_line(&line, &cap, in);
+		long n = get_line(&line, &cap, in);
+
 		more = n > 0;
 		// A page ends at the next page record; what comes before the
 		// first is the first page's.
