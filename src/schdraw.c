@@ -1699,6 +1699,14 @@ static void mark_flag_runs(struct draw *dr)
 			if (e >= 0) {
 				dr->erun[e] = net_of(dr, i, 0);
 			}
+			// Up through its name, between its ends, no wire.
+			e = j > 0 && inside(dr, x, y) ?
+				    edge(dr, (struct gstep){ idx(dr, x, y),
+							     SCH_U }) :
+				    -1;
+			if (e >= 0) {
+				dr->erun[e] = INT_MAX;
+			}
 		}
 		// Its end, where the rest of its net may join it.
 		for (int t = 1; t < 4; t += 2) {

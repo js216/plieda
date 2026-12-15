@@ -305,7 +305,8 @@ Where the part's pin has a name and points across the way, the other
 stands out so whichever way its own pin faces, and the wire runs out
 straight under the name before it turns; so too where a wire is said
 between the two pins and the part's pin carries a supply drawn over
-its wire, the other standing a unit past the end of its underline.
+its wire, the other standing at the first unit of the grid past the
+end of its underline.
 Else, of PART.PIN, where both pins point across the way, the other
 stands out along the line of PART.PIN so the wire between them runs
 the way a unit past the ends of PART.PIN and of PART's pins on its
@@ -504,6 +505,11 @@ with parts hung down from it and none up, the T stands aside, on a
 stub off its wire (up, over a pin across), unless a pin of its part a unit to either side,
 pointing the same way, is in use; then it stands in line, in the column
 of the flags of those pins, past a junction for each such pin's wire.
+Where it would so stand in line on a pin across from which a wire is
+said to another part, it is drawn as a supply that draws no bar is,
+NAME over that wire by the pin, and the other flags of that column
+stand a unit past the first unit of the grid past the end of its
+underline.
 A wire of another net may cross that wire, from the pin to the end of
 the underline, but runs along none of it nor meets its end.
 Where that wire runs straight out from the pin under such a NAME,

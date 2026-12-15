@@ -1256,6 +1256,9 @@ struct pinrec {
 	// Of a ground on a pin across tied to another pin of its part
 	// (tie_of), whether it finds no room past the turn of the tie.
 	int tie_short;
+	// Of a supply that stands as a T and would stand across a wire
+	// said from the pin (name_tees), its device as a T; else NULL.
+	struct sch_device *tee_dev;
 };
 
 struct alias {
@@ -2479,6 +2482,100 @@ static int hung_down(const struct reader *rd, size_t i)
 	return down;
 }
 
+// The device of a supply that stands as a T (tee) drawing nothing, so
+// that it stands as its name over its wire (under_supply): kept with
+// the library's devices, made once.
+static struct sch_device *bare_supply(struct reader *rd,
+				      const struct sch_device *t)
+{
+	struct sch_shape *sh = NULL;
+	struct sch_device *d = NULL;
+
+	for (size_t i = 0; i < rd->lib->ndev; i++) {
+		d = rd->lib->dev[i];
+		if (d != t && d->shape->pin == t->shape->pin) {
+			return d;
+		}
+	}
+	sh = sch_alloc(sizeof *sh);
+	*sh = *t->shape;
+	sh->draw = NULL;
+	sh->ndraw = 0;
+	memset(sh->box, 0, sizeof sh->box);
+	d = sch_alloc(sizeof *d);
+	*d = *t;
+	d->shape = sh;
+	rd->lib->shape = (struct sch_shape **)grow((void *)rd->lib->shape,
+						   rd->lib->nshape,
+						   sizeof *rd->lib->shape);
+	rd->lib->shape[rd->lib->nshape++] = sh;
+	rd->lib->dev = (struct sch_device **)grow(
+		(void *)rd->lib->dev, rd->lib->ndev, sizeof *rd->lib->dev);
+	rd->lib->dev[rd->lib->ndev++] = d;
+	return d;
+}
+
+// Marks each supply that stands as a T on a pin from which a wire is
+// said to another part, where a pin of its part a unit to either side,
+// pointing the same way, is in use: there it would stand in line
+// (taken), across the wire's way.
+static void name_tees(struct reader *rd)
+{
+	for (size_t i = 0; i < rd->npins; i++) {
+		struct pinrec *r = &rd->pins[i];
+		const struct sch_shape *sh = rd->s->part[r->part].dev->shape;
+		const struct sch_pin *at = &sh->pin[r->pin];
+		int wired = 0;
+		int beside = 0;
+
+		if (r->flagpart < 0 || !tee(r->flag) || sh->flag) {
+			continue;
+		}
+		for (size_t h = 0; !wired && h < rd->s->nhint; h++) {
+			const struct sch_hint *w = &rd->s->hint[h];
+
+			for (int e = 0; e < 2; e++) {
+				size_t o = w->part[1 - e];
+
+				wired = wired ||
+					(w->line > 0 && w->part[e] == r->part &&
+					 w->pin[e] == r->pin && o != r->part &&
+					 !rd->s->part[o].dev->shape->flag);
+			}
+		}
+		for (size_t p = 0; wired && p < sh->npin; p++) {
+			const struct sch_pin *o = &sh->pin[p];
+
+			beside = beside ||
+				 (rd->pins[rd->base[r->part] + p].used &&
+				  o->dir == at->dir &&
+				  abs(o->x - at->x) + abs(o->y - at->y) == 1);
+		}
+		if (beside) {
+			r->tee_dev = rd->s->part[r->flagpart].dev;
+		}
+	}
+}
+
+// Of a supply name_tees marks on pin i: on a pin across, as it stands
+// now, it stands as its name over the wire, as a supply that draws
+// nothing does; else as the T it is.
+static void settle_tee(struct reader *rd, size_t i)
+{
+	struct pinrec *r = &rd->pins[i];
+	struct sch_part *f = NULL;
+	int d = 0;
+
+	if (!r->tee_dev) {
+		return;
+	}
+	f = &rd->s->part[r->flagpart];
+	d = sch_pin_at(&rd->s->part[r->part], r->pin).dir;
+	f->dev = d == SCH_L || d == SCH_R ? bare_supply(rd, r->tee_dev) :
+					    r->tee_dev;
+	r->flag = f->dev->shape;
+}
+
 // Whether the way out of pin i is taken, so that its supply, global or
 // port stands aside, on a stub off its wire: a part placed from it goes
 // on in line, or its own part was placed by it, and a wire leaves it
@@ -2495,6 +2592,7 @@ static int taken(struct reader *rd, size_t i)
 	const struct sch_part *q = &rd->s->part[r->part];
 	struct sch_at at;
 
+	settle_tee(rd, i);
 	if ((r->series || r->led) && leads(rd, i)) {
 		return 1;
 	}
@@ -2588,13 +2686,17 @@ static int label_lift(struct reader *rd, size_t i, int *turn)
 }
 
 // Stands the flag of pin i off units out from the pin, facing it, or
-// further in a row of labels (label_lift).
+// further in a row of labels (label_lift); a supply name_tees made a
+// name over its wire stands a unit out, short of the column.
 static void put_flag(struct reader *rd, size_t i, int off)
 {
 	const struct pinrec *r = &rd->pins[i];
 	struct sch_part *f = &rd->s->part[r->flagpart];
 	struct sch_at at = sch_pin_at(&rd->s->part[r->part], r->pin);
 
+	if (r->tee_dev && !tee(r->flag)) {
+		off = 1;
+	}
 	off += label_lift(rd, i, &f->turn);
 	f->rot = ((at.dir + 2) % 4 - f->dev->shape->pin[0].dir + 4) % 4;
 	f->x = at.x + (way_dx[at.dir] * off);
@@ -2607,6 +2709,9 @@ static void put_flag(struct reader *rd, size_t i, int off)
 // stand in one column.  Past the junctions of all the pins of the
 // column with a supply that stands as a T and a wire said, a unit
 // apart, so each wire has a way out between the pins and the T's.
+// Two units past the names that name_tees made of supplies of the
+// column, so the names stand by their pins, the wire said to such a
+// pin leaves the name's end, and the other flags stand past it.
 static int column(struct reader *rd, size_t k, int d)
 {
 	const struct sch_part *q = &rd->s->part[k];
@@ -2622,7 +2727,16 @@ static int column(struct reader *rd, size_t k, int d)
 		    taken(rd, rd->base[k] + p)) {
 			continue;
 		}
-		if (r->reach) {
+		if (r->tee_dev && !tee(r->flag)) {
+			// A unit past the first unit past its name.
+			need = 3 +
+			       (int)floor(
+				       ((2 * SCH_NAME_PAD) +
+					sch_text_width(
+						rd->s->part[r->flagpart].text,
+						SCH_FLAG_TEXT)) /
+				       SCH_GRID);
+		} else if (r->reach) {
 			need = r->reach + STEP;
 		} else if (strcmp(r->flag->flag, "port") == 0) {
 			need = PORT_OFF;
@@ -4955,7 +5069,8 @@ static const char *under_name(const struct reader *rd, size_t pid)
 // a name, past the flag of the next pin over the side the name takes
 // first (above a wire across, left of one up) and a space, by the name
 // and its room at both ends; and, if a supply's name lies on its run,
-// a unit past the end of the name's underline, where the run ends.
+// at the first unit past the end of the name's underline, where the
+// run ends.
 static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
 		     int dir)
 {
@@ -5001,9 +5116,10 @@ static int turn_room(struct reader *rd, size_t o, size_t pin, struct sch_at b,
 		double ul[4];
 
 		if (sch_underlines(f, ul)) {
-			run = fmax(run, abs(fa.x - b.x) + 1 +
-						ceil(fabs(ul[2] - ul[0]) /
-						     SCH_GRID));
+			run = fmax(run,
+				   floor(abs(fa.x - b.x) +
+					 (fabs(ul[2] - ul[0]) / SCH_GRID)) +
+					   1);
 		}
 	}
 	return (int)ceil(run);
@@ -11319,6 +11435,7 @@ int sch_read(struct sch *s, const char *file, size_t k, struct sch_lib *lib)
 	}
 	resolve_all(rd);
 	common_ferrite(rd);
+	name_tees(rd);
 	designate(rd, s);
 	place_all(rd);
 	tell_tie_short(rd);
