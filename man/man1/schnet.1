@@ -3,7 +3,7 @@
 .\" Copyright (c) 2026 Jakob Kastelic
 .TH SCHNET 1
 .SH NAME
-schnet \- write the netlist of a schematic sheet
+schnet \- write the netlist of a schematic
 .SH SYNOPSIS
 .B schnet
 [
@@ -17,16 +17,14 @@ reads every page of a schematic source,
 .IR sch (5),
 and writes its flat netlist,
 .IR netlist (5):
-a part record per part with designator, type, values, number and name
-(outputs.ch1.gain.rf), a net record per net, a pin record for each
-pin on no net (nc or \-) and each package pin a pin table has nc (nc),
-and a layout record per layout note, by its group.
-Flag and sheet-port nets are global, one net over all pages; classes
-are marked, power for flags; a net of two classes is a fault and no
-netlist is written.
+a part record per part with designator, type, values, numbers and
+name (outputs.ch1.gain.rf), a net record per net with pins, a pin
+record for each pin on no net (nc if an nc mark says so, else \-) and
+each package pin a pin table has nc (nc), a layout record per layout
+note, by its group, and the require record.
+A net named by a flag is global; the net of a ground, chassis or
+supply flag is of class power.
 The output is sorted, so always the same.
-Designators follow the page number (R401; R4001, see
-.IR sch (5)).
 .SH EXAMPLES
 .nf
 schnet sheet.sch > sheet.nl && netdiff sheet.nl before.nl

@@ -24,7 +24,7 @@
 // "pins PIN..." of its wires (vec(5) wire records), and the nearest
 // wire of the net, yellow, by its statement, ends and path: "wire
 // FILE:LINE TEXT", "ends END END" and "path X Y ...".  A click on a
-// text of a source bracket (vec(5): a group's text statement, a field
+// text of a source bracket (vec(5): a text statement, a field
 // of the title block) out of parts and nets selects it alone, yellow,
 // and prints "text FILE:LINE TEXT".  A note is a khaki box with an N, a layout note one with an L; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its

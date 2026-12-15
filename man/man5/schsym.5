@@ -21,13 +21,11 @@ pin NAME X Y WAY [TYPE] [number NUMBER]
 box X0 Y0 X1 Y1
 side right|above|left|below
 swap NAME...
-flip NAME NAME
 unit NAME
 flag ground|chassis|supply|port|global
 numbers
 names
 board no
-drawing
 width W                 the weight of the lines after it (0.5)
 line X Y X Y ...        a line
 loop X Y X Y ...        a closed line
@@ -66,39 +64,18 @@ TYPE is the pin's electrical type, for
 (joined to nothing); another word is a fault.
 NUMBER is the pin's package number; it wins over a pin table's, and a
 pin with none takes the table's or, without a table, its name.
-A pin's number may be no other pin's name or number, and its name no
-other pin's number: either is a fault that names the file, the line and
-the pin.
-prefix starts designators; side is where the text goes (two-pin parts:
-above flat, right upright); swap pins may trade; the flip pair trades
-when flipped; drawing records after
-.B flip
-or
-.B plain
-are drawn only flipped or not.
-A flag names a net.
-A supply flag that draws nothing is its name alone, over its wire on a
-pin across; one that draws, as a bar across the end of its wire with
-its pin pointing down (the power port of KiCad), stands as a T on every
-pin, its name beyond the bar.
-The library's supply draws nothing; a project chooses the T with a
-supply.sym of its own, and a supply statement ends in
-.B plain
-to draw that one as one that draws nothing
-.RI ( sch (5)).
+prefix starts designators; side is where the text goes, as the shape
+stands unturned (a two-pin part: right); swap pins may trade.
+A flag names a net: a shape of one pin placed by a flag statement
+.RI ( sch (5)),
+of ground or chassis (its name not drawn, class power), supply (class
+power), port or global.
 .B numbers
 draws pin numbers by the leads, as a part with a pin table or a shape
 that numbers a pin always has them;
 .B names
 draws pin names inside the box.
 A shape may have no pins (a fiducial).
-A pin's lead is a straight piece of a line or loop from the pin's end
-in, against its way.
-If some pin of a shape has its lead, every pin must; and a straight
-piece from a side of the box square out of it, to a point within the
-side's span, is a lead: a pin must stand at its end, pointing out.
-Either is a fault that names the file, the line and the pin or the
-lead's end.
 .B unit
 draws one unit of a part of several in one package (two gates, the
 halves of a dual), placed and drawn apart but one part, of one
@@ -107,15 +84,10 @@ The records after it, to the next, are that unit's: its pins, its box,
 its side and its drawing; those before the first are common to every
 unit and drawn on each.
 A unit has the box and side of the shape unless it says its own.
-A common pin is one pin of the package, drawn on every unit: a power
-pin is common, or on a unit of its own.
-The units are named in order, the first placed by the part.
-A flag or a drawing has no units; a unit named again is a fault.
+A common pin is one pin of the package, drawn on every unit.
+The units are named in order; a unit named again is a fault.
 .B board no
 marks a bill-of-materials-only part.
-.B drawing
-makes a one-pin shape a drawing, never turned, with no designator or
-net: the library's IEEE 315 grounds earth, frame and common.
 .PP
 .nf
 # resistor.sym -- a resistor, IEEE 315 zigzag
@@ -150,8 +122,6 @@ draws a paper's border and title block, in points from its lower left:
 .nf
 paper W H
 room X0 Y0 X1 Y1
-foot X0 Y0 X1 Y1
-clear body|text|label|flag D
 line X Y X Y ...
 poly X Y X Y ... [hole X Y X Y ...]...
 text S A J X Y TEXT
@@ -167,21 +137,9 @@ Texts are
 .IR vec (5)
 text records; a $ starts a field (Title, Rev, Date, Drawn, Page, File,
 and Pages, the number of pages).
-room is where the drawing goes; foot holds the bottom row
-.RI ( sch (5)),
-and the rest of the drawing keeps off it as off the title block.
-All four clear records are required, the room in points kept between a
-wire and another net's body or two bodies (body), a text and anything
-(text), a body and its label (label), and round a flag (flag).
+room is where vecps(1) prints a board.
 A line, poly or text record may begin with the word one, drawn only
 when the schematic has one page, or many, drawn only when it has more;
-on paper, room, foot or clear the word is a fault.
-A record not drawn is of neither the frame nor the title block.
-The frame is the box of the closed lines (the last point the first),
-or of all the lines if none is closed, but the tips of ticks on them:
-a point a line goes out to and comes straight back from.
-The lines that reach into the frame and span neither its width nor its
-height make the title block; a line wholly outside it, as a zone tick
-in the margin, is of neither.
+on paper or room the word is a fault.
 .SH SEE ALSO
-schdraw(1), schcheck(1), sch(5)
+schdraw(1), schcheck(1), vecps(1), sch(5)

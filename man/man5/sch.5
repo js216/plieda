@@ -1,0 +1,177 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" sch.5 -- Manual page of the schematic source
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH SCH 5
+.SH NAME
+sch \- schematic source
+.SH DESCRIPTION
+A schematic source says where each thing of each page stands.
+Nothing is placed or routed for it: the drawing is what it says.
+One statement a line, words separated by blanks; a word in double
+quotes may hold blanks (a quote in it doubled); a line whose first
+word starts with # is a comment, and one that ends in a backslash goes
+on on the next.
+TEXT runs to the end of the line.
+.PP
+.RS
+.nf
+sheet TEMPLATE
+field KEY TEXT
+show FIELD...
+require FIELD...
+class CLASS NET...
+page TITLE
+part SYMBOL REF NAME X Y [OPTION]...
+wire X Y X Y [X Y]...
+label NAME X Y [rot R]
+flag SYMBOL NAME X Y [rot R]
+nc X Y
+text X Y TEXT
+note GROUP X Y TEXT
+layout GROUP X Y TEXT
+.fi
+.RE
+.PP
+The OPTIONs of a part are
+.PP
+.RS
+.nf
+rot R                   turned R degrees counterclockwise: 0, 90, 180, 270
+mirror                  mirrored left to right, before it is turned
+value VALUE             its value or part number
+field KEY VALUE         a field, as mpn, carried to the netlist
+dnp                     not fitted: drawn crossed out, DNP after its value
+nobom                   left off the bill of materials
+unit UNIT               the unit it places, of a symbol of units
+side right|above|left|below
+                        the side of the body its text stands on
+ref X Y                 its text's place: left end, middle height
+.fi
+.RE
+.SS Coordinates
+X and Y are in grid units of 0.1 in (7.2 points), from the lower left
+corner of the paper, y up; they may have decimals, but symbols put
+their pins' ends on whole units, so whole units join.
+The sheets of the library, ANSI landscape, in grid units:
+.PP
+.RS
+.nf
+sheet   paper     inside the frame       title block
+sch_a   110x85    2.5..107.5, 2.5..82.5  67.5..107.5, 2.5..12.5
+sch_b   170x110   2.5..167.5, 2.5..107.5 127.5..167.5, 2.5..12.5
+sch_c   220x170   2.5..217.5, 2.5..167.5 177.5..217.5, 2.5..12.5
+sch_d   340x220   2.5..337.5, 2.5..217.5 297.5..337.5, 2.5..12.5
+.fi
+.RE
+.SS Pages
+page starts a page; the statements after it, up to the next, are of
+it, and TITLE fills the title block's Title.
+sheet names the page's template (sch_a by default), and field a field
+of its title block (Rev, Date, Drawn; File, Page and Pages are filled
+in); said before the first page, either is of every page that does not
+say its own.
+Rev is the board's revision: every page has the same.
+show draws the named fields of every part, a line each under the
+value; require names fields every part but one dnp or nobom must have,
+for schcheck(1).
+class gives the nets of those names a class (letters, digits, \- and
+_), for the board; a net of a flag of ground, chassis or supply is of
+class power.
+.SS Parts
+part places a part, or one unit of one, with its origin at X Y.
+SYMBOL is a file of the library, symbols/SYMBOL.sym (schsym(5)): its
+pin records give each pin's name, number and end, in grid units from
+the origin, and the way its wire leaves it (r, u, l, d).
+As placed, a pin's end at x y of the symbol stands at
+.PP
+.RS
+.nf
+rot 0:    X + x, Y + y        rot 180:  X \- x, Y \- y
+rot 90:   X \- y, Y + x        rot 270:  X + y, Y \- x
+.fi
+.RE
+.PP
+with x negated first for mirror; schdraw \-v prints them all.
+REF is the designator, the symbol's prefix and a number (R1, U12).
+NAME is the part's name, a path of words with dots: the first word is
+the top (as a page or a board), each word after it but the last a
+group, the last the part's own (fixture.power.input.j: group
+fixture.power, and fixture.power.input in it).
+The board programs lay out a group as a block (schgroups(1)).
+A VALUE that has a pin table (symbols/MAKER/VALUE in lower case) gives
+the pins their package numbers and the part its type, MAKER/VALUE; a
+symbol whose pins are not numbered (opamp) needs one.
+A part of units is placed by one statement each unit, of one REF, NAME
+and SYMBOL; the first says its value, fields, dnp and nobom, and those
+after it only unit.
+A pin common to all units is drawn on each and is one pin.
+Its designator and value are drawn on the side of the body the symbol
+says, turned with the part, unless side or ref says otherwise, and the
+pin numbers by the leads.
+The library's symbols, pins as NAME X Y WAY:
+.PP
+.RS
+.nf
+resistor capacitor inductor ferrite diode tvs
+                        1 0 2 u, 2 0 \-2 d (a diode's 1 is its cathode)
+opamp                   in+ \-3 1 l, in\- \-3 \-1 l, out 3 0 r,
+                        v+ 0 2 u, v\- 0 \-2 d
+bnc                     1 \-2 0 l
+.fi
+.RE
+.SS Wires, labels and flags
+A wire is a line through its points.
+Each of its points, and any point of a piece of it between two, joins
+what is there: the end of a pin, a point of another wire, a label or a
+flag.
+Two wires that cross where neither has a point do not join.
+Pins whose ends meet join without a wire.
+A dot is drawn where three ways meet (a wire's end, a pin's end, one
+each; a wire running through, two).
+label puts NAME on the wire or pin at X Y: its text starts there and
+runs the way rot says (0 right, 180 left, 90 up, 270 down).
+flag puts a flag symbol (ground, earth, common, chassis, frame, supply,
+port, global) with its pin's end at X Y, the symbol turned by rot
+(ground points down at 0, supply up, port and global left); it draws
+NAME but for ground and chassis.
+Labels and flags of one NAME are one net, on every page; the net is
+named so in the netlist, and a net named nowhere is named by its
+least pin, NAME.PIN.
+nc marks the pin whose end is at X Y as left unconnected on purpose.
+.SS Text and notes
+text prints TEXT with its baseline's left end at X Y.
+note and layout are for the viewers, not printed: a note to the reader
+and a layout note, a brief for whoever lays out the board, carried
+into the netlist; each of GROUP (\- for none), its marker at X Y.
+.SH FAULTS
+A fault names the line: a statement that cannot be read, a symbol or
+pin table not found, a REF or NAME said twice, a wire's end, a label
+or a flag that meets nothing, an nc mark on no pin's end or on a pin
+that is joined, two names on one net, two classes on one net,
+anything off the paper.
+.SH EXAMPLES
+.nf
+sheet sch_a
+field Rev A
+page Inverting amplifier
+part opamp U1 amp.gain.u 50 40 value LMH6609 mirror rot 180
+part resistor R1 amp.gain.rin 40 41 rot 90 value 1K
+part resistor R2 amp.gain.rf 50 45 rot 90 value 10K
+wire 38 41 34 41
+wire 42 41 47 41
+wire 48 45 46 45 46 41
+wire 52 45 54 45 54 40 53 40
+wire 54 40 58 40
+flag ground GND 47 39
+flag supply +5V 50 38 rot 180
+flag supply \-5V 50 42
+label IN 34 41 rot 180
+label OUT 58 40
+.fi
+.PP
+The op amp, mirrored and turned half round, has in\- above in+; R1
+lies flat with pin 1 left; the feedback wire runs from R2's pin 1 to
+the T at 46 41.
+.SH SEE ALSO
+schdraw(1), schnet(1), schgroups(1), schcheck(1), schsym(5),
+netlist(5)
