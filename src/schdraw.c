@@ -529,13 +529,13 @@ static void mark_tee_spots(struct draw *dr)
 		const struct sch_net *t = &dr->sch.net[k];
 
 		for (size_t i = 0; i < t->nend; i++) {
-			struct sch_at a = sch_pin_at(&dr->sch.part[t->end[i].part],
-						     t->end[i].pin);
+			struct sch_at a = sch_pin_at(
+				&dr->sch.part[t->end[i].part], t->end[i].pin);
 
 			for (size_t j = 0; j < t->nend; j++) {
-				struct sch_at b =
-					sch_pin_at(&dr->sch.part[t->end[j].part],
-						   t->end[j].pin);
+				struct sch_at b = sch_pin_at(
+					&dr->sch.part[t->end[j].part],
+					t->end[j].pin);
 				int len = abs(b.x - a.x) + abs(b.y - a.y);
 
 				if (i == j || b.dir != (a.dir + 2) % 4 ||
@@ -553,7 +553,8 @@ static void mark_tee_spots(struct draw *dr)
 					int v = abs(x - a.x) + abs(y - a.y);
 
 					if (p.dir % 2 == a.dir % 2 || u < 1 ||
-					    u > TEE_REACH || v < 1 || v >= len ||
+					    u > TEE_REACH || v < 1 ||
+					    v >= len ||
 					    p.x + (way_dx[p.dir] * u) != x ||
 					    p.y + (way_dy[p.dir] * u) != y ||
 					    !inside(dr, x, y)) {
@@ -1065,8 +1066,8 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	}
 	c = dr->cost[s] + STEP +
 	    (nd != d ? BEND + (dr->namerun[s / 4] ? NAME_BEND : 0) +
-			       (dr->tee[s / 4] &
-						(way_bit((d + 2) % 4) | way_bit(nd)) ?
+			       (dr->tee[s / 4] & (way_bit((d + 2) % 4) |
+						  way_bit(nd)) ?
 					NAME_BEND :
 					0) :
 		       0) +
@@ -3476,9 +3477,11 @@ static int unnotch_at(struct draw *dr, size_t g, int a, int d0,
 				continue;
 			}
 			for (int k = sp[o]; k < sp[o + 2] + sl[o + 2]; k++) {
-				dr->eown[edge(dr, (struct gstep){
-					st->pt[k],
-					way_to(dr, st->pt[k], st->pt[k + 1]) })] =
+				dr->eown[edge(dr,
+					      (struct gstep){
+						      st->pt[k],
+						      way_to(dr, st->pt[k],
+							     st->pt[k + 1]) })] =
 					-1;
 			}
 			for (int k = 0, q = p0; k < sl[o + 1]; k++) {
@@ -11305,9 +11308,8 @@ static void look_notch_why(struct draw *dr, const struct look_grid *g, size_t i,
 			// another wire adds an arm.
 			if (j == i || !on_poly(&dr->polys[j], pt[0], pt[1]) ||
 			    (mine && end &&
-			     arms(dr, pt[0], pt[1]) +
-					     !on_poly(&dr->polys[i], pt[0],
-						      pt[1]) <
+			     arms(dr, pt[0], pt[1]) + !on_poly(&dr->polys[i],
+							       pt[0], pt[1]) <
 				     4)) {
 				continue;
 			}
