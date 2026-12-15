@@ -8988,12 +8988,32 @@ static long graphics_in_way(const struct pcb *b, size_t q, int bottom,
 	return -1;
 }
 
+// The statement whose text or silk lines, of the n strokes s of the
+// board's own (of no part, pcb_silk), on a side (bottom or not) meet
+// box t, or -1.
+static long ink_in_way(const struct pcb *b, const struct pcb_stroke *s,
+		       size_t n, int bottom, const double t[4])
+{
+	for (size_t i = 0; i < n; i++) {
+		struct pcb_pt a = { s[i].x0, s[i].y0 };
+		struct pcb_pt e = { s[i].x1, s[i].y1 };
+
+		if (s[i].part >= b->npart && s[i].bottom == bottom &&
+		    seg_meets_box(a, e, s[i].w, t)) {
+			return (long)(s[i].part - b->npart);
+		}
+	}
+	return -1;
+}
+
 // Whether a box of text on a side (bottom or not) is clear: of the
 // openings, the courtyards of the parts of its side but part q (its
 // own; b->npart for none), the boxes of text of its side placed (done),
+// the board's own text and silk lines (the n strokes ink, ink_in_way),
 // and inside the board by the edge rule.
 static int text_clear(const struct pcb *b, size_t q, int bottom,
-		      const double t[4], const struct texts *done)
+		      const double t[4], const struct texts *done,
+		      const struct pcb_stroke *ink, size_t n)
 {
 	if (off_board(b, t)) {
 		return 0;
@@ -9008,7 +9028,8 @@ static int text_clear(const struct pcb *b, size_t q, int bottom,
 			return 0;
 		}
 	}
-	return graphics_in_way(b, q, bottom, t) < 0;
+	return graphics_in_way(b, q, bottom, t) < 0 &&
+	       ink_in_way(b, ink, n, bottom, t) < 0;
 }
 
 // The strokes of a silkscreen under way.
@@ -9460,9 +9481,11 @@ static int silk_words(const struct pcb_stmt *st, int *npt, const char **of,
 
 // The silkscreen under way: of board b, the boxes of the designators
 // placed, the place of each part's (at), whether it has one (has: 1, 2
-// for one that found no room) and placed it by rule, and the strokes.
+// for one that found no room) and placed it by rule, and the strokes;
+// the strokes of the board's own text and silk lines (ink).
 struct silk {
 	const struct pcb *b;
+	struct strokes ink;
 	struct texts done;
 	struct place *at;
 	char *has;
@@ -9554,9 +9577,10 @@ static size_t refs_by_statement(struct silk *sk, size_t *order)
 // Orders the nrule parts of order, whose designators go by rule, the
 // most cramped first: by the places each has clear of all but the
 // designators, room for each.
-static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
+static void rank_by_room(const struct silk *sk, size_t *order, size_t nrule,
 			 struct place *o)
 {
+	const struct pcb *b = sk->b;
 	static const struct texts none = { NULL, NULL, NULL, 0 };
 	size_t *room = pcb_alloc((b->npart + 1) * sizeof *room);
 
@@ -9572,7 +9596,8 @@ static void rank_by_room(const struct pcb *b, size_t *order, size_t nrule,
 
 			place_box(&o[k], t);
 			room[order[i]] +=
-				(size_t)text_clear(b, order[i], side, t, &none);
+				(size_t)text_clear(b, order[i], side, t, &none,
+						   sk->ink.s, sk->ink.n);
 		}
 	}
 	for (size_t i = 1; i < nrule; i++) {
@@ -9602,7 +9627,8 @@ static int ref_by_rule(struct silk *sk, size_t q, struct place *o, int wide)
 		double t[4];
 
 		place_box(&o[k], t);
-		if (text_clear(sk->b, q, side, t, &sk->done)) {
+		if (text_clear(sk->b, q, side, t, &sk->done, sk->ink.s,
+			       sk->ink.n)) {
 			pick = k;
 			break;
 		}
@@ -9736,11 +9762,17 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	struct place *at = pcb_alloc((b->npart + 1) * sizeof *at);
 	char *has = pcb_alloc(b->npart + 1);
 	char *ruled = pcb_alloc(b->npart + 1);
-	struct silk sk = { b,	  { box, side, NULL, 0 },
-			   at,	  has,
-			   ruled, { NULL, 0 },
-			   NULL,  0,
-			   NULL,  0 };
+	struct silk sk = { b,
+			   { NULL, 0 },
+			   { box, side, NULL, 0 },
+			   at,
+			   has,
+			   ruled,
+			   { NULL, 0 },
+			   NULL,
+			   0,
+			   NULL,
+			   0 };
 	struct place *o =
 		pcb_alloc((size_t)(RULE_PLACES + WIDE_PLACES) * sizeof *o);
 	size_t *order = pcb_alloc((b->npart + 1) * sizeof *order);
@@ -9748,11 +9780,18 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 	size_t nwide = 0;
 	struct pcb_strokes out = { NULL, 0, NULL, 0, NULL, 0 };
 
+	// The board's own text and silk lines, which the designators placed
+	// by rule keep off.
+	free_texts(&sk);
+	free_lines(&sk);
+	sk.ink = sk.out;
+	sk.out.s = NULL;
+	sk.out.n = 0;
 	// A ref statement says where; those first take their places.
 	nrule = refs_by_statement(&sk, order);
 	// The rest by rule: the most cramped first, the places each has
 	// clear of all but the designators counted, each taking its room.
-	rank_by_room(b, order, nrule, o);
+	rank_by_room(&sk, order, nrule, o);
 	for (size_t i = 0; i < nrule; i++) {
 		if (!ref_by_rule(&sk, order[i], o, 0)) {
 			order[nwide++] = order[i];
@@ -9781,8 +9820,10 @@ struct pcb_strokes pcb_silk(const struct pcb *b)
 				sk.at[q].size < b->refsize - EPS && ruled[q];
 		}
 	}
-	free_texts(&sk);
-	free_lines(&sk);
+	for (size_t i = 0; i < sk.ink.n; i++) {
+		stroke(&sk.out, sk.ink.s[i]);
+	}
+	free(sk.ink.s);
 	free((void *)box);
 	free(side);
 	free(at);
@@ -9878,9 +9919,10 @@ static void way_add(struct way *w, const char *what, const char *of,
 
 // The things in the way of box t of text of part q (text_need): the
 // board edge, the designators and courtyards of its side, the openings
-// and the unplated holes.
-static struct way way_of(const struct pcb *b, size_t q, const double t[4],
-			 const struct texts *done)
+// and the unplated holes, the graphics, and the board's own text and
+// silk lines among the strokes ss.
+static struct way way_of(const struct pcb *b, const struct pcb_strokes *ss,
+			 size_t q, const double t[4], const struct texts *done)
 {
 	int bottom = ref_side(b, q);
 	struct way w = { 0, "" };
@@ -9933,6 +9975,18 @@ static struct way way_of(const struct pcb *b, size_t q, const double t[4],
 			way_add(&w, "the silkscreen graphics of ",
 				pcb_ref(&b->part[g]), "");
 		}
+		g = ink_in_way(b, ss->s, ss->n, bottom, t);
+		if (g >= 0) {
+			char line[24];
+
+			(void)snprintf(line, sizeof line, "%d",
+				       b->stmt[g].line);
+			way_add(&w,
+				!strcmp(b->stmt[g].w[0], "silk") ?
+					"the silk line of line " :
+					"the text of line ",
+				line, "");
+		}
 	}
 	return w;
 }
@@ -9955,8 +10009,9 @@ static void full_box(const struct pcb *b, const struct pcb_part *p,
 
 // Of the places of side sd at full size (3 alignments, 2 turns), the
 // one least in the way: its way, alignment and turn.
-static struct way side_best(const struct pcb *b, size_t q, int sd,
-			    const struct texts *done, int *ba, int *br)
+static struct way side_best(const struct pcb *b, const struct pcb_strokes *ss,
+			    size_t q, int sd, const struct texts *done, int *ba,
+			    int *br)
 {
 	static const int am[] = { 1, 0, 2 };
 	const struct pcb_part *p = &b->part[q];
@@ -9969,7 +10024,7 @@ static struct way side_best(const struct pcb *b, size_t q, int sd,
 		struct way w;
 
 		full_box(b, p, c, sd, am[i % 3], i / 3, t);
-		w = way_of(b, q, t, done);
+		w = way_of(b, ss, q, t, done);
 		if (best.n < 0 || w.n < best.n) {
 			best = w;
 			*ba = am[i % 3];
@@ -10016,7 +10071,7 @@ void pcb_ref_hint(const struct pcb *b, const struct pcb_strokes *ss, size_t q,
 	int k = 0;
 
 	for (int sd = 0; sd < 4; sd++) {
-		w[sd] = side_best(b, q, sd, &done, &ba[sd], &br[sd]);
+		w[sd] = side_best(b, ss, q, sd, &done, &ba[sd], &br[sd]);
 		if (w[sd].n < w[first].n) {
 			first = sd;
 		}

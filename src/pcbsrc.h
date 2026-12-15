@@ -969,8 +969,10 @@ struct pcb_strokes {
 // on the long sides of its courtyard, then the short; reading along the
 // long side (turned for a part taller than wide), then the other way;
 // as near the courtyard as fits.  Room is clear of the mask openings and the
-// courtyards of the other parts of its side, of the designators of its
-// side placed before it, and inside the board by the edge rule; the
+// courtyards of the other parts of its side, of their silkscreen lines
+// and the text and silk statements' strokes of its side, of the
+// designators of its side placed before it, and inside the board by the
+// edge rule; the
 // designators with the fewest places clear choose first; with none
 // clear, a designator takes its first place.  Nothing moves for them.
 // On the bottom a text reads from below.  Returns the strokes, and the
