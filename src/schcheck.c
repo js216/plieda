@@ -221,7 +221,7 @@ static void fault(struct check *ck, const char *msg)
 	ck->faults = 1;
 }
 
-static void caution(struct check *ck, const char *msg)
+static void caution(const struct check *ck, const char *msg)
 {
 	printf("%s: warning: %s\n", ck->file, msg);
 }
