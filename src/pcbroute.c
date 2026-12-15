@@ -156,8 +156,9 @@
 // What ending on a track costs more than ending on a pad, in cells: a
 // pad as near is taken.
 #define TEE_COST 1.0
-// What a step along a track a connection may end on, its copper on that
-// track's, costs more, in cells: so it comes into the track, not along.
+// What a step along a track a join to a pin may tee onto (clip_aims), its
+// copper on that track's, costs more, in cells: so it comes into the
+// track, not along.
 #define HUG_COST 1.0
 // What a hop's way pays for each cell it takes on a track it crosses,
 // in cells: so it crosses them square, and runs beside them no more
@@ -299,6 +300,10 @@ struct aim {
 	struct pcb_seg g;
 	long link;
 	double p[2];
+	// Of a run of a track (AIM_SEG): ends nearer than sq to pad ps
+	// that track leaves (sq 0: none) come into it square alone.
+	struct pcb_spot ps;
+	double sq;
 };
 
 // The aims of a connection to the copper of the group of pad to: n of
@@ -379,9 +384,9 @@ struct router {
 	// second: a point, or along a long pad.
 	unsigned char ga[WIN * WIN];
 	unsigned char gb[WIN * WIN];
-	// Of a connection to its net's copper, the cells whose track would
-	// lie on a track it may end on: the ways along that track, a bit
-	// each (aim_seg), which cost HUG_COST more.
+	// Of a join to a pin that may tee onto tracks to it (clip_aims),
+	// the cells whose track would lie on such a track: the ways along
+	// it, a bit each (aim_seg), which cost HUG_COST more.
 	unsigned char hug[WIN * WIN];
 	// Of a connection to its net's copper: its aims (NULL for a pad),
 	// the aim each cell of gb ends on, the aim the search ended on, and
@@ -1657,9 +1662,9 @@ static void aim_pad(struct router *rt, int k, double w)
 // Marks 3 in gb the cells on the segment of aim k, a track's, not
 // marked yet nor bad nor in a pad of the aims, whose nearest point of it
 // keeps the edge rule for a track of width w and lies square of the
-// cell (a run along x or y or at 45 degrees to it); and in hug the ways
-// along it of the cells nearer it than w, where a track w wide would
-// lie on it.
+// cell (a run along x or y or at 45 degrees to it); and, of a track to
+// a pin that a join may tee onto (clip_aims), in hug the ways along it
+// of the cells nearer it than w, where a track w wide would lie on it.
 static void aim_seg(struct router *rt, int k, double w)
 {
 	struct pcb_seg g = rt->aims->a[k].g;
@@ -1951,11 +1956,32 @@ static int line_meets(const double o[2], double ux, double uy, struct pcb_seg g,
 // in cells.
 #define MEET_CELLS (2 * HALF_DIAG)
 
-// Whether a track coming into cell c of gb by way d may end there: on
-// a track (aim_seg, or the point of one), only where its run, on or
-// back by no more than MEET_CELLS, meets it.
-static int meets(const struct router *rt, int c, int d)
+// Whether the way found to state s is one straight run from its start.
+static int straight_run(const struct router *rt, int s)
 {
+	int d = s % WAYS;
+
+	for (int c = s / WAYS;; c -= (way_dj[d] * WIN) + way_di[d]) {
+		int pd = rt->back[(c * WAYS) + d];
+
+		if (pd == WAYS) {
+			return 1;
+		}
+		if (pd != d) {
+			return 0;
+		}
+	}
+}
+
+// Whether a track coming into state s, of a cell of gb, may end there:
+// on a track (aim_seg, or the point of one), only where its run, on or
+// back by no more than MEET_CELLS, meets it; where that is nearer than
+// sq to the pad the track leaves (clip_aims), only a run straight from
+// its start, square to it.
+static int meets(const struct router *rt, int s)
+{
+	int c = s / WAYS;
+	int d = s % WAYS;
 	const struct aim *a = NULL;
 	const double o[2] = { cx(rt, c % WIN), cy(rt, c / WIN) };
 	double m[2];
@@ -1968,8 +1994,15 @@ static int meets(const struct router *rt, int c, int d)
 	if (a->kind != AIM_SEG) {
 		return 1;
 	}
-	return line_meets(o, way_di[d], way_dj[d], a->g, m, &t) &&
-	       fabs(t) * hypot(way_di[d], way_dj[d]) <= MEET_CELLS * rt->cell;
+	if (!line_meets(o, way_di[d], way_dj[d], a->g, m, &t) ||
+	    fabs(t) * hypot(way_di[d], way_dj[d]) > MEET_CELLS * rt->cell) {
+		return 0;
+	}
+	return a->sq <= 0 || pcb_spot_dist(&a->ps, m[0], m[1]) >= a->sq ||
+	       (straight_run(rt, s) &&
+		fabs(((a->g.b.x - a->g.a.x) * way_di[d]) +
+		     ((a->g.b.y - a->g.a.y) * way_dj[d])) <
+			SAME * hypot(a->g.b.x - a->g.a.x, a->g.b.y - a->g.a.y));
 }
 
 // What ending in cell c costs more than a step: TEE_COST at an end on a
@@ -2121,7 +2154,7 @@ static int search_to(struct router *rt, int *best)
 		if (!(++rt->steps & 0xfffUL) && spent(rt)) {
 			return -1;
 		}
-		if (rt->gb[c] && rt->cost[s] > 0 && meets(rt, c, s % WAYS)) {
+		if (rt->gb[c] && rt->cost[s] > 0 && meets(rt, s)) {
 			return s;
 		}
 		if (e < near) {
@@ -9582,12 +9615,28 @@ static int stays_by(const struct miter *mt, size_t j, const struct pcb_piece *s,
 	return 0;
 }
 
+// Whether point q is in a pad or via of the net of the track of mt.
+static int in_own_pad(const struct miter *mt, struct pcb_pt q)
+{
+	struct pcb_seg qs = { q, q };
+	struct pcb_piece qp = pcb_new_piece(mt->t->net, mt->t->layer, qs, 0);
+
+	for (size_t k = 0; k < mt->nown; k++) {
+		if (mt->kind[k] != OWN_RUN &&
+		    pcb_gap(&qp, &mt->own[k]) < PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether the copper of the track of mt along the runs gone (ngone of
 // them) may give way to that along the runs stay (nstay of them; the
 // rest of the track stays as it is): no other track of its net ends on
-// the copper gone (a tee) but on a run that stays, and each pad, via
-// and run of its net that touches the copper gone touches what stays,
-// itself or through a pad or via of its net (stays_by).
+// the copper gone (a tee) but on a run that stays, or in a pad or via
+// of its net (joined there, as below), and each pad, via and run of
+// its net that touches the copper gone touches what stays, itself or
+// through a pad or via of its net (stays_by).
 static int keeps_joins(const struct miter *mt, const struct pcb_seg *gone,
 		       size_t ngone, const struct pcb_seg *stay, size_t nstay)
 {
@@ -9611,7 +9660,7 @@ static int keeps_joins(const struct miter *mt, const struct pcb_seg *gone,
 		for (size_t i = 0; on && i < nstay; i++) {
 			kept |= pcb_seg_dist(mt->end[j], stay[i]) <= PCB_ON;
 		}
-		if (on && !kept) {
+		if (on && !kept && !in_own_pad(mt, mt->end[j])) {
 			return 0;
 		}
 	}
@@ -9800,12 +9849,11 @@ static int in_one_pad(const struct miter *mt, const double a[2],
 	return 0;
 }
 
-// Whether the run from a to c of a track w wide lies on run o of its
-// net: parallel, their lines off by less than the narrower width but
-// not one, beside each other for more than that width (pcbcheck(1)
-// notes it: copper widened).
-static int lies_on(const double a[2], const double c[2], double w,
-		   const struct pcb_piece *o)
+// How far off the line of run o of its net the run from a to c of a
+// track w wide lies, where it runs along it (parallel, beside it for
+// more than the narrower width, off by less than that width); else -1.
+static double runs_along(const double a[2], const double c[2], double w,
+			 const struct pcb_piece *o)
 {
 	const double d[2] = { c[0] - a[0], c[1] - a[1] };
 	const double e[2] = { o->bx - o->ax, o->by - o->ay };
@@ -9817,13 +9865,26 @@ static int lies_on(const double a[2], const double c[2], double w,
 
 	if (l < PCB_SHORT_RUN || m < PCB_SHORT_RUN ||
 	    fabs((d[0] * e[1]) - (d[1] * e[0])) > PCB_SQUARE * l * m) {
-		return 0;
+		return -1;
 	}
 	off = fabs(((o->ax - a[0]) * d[1]) - ((o->ay - a[1]) * d[0])) / l;
 	r[0] = (((o->ax - a[0]) * d[0]) + ((o->ay - a[1]) * d[1])) / l;
 	r[1] = (((o->bx - a[0]) * d[0]) + ((o->by - a[1]) * d[1])) / l;
-	return off >= PCB_SQUARE && off < n - PCB_SLACK &&
-	       fmin(fmax(r[0], r[1]), l) - fmax(fmin(r[0], r[1]), 0) > n;
+	return off < n - PCB_SLACK && fmin(fmax(r[0], r[1]),
+					   l) - fmax(fmin(r[0], r[1]), 0) >
+					      n ?
+		       off :
+		       -1;
+}
+
+// Whether the run from a to c of a track w wide lies on run o of its
+// net: parallel, their lines off by less than the narrower width but
+// not one, beside each other for more than that width (pcbcheck(1)
+// notes it: copper widened).
+static int lies_on(const double a[2], const double c[2], double w,
+		   const struct pcb_piece *o)
+{
+	return runs_along(a, c, w, o) >= PCB_SQUARE;
 }
 
 // Whether the runs along q (nq points) of the track of mt lie on a run
@@ -11430,9 +11491,9 @@ static size_t route_all(struct router *rt, const int *order)
 #define CLIP_STEP 0.01
 
 // Of the aims of am from had on, the runs of the track of connection k:
-// each cut to the part of it a track of cn could end on square, its
-// width or more off the pad k leaves, not into that pad's stub; one with
-// no such part dropped.
+// each cut to the part of it off the pad k leaves, one with no such part
+// dropped; on the part nearer the pad than the width of cn, in that
+// pad's stub, a track of cn ends by one run square to it alone (meets).
 static void clip_aims(const struct router *rt, const struct pcb_link *k,
 		      struct aims *am, size_t had, const struct conn *cn)
 {
@@ -11462,7 +11523,7 @@ static void clip_aims(const struct router *rt, const struct pcb_link *k,
 			double t = n ? (double)j / n : 0;
 
 			if (pcb_spot_dist(&s, a.g.a.x + (t * dx),
-					  a.g.a.y + (t * dy)) >= cn->w) {
+					  a.g.a.y + (t * dy)) >= TOUCH) {
 				t0 = t0 < 0 ? j : t0;
 				t1 = j;
 			}
@@ -11474,18 +11535,61 @@ static void clip_aims(const struct router *rt, const struct pcb_link *k,
 		a.g.a.y = am->a[i].g.a.y + ((n ? (double)t0 / n : 0) * dy);
 		a.g.b.x = am->a[i].g.a.x + ((n ? (double)t1 / n : 0) * dx);
 		a.g.b.y = am->a[i].g.a.y + ((n ? (double)t1 / n : 0) * dy);
+		a.ps = s;
+		a.sq = cn->w;
 		am->a[m++] = a;
 	}
 	am->n = m;
 }
 
-// Joins pad a to pad b, as connect, but ending on the first copper of
-// b's it meets on the layer of cn: the pad, or the track of another
-// connection that ends in it (another capacitor's to the same pin, a
-// pad's that shares its via), its width or more past the pad that
-// track leaves (clip_aims).  A track ending on that track is of a
-// connection from a to b all the same, a tee there; with no way so,
-// one from pad to pad.
+// Whether a run of the tracks of the connections of net n from first on
+// runs along a run of another track of the net on its layer, on its
+// line or off it (runs_along).
+static int lies_beside(const struct router *rt, int n, size_t first)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->net != n || t->link < (long)first) {
+			continue;
+		}
+		for (size_t j = 0; j < rt->b.ntrack; j++) {
+			const struct pcb_track *u = &rt->b.track_[j];
+
+			if (u->net != n || u->layer != t->layer ||
+			    u->link >= (long)first || u->link < 0) {
+				continue;
+			}
+			for (size_t k = 1; k < t->n; k++) {
+				for (size_t m = 1; m < u->n; m++) {
+					struct pcb_seg g = {
+						{ u->xy[(2 * m) - 2],
+						  u->xy[(2 * m) - 1] },
+						{ u->xy[2 * m],
+						  u->xy[(2 * m) + 1] }
+					};
+					struct pcb_piece o = pcb_new_piece(
+						n, u->layer, g, u->w);
+
+					if (runs_along(t->xy + (2 * k) - 2,
+						       t->xy + (2 * k), t->w,
+						       &o) >= 0) {
+						return 1;
+					}
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+// Joins pad a to pad b, as connect; but where that copper would lie on a
+// track of another connection that ends in b (lies_beside: another
+// capacitor's to the same pin, a pad's that shares its via), on the
+// layer of cn, it ends on that track instead, its width or more past
+// the pad the track leaves (clip_aims), or on b's pad, whichever is
+// nearer: a connection from a to b all the same, a tee there; with no
+// way so, from pad to pad.
 static int connect_pin(struct router *rt, const struct conn *cn,
 		       const struct pcb_end *a, const struct pcb_end *b)
 {
@@ -11514,7 +11618,9 @@ static int connect_pin(struct router *rt, const struct conn *cn,
 		clip_aims(rt, k, &am, had, cn);
 		copper |= am.n > had;
 	}
-	if (copper) {
+	ok = connect(rt, cn, a, b, NULL);
+	if (ok && copper && lies_beside(rt, cn->net, first)) {
+		unmade(rt, first);
 		ok = connect_to(rt, cn, a, &am);
 		for (size_t l = first; ok && l < rt->b.nlink; l++) {
 			struct pcb_link *k = &rt->b.link[l];

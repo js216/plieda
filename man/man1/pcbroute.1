@@ -76,9 +76,11 @@ cut.
 Two pads that a bridge may join are joined by it where it keeps every
 rule.
 A connection to a pin that tracks of other connections of its net reach
-on its layer ends on the pin's pad or on one of those tracks, its width
-or more past the pad that track leaves (a tee; the connection still
-names the pin), whichever way is shortest.
+on its layer goes pad to pad unless its track would then run along one
+of those tracks; then it ends on the pin's pad or on one of those
+tracks (a tee; the connection still names the pin), whichever way is
+shortest: its width or more past the pad that track leaves, or nearer
+by a single straight run square to it.
 A track ending on another track of its net comes into it, not along
 it, its last run going on or back to meet that track's line.
 A plane pad's via goes on a neck at the nearest clear place straight
