@@ -8426,6 +8426,35 @@ static void join_names(struct draw *dr, struct joints *js)
 	}
 }
 
+// Whether joints s and t are copies of one pin common to the units of a
+// part: one pin of the package.
+static int unit_copies(const struct draw *dr, const struct joint *s,
+		       const struct joint *t)
+{
+	const struct sch_part *p = &dr->sch.part[s->part];
+	const struct sch_part *q = &dr->sch.part[t->part];
+
+	return s->kind == JOINT_PIN && t->kind == JOINT_PIN &&
+	       s->part != t->part && p->first_unit >= 0 &&
+	       p->first_unit == q->first_unit &&
+	       p->dev->shape->common[s->pin] &&
+	       !strcmp(p->dev->shape->pin[s->pin].name,
+		       q->dev->shape->pin[t->pin].name);
+}
+
+// Joins the copies of each pin common to the units of a part, as the
+// one pin they are.
+static void join_units(const struct draw *dr, struct joints *js)
+{
+	for (size_t i = 0; i < js->n; i++) {
+		for (size_t k = i + 1; k < js->n; k++) {
+			if (unit_copies(dr, &js->j[i], &js->j[k])) {
+				js->up[joint_root(js, i)] = joint_root(js, k);
+			}
+		}
+	}
+}
+
 // Tells each pin and flag of a net that is not on the wires of the net,
 // and each wire of a net that joins none of its pins: all but those of
 // the piece of the drawing that holds the most pins and flags of the
@@ -8543,7 +8572,8 @@ static void tell_ends(struct draw *dr, struct joints *js)
 // at it, two wires join where the end of one lies on the other (a dot
 // where three arms or more meet), pins at one point join, and flags of
 // one name join, and so do the names of one text drawn on wires and the
-// flags of that name.  Each touch of two nets is a fault, so are a pin or a
+// flags of that name, and the copies of a pin common to the units of a
+// part.  Each touch of two nets is a fault, so are a pin or a
 // flag not on the wires of its net, a wire that joins none of its net's
 // pins, a junction dot on a wire of another net and a wire that ends in
 // mid-air.
@@ -8560,6 +8590,7 @@ static void check_joins(struct draw *dr)
 	}
 	join_joints(dr, &js);
 	join_names(dr, &js);
+	join_units(dr, &js);
 	tell_apart(dr, &js, count);
 	tell_ends(dr, &js);
 	free(count);

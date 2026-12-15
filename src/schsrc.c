@@ -10624,6 +10624,69 @@ static void unit_copies(struct reader *rd)
 	}
 }
 
+// The name the net of pin i has by a flag or a name statement, or NULL.
+static const char *named_by(struct reader *rd, size_t i)
+{
+	size_t r = root(rd, i);
+
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (root(rd, j) == r && rd->pins[j].global) {
+			return rd->pins[j].global;
+		}
+	}
+	for (size_t j = 0; j < rd->npins; j++) {
+		if (root(rd, j) == r && rd->pins[j].named) {
+			return rd->pins[j].named;
+		}
+	}
+	return NULL;
+}
+
+// Puts each copy of a pin common to all units of a part, on a unit
+// placed after the first, on the net of the first unit's copy, where
+// both are on nets: one pin of the package, each copy wired as its
+// statements say.  Copies on nets of two names are a fault.
+static void unit_nets(struct reader *rd)
+{
+	for (size_t j = 0; j < rd->s->npart; j++) {
+		const struct sch_part *q = &rd->s->part[j];
+		long f = q->first_unit;
+
+		if (f < 0 || f == (long)j || rd->dead[j]) {
+			continue;
+		}
+		for (size_t p = 0; p < q->dev->shape->npin; p++) {
+			const struct sch_part *o = &rd->s->part[f];
+			const char *pin = q->dev->shape->pin[p].name;
+			size_t c = rd->base[j] + p;
+			size_t op = rd->base[f];
+			const char *a = NULL;
+			const char *b = NULL;
+
+			if (!q->dev->shape->common[p] || !rd->pins[c].used) {
+				continue;
+			}
+			while (strcmp(o->dev->shape->pin[op - rd->base[f]].name,
+				      pin)) {
+				op++;
+			}
+			if (!rd->pins[op].used || root(rd, c) == root(rd, op)) {
+				continue;
+			}
+			a = named_by(rd, op);
+			b = named_by(rd, c);
+			if (a && b && strcmp(a, b) != 0) {
+				at_line(rd, q->line);
+				fault(rd->faults,
+				      "%s: pin %s of %s is on nets %s and %s",
+				      rd->where, pin, o->name, a, b);
+				continue;
+			}
+			join_nets(rd, c, op);
+		}
+	}
+}
+
 // Looks up every name, now that all are known: the ports (which may
 // stand for one another), the anchors of the parts, the wires and the
 // flags.
@@ -10654,6 +10717,7 @@ static void resolve_all(struct reader *rd)
 		}
 	}
 	join_named(rd);
+	unit_nets(rd);
 }
 
 // Leaves the value off each ferrite of the kind the page uses most; its
