@@ -4503,6 +4503,34 @@ static int place_from(struct reader *rd, size_t k)
 	return 0;
 }
 
+// Stands part k, hung left or right from a pin that points down with
+// a ground and nothing else ahead (beyond goes no further than HANG),
+// level with the pin's end, so its wire runs straight from that end and
+// the ground hangs under it: at the first clear spot out from the pin,
+// HANG units out at the most.  Whether it found one.
+static int level_from(struct reader *rd, size_t k, struct from_try *ft)
+{
+	const struct place *pl = &rd->places[k];
+	size_t pid = pl->pid[0];
+	struct sch_part *q = &rd->s->part[k];
+
+	if (pl->near || ft->dir == ft->pd || ft->pd != SCH_D ||
+	    !grounds(rd, pid) || rd->pins[pid].reach ||
+	    beyond(rd, pid, ft->dir) != HANG) {
+		return 0;
+	}
+	for (ft->out = FIRST; ft->out <= FIRST + HANG; ft->out++) {
+		from_spot(q, ft, 0);
+		if (out_of_loops(rd, k, from_lead(ft, 0)) &&
+		    !near_column(rd, k, ft, 0) && clear_unit(rd, k) &&
+		    !text_crowds(rd, k)) {
+			return 1;
+		}
+	}
+	ft->out = FIRST;
+	return 0;
+}
+
 // Places part k from its pin, as place_from, but no further along the
 // lead than last, if last is 0 or more: if it finds no place there, it
 // places nothing, with no fault.
@@ -4574,6 +4602,13 @@ static int place_from_upto(struct reader *rd, size_t k, int last)
 			rd->along_of[k] = a->reach;
 			return 1;
 		}
+	}
+	if (st < 0 && last < 0 && level_from(rd, k, &ft)) {
+		a->reach = 0;
+		a->series = 0;
+		rd->anchor_of[k] = (long)pl->pid[0];
+		rd->along_of[k] = 0;
+		return 1;
 	}
 	for (int off = ft.start;; off++) {
 		if (last >= 0 && off > last) {
