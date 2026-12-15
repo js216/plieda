@@ -57,9 +57,6 @@ void pg_stadium(struct pg_set *s, const double xy[4], double r);
 void pg_box(struct pg_set *s, const double c[4], double r);
 // Adds the rings of o as they are.
 void pg_add(struct pg_set *s, const struct pg_set *o);
-// Adds the clean set o grown by r: its rings and a stadium along each
-// of their edges.
-void pg_grown(struct pg_set *s, const struct pg_set *o, double r);
 // The clean set of a union, a less b, or a common part.
 struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 // The clean set s opened by a disk of radius r: what of it the disks of

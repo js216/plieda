@@ -357,31 +357,6 @@ void pg_add(struct pg_set *s, const struct pg_set *o)
 	}
 }
 
-// Takes into s a stadium of radius r along each edge of the rings of o.
-static void edge_stadiums(struct pg_set *s, const struct pg_set *o, double r)
-{
-	for (size_t i = 0; i < o->n; i++) {
-		const struct pg_ring *g = &o->r[i];
-
-		for (size_t j = 0; j < g->n; j++) {
-			struct pg_pt u = g->p[j];
-			struct pg_pt v = g->p[(j + 1) % g->n];
-			const double xy[4] = { (double)u.x * PG_UNIT,
-					       (double)u.y * PG_UNIT,
-					       (double)v.x * PG_UNIT,
-					       (double)v.y * PG_UNIT };
-
-			pg_stadium(s, xy, r);
-		}
-	}
-}
-
-void pg_grown(struct pg_set *s, const struct pg_set *o, double r)
-{
-	pg_add(s, o);
-	edge_stadiums(s, o, r);
-}
-
 // The rings of the n sets band as one set, not clean.  Frees band.
 static struct pg_set gathered(struct pg_set *band, size_t n)
 {
