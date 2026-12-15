@@ -65,7 +65,7 @@ static void neck(struct router *rt, struct pcb_track t,
 	sg.b = (struct pcb_pt){ s->x + (ux * len), s->y + (uy * len) };
 	t.layer = s->layer;
 	add_track(rt, t, sg);
-	if (rt->all->verbose) {
+	if (rt->all->verbose && !rt->later) {
 		(void)fprintf(stderr, "%s: neck of %s (%s) on its plane\n",
 			      rt->b.net[t.net].name, q->name, pcb_ref(q));
 	}
@@ -704,7 +704,7 @@ static const char *via_where(const struct via_pad *vp, char *buf)
 static void via_chosen(const struct router *rt, const struct via_pad *vp,
 		       const double at[2])
 {
-	if (!vp->bare || vp->got < 0) {
+	if (!vp->bare || vp->got < 0 || rt->later) {
 		return;
 	}
 	(void)fflush(stdout);
@@ -866,20 +866,115 @@ static void outer_set(struct router *rt, int on)
 	rt->b.nvia = k;
 }
 
+// Takes the copper later_vias laid off the board (on 0), or puts back
+// (on 1) what of it keeps clear of a via at at (NULL: all), and the
+// necks of those vias and the vias of those necks that do.
+static void later_set(struct router *rt, int on, const double *at)
+{
+	struct pcb *b = &rt->b;
+
+	if (!on) {
+		size_t k = 0;
+
+		for (size_t i = 0; i < b->ntrack; i++) {
+			if (b->track_[i].link == LATER) {
+				rt->later_track = pcb_grow(
+					rt->later_track, rt->nlater_track,
+					sizeof *rt->later_track);
+				rt->later_track[rt->nlater_track++] =
+					b->track_[i];
+			} else {
+				b->track_[k++] = b->track_[i];
+			}
+		}
+		b->ntrack = k;
+		k = 0;
+		for (size_t i = 0; i < b->nvia; i++) {
+			if (b->via[i].link == LATER) {
+				rt->later_via = pcb_grow(rt->later_via,
+							 rt->nlater_via,
+							 sizeof *rt->later_via);
+				rt->later_via[rt->nlater_via++] = b->via[i];
+			} else {
+				b->via[k++] = b->via[i];
+			}
+		}
+		b->nvia = k;
+		pcb_index_stale(b);
+		return;
+	}
+	unsigned char *gone = pcb_alloc(rt->nlater_via + 1);
+	struct pcb_seg dot = { { at ? at[0] : 0, at ? at[1] : 0 },
+			       { at ? at[0] : 0, at ? at[1] : 0 } };
+	struct pcb_piece v = pcb_new_piece(-1, -1, dot, b->via_dia);
+
+	memset(gone, 0, rt->nlater_via + 1);
+	for (size_t i = 0; at && i < rt->nlater_via; i++) {
+		const struct pcb_via *w = &rt->later_via[i];
+		struct pcb_seg d = { { w->x, w->y }, { w->x, w->y } };
+		struct pcb_piece o = pcb_new_piece(-1, -1, d, w->dia);
+
+		gone[i] = pcb_gap(&v, &o) < b->clearance;
+	}
+	for (size_t i = 0; i < rt->nlater_track; i++) {
+		struct pcb_track *t = &rt->later_track[i];
+		int drop = 0;
+
+		for (size_t j = 1; at && !drop && j < t->n; j++) {
+			struct pcb_seg g = {
+				{ t->xy[(2 * j) - 2], t->xy[(2 * j) - 1] },
+				{ t->xy[2 * j], t->xy[(2 * j) + 1] }
+			};
+			struct pcb_piece o = pcb_new_piece(-1, -1, g, t->w);
+
+			drop = pcb_gap(&v, &o) < b->clearance;
+		}
+		for (size_t j = 0; j < rt->nlater_via; j++) {
+			const struct pcb_via *w = &rt->later_via[j];
+			int end = hypot(t->xy[(2 * t->n) - 2] - w->x,
+					t->xy[(2 * t->n) - 1] - w->y) < TOUCH;
+
+			drop |= end && gone[j];
+			gone[j] |= (unsigned char)(end && drop);
+		}
+		if (drop) {
+			free(t->xy);
+		} else {
+			b->track_ = pcb_grow(b->track_, b->ntrack,
+					     sizeof *b->track_);
+			b->track_[b->ntrack++] = *t;
+		}
+	}
+	for (size_t i = 0; i < rt->nlater_via; i++) {
+		if (!gone[i]) {
+			b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
+			b->via[b->nvia++] = rt->later_via[i];
+		}
+	}
+	rt->nlater_track = rt->nlater_via = 0;
+	free(gone);
+	pcb_index_stale(b);
+}
+
 // Finds the place of the via of vp (via_spot); one its statement places
 // exactly takes its place whatever copper of the rounds round this one
-// is there, which their rounds then lay anew round it.
+// is there, which their rounds then lay anew round it.  The vias
+// later_vias laid give way: the round's own come first, and those it
+// comes on go (later_set).
 static int place_via(struct router *rt, struct via_pad *vp, double at[2],
 		     char *who)
 {
 	int ok = 0;
 
+	later_set(rt, 0, NULL);
 	if (!exact(vp)) {
-		return via_spot(rt, vp, at, who);
+		ok = via_spot(rt, vp, at, who);
+	} else {
+		outer_set(rt, 0);
+		ok = via_spot(rt, vp, at, who);
+		outer_set(rt, 1);
 	}
-	outer_set(rt, 0);
-	ok = via_spot(rt, vp, at, who);
-	outer_set(rt, 1);
+	later_set(rt, 1, ok ? at : NULL);
 	return ok;
 }
 
@@ -919,7 +1014,7 @@ static void add_via(struct router *rt, const struct via_pad *vp,
 	rt->b.track_ =
 		pcb_grow(rt->b.track_, rt->b.ntrack, sizeof *rt->b.track_);
 	rt->b.track_[rt->b.ntrack++] = t;
-	if (rt->all->verbose) {
+	if (rt->all->verbose && !rt->later) {
 		(void)fprintf(stderr, "%s: via of %s.%s (%s) at %.3f %.3f\n",
 			      rt->b.net[n].name, vp->q->name,
 			      vp->q->fp->pad[vp->e->pad].name, pcb_ref(vp->q),
@@ -1316,10 +1411,51 @@ static int join_pad(struct router *rt, const struct via_pad *vp,
 	return l >= 0;
 }
 
+// Whether copper of net n, a track's end or a via, stands in pad s.
+static int copper_at(const struct router *rt, int n, const struct pcb_spot *s)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->net == n && (inside_spot(s, t->xy[0], t->xy[1], 0) ||
+				    inside_spot(s, t->xy[(2 * t->n) - 2],
+						t->xy[(2 * t->n) - 1], 0))) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		if (rt->b.via[i].net == n &&
+		    inside_spot(s, rt->b.via[i].x, rt->b.via[i].y, 0)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the via of the pad of vp has one place alone: its statement
+// places it exactly or says its way, or of the ways of its pad one alone
+// fits a via (via_along).
+static int sole_way(const struct router *rt, const struct via_pad *vp)
+{
+	int n = 0;
+
+	if (exact(vp) || vp->want >= 0) {
+		return 1;
+	}
+	for (int d = 0; d < VIA_WAYS; d++) {
+		double here[2];
+
+		n += via_along(rt, vp, d, here, NULL) <= NEAR_FAR;
+	}
+	return n <= 1;
+}
+
 // Gives pad e of plane net n its via, or on the plane's own layer its
 // neck if it needs one; with no room for the via, if join, joins it to
 // its net's copper that has one (join_plane).  Returns 0 if it finds
-// neither, which with join is a fault naming what is in the way.
+// neither, which with join is a fault naming what is in the way.  Of
+// later_vias, a pad of a part fixed outside the round instead, its via
+// kept only where it has but one place (sole_way).
 static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 {
 	struct via_pad vp;
@@ -1334,10 +1470,14 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 	vp.net = n;
 	vp.narrow = 0;
 	vp.apart = 0;
-	if (!vp.q->placed || vp.q->outside) {
+	if (!vp.q->placed ||
+	    (rt->later ? vp.q->outside != 1 : vp.q->outside != 0)) {
 		return 1;
 	}
 	pcb_spot(&rt->b, vp.q, e->pad, &vp.s);
+	if (rt->later && copper_at(rt, n, &vp.s)) {
+		return 1; // Its round's copper is there already.
+	}
 	if (vp.s.layer < 0 || rt->onfrom[e->part][e->pad]) {
 		// A hole is on the plane already; the first pin of an on
 		// statement is joined by its track.
@@ -1389,7 +1529,14 @@ static int pad_via(struct router *rt, int n, const struct pcb_end *e, int join)
 			free(pkey);
 			return 1;
 		}
-		if (place_via(rt, &vp, at, who)) {
+		int placed = place_via(rt, &vp, at, who);
+
+		if (placed && rt->later && !sole_way(rt, &vp)) {
+			// Its round finds it another place if this one is taken.
+			free(pkey);
+			return 1;
+		}
+		if (placed) {
 			over = area || vp.at || vp.bare ?
 				       -1 :
 				       crossed_pad(rt, &vp, at);

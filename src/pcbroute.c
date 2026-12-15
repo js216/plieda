@@ -837,6 +837,68 @@ int stmt_here(struct router *rt, const struct pcb_stmt *st, int n)
 	return net_in_scope(rt, (size_t)n);
 }
 
+// Of a round laid out on the board within a round round it: places the
+// vias of the plane pads of parts fixed outside it, as the round round
+// it will place them (plane_vias), each that has but one place
+// (sole_way), and keeps them and their necks as copper of no connection
+// (LATER): obstacles to the tracks the round lays, so it leaves them
+// their room.  Nothing is told of them.
+static void later_vias(struct router *rt, const int *order)
+{
+	size_t first = rt->b.nlink;
+	int mute = rt->b.mute;
+	int failed = rt->b.failed;
+
+	if (!rt->scope || !rt->b.onboard) {
+		return;
+	}
+	rt->later = 1;
+	rt->b.mute = 1;
+	plane_vias(rt, order, 0);
+	rt->b.mute = mute;
+	rt->b.failed = failed;
+	rt->later = 0;
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		if (rt->b.track_[i].link >= (int)first) {
+			rt->b.track_[i].link = LATER;
+		}
+	}
+	for (size_t i = 0; i < rt->b.nvia; i++) {
+		if (rt->b.via[i].link >= (int)first) {
+			rt->b.via[i].link = LATER;
+		}
+	}
+	for (size_t l = first; l < rt->b.nlink; l++) {
+		free(rt->b.link[l].a);
+		free(rt->b.link[l].b);
+	}
+	rt->b.nlink = first;
+}
+
+// Takes the copper later_vias laid off the board.
+static void unlater(struct router *rt)
+{
+	struct pcb *b = &rt->b;
+	size_t k = 0;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		if (b->track_[i].link == LATER) {
+			free(b->track_[i].xy);
+		} else {
+			b->track_[k++] = b->track_[i];
+		}
+	}
+	b->ntrack = k;
+	k = 0;
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (b->via[i].link != LATER) {
+			b->via[k++] = b->via[i];
+		}
+	}
+	b->nvia = k;
+	pcb_index_stale(b);
+}
+
 // Puts on the board, as copper of no connection (RESERVED), the copper
 // each track statement of the source states that is not laid yet, its
 // pins and part placed (of a round laid out alone, parts outside it
@@ -1580,6 +1642,7 @@ static int pass(const struct pcb_run *r)
 	decap_tracks(rt);
 	reserve(rt);
 	plane_vias(rt, order, 0);
+	later_vias(rt, order);
 	unreserve(rt);
 	vias_made = !spent(rt);
 	stage[1] = cpu();
@@ -1629,6 +1692,7 @@ static int pass(const struct pcb_run *r)
 			      stage[1] - stage[0], stage[2] - stage[1],
 			      stage[3] - stage[2], rt->poured);
 	}
+	unlater(rt);
 	pcb_write_lock(&rt->b, r->out);
 	status = rt->b.failed;
 	free_padnet(rt);
@@ -1647,6 +1711,8 @@ static int pass(const struct pcb_run *r)
 	free(rt->own);
 	free(rt->outer_track);
 	free(rt->outer_via);
+	free(rt->later_track);
+	free(rt->later_via);
 	free(rt->told);
 	free((void *)rt->home);
 	free(rt->homed);

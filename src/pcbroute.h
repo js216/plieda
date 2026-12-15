@@ -91,6 +91,10 @@ enum {
 // The link of the copper a track statement states, not laid yet, that
 // the vias a round places keep off (reserve).
 #define RESERVED (-4)
+// The link of the vias, and their necks, that a round round this one
+// will place for the pads of parts fixed outside it, where they have
+// but one place (later_vias): obstacles, never written.
+#define LATER (-5)
 
 #define NEAR_SQ 1e-9 // Squares this near, relatively, may differ by hypot.
 #define PI 3.14159265358979323846
@@ -319,6 +323,15 @@ struct router {
 	size_t nouter_track;
 	struct pcb_via *outer_via;
 	size_t nouter_via;
+	// The copper later_vias laid, off the board while the round's own
+	// via is sought (place_via): its own vias come first.
+	struct pcb_track *later_track;
+	size_t nlater_track;
+	struct pcb_via *later_via;
+	size_t nlater_via;
+	// Placing, as obstacles, the vias a round round this one will place
+	// (later_vias): of the pads of parts fixed outside it alone.
+	int later;
 	// Of each connection kept: 1 if its copper keeps every rule but
 	// its shape (reshape).
 	unsigned char *square;
