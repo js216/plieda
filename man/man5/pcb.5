@@ -231,8 +231,11 @@ A load on a supply is a part of three pins or more with a pin on a
 ground (a net whose name holds GND), or with one pin alone on the
 supply: a part of two pins on one supply and none on a ground (a
 trimmer as a rheostat) is no load.
-Without a decap statement a capacitor decouples the pin on its supply
-that its place statement puts it from (place CAP WAY from PIN); else,
+Without a decap statement a capacitor decouples the pin of a load on
+its supply that the first statement joining its supply pin to one
+names (on LAYER PIN PIN, track, path with the two side by side, via
+PIN by PIN2); else the pin on its supply that its place statement puts
+it from (place CAP WAY from PIN); else,
 nearest its center, the pin of a load on its supply in its own group,
 else of another part there but a capacitor (a filter's inductor or
 bead), else of a load in the group round that, and so out to its top

@@ -338,6 +338,9 @@ struct router {
 	// Giving a pad a stitch via (area_vias): none in the pour of its own
 	// layer, and no fault for want of room.
 	int stitching;
+	// Laying a decoupling join as any other connection, never bent
+	// (connect_pin).
+	int unbent;
 	// Of a plane net's vias (vias): whether a pad whose neck crosses a
 	// pad of its net with no via yet waits, for a second sweep; the
 	// pad it waits for (crossed), and in the second sweep the one the
@@ -503,7 +506,9 @@ int net_waits(struct router *rt, size_t n);
 // Joins pad a to pad b, as connect; but where that copper would lie on a
 // track of another connection that ends in b (lies_beside: another
 // capacitor's to the same pin, a pad's that shares its via) or on the
-// neck of b's own via, on the layer of cn, it ends on that track or
+// neck of b's own via (of a join of a decoupling capacitor bent for
+// want of a square one, pcb_decap_bend, the way round it would lie
+// there instead), on the layer of cn, it ends on that track or
 // via instead, its width or more past
 // the pad the track leaves (clip_aims), or on b's pad, whichever is
 // nearer: a connection from a to b all the same, a tee there; with no
@@ -736,6 +741,11 @@ int net_of_name(const struct router *rt, const char *name);
 
 // The length of the path p.
 double path_len(const struct path *p);
+// The most copper a decoupling capacitor's pad a may have to its pin c,
+// or c to a: L of a statement decap naming the two, else rule decap
+// (pcb(5)).
+double decap_room(const struct router *rt, const struct pcb_end *a,
+		  const struct pcb_end *c);
 
 // Joins the groups of the pads of ne, of a signal net, that are apart
 // yet, the pads an area of the net joins taken as joined (ne zoned):

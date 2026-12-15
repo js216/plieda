@@ -634,6 +634,52 @@ static int lies_beside(const struct router *rt, int n, size_t first)
 	return 0;
 }
 
+// The length of the tracks of the connections from first on.
+static double copper_len(const struct router *rt, size_t first)
+{
+	double len = 0;
+
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		for (size_t j = 1; t->link >= (long)first && j < t->n; j++) {
+			len += hypot(t->xy[2 * j] - t->xy[(2 * j) - 2],
+				     t->xy[(2 * j) + 1] - t->xy[(2 * j) - 1]);
+		}
+	}
+	return len;
+}
+
+// Of the connections from first on from pad key ka, ends each on kb: a
+// connection from ka to kb all the same, a tee on its copper.
+static void rename_to(struct router *rt, size_t first, const char *ka,
+		      const char *kb)
+{
+	for (size_t l = first; l < rt->b.nlink; l++) {
+		struct pcb_link *k = &rt->b.link[l];
+
+		if (!strcmp(k->a, ka) && strcmp(k->b, kb) != 0) {
+			free(k->b);
+			k->b = pcb_strdup(kb);
+		}
+	}
+}
+
+// Whether a track of the connections from first on is the join of a
+// decoupling capacitor laid as a stub and a run at 45 degrees, or
+// straight off its axis (pcb_decap_bend), where no square join fit.
+static int bent_from(const struct router *rt, size_t first)
+{
+	for (size_t i = 0; i < rt->b.ntrack; i++) {
+		const struct pcb_track *t = &rt->b.track_[i];
+
+		if (t->link >= (long)first && pcb_decap_bend(&rt->b, t, NULL)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int connect_pin(struct router *rt, const struct conn *cn,
 		const struct pcb_end *a, const struct pcb_end *b)
 {
@@ -664,16 +710,36 @@ int connect_pin(struct router *rt, const struct conn *cn,
 		copper |= am.n > had;
 	}
 	ok = connect(rt, cn, a, b, NULL);
-	if (ok && copper && lies_beside(rt, cn->net, first)) {
+	if (ok && copper && !lies_beside(rt, cn->net, first) &&
+	    bent_from(rt, first)) {
+		// A decoupling join bent for want of a square one: the way
+		// round, if it lies on the copper of b, ends there instead,
+		// if that is no longer than the join may be.
+		unmade(rt, first);
+		rt->unbent = 1;
+		ok = connect(rt, cn, a, b, NULL);
+		rt->unbent = 0;
+		ok = ok && lies_beside(rt, cn->net, first);
+		if (ok) {
+			unmade(rt, first);
+			ok = connect_to(rt, cn, a, &am) &&
+			     copper_len(rt, first) <=
+				     decap_room(rt, a, b) + PCB_SLACK;
+		}
+		if (ok) {
+			rename_to(rt, first, ka, kb);
+			free(am.a);
+			free(ka);
+			free(kb);
+			return 1;
+		}
+		unmade(rt, first);
+		ok = connect(rt, cn, a, b, NULL);
+	} else if (ok && copper && lies_beside(rt, cn->net, first)) {
 		unmade(rt, first);
 		ok = connect_to(rt, cn, a, &am);
-		for (size_t l = first; ok && l < rt->b.nlink; l++) {
-			struct pcb_link *k = &rt->b.link[l];
-
-			if (!strcmp(k->a, ka) && strcmp(k->b, kb) != 0) {
-				free(k->b);
-				k->b = pcb_strdup(kb);
-			}
+		if (ok) {
+			rename_to(rt, first, ka, kb);
 		}
 	}
 	if (!ok) {

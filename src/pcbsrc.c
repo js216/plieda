@@ -2633,6 +2633,84 @@ static int nearest_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 	return found;
 }
 
+// Of pin words cw and pw: whether cw names the supply pin of the
+// capacitor of dc and pw a pin on its supply of a load on it (load_on);
+// if so its pad nearest (x, y), into dc.
+static int joined_to(const struct pcb *b, struct pcb_decap *dc, const char *cw,
+		     const char *pw, double x, double y)
+{
+	const struct fp *cf = b->part[dc->part].fp;
+	struct pcb_end c = { 0, 0 };
+	struct pcb_end e = { 0, 0 };
+	const struct fp *f = NULL;
+	int found = 0;
+
+	if (!pcb_pin(b, cw, &c) || c.part != dc->part ||
+	    strcmp(cf->pad[c.pad].name, cf->pad[dc->pad].name) != 0 ||
+	    !pcb_pin(b, pw, &e) || e.part == dc->part ||
+	    !b->part[e.part].placed || !b->part[e.part].fp ||
+	    pcb_net_of(b, e.part, e.pad) != dc->net ||
+	    !load_on(b, e.part, dc->net)) {
+		return 0;
+	}
+	f = b->part[e.part].fp;
+	dc->far = FAR;
+	for (size_t k = 0; k < f->npad; k++) {
+		struct pcb_spot s;
+		double d = 0;
+
+		if (strcmp(f->pad[k].name, f->pad[e.pad].name) != 0) {
+			continue;
+		}
+		pcb_spot(b, &b->part[e.part], k, &s);
+		d = pcb_spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = (struct pcb_end){ e.part, k };
+			found = 1;
+		}
+	}
+	return found;
+}
+
+// The pin a statement joins the supply pin of the capacitor of dc to,
+// the first in the source: on LAYER PIN PIN, track PIN PIN, path NET
+// PIN..., the pins beside each other, or via PIN by PIN2 (joined_to),
+// its pad nearest (x, y), into dc; whether one does.
+static int joined_pin(const struct pcb *b, struct pcb_decap *dc, double x,
+		      double y)
+{
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int path = !strcmp(st->w[0], "path") && st->n >= 4;
+		int a = path ? 2 : 0;
+		int z = path ? st->n - 1 : 0;
+
+		if (!strcmp(st->w[0], "on") && st->n == ON_WORDS) {
+			a = 2;
+			z = 3;
+		} else if (!strcmp(st->w[0], "track") && st->n >= 3) {
+			a = 1;
+			z = 2;
+		} else if (pcb_is_via_by(st)) {
+			a = 1;
+			z = 3;
+		}
+		for (int k = a; a && k < z; k++) {
+			int m = path ? k + 1 : z;
+
+			if (joined_to(b, dc, st->w[k], st->w[m], x, y) ||
+			    joined_to(b, dc, st->w[m], st->w[k], x, y)) {
+				return 1;
+			}
+			if (!path) {
+				break;
+			}
+		}
+	}
+	return 0;
+}
+
 // The pin of the place statement of the capacitor of dc, place CAP WAY
 // from PIN, where PIN is on its supply: its pad nearest (x, y), into
 // dc; whether there is one.
@@ -2672,7 +2750,8 @@ static int placed_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 }
 
 // The supply pin the capacitor of dc decouples, centered at (x, y): the
-// pin its place statement puts it from (placed_pin); else the nearest
+// pin a statement joins it to (joined_pin); else the pin its place
+// statement puts it from (placed_pin); else the nearest
 // of a load on its net (load_on) in its own group, else of another part
 // there but a capacitor; else of a load in the group round that, and so
 // out to its top group; else of a load anywhere.  0 if there is none.
@@ -2683,7 +2762,7 @@ static int supply_pin(const struct pcb *b, struct pcb_decap *dc, double x,
 	const char *dot = strrchr(n, '.');
 	size_t len = dot ? (size_t)(dot - n) : 0;
 
-	if (placed_pin(b, dc, x, y) ||
+	if (joined_pin(b, dc, x, y) || placed_pin(b, dc, x, y) ||
 	    (len && (nearest_pin(b, dc, x, y, n, len, 1) ||
 		     nearest_pin(b, dc, x, y, n, len, 0)))) {
 		return 1;

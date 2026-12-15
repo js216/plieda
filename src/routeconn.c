@@ -663,11 +663,8 @@ static int decap_pin(const struct router *rt, const struct pcb_end *a,
 	return 0;
 }
 
-// The most copper a decoupling capacitor's pad a may have to its pin c,
-// or c to a: L of a statement decap naming the two, else rule decap
-// (pcb(5)).
-static double decap_room(const struct router *rt, const struct pcb_end *a,
-			 const struct pcb_end *c)
+double decap_room(const struct router *rt, const struct pcb_end *a,
+		  const struct pcb_end *c)
 {
 	for (size_t i = 0; i < rt->b.nown; i++) {
 		const struct pcb_stmt *st = &rt->b.stmt[i];
@@ -859,7 +856,7 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	if (!pad_sections(rt, cn, &sn, !at)) {
 		tell_stuck(rt, cn, a, b, "to", sn.near);
 		free(sn.all.xy);
-	} else if (!at && decap_pin(rt, a, b) &&
+	} else if (!at && !rt->unbent && decap_pin(rt, a, b) &&
 		   path_len(&sn.all) > decap_room(rt, a, b) + PCB_SLACK) {
 		// A way round, longer than the decoupling join may be: the
 		// straight run or the stub and the run at 45 degrees, if one
@@ -885,7 +882,7 @@ static int connect_once(struct router *rt, const struct conn *cn,
 	} else {
 		l = add_link_track(rt, cn, ka, kb, sn.all);
 	}
-	if (l < 0 && !at && decap_pin(rt, a, b)) {
+	if (l < 0 && !at && !rt->unbent && decap_pin(rt, a, b)) {
 		char *was = pcb_alloc(sizeof rt->stuck);
 
 		memcpy(was, rt->stuck, sizeof rt->stuck);
