@@ -1268,7 +1268,8 @@ int pcb_square_run(double dx, double dy)
 int pcb_sharp_turn(const double *xy, size_t k)
 {
 	const double *a = xy + (2 * k) - 2;
-	double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2], a[5] - a[3] };
+	const double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2],
+			      a[5] - a[3] };
 
 	return (d[0] * d[2]) + (d[1] * d[3]) <
 	       -PCB_SQUARE * fmax(hypot(d[0], d[1]), hypot(d[2], d[3]));
@@ -1298,8 +1299,8 @@ static void jog_turns(const double *xy, size_t n, size_t c[2])
 	c[0] = c[1] = 0;
 	for (size_t k = 1; k + 1 < n; k++) {
 		const double *a = xy + (2 * k) - 2;
-		double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2],
-				a[5] - a[3] };
+		const double d[4] = { a[2] - a[0], a[3] - a[1], a[4] - a[2],
+				      a[5] - a[3] };
 		double l = hypot(d[0], d[1]) * hypot(d[2], d[3]);
 
 		c[0] += fabs((d[0] * d[2]) + (d[1] * d[3])) <= PCB_SQUARE * l;
@@ -1316,8 +1317,8 @@ static void jog_straight(double *q, size_t *nq)
 	for (size_t k = 1; k < *nq; k++) {
 		const double *a = q + (2 * m) - 2;
 		const double *c = q + (2 * k) + 2;
-		double d[4] = { q[2 * k] - a[0], q[(2 * k) + 1] - a[1],
-				c[0] - q[2 * k], c[1] - q[(2 * k) + 1] };
+		const double d[4] = { q[2 * k] - a[0], q[(2 * k) + 1] - a[1],
+				      c[0] - q[2 * k], c[1] - q[(2 * k) + 1] };
 
 		if (k + 1 < *nq &&
 		    fabs((d[0] * d[3]) - (d[1] * d[2])) <=
@@ -1378,8 +1379,10 @@ static void enclose_mark(unsigned char *g, size_t cols, size_t rows,
 			 const double x0[2], double step,
 			 const struct pcb_piece *o)
 {
-	double lo[2] = { fmin(o->ax, o->bx) - o->r, fmin(o->ay, o->by) - o->r };
-	double hi[2] = { fmax(o->ax, o->bx) + o->r, fmax(o->ay, o->by) + o->r };
+	const double lo[2] = { fmin(o->ax, o->bx) - o->r,
+			       fmin(o->ay, o->by) - o->r };
+	const double hi[2] = { fmax(o->ax, o->bx) + o->r,
+			       fmax(o->ay, o->by) + o->r };
 	long c0 = (long)floor((lo[0] - x0[0]) / step);
 	long c1 = (long)ceil((hi[0] - x0[0]) / step);
 	long r0 = (long)floor((lo[1] - x0[1]) / step);
@@ -1488,8 +1491,8 @@ size_t pcb_enclosed(const struct pcb_piece *own, size_t n, const double *xy,
 static int jog_meet(const double a[2], const double b[2], const double e[2],
 		    const double f[2], double m[2])
 {
-	double d1[2] = { b[0] - a[0], b[1] - a[1] };
-	double d2[2] = { f[0] - b[0], f[1] - b[1] };
+	const double d1[2] = { b[0] - a[0], b[1] - a[1] };
+	const double d2[2] = { f[0] - b[0], f[1] - b[1] };
 	double den = (d1[0] * d2[1]) - (d1[1] * d2[0]);
 	double t = 0;
 
@@ -1538,9 +1541,11 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 				int alx = fabs(dx) >= fabs(dy);
 				double lng = alx ? fabs(dx) : fabs(dy);
 				double sht = alx ? fabs(dy) : fabs(dx);
-				double u[2] = { alx ? (dx < 0 ? -1 : 1) : 0,
-						alx ? 0 : (dy < 0 ? -1 : 1) };
-				double s[2] = { lng - sht, 0 };
+				const double u[2] = {
+					alx ? (dx < 0 ? -1 : 1) : 0,
+					alx ? 0 : (dy < 0 ? -1 : 1)
+				};
+				const double s[2] = { lng - sht, 0 };
 
 				if (j - i <= runs ||
 				    (runs == 1 ? !exact_run(dx, dy) :
@@ -1551,8 +1556,10 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 					struct pcb_jog_way w = {
 						i, j, 0, 0, { 0 }
 					};
-					double b[2] = { a[0] + (s[f] * u[0]),
-							a[1] + (s[f] * u[1]) };
+					const double b[2] = {
+						a[0] + (s[f] * u[0]),
+						a[1] + (s[f] * u[1])
+					};
 
 					jog_put(w.q, &w.nq, a);
 					if (runs == 2) {
@@ -1567,14 +1574,14 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 	// Where the lines of the runs either side meet: one corner.
 	if (k > 0 && k + 2 < n) {
 		const double *a = xy + (2 * k) - 2;
-		double d1[2] = { a[2] - a[0], a[3] - a[1] };
-		double d2[2] = { a[6] - a[4], a[7] - a[5] };
+		const double d1[2] = { a[2] - a[0], a[3] - a[1] };
+		const double d2[2] = { a[6] - a[4], a[7] - a[5] };
 		double den = (d1[0] * d2[1]) - (d1[1] * d2[0]);
 		double t = den != 0 ? (((a[4] - a[0]) * d2[1]) -
 				       ((a[5] - a[1]) * d2[0])) /
 					      den :
 				      0;
-		double m[2] = { a[0] + (t * d1[0]), a[1] + (t * d1[1]) };
+		const double m[2] = { a[0] + (t * d1[0]), a[1] + (t * d1[1]) };
 		struct pcb_jog_way w = { k - 1, k + 2, 0, 2, { 0 } };
 
 		double was = hypot(d1[0], d1[1]) +
@@ -1628,8 +1635,8 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 				jog_put(w.q, &w.nq, xy + (2 * m));
 			}
 			for (size_t m = k + 2; m < n; m++) {
-				double q[2] = { xy[2 * m] - v[0],
-						xy[(2 * m) + 1] - v[1] };
+				const double q[2] = { xy[2 * m] - v[0],
+						      xy[(2 * m) + 1] - v[1] };
 
 				jog_put(w.q, &w.nq, q);
 			}
@@ -1645,8 +1652,8 @@ size_t pcb_jog_ways(const double *xy, size_t n, size_t k,
 		if (w.j - w.i <= PCB_JOG_REACH + 1) {
 			jog_put(w.q, &w.nq, xy);
 			for (size_t m = 0; m <= k; m++) {
-				double q[2] = { xy[2 * m] + v[0],
-						xy[(2 * m) + 1] + v[1] };
+				const double q[2] = { xy[2 * m] + v[0],
+						      xy[(2 * m) + 1] + v[1] };
 
 				jog_put(w.q, &w.nq, q);
 			}
@@ -1820,8 +1827,8 @@ int pcb_bridge(const struct pcb *b, const struct pcb_track *t)
 	    (pcb_exit_axes(&s[1]) & (alx ? 1 : 2))) {
 		return 0;
 	}
-	double len[2] = { alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h };
-	double wide[2] = { alx ? s[0].h : s[0].w, alx ? s[1].h : s[1].w };
+	const double len[2] = { alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h };
+	const double wide[2] = { alx ? s[0].h : s[0].w, alx ? s[1].h : s[1].w };
 	double gap = fabs(d) - ((len[0] + len[1]) / 2);
 
 	return gap > PCB_SQUARE && gap <= fmin(len[0], len[1]) + PCB_SQUARE &&
