@@ -1066,8 +1066,8 @@ static int step_cost(const struct draw *dr, const struct leg *lg, int s,
 	}
 	c = dr->cost[s] + STEP +
 	    (nd != d ? BEND + (dr->namerun[s / 4] ? NAME_BEND : 0) +
-			       (dr->tee[s / 4] & (way_bit((d + 2) % 4) |
-						  way_bit(nd)) ?
+			       ((dr->tee[s / 4] &
+				 (way_bit((d + 2) % 4) | way_bit(nd))) ?
 					NAME_BEND :
 					0) :
 		       0) +
@@ -3403,7 +3403,6 @@ static int unnotch_at(struct draw *dr, size_t g, int a, int d0,
 	int sd[4] = { 0, 0, 0, 0 }; // Of the runs: way, length, first point,
 	int sl[4] = { 0, 0, 0, 0 };
 	int sp[4] = { 0, 0, 0, 0 };
-	int ends = 0;
 
 	st->pt[0] = a;
 	for (int b = a, dd = d0;;) {
@@ -3441,7 +3440,8 @@ static int unnotch_at(struct draw *dr, size_t g, int a, int d0,
 		}
 		sl[ns - 1]++;
 		// The back run ends here: at the node, or the way turns.
-		ends = i + 1 == n || way_to(dr, st->pt[i], st->pt[i + 1]) != w;
+		int ends = i + 1 == n ||
+			   way_to(dr, st->pt[i], st->pt[i + 1]) != w;
 
 		for (int f = 0; f < 2 && ns == 4; f++) {
 			// f: whether the run on the line stands before the
