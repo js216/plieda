@@ -1299,6 +1299,9 @@ static const char *const way_name[4] = { "right", "up", "left", "down" };
 // (HANG), and the least from a branch to the next or to what continues
 // past them (STEP); the labels widen it.  FAR is as far as a part is
 // pushed to find room.
+// How far across its pin a ground or chassis narrowed to its pin's band
+// reaches, in grid units, either way.
+#define NARROW 0.4
 enum { FIRST = 2, HANG = 3, STEP = 2, BESIDE_OFF = 3, OF_GAP = 2, FAR = 80 };
 enum { PAIR_GAP = 2 }; // Between parts in parallel, in grid units.
 // The gap out from the line of two pins past which a thing is not one
@@ -6473,6 +6476,91 @@ static void stand_aside(struct reader *rd, size_t i)
 
 // Places the flag of pin i past the branches of its pin; aside, if its
 // way out is taken.
+// The device of flag device t drawn narrowed across its pin to keep
+// within a unit, its pin's band: made once and kept with the library's
+// devices; t itself if it draws other than lines or already keeps so.
+static struct sch_device *narrow_flag(struct reader *rd, struct sch_device *t)
+{
+	const struct sch_shape *o = t->shape;
+	struct sch_shape *sh = NULL;
+	struct sch_device *d = NULL;
+	double half = 0;
+	double k = 0;
+
+	for (size_t i = 0; i < o->ndraw; i++) {
+		if (o->draw[i].kind == SCH_CIRCLE ||
+		    o->draw[i].kind == SCH_DISK) {
+			return t;
+		}
+		for (size_t j = 0; j < o->draw[i].n; j++) {
+			half = fmax(half, fabs(o->draw[i].xy[2 * j]));
+		}
+	}
+	if (half <= NARROW * SCH_GRID) {
+		return t;
+	}
+	for (size_t i = 0; i < rd->lib->ndev; i++) {
+		d = rd->lib->dev[i];
+		if (d != t && d->shape->pin == o->pin) {
+			return d;
+		}
+	}
+	k = NARROW * SCH_GRID / half;
+	sh = sch_alloc(sizeof *sh);
+	*sh = *o;
+	sh->draw = sch_alloc((o->ndraw + 1) * sizeof *sh->draw);
+	for (size_t i = 0; i < o->ndraw; i++) {
+		sh->draw[i] = o->draw[i];
+		sh->draw[i].xy = sch_alloc((2 * o->draw[i].n + 1) *
+					   sizeof *sh->draw[i].xy);
+		for (size_t j = 0; j < o->draw[i].n; j++) {
+			sh->draw[i].xy[2 * j] = o->draw[i].xy[2 * j] * k;
+			sh->draw[i].xy[(2 * j) + 1] =
+				o->draw[i].xy[(2 * j) + 1];
+		}
+	}
+	sh->box[0] = fmax(sh->box[0], -NARROW);
+	sh->box[2] = fmin(sh->box[2], NARROW);
+	d = sch_alloc(sizeof *d);
+	*d = *t;
+	d->shape = sh;
+	rd->lib->shape = (struct sch_shape **)grow((void *)rd->lib->shape,
+						   rd->lib->nshape,
+						   sizeof *rd->lib->shape);
+	rd->lib->shape[rd->lib->nshape++] = sh;
+	rd->lib->dev = (struct sch_device **)grow(
+		(void *)rd->lib->dev, rd->lib->ndev, sizeof *rd->lib->dev);
+	rd->lib->dev[rd->lib->ndev++] = d;
+	return d;
+}
+
+// Whether the flag of pin i is a ground or a chassis that stands at
+// the end of its own line in the column of its part's flags (grounds
+// does not hang it), by a pin a unit to either side, pointing the same
+// way, that has a flag too: it stands in the column as their T's do,
+// narrowed to its pin's band (narrow_flag), not slid out along its line
+// onto their text.
+static int in_column(struct reader *rd, size_t i)
+{
+	const struct pinrec *r = &rd->pins[i];
+	const struct sch_part *q = &rd->s->part[r->part];
+	struct sch_at at = sch_pin_at(q, r->pin);
+	int beside = 0;
+
+	if (strcmp(r->flag->flag, "ground") != 0 &&
+	    strcmp(r->flag->flag, "chassis") != 0) {
+		return 0;
+	}
+	for (size_t p = 0; p < q->dev->shape->npin; p++) {
+		struct sch_at o = sch_pin_at(q, p);
+
+		beside += o.dir == at.dir &&
+			  abs(o.x - at.x) + abs(o.y - at.y) == 1 &&
+			  rd->pins[rd->base[r->part] + p].flagpart >= 0;
+	}
+	return beside > 0;
+}
+
 static void place_flag(struct reader *rd, size_t i)
 {
 	const struct pinrec *r = &rd->pins[i];
@@ -6482,9 +6570,14 @@ static void place_flag(struct reader *rd, size_t i)
 	if (taken(rd, i)) {
 		stand_aside(rd, i);
 	}
+	if (in_column(rd, i)) {
+		f->dev = narrow_flag(rd, f->dev);
+		rd->pins[i].flag = f->dev->shape;
+	}
 	for (int off = column(rd, r->part, d); !taken(rd, i); off++) {
 		put_flag(rd, i, off);
-		if (clear(rd, f, (long)r->part) || off > r->reach + FAR) {
+		if (clear(rd, f, (long)r->part) || off > r->reach + FAR ||
+		    in_column(rd, i)) {
 			break;
 		}
 	}
