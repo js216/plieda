@@ -564,7 +564,41 @@ static void write_label(const struct sch *s, const struct sch_place *pl,
 	}
 }
 
-// Writes the part bracket of pl.
+// Whether pl is the first place of its part, of the units of one.
+static int first_place(const struct sch *s, const struct sch_place *pl)
+{
+	for (const struct sch_place *o = s->place; o < pl; o++) {
+		if (o->part == pl->part) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Writes the field records of part q: what it is, for the viewers.
+static void write_fields(const struct sch *s, const struct sch_place *pl)
+{
+	const struct sch_part *q = &s->part[pl->part];
+
+	if (q->value) {
+		printf("field %s value %s\n", q->name, q->value);
+	}
+	printf("field %s symbol %s\n", q->name, q->sym->name);
+	printf("field %s page %zu\n", q->name, pl->page + 1);
+	for (size_t i = 0; i < q->nfield; i++) {
+		printf("field %s %s %s\n", q->name, q->field[2 * i],
+		       q->field[(2 * i) + 1]);
+	}
+	if (q->dnp) {
+		printf("field %s dnp yes\n", q->name);
+	}
+	if (q->nobom) {
+		printf("field %s bom no\n", q->name);
+	}
+}
+
+// Writes the part bracket of pl, the field records with the part's
+// first place alone.
 static void write_part(const struct sch *s, const struct sch_place *pl)
 {
 	const struct sch_part *q = &s->part[pl->part];
@@ -577,20 +611,8 @@ static void write_part(const struct sch *s, const struct sch_place *pl)
 	printf("part %s %s\n", q->name, ref);
 	printf("name %s %.3f %.3f %.3f %.3f\n", q->name, b[0] - 2, b[1] - 2,
 	       b[2] + 2, b[3] + 2);
-	if (q->value) {
-		printf("field %s value %s\n", q->name, q->value);
-	}
-	printf("field %s symbol %s\n", q->name, y->name);
-	printf("field %s page %zu\n", q->name, pl->page + 1);
-	for (size_t i = 0; i < q->nfield; i++) {
-		printf("field %s %s %s\n", q->name, q->field[2 * i],
-		       q->field[(2 * i) + 1]);
-	}
-	if (q->dnp) {
-		printf("field %s dnp yes\n", q->name);
-	}
-	if (q->nobom) {
-		printf("field %s bom no\n", q->name);
+	if (first_place(s, pl)) {
+		write_fields(s, pl);
 	}
 	write_drawing(y, pl);
 	if (q->dnp) {
