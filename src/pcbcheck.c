@@ -3630,10 +3630,10 @@ static void relax(const struct check *ck, size_t u, double *d, size_t *prev)
 }
 
 // The node of the graph nearest node src, by Dijkstra's method, that is
-// a pad of another part than q, or (vias set) a via, or -1; prev the
-// node before each.
+// node to (to not -1), else a pad of another part than q, or (vias set)
+// a via, or -1; prev the node before each.
 static size_t nearest_end(const struct check *ck, size_t src, size_t q,
-			  int vias, size_t *prev)
+			  int vias, size_t to, size_t *prev)
 {
 	double *d = pcb_alloc(ck->nnodes * sizeof *d);
 	char *done = pcb_alloc(ck->nnodes);
@@ -3651,9 +3651,12 @@ static size_t nearest_end(const struct check *ck, size_t src, size_t q,
 			break;
 		}
 		done[u] = 1;
-		if (u != src && ((vias && ck->nodes[u].via) ||
-				 (ck->nodes[u].part >= 0 &&
-				  ck->nodes[u].part != (long)q))) {
+		if (u != src &&
+		    (to != (size_t)-1 ?
+			     u == to :
+			     (vias && ck->nodes[u].via) ||
+				     (ck->nodes[u].part >= 0 &&
+				      ck->nodes[u].part != (long)q))) {
 			goal = u;
 			break;
 		}
@@ -3678,19 +3681,25 @@ static size_t node_of(const struct check *ck, struct pcb_end at)
 	return src;
 }
 
-// The shortest copper of net n from pad at to the nearest pad of another
-// part or via of the net: its points, from the far end to the pad, into
-// *path; their number, 0 if there is none.
-static size_t reach(struct check *ck, int n, struct pcb_end at, double **path)
+// The shortest copper of net n from pad at to pad to where to names one
+// (its part not -1), else to the nearest pad of another part or via of
+// the net: its points, from the far end to the pad, into *path; their
+// number, 0 if there is none.
+static size_t reach(struct check *ck, int n, struct pcb_end at,
+		    struct pcb_end to, double **path)
 {
 	size_t src = (size_t)-1;
+	size_t dst = (size_t)-1;
 	size_t m = 0;
 
 	net_graph(ck, n);
 	src = node_of(ck, at);
-	if (src != (size_t)-1) {
+	if (to.part != (size_t)-1) {
+		dst = node_of(ck, to);
+	}
+	if (src != (size_t)-1 && (to.part == (size_t)-1 || dst != (size_t)-1)) {
 		size_t *prev = pcb_alloc(ck->nnodes * sizeof *prev);
-		size_t goal = nearest_end(ck, src, at.part, 1, prev);
+		size_t goal = nearest_end(ck, src, at.part, 1, dst, prev);
 
 		if (goal != (size_t)-1) {
 			*path = pcb_alloc(2 * (ck->nnodes + 1) * sizeof **path);
@@ -3705,58 +3714,279 @@ static size_t reach(struct check *ck, int n, struct pcb_end at, double **path)
 	return m;
 }
 
+// The pad of part q on net n nearest pad at (its center), or one of no
+// part ((size_t)-1) if there is none.
+static struct pcb_end nearest_pad_on(const struct pcb *b, size_t q, int n,
+				     struct pcb_end at)
+{
+	struct pcb_end e = { (size_t)-1, 0 };
+	const struct pcb_part *p = &b->part[q];
+	struct pcb_spot s;
+	double best = FAR;
+
+	pcb_spot(b, &b->part[at.part], at.pad, &s);
+	for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+		struct pcb_spot t;
+
+		if (pcb_net_of(b, q, k) != n) {
+			continue;
+		}
+		pcb_spot(b, p, k, &t);
+		if (hypot(t.x - s.x, t.y - s.y) < best) {
+			best = hypot(t.x - s.x, t.y - s.y);
+			e = (struct pcb_end){ q, k };
+		}
+	}
+	return e;
+}
+
+// Appends the points xy (n of them) to v (*m points), backward if back.
+static void put_path(double *v, size_t *m, const double *xy, size_t n, int back)
+{
+	for (size_t i = 0; i < n; i++) {
+		size_t k = back ? n - 1 - i : i;
+
+		v[2 * *m] = xy[2 * k];
+		v[(2 * *m) + 1] = xy[(2 * k) + 1];
+		(*m)++;
+	}
+}
+
+// The area the ring of the points v (m of them) winds round, each part
+// once (a loop that crosses itself counts each lobe), by the shoelace
+// over the rings of its clean set (pgon.h).
+static double enclosed(const double *v, size_t m)
+{
+	struct pg_set s = { NULL, 0, 0 };
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set c;
+	double area = 0;
+
+	pg_poly(&s, v, m);
+	c = pg_op(&s, &none, PG_UNION);
+	for (size_t r = 0; r < c.n; r++) {
+		const struct pg_ring *g = &c.r[r];
+
+		for (size_t i = 0; i < g->n; i++) {
+			const struct pg_pt *a = &g->p[i];
+			const struct pg_pt *b = &g->p[(i + 1) % g->n];
+
+			area += ((double)a->x * (double)b->y) -
+				((double)b->x * (double)a->y);
+		}
+	}
+	pg_free(&s);
+	pg_free(&c);
+	return fabs(area) / 2 * PG_UNIT * PG_UNIT;
+}
+
+// Whether net n is a rail: of class power, a supply or a ground.
+static int is_rail(const struct pcb *b, int n);
+
+// The pad of part q on a supply net (a rail, no ground) other than net
+// n nearest pad at, or one of no part ((size_t)-1) if there is none.
+static struct pcb_end other_supply(const struct pcb *b, size_t q, int n,
+				   struct pcb_end at)
+{
+	struct pcb_end e = { (size_t)-1, 0 };
+	const struct pcb_part *p = &b->part[q];
+	struct pcb_spot s;
+	double best = FAR;
+
+	pcb_spot(b, &b->part[at.part], at.pad, &s);
+	for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
+		int m = pcb_net_of(b, q, k);
+		struct pcb_spot t;
+
+		if (m == n || !is_rail(b, m) || pcb_ground(b, m)) {
+			continue;
+		}
+		pcb_spot(b, p, k, &t);
+		if (hypot(t.x - s.x, t.y - s.y) < best) {
+			best = hypot(t.x - s.x, t.y - s.y);
+			e = (struct pcb_end){ q, k };
+		}
+	}
+	return e;
+}
+
+// The decoupling capacitor of pin at, into dc; whether there is one.
+static int decap_of_pin(const struct pcb *b, struct pcb_end at,
+			struct pcb_decap *dc)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		memset(dc, 0, sizeof *dc);
+		if (pcb_decap_any(b, q, dc) && dc->pin.part == at.part &&
+		    dc->pin.pad == at.pad) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The shortest copper of net n from pad at to pad to (or, to of no
+// part, to the nearest pad of another part or via), as reach: its
+// points from the far end to pad at into *path, else pad at's center
+// alone; their number.
+static size_t reach_or_pad(struct check *ck, int n, struct pcb_end at,
+			   struct pcb_end to, double **path)
+{
+	size_t np = reach(ck, n, at, to, path);
+
+	if (!np) {
+		struct pcb_spot s;
+
+		pcb_spot(&ck->b, &ck->b.part[at.part], at.pad, &s);
+		*path = pcb_alloc(2 * sizeof **path);
+		(*path)[0] = s.x;
+		(*path)[1] = s.y;
+		np = 1;
+	}
+	return np;
+}
+
+// The copper of decoupling capacitor dc from the pin it decouples back
+// to its supply pad, into *path: the shortest of its net, else (joined
+// only through a plane) from the pin along its copper to a via or
+// another part's pad (or the pin alone), then from the end of the
+// supply pad's copper (as reach) along it to the pad; the number of
+// points, 0 where the supply pad reaches no via or pad of another part.
+static size_t supply_path(struct check *ck, const struct pcb_decap *dc,
+			  double **path)
+{
+	const struct pcb_end any = { (size_t)-1, 0 };
+	struct pcb_end sup = { dc->part, dc->pad };
+	double *a = NULL;
+	double *p = NULL;
+	size_t na = reach(ck, dc->net, sup, dc->pin, path);
+	size_t np = 0;
+	size_t m = 0;
+
+	if (na) {
+		return na;
+	}
+	na = reach(ck, dc->net, sup, any, &a);
+	if (!na) {
+		return 0;
+	}
+	np = reach_or_pad(ck, dc->net, dc->pin, any, &p);
+	*path = pcb_alloc(2 * (na + np) * sizeof **path);
+	put_path(*path, &m, p, np, 1);
+	put_path(*path, &m, a, na, 0);
+	free(a);
+	free(p);
+	return m;
+}
+
+// The loop of decoupling capacitor dc, g its ground net, sup the points
+// of its copper from its pin back to its supply pad (nsup of them),
+// into a new array (*m points); NULL where its ground pad reaches no
+// via or pad of another part.  It runs from the end of the ground pad's
+// copper along it to the capacitor, from its supply pad to its pin,
+// then through the nearest pin of that part on the ground net and that
+// pin's copper to a via or another part's pad; of a part with no pin on
+// the ground net, through its nearest pin on another supply, that pin's
+// copper to its decoupling capacitor and that capacitor's ground copper
+// (with no capacitor, as a ground pin); closed straight.
+static double *decap_loop(struct check *ck, const struct pcb_decap *dc, int g,
+			  const double *sup, size_t nsup, size_t *m)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_end any = { (size_t)-1, 0 };
+	struct pcb_end ret = nearest_pad_on(b, dc->pin.part, g, dc->pin);
+	double *path[3] = { NULL, NULL, NULL };
+	size_t np[3] = { 0, 0, 0 };
+	double *v = NULL;
+
+	np[0] = reach(ck, g, (struct pcb_end){ dc->part, 1 - dc->pad }, any,
+		      &path[0]);
+	if (!np[0]) {
+		return NULL;
+	}
+	if (ret.part != (size_t)-1) {
+		np[1] = reach_or_pad(ck, g, ret, any, &path[1]);
+	} else {
+		struct pcb_end o =
+			other_supply(b, dc->pin.part, dc->net, dc->pin);
+		struct pcb_decap oc;
+
+		if (o.part != (size_t)-1 && decap_of_pin(b, o, &oc)) {
+			np[1] = reach_or_pad(
+				ck, oc.net, o,
+				(struct pcb_end){ oc.part, oc.pad }, &path[1]);
+			np[2] = reach_or_pad(
+				ck, g, (struct pcb_end){ oc.part, 1 - oc.pad },
+				any, &path[2]);
+		} else if (o.part != (size_t)-1) {
+			np[1] = reach_or_pad(ck, pcb_net_of(b, o.part, o.pad),
+					     o, any, &path[1]);
+		}
+	}
+	v = pcb_alloc(2 * (np[0] + nsup + np[1] + np[2]) * sizeof *v);
+	*m = 0;
+	put_path(v, m, path[0], np[0], 0);
+	put_path(v, m, sup, nsup, 1);
+	put_path(v, m, path[1], np[1], 1);
+	put_path(v, m, path[2], np[2], 1);
+	for (size_t k = 0; k < 3; k++) {
+		free(path[k]);
+	}
+	return v;
+}
+
 // The loop through each part of two pins on two nets, but a net tie:
 // from each pad the shortest copper of its net to the nearest pad of
-// another part or via (a decoupling capacitor to its pin and its ground
-// via, a feedback resistor to the amplifier's two pins), closed
-// straight between those ends; its area, by the shoelace.
+// another part or via (a feedback resistor to the amplifier's two
+// pins), closed straight between those ends; its area in plan view
+// (enclosed).  A decoupling capacitor's loop (decap_loop) runs
+// through the part it decouples.
 static void loops(struct check *ck)
 {
 	for (size_t q = 0; q < ck->b.npart; q++) {
 		const struct pcb_part *p = &ck->b.part[q];
-		int n0 = 0;
-		int n1 = 0;
-		double *a = NULL;
-		double *b = NULL;
-		size_t na = 0;
-		size_t nb = 0;
+		const struct pcb_end any = { (size_t)-1, 0 };
+		struct pcb_decap dc;
+		int n[2] = { 0, 0 };
+		double *path[2] = { NULL, NULL };
+		size_t np[2] = { 0, 0 };
+		double *v = NULL;
+		size_t m = 0;
 
 		if (!p->placed || !p->fp || p->fp->npad != 2 || p->fp->ntie) {
 			continue;
 		}
-		n0 = pcb_net_of(&ck->b, q, 0);
-		n1 = pcb_net_of(&ck->b, q, 1);
-		if (n0 < 0 || n1 < 0 || n0 == n1) {
+		n[0] = pcb_net_of(&ck->b, q, 0);
+		n[1] = pcb_net_of(&ck->b, q, 1);
+		if (n[0] < 0 || n[1] < 0 || n[0] == n[1]) {
 			continue;
 		}
-		na = reach(ck, n0, (struct pcb_end){ q, 0 }, &a);
-		nb = reach(ck, n1, (struct pcb_end){ q, 1 }, &b);
-		if (na && nb) {
-			// a runs from its far end to pad 0, b from its far end to
-			// pad 1: a, then b backward, closes the loop.
-			double *v = pcb_alloc(2 * (na + nb) * sizeof *v);
-			const size_t m = na + nb;
-			double area = 0;
-
-			memcpy(v, a, 2 * na * sizeof *v);
-			for (size_t i = 0; i < nb; i++) {
-				v[2 * (na + i)] = b[2 * (nb - 1 - i)];
-				v[(2 * (na + i)) + 1] =
-					b[(2 * (nb - 1 - i)) + 1];
-			}
-			for (size_t i = 0; i < m; i++) {
-				size_t j = (i + 1) % m;
-
-				area += (v[2 * i] * v[(2 * j) + 1]) -
-					(v[2 * j] * v[(2 * i) + 1]);
-			}
-			printf("loop %s %s %s %s %.3f\n", p->name, pcb_ref(p),
-			       ck->b.net[n0].name, ck->b.net[n1].name,
-			       fabs(area) / 2);
-			free(v);
+		memset(&dc, 0, sizeof dc);
+		if (pcb_decap_any(&ck->b, q, &dc)) {
+			np[dc.pad] = supply_path(ck, &dc, &path[dc.pad]);
 		}
-		free(a);
-		free(b);
+		if (np[dc.pad]) {
+			v = decap_loop(ck, &dc, n[1 - dc.pad], path[dc.pad],
+				       np[dc.pad], &m);
+		} else {
+			for (size_t k = 0; k < 2; k++) {
+				np[k] = reach(ck, n[k],
+					      (struct pcb_end){ q, k }, any,
+					      &path[k]);
+			}
+		}
+		if (!v && np[0] && np[1]) {
+			v = pcb_alloc(2 * (np[0] + np[1]) * sizeof *v);
+			put_path(v, &m, path[0], np[0], 0);
+			put_path(v, &m, path[1], np[1], 1);
+		}
+		if (v) {
+			printf("loop %s %s %s %s %.3f\n", p->name, pcb_ref(p),
+			       ck->b.net[n[0]].name, ck->b.net[n[1]].name,
+			       enclosed(v, m));
+		}
+		free(v);
+		free(path[0]);
+		free(path[1]);
 	}
 }
 
@@ -3803,7 +4033,7 @@ static long first_part(struct check *ck, const struct pcb_decap *dc)
 		return -1;
 	}
 	prev = pcb_alloc(ck->nnodes * sizeof *prev);
-	goal = nearest_end(ck, src, dc->pin.part, 0, prev);
+	goal = nearest_end(ck, src, dc->pin.part, 0, (size_t)-1, prev);
 	free(prev);
 	return goal == (size_t)-1 ? -1 : ck->nodes[goal].part;
 }

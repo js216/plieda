@@ -123,8 +123,16 @@ finds a group's lines; parts by name and designator (ch1.gain.rf
 (R401)); source faults on stderr.
 .PP
 .B \-l
-prints track length and vias per net, and the current loop area of each
-two-pin part on two nets;
+prints track length and vias per net, and the current loop area, in
+plan view (each lobe of a loop that crosses itself counted), of each
+two-pin part on two nets: from each pad along its copper to the nearest
+pad of another part or via, closed straight; of a decoupling capacitor
+(or a capacitor whose reference is C and a number), from its supply pad
+by its copper (or, joined only by a plane, by its via and the pin's) to
+its pin, then the nearest pin of that part on its other net (with none,
+its nearest pin on another supply and that pin's decoupling capacitor)
+and that pin's copper to a via or another part's pad (or that pin
+alone), back to its other pad;
 .B \-r
 the free room round each courtyard, out to 5 mm, for choosing a ref:
 .PP
