@@ -164,6 +164,10 @@
 // costs more than along it, in mm: so a track crosses a long side only
 // where that is the shorter way by more.
 #define SIDE_COST 1.0
+// What a right angle costs more where the stub out of a pad leaves no
+// room for its cut (nocut), in track widths: more than the run moved
+// out by the shortest legs (MITER_SHORT) lengthens the track.
+#define NOCUT_COST 1.0
 enum {
 	WIN = 256, // The side of the window of the router, in cells: 12.8 mm.
 	MARGIN = 24, // Cells between a section's ends and the window's sides.
@@ -223,8 +227,7 @@ enum {
 #define MITER_SQUARE 1e-3
 // How much longer, in legs of its cut, a track may get by a run moved
 // out to cut a corner it leaves square (push_cut): the most a move
-// takes, of a run turning back; none on a loop (in_loop), whose area
-// it would grow.
+// takes, of a run turning back.
 #define MITER_PUSH 1.42
 // What a leg of a cut tried shrinks by, when a longer one does not fit
 // with a run moved (push_cut).
@@ -364,6 +367,11 @@ struct router {
 	unsigned char okway[WIN * WIN];
 	unsigned char side[WIN * WIN]; // Of okway, the ways across a length.
 	unsigned char stub[WIN * WIN];
+	// The cells past those of stub, nearer than the shortest legs of a
+	// cut on (MITER_SHORT widths), where a right angle has no room for
+	// its cut but by a longer track (pcb(5) Shape): what a right angle
+	// there costs more, in cells (NOCUT_COST).
+	unsigned char nocut[WIN * WIN];
 	// The cells a connection may leave its first end at and end at its
 	// second: a point, or along a long pad.
 	unsigned char ga[WIN * WIN];
@@ -1396,18 +1404,22 @@ static void mark_pad(const struct router *rt, unsigned char *in,
 // nearer than w past its edge, where the track may not turn: so the
 // run that crosses its edge goes along an axis and on straight past it
 // by w; inside the pad, legs join its end to the pad's point
-// (end_legs).
+// (end_legs); and in nocut the cells past those by MITER_SHORT w, with
+// the cost of a right angle there.
 static void mark_square(struct router *rt, const struct pcb_spot *s, double w)
 {
 	double r = w - (PCB_SQUARE / 2);
+	double rc = r + (MITER_SHORT * w); // Past the band of nocut.
 
 	if (!s) {
 		return;
 	}
-	int i0 = down_int((s->x - (s->w / 2) - r - rt->ox) / rt->cell) - rt->x0;
-	int i1 = up_int((s->x + (s->w / 2) + r - rt->ox) / rt->cell) - rt->x0;
-	int j0 = down_int((s->y - (s->h / 2) - r - rt->oy) / rt->cell) - rt->y0;
-	int j1 = up_int((s->y + (s->h / 2) + r - rt->oy) / rt->cell) - rt->y0;
+	int i0 =
+		down_int((s->x - (s->w / 2) - rc - rt->ox) / rt->cell) - rt->x0;
+	int i1 = up_int((s->x + (s->w / 2) + rc - rt->ox) / rt->cell) - rt->x0;
+	int j0 =
+		down_int((s->y - (s->h / 2) - rc - rt->oy) / rt->cell) - rt->y0;
+	int j1 = up_int((s->y + (s->h / 2) + rc - rt->oy) / rt->cell) - rt->y0;
 
 	for (int j = j0 < 0 ? 0 : j0; j <= j1 && j < WIN; j++) {
 		for (int i = i0 < 0 ? 0 : i0; i <= i1 && i < WIN; i++) {
@@ -1430,6 +1442,9 @@ static void mark_square(struct router *rt, const struct pcb_spot *s, double w)
 			}
 			if (d < r) {
 				rt->stub[c] = 1;
+			} else if (d < rc) {
+				rt->nocut[c] = (unsigned char)fmin(
+					ceil(NOCUT_COST * w / rt->cell), 255);
 			}
 		}
 	}
@@ -1759,6 +1774,7 @@ static void new_search(struct router *rt)
 	memset(rt->okway, 0, sizeof rt->okway);
 	memset(rt->side, 0, sizeof rt->side);
 	memset(rt->stub, 0, sizeof rt->stub);
+	memset(rt->nocut, 0, sizeof rt->nocut);
 	rt->tb[0] = rt->tb[1] = WIN;
 	rt->tb[2] = rt->tb[3] = -1;
 	rt->aims = NULL;
@@ -1928,6 +1944,11 @@ static void expand(struct router *rt, int s)
 		       tee_cost(rt, nc);
 		if (rt->cross[nc]) {
 			to.c += CROSS_COST;
+		}
+		// A right angle with no room for its cut (nocut): as dear
+		// as the way round by legs that fit.
+		if (turn == 2 && rt->nocut[c]) {
+			to.c += rt->nocut[c];
 		}
 		// Across a long pad's side, out of it or into it.
 		if ((side_way(rt, c, nd) && !rt->okway[nc]) ||
@@ -10338,10 +10359,9 @@ static void step_to(const double b[2], const double d[2], double x[2])
 // by leg along the run before it, the run after that taking up the
 // move (back: the same the other way along the track).  The cut and
 // the moved run must keep every rule (span_ok), the track no more than
-// MITER_PUSH legs longer, or with tight set no longer.  Returns whether
-// it did.
+// MITER_PUSH legs longer.  Returns whether it did.
 static int push_cut(struct router *rt, struct miter *mt, size_t k, int back,
-		    double leg, int tight)
+		    double leg)
 {
 	size_t n = mt->n;
 	size_t kk = back ? n - 1 - k : k; // k seen from the end walked from
@@ -10390,45 +10410,16 @@ static int push_cut(struct router *rt, struct miter *mt, size_t k, int back,
 		q[2 * o] = r[0];
 		q[(2 * o) + 1] = r[1];
 	}
-	mt->slack = tight ? 0 : MITER_PUSH * leg;
+	mt->slack = MITER_PUSH * leg;
 	ok = back ? span_ok(rt, mt, k - 2, k, q, 4) :
 		    span_ok(rt, mt, k, k + 2, q, 4);
 	mt->slack = 0;
 	return ok;
 }
 
-// Whether connection l joins a pad of a part of two pads on two nets,
-// not a net tie: its copper is of the current loop through the part
-// (pcbcheck(1) -l).
-static int in_loop(const struct router *rt, long l)
-{
-	int in = 0;
-
-	for (size_t q = 0; !in && l >= 0 && q < rt->b.npart; q++) {
-		const struct pcb_part *p = &rt->b.part[q];
-		int n0 = 0;
-		int n1 = 0;
-
-		if (!p->placed || !p->fp || p->fp->npad != 2 || p->fp->ntie) {
-			continue;
-		}
-		n0 = pcb_net_of(&rt->b, q, 0);
-		n1 = pcb_net_of(&rt->b, q, 1);
-		for (size_t k = 0; n0 >= 0 && n1 >= 0 && n0 != n1 && k < 2;
-		     k++) {
-			char *pkey = pcb_pad_key(&rt->b, q, k);
-
-			in |= !strcmp(pkey, rt->b.link[l].a) ||
-			      !strcmp(pkey, rt->b.link[l].b);
-			free(pkey);
-		}
-	}
-	return in;
-}
-
 // Cuts each corner of track i at right angles left by miter_track, the
-// last first, by moving a run out (push_cut, the track no longer where
-// it is of a loop, in_loop): the legs the longest that fit up to
+// last first, by moving a run out (push_cut): the legs the longest
+// that fit up to
 // MITER_LONG track widths and the room the run moved leaves (run_room,
 // for the cut of its other corner too, which is left to miter_track),
 // shrinking by MITER_SHRINK down to MITER_SHORT; returns the corners
@@ -10441,7 +10432,6 @@ static size_t push_track(struct router *rt, const struct net_pads *np, size_t i,
 	size_t cut = 0;
 	double hi = MITER_LONG * t->w;
 	double lo = MITER_SHORT * t->w;
-	int tight = -1; // Whether of a loop, not yet known (-1).
 
 	if (t->n < 4) {
 		return 0;
@@ -10454,9 +10444,6 @@ static size_t push_track(struct router *rt, const struct net_pads *np, size_t i,
 		    !point_free(rt, &mt, mt.p + (2 * k), 0)) {
 			continue;
 		}
-		if (tight < 0) {
-			tight = in_loop(rt, t->link);
-		}
 		for (int back = 0; !done && back < 2; back++) {
 			double room =
 				run_room(mt.p, mt.n, k, back ? k - 1 : k + 1);
@@ -10465,7 +10452,7 @@ static size_t push_track(struct router *rt, const struct net_pads *np, size_t i,
 			     !done && leg > lo - SAME;
 			     leg = leg > lo ? fmax(lo, leg * MITER_SHRINK) :
 					      0) {
-				done = push_cut(rt, &mt, k, back, leg, tight);
+				done = push_cut(rt, &mt, k, back, leg);
 			}
 			// The corner the moved run ends at is the next
 			// one: it is cut in place, after (miter_track).
@@ -10489,7 +10476,7 @@ static size_t push_track(struct router *rt, const struct net_pads *np, size_t i,
 // Cuts anew each cut of a corner of track i (a run at 45 degrees between
 // two at right angles) whose legs are not those concentric with the
 // cut inside it (concentric_leg, to MITER_STEP widths), where that
-// fits (span_ok; the track no longer where it is of a loop, in_loop);
+// fits (span_ok);
 // returns the cuts laid anew.
 static size_t recut_track(struct router *rt, const struct net_pads *np,
 			  size_t i, int edge)
@@ -10538,9 +10525,7 @@ static size_t recut_track(struct router *rt, const struct net_pads *np,
 			q[4 + e] = v[e] + (round(u[2 + e] * to * LAYOUT_UNITS) /
 					   LAYOUT_UNITS);
 		}
-		mt.slack = in_loop(rt, t->link) ?
-				   0 :
-				   fmax(0, (2 - sqrt(2)) * (leg - to));
+		mt.slack = fmax(0, (2 - sqrt(2)) * (leg - to));
 		cut += (size_t)span_ok(rt, &mt, j - 1, j + 2, q, 4);
 		mt.slack = 0;
 	}
