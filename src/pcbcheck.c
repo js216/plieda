@@ -48,7 +48,9 @@
 //   way in to its own pad (way_in); a fiducial's pad nearer the edge
 //   than rule fidedge (fiducials); a courtyard of a part on the
 //   surface nearer that of a through-hole connector than rule conngap
-//   (connectors); a hot pad with too few vias under it (hot_pads);
+//   (connectors); a hot pad with too few vias under it (hot_pads); a
+//   polarized part whose footprint's silkscreen marks no way round
+//   (polarity);
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
@@ -3681,6 +3683,236 @@ static void untested(const struct check *ck)
 	free((void *)what);
 }
 
+#define MARK_EPS 0.001 // Points of a footprint this near are one, in mm.
+
+// Turns the point (*x, *y) by t quarter turns counterclockwise about
+// (cx, cy).
+static void quarter(double cx, double cy, int t, double *x, double *y)
+{
+	double dx = *x - cx;
+	double dy = *y - cy;
+
+	for (int i = 0; i < t; i++) {
+		double k = dx;
+
+		dx = -dy;
+		dy = k;
+	}
+	*x = cx + dx;
+	*y = cy + dy;
+}
+
+static int same_pt(double ax, double ay, double bx, double by)
+{
+	return fabs(ax - bx) < MARK_EPS && fabs(ay - by) < MARK_EPS;
+}
+
+// The pad of f that pad k falls on, turned by t quarter turns about
+// (cx, cy), alike in shape, size and drill; npad if none.
+static size_t pad_onto(const struct fp *f, size_t k, int t, double cx,
+		       double cy)
+{
+	const struct fp_pad *a = &f->pad[k];
+	double x = a->x;
+	double y = a->y;
+	double w = t % 2 ? a->h : a->w;
+	double h = t % 2 ? a->w : a->h;
+
+	quarter(cx, cy, t, &x, &y);
+	for (size_t m = 0; m < f->npad; m++) {
+		const struct fp_pad *c = &f->pad[m];
+
+		if (c->shape == a->shape && c->hole == a->hole &&
+		    fabs(c->drill - a->drill) < MARK_EPS &&
+		    same_pt(c->x, c->y, x, y) && same_pt(c->w, c->h, w, h)) {
+			return m;
+		}
+	}
+	return f->npad;
+}
+
+// Whether unplated hole k of f, turned by t quarter turns about
+// (cx, cy), falls on one alike.
+static int npth_onto(const struct fp *f, size_t k, int t, double cx, double cy)
+{
+	double x = f->npth[k].x;
+	double y = f->npth[k].y;
+
+	quarter(cx, cy, t, &x, &y);
+	for (size_t m = 0; m < f->nnpth; m++) {
+		if (fabs(f->npth[m].drill - f->npth[k].drill) < MARK_EPS &&
+		    same_pt(f->npth[m].x, f->npth[m].y, x, y)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether the silk line segment of width w from (ax, ay) to (bx, by),
+// turned by t quarter turns about (cx, cy), falls on one of f alike.
+static int seg_onto(const struct fp *f, double w, double ax, double ay,
+		    double bx, double by, int t, double cx, double cy)
+{
+	quarter(cx, cy, t, &ax, &ay);
+	quarter(cx, cy, t, &bx, &by);
+	for (size_t i = 0; i < f->nsilk; i++) {
+		const struct fp_line *l = &f->silk[i];
+
+		for (size_t j = 0; fabs(l->w - w) < MARK_EPS && j + 1 < l->n;
+		     j++) {
+			const double *s = &l->xy[2 * j];
+
+			if ((same_pt(s[0], s[1], ax, ay) &&
+			     same_pt(s[2], s[3], bx, by)) ||
+			    (same_pt(s[0], s[1], bx, by) &&
+			     same_pt(s[2], s[3], ax, ay))) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether the point (x, y), turned by t quarter turns about (cx, cy),
+// falls on a corner of a silk fill of f.
+static int corner_onto(const struct fp *f, double x, double y, int t, double cx,
+		       double cy)
+{
+	quarter(cx, cy, t, &x, &y);
+	for (size_t i = 0; i < f->nfill; i++) {
+		const struct fp_fill *l = &f->fill[i];
+
+		for (size_t j = 0; j < l->at[l->nring]; j++) {
+			if (same_pt(l->xy[2 * j], l->xy[(2 * j) + 1], x, y)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether the silkscreen of f, its lines and fills, turned by t quarter
+// turns about (cx, cy), falls on itself.
+static int silk_onto(const struct fp *f, int t, double cx, double cy)
+{
+	for (size_t i = 0; i < f->nsilk; i++) {
+		const struct fp_line *l = &f->silk[i];
+
+		for (size_t j = 0; j + 1 < l->n; j++) {
+			const double *s = &l->xy[2 * j];
+
+			if (!seg_onto(f, l->w, s[0], s[1], s[2], s[3], t, cx,
+				      cy)) {
+				return 0;
+			}
+		}
+	}
+	for (size_t i = 0; i < f->nfill; i++) {
+		const struct fp_fill *l = &f->fill[i];
+
+		for (size_t j = 0; j < l->at[l->nring]; j++) {
+			if (!corner_onto(f, l->xy[2 * j], l->xy[(2 * j) + 1], t,
+					 cx, cy)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// Whether pins a and c of part p may trade: its netlist swap list
+// holds both.
+static int may_trade(const struct pcb_part *p, const char *a, const char *c)
+{
+	return p->swap && lists(p->swap, a) && lists(p->swap, c);
+}
+
+// Whether part p is polarized: two of its pads of pins that may not
+// trade.
+static int polarized(const struct pcb_part *p)
+{
+	const struct fp *f = p->fp;
+
+	for (size_t k = 0; k < f->npad; k++) {
+		for (size_t m = k + 1; m < f->npad; m++) {
+			if (strcmp(f->pad[k].name, f->pad[m].name) != 0 &&
+			    !may_trade(p, f->pad[k].name, f->pad[m].name)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// The quarter turns, 1 to 3, about (cx, cy) that bring the pads and
+// unplated holes of part p's footprint onto themselves, a pad onto one
+// of a pin that may not trade with its own, and the silkscreen onto
+// itself: the first, or 0 for none.
+static int unmarked_turn(const struct pcb_part *p, double cx, double cy)
+{
+	const struct fp *f = p->fp;
+
+	for (int t = 1; t < 4; t++) {
+		int onto = 1;
+		int moved = 0;
+
+		for (size_t k = 0; onto && k < f->npad; k++) {
+			size_t m = pad_onto(f, k, t, cx, cy);
+
+			onto = m < f->npad;
+			moved = moved ||
+				(onto &&
+				 strcmp(f->pad[k].name, f->pad[m].name) != 0 &&
+				 !may_trade(p, f->pad[k].name, f->pad[m].name));
+		}
+		for (size_t k = 0; onto && k < f->nnpth; k++) {
+			onto = npth_onto(f, k, t, cx, cy);
+		}
+		if (onto && moved && silk_onto(f, t, cx, cy)) {
+			return t;
+		}
+	}
+	return 0;
+}
+
+// Tells each polarized part placed by assembly (its footprint not cpl
+// no) whose footprint's silkscreen marks no polarity: none, or one that
+// a turn bringing its pads onto themselves, a pin onto another, brings
+// onto itself.
+static void polarity(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		const struct fp *f = p->fp;
+		double cx = 0;
+		double cy = 0;
+		int t = 0;
+
+		if (!p->placed || f->nocpl || !polarized(p)) {
+			continue;
+		}
+		for (size_t k = 0; k < f->npad; k++) {
+			cx += f->pad[k].x / (double)f->npad;
+			cy += f->pad[k].y / (double)f->npad;
+		}
+		if (!f->nsilk && !f->nfill) {
+			fault(ck, p->line, p->x, p->y,
+			      "%s (%s) is polarized, but its footprint %s has "
+			      "no silkscreen to mark it",
+			      p->name, pcb_ref(p), f->name);
+		} else if ((t = unmarked_turn(p, cx, cy)) != 0) {
+			fault(ck, p->line, p->x, p->y,
+			      "%s (%s) is polarized, but the silkscreen of its "
+			      "footprint %s marks no way round: turned %d "
+			      "degrees, its pads and silkscreen fall on "
+			      "themselves",
+			      p->name, pcb_ref(p), f->name, 90 * t);
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
@@ -3729,6 +3961,7 @@ int main(int argc, char **argv)
 	fiducials(&ck);
 	connectors(&ck);
 	hot_pads(&ck);
+	polarity(&ck);
 	silk(&ck);
 	untested(&ck);
 	if (lens) {

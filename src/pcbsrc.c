@@ -833,6 +833,8 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 			off = !strcmp(w[i + 1], "no");
 		} else if (!strcmp(w[i], "untested")) {
 			set_word(&q.untested, w[i + 1]);
+		} else if (!strcmp(w[i], "swap")) {
+			set_word(&q.swap, w[i + 1]);
 		}
 	}
 	if (off) {
@@ -1972,6 +1974,7 @@ static void free_part(struct pcb_part *q)
 	free(q->value);
 	free(q->fpname);
 	free(q->untested);
+	free(q->swap);
 	for (size_t k = 0; k < 2 * q->nfield; k++) {
 		free(q->field[k]);
 	}

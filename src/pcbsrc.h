@@ -120,6 +120,7 @@ struct fp {
 struct pcb_part {
 	char *name, *ref, *type, *value, *fpname;
 	char *untested; // Its netlist key untested, or NULL.
+	char *swap; // Its netlist key swap, pins that may trade, or NULL.
 	char **field;
 	size_t nfield;
 	size_t seq; // Its place among the part records of the netlist.

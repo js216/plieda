@@ -196,6 +196,21 @@ has a via under it for each whole square of rule hotpitch in its area,
 and at least one: a via of its net, or a plated hole of its pin or its
 net, whose middle lies in the pad.
 .PP
+A part is polarized where two of its pads are of pins that may not
+trade (that the netlist's swap key does not hold both of).
+A polarized part placed by assembly (its footprint not cpl no) has a
+footprint whose silkscreen marks its way round: it has silkscreen, and
+no turn of 90, 180 or 270 degrees about the middle of its pads (the
+mean of their centres) that brings every pad onto one alike (in shape,
+size and drill, and the unplated holes so too), some pad onto one of a
+pin that may not trade with its own, brings the silkscreen onto itself
+too, every segment of its lines onto one of the same width and every
+corner of its fills onto a corner of a fill, points within 0.001 mm
+one.
+A pin 1 land of its own shape, or pads no such turn brings onto
+themselves, so mark the way round in copper; then any silkscreen will
+do.
+.PP
 A pad is on the net the netlist gives its pin: a pin REF.N is every pad
 of the footprint named N.
 A pin of the netlist the footprint has no pad of, and a pad of a part
