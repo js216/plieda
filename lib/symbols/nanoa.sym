@@ -1,0 +1,41 @@
+# nanoa.sym -- The Arduino Nano's analog side: a 1x15 socket, 2.54 mm
+# pitch, its pins down the right side, 1 at the top.
+status untested
+prefix J
+pin VIN 4 7 r number 1
+pin GND 4 6 r number 2
+pin RST 4 5 r number 3
+pin 5V 4 4 r number 4
+pin A7 4 3 r number 5
+pin A6 4 2 r number 6
+pin A5 4 1 r number 7
+pin A4 4 0 r number 8
+pin A3 4 -1 r number 9
+pin A2 4 -2 r number 10
+pin A1 4 -3 r number 11
+pin A0 4 -4 r number 12
+pin AREF 4 -5 r number 13
+pin 3V3 4 -6 r number 14
+pin D13 4 -7 r number 15
+box -2 -8 2 8
+side above
+width 0.75
+loop -14.4 -57.6 14.4 -57.6 14.4 57.6 -14.4 57.6
+width 0.5
+line 28.8 50.4 14.4 50.4
+line 28.8 43.2 14.4 43.2
+line 28.8 36 14.4 36
+line 28.8 28.8 14.4 28.8
+line 28.8 21.6 14.4 21.6
+line 28.8 14.4 14.4 14.4
+line 28.8 7.2 14.4 7.2
+line 28.8 0 14.4 0
+line 28.8 -7.2 14.4 -7.2
+line 28.8 -14.4 14.4 -14.4
+line 28.8 -21.6 14.4 -21.6
+line 28.8 -28.8 14.4 -28.8
+line 28.8 -36 14.4 -36
+line 28.8 -43.2 14.4 -43.2
+line 28.8 -50.4 14.4 -50.4
+names
+numbers

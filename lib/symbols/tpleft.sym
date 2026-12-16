@@ -1,0 +1,9 @@
+# tpleft.sym -- A test point at the end of a line that comes from the
+# left: a ring, its lead out to the left
+status untested
+prefix TP
+pin 1 -2 0 l
+box -1 -0.6 1 0.6
+side above
+line -3.6 0 -14.4 0
+circle 0 0 3.6

@@ -1,0 +1,13 @@
+# dcap.sym -- A capacitor with short leads, for the rows of decoupling
+# capacitors: two plates, one unit of lead each way
+status untested
+prefix C
+pin 1 0 1 u
+pin 2 0 -1 d
+box -0.65 -0.9 0.65 0.9
+side right
+swap 1 2
+line 0 7.2 0 1.5
+line 0 -1.5 0 -7.2
+line -4.3 1.5 4.3 1.5
+line -4.3 -1.5 4.3 -1.5

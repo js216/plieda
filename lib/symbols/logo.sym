@@ -1,0 +1,8 @@
+# logo.sym -- A logo on the board's silkscreen: no pins, not on the bill
+# of materials, drawn as a small box with an L in it
+status untested
+prefix LOGO
+box -1 -0.7 1 0.7
+side right
+loop -7.2 -5.04 7.2 -5.04 7.2 5.04 -7.2 5.04
+line -2.2 2.6 -2.2 -2.6 2.2 -2.6

@@ -1,0 +1,7 @@
+# pcb.sym -- the bare printed circuit board, a line of the bill of
+# materials only: no pins, nothing placed or drawn but its text
+status untested
+prefix PCB
+box -1 -1 1 1
+side right
+board no

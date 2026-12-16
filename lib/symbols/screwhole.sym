@@ -1,0 +1,10 @@
+# screwhole.sym -- a plated hole for a heat sink screw: drawn as mhole,
+# a kind of its own for its footprint
+status untested
+prefix H
+pin 1 0 -1 d
+box -0.8 -0.8 0.8 0.8
+side right
+circle 0 0 4.3
+circle 0 0 2
+line 0 -4.3 0 -7.2

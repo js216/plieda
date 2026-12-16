@@ -1,0 +1,11 @@
+# heatsink.sym -- A heat sink: no pins; a board part for its silk outline
+status untested
+prefix HS
+box -1 -1 1 1
+side right
+width 0.75
+loop -7.2 -7.2 7.2 -7.2 7.2 7.2 -7.2 7.2
+width 0.5
+line -7.2 -3.6 7.2 -3.6
+line -7.2 0 7.2 0
+line -7.2 3.6 7.2 3.6
