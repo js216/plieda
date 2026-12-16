@@ -1,0 +1,111 @@
+'\" t
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" plieda.7 -- The programs and files of PliEDA
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PLIEDA 7
+.SH NAME
+plieda \- schematics and printed circuit boards from text: the
+programs, the files and the way between them
+.SH DESCRIPTION
+PliEDA draws a schematic and makes a board's fab files from text
+sources.
+Nothing is placed or routed by the programs: each source says where
+each thing stands, and the programs draw, list and check it.
+.SH PROGRAMS
+.TS
+l l l.
+schdraw	draw a schematic, as vectors	schdraw(1)
+schview	show a schematic's drawing	schview(1)
+schnet	write the netlist of a schematic	schnet(1)
+schgroups	print its groups, layout notes, revision	schnet(1)
+schcheck	check a netlist	schcheck(1)
+netdiff	compare two netlists	schnet(1)
+pcbcheck	check a board against netlist and rules	pcbcheck(1)
+pcbgerber	write Gerber and drill files	pcbgerber(1)
+pcbbom	write the bill of materials	pcbgerber(1)
+pcbcpl	write the placement list	pcbgerber(1)
+pcbvec	write a board's layers, as vectors	pcbvec(1)
+pcbview	show a board's layers	pcbview(1)
+.TE
+.PP
+The programs but the viewers read a source and libraries (\-L
+.IR lib ,
+with
+.IR lib /symbols,
+.IR lib /sheets,
+.IR lib /footprints)
+and writes its output on stdout, or into the directory of
+.BR \-o .
+.PP
+A program reading or driving a viewer finds what it uses in
+.IR plieda-view (7).
+.SH FILES
+.TP
+.IB name .sch
+the schematic source,
+.IR sch (5);
+its symbols, pin tables and sheets in
+.I symbols/
+and
+.I sheets/
+beside it, then in the libraries,
+.IR schsym (5).
+.TP
+.IB name .nl
+the netlist,
+.IR netlist (5),
+as
+.B schnet
+writes it.
+.TP
+.IB name .pcb
+the board source,
+.IR pcb (5),
+which names its netlist; its footprints in
+.I footprints/
+beside it, then in the libraries,
+.IR pcbfp (5).
+.TP
+.IB file .notes\fR,\fP " " \fIfile\fP.sel
+the notes and the selection of a viewer showing
+.IR file ,
+.IR plieda-view (7).
+.TP
+.I lib/project.mk
+the standard targets of a board's Makefile,
+.IR plieda-project (7).
+.SH PIPELINE
+.nf
+name.sch \-> schdraw \-> name.vec \-> schview; PostScript, PDF
+name.sch \-> schnet \-> name.nl \-> schcheck
+name.sch \-> schgroups \-r \-> the revision for the fab's files
+name.pcb + name.nl \-> pcbcheck
+name.pcb \-> pcbgerber, pcbbom, pcbcpl \-> the fab's files
+name.pcb \-> pcbvec \-> layer files \-> pcbview; PostScript, PDF
+.fi
+.PP
+.IR plieda-project (7)
+runs it all, with
+.BR make .
+.SH DIAGNOSTICS
+Faults of a source are lines
+.IB FILE : LINE ":"
+and the fault, warnings
+.IB FILE : LINE ": warning:"
+and the text, on stderr; but
+.B pcbcheck
+and
+.B schcheck
+give their findings on stdout, and
+.B netdiff
+its differences.
+.B schdraw
+draws its faults and warnings into the drawing too, which
+.B schview
+shows.
+Exit status 1 on a fault, 0 with warnings alone; each page gives its
+own.
+.SH SEE ALSO
+schdraw(1), schview(1), schnet(1), schcheck(1), pcbcheck(1),
+pcbgerber(1), pcbvec(1), pcbview(1), sch(5), schsym(5), netlist(5),
+pcb(5), pcbfp(5), plieda-view(7), plieda-project(7)

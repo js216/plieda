@@ -22,6 +22,8 @@ descriptions.
 | pcbview   | Shows the layers of a board in a window                        |
 | vecps     | Draws vector files as pages of PostScript                      |
 
+The manual starts at plieda(7), `man/man7/plieda.7`.
+
 ### Usage
 
 1. The designer asks for one group. The agent places and routes it and
