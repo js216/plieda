@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# project.mk -- the standard targets of a board built with PliEDA
+# Copyright (c) 2026 Jakob Kastelic
+#
+# A board's Makefile sets NAME (and any variable below it wants
+# otherwise) and includes this file; plieda-project(7) is its manual.
+
+# The tree of PliEDA this file is in.
+PLIEDA ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+P := $(PLIEDA)/build
+L := -L $(PLIEDA)/lib
+
+SCH ?= $(NAME).sch
+BOARD ?= $(wildcard $(NAME).pcb)
+SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/sch_*.sheet)
+PCBSRC ?= $(BOARD) $(wildcard footprints/*)
+
+# The fields of the drawings, from the schematic.
+field = $(shell sed -n 's/^$(1) //p' $(SCH) | head -1)
+TITLE ?= $(call field,page)
+DRAWN ?= $(call field,field Drawn)
+DATE ?= $(call field,field Date)
+
+# The fab set: its files' prefix (REV is the board's revision there),
+# the sheet and pages of the board's drawing, and what goes in it.
+F ?= $(NAME)
+PCBSHEET ?= sheets/pcb_a.sheet
+PCBPAGES ?= edge.vec drill.vec \
+	top.vec:Layer=F.Cu bottom.vec:Layer=B.Cu \
+	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
+	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask
+FAB_CPL ?= yes
+FAB_NOTES ?= $(wildcard fabnotes.txt)
+
+.SILENT:
+
+# never rebuild the toolchain from here: its binaries are PliEDA's
+MAKEFLAGS += --no-builtin-rules
+.SUFFIXES:
+$(P)/%: ;
+
+all: out/$(NAME).pdf out/$(NAME).nl out/check $(if $(BOARD),fab/.done)
+
+vec: out/$(NAME).vec
+ps: out/$(NAME).ps
+pdf: out/$(NAME).pdf
+netlist: out/$(NAME).nl
+check: out/check
+
+out/$(NAME).vec: $(SCH) $(P)/schdraw $(SYM)
+	mkdir -p out
+	$(P)/schdraw $(L) $(SCH) > $@.new && mv $@.new $@ || { rm -f $@; exit 1; }
+
+out/$(NAME).nl: $(SCH) $(P)/schnet $(SYM)
+	mkdir -p out
+	$(P)/schnet $(L) $(SCH) > $@.new && mv $@.new $@
+
+out/$(NAME).ps: out/$(NAME).vec $(P)/vecps
+	$(P)/vecps -f "Title=$(TITLE)" out/$(NAME).vec > $@
+
+out/$(NAME).pdf: out/$(NAME).ps
+	ps2pdf out/$(NAME).ps $@
+
+out/check: out/$(NAME).nl $(P)/schcheck FORCE
+	$(P)/schcheck out/$(NAME).nl && touch $@
+
+view: out/$(NAME).vec
+	$(P)/schview out/$(NAME).vec
+
+# The board's check: its findings other than notes shown, all of them
+# in out/pcbcheck.out.
+PCBCHECK = $(P)/pcbcheck $(L) $(BOARD) > out/pcbcheck.out; \
+	s=$$?; grep -v ': note:' out/pcbcheck.out; exit $$s
+pcbcheck: out/$(NAME).nl
+	$(PCBCHECK)
+
+gerbers:
+	rm -rf out/gerber
+	mkdir -p out/gerber
+	$(P)/pcbgerber $(L) -n "" -o out/gerber $(BOARD)
+	rm -f out/gerber/*_Courtyard.gbr
+bom:
+	mkdir -p out
+	$(P)/pcbbom $(L) $(BOARD) > out/$(NAME)-bom.csv
+cpl:
+	mkdir -p out
+	$(P)/pcbcpl $(L) $(BOARD) > out/$(NAME)-cpl.csv
+layers:
+	rm -rf out/vec
+	mkdir -p out/vec
+	$(P)/pcbvec $(L) -o out/vec $(BOARD)
+# The layers in pcbview, the first underneath: the bottom's, the
+# copper from the bottom up, the top's, the outline and the holes.
+pcbview: layers
+	cd out/vec && $(P)/pcbview $$(for f in bottompaste bottommask \
+	    bottomcourt bottomsilk bottom in9 in8 in7 in6 in5 in4 in3 in2 in1 \
+	    top topsilk topcourt topmask toppaste edge drill; do \
+	    [ -f $$f.vec ] && echo $$f.vec; done)
+
+# fab/ is rebuilt whenever the board, its footprints, the netlist or the
+# schematic change, and only when the board's check passes; it is built
+# aside in out/fab and swapped in whole.
+fab: fab/.done
+fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
+		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
+	$(PCBCHECK)
+	rev=$$($(P)/schgroups -r $(SCH)) && \
+	$(MAKE) --no-print-directory fabset REV=$$rev
+	touch $@
+
+fabset:
+	rm -rf out/fab
+	mkdir -p out/fab/gerber
+	$(P)/pcbgerber $(L) -n "" -o out/fab/gerber $(BOARD)
+	rm -f out/fab/gerber/*_Courtyard.gbr
+	$(P)/pcbbom $(L) $(BOARD) > out/fab/$(F)-bom.csv
+	$(if $(filter yes,$(FAB_CPL)),$(P)/pcbcpl $(L) $(BOARD) > out/fab/$(F)-cpl.csv)
+	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf
+	rm -rf out/vec
+	mkdir -p out/vec
+	$(P)/pcbvec $(L) -o out/vec $(BOARD)
+	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
+	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
+	    -f View=top -f File=$(BOARD) \
+	    $(PCBPAGES) > ../pcb.ps
+	ps2pdf out/pcb.ps out/fab/$(F)-pcb.pdf
+	$(if $(FAB_NOTES),cp $(FAB_NOTES) out/fab/gerber/fab_notes.txt)
+	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
+	rm -rf fab && mv out/fab fab
+
+clean:
+	rm -rf out
+
+FORCE:
+
+.PHONY: all vec ps pdf netlist check view pcbcheck gerbers bom cpl layers \
+	pcbview fab fabset clean FORCE

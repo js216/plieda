@@ -1,0 +1,223 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" plieda-project.7 -- The standard Makefile of a board
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PLIEDA-PROJECT 7
+.SH NAME
+plieda-project \- the standard targets of a board's Makefile
+.SH SYNOPSIS
+.nf
+NAME := \fIboard\fP
+\fR[\fP\fIVARIABLE\fP = \fIvalue\fP\fR] ...\fP
+include \fIplieda\fP/lib/project.mk
+.fi
+.SH DESCRIPTION
+.I lib/project.mk
+of the PliEDA tree, included by a board's Makefile, builds the board's
+outputs from
+.IB NAME .sch
+and, if there is one,
+.IB NAME .pcb
+in the directory of the Makefile, with the programs of that tree's
+.IR build/ ,
+which it never builds.
+Generated files go in
+.IR out/ ;
+the set for the fab in
+.IR fab/ .
+Commands are not echoed: a target prints only what its programs tell.
+.SH TARGETS
+.TP
+.B all
+(the default)
+.BR pdf ,
+.BR netlist ,
+.BR check ,
+and with a board
+.BR fab .
+.TP
+.B vec
+.IB out/NAME .vec
+from
+.IR schdraw (1);
+left out on a fault.
+.TP
+.BR ps ", " pdf
+.IB out/NAME .ps
+from
+.IR vecps (1),
+titled
+.BR TITLE ,
+and
+.IB out/NAME .pdf
+from it by
+.IR ps2pdf (1).
+.TP
+.B netlist
+.IB out/NAME .nl
+from
+.IR schnet (1).
+.TP
+.B check
+.IR schcheck (1)
+of the netlist, every run;
+.I out/check
+touched when it passes.
+.TP
+.B view
+.IR schview (1)
+of
+.IB out/NAME .vec\fR.
+.TP
+.B pcbcheck
+.IR pcbcheck (1)
+of the board into
+.IR out/pcbcheck.out ;
+its lines but the notes shown; its exit status.
+.TP
+.B gerbers
+.IR out/gerber/ :
+.IR pcbgerber (1)
+with
+.B \-n
+"", the courtyards left out.
+.TP
+.BR bom ", " cpl
+.IB out/NAME -bom.csv
+from
+.IR pcbbom (1),
+.IB out/NAME -cpl.csv
+from
+.IR pcbcpl (1).
+.TP
+.B layers
+.IR out/vec/ ,
+the layers from
+.IR pcbvec (1).
+.TP
+.B pcbview
+.B layers
+shown in
+.IR pcbview (1),
+the bottom's first, the copper from the bottom up, then the top's, the
+outline and the holes.
+.TP
+.B fab
+.IR fab/ ,
+remade when the board, its footprints, the netlist or the schematic
+drawing change, and only when
+.B pcbcheck
+passes and
+.IR schgroups (1)
+.B \-r
+gives the revision
+.BR REV :
+.I gerber/
+as
+.BR gerbers ,
+with
+.B FAB_NOTES
+as
+.IR gerber/fab_notes.txt ;
+.IB F -gerber.zip
+of it;
+.IB F -bom.csv\fR,
+.IB F -cpl.csv
+(unless
+.B FAB_CPL
+is not
+.BR yes ),
+.IB F -sch.pdf
+(the schematic) and
+.IB F -pcb.pdf
+(the pages
+.B PCBPAGES
+of
+.I out/vec/
+on
+.BR PCBSHEET ,
+its title block filled with
+.BR TITLE ,
+.BR REV ,
+.BR DATE ,
+.BR DRAWN ,
+the view and the board's file).
+Built in
+.I out/fab
+and moved in place whole: a run that fails leaves
+.I fab/
+as it was.
+.TP
+.B clean
+removes
+.IR out/ .
+.SH VARIABLES
+Each is the default unless the Makefile sets it before the include.
+.TP
+.B NAME
+the board's name; no default.
+.TP
+.B PLIEDA
+the PliEDA tree: the one
+.I project.mk
+is in.
+.TP
+.BR SCH ", " BOARD
+.IB NAME .sch\fR;
+.IB NAME .pcb
+if it is there, else none, and no board targets in
+.BR all .
+.TP
+.BR SYM ", " PCBSRC
+what the drawings depend on past the source:
+.IR symbols/*.sym ,
+.IR symbols/*/* ,
+.IR sheets/sch_*.sheet ;
+the board and
+.IR footprints/* .
+.TP
+.BR TITLE ", " DRAWN ", " DATE
+the text of the schematic's first
+.BR page ,
+.B field
+.BR Drawn ,
+.B field Date
+statement.
+.TP
+.B F
+the prefix of the files of
+.IR fab/ :
+.BR NAME ;
+it may name
+.BR REV .
+.TP
+.B PCBSHEET
+.IR sheets/pcb_a.sheet .
+.TP
+.B PCBPAGES
+the pages of the board's drawing, as
+.IR vecps (1)
+.B \-b
+takes them: edge.vec drill.vec, then top and bottom copper,
+silkscreen and mask, each page naming its KiCad layer.
+.TP
+.B FAB_CPL
+.BR yes .
+.TP
+.B FAB_NOTES
+.I fabnotes.txt
+if it is there.
+.PP
+.B $(call field,\fIWORDS\fP)
+is the rest of the schematic's first line that starts with
+.IR WORDS ,
+as
+.B $(call field,field Rev)\fR.
+.SH EXAMPLES
+.nf
+NAME := power_test
+DATE = $(shell date \-d "$(call field,field Date)" +%d%b%y)
+F = $(NAME)\-rev$(REV)
+include $(HOME)/plieda/lib/project.mk
+.fi
+.SH SEE ALSO
+plieda(7), make(1)
