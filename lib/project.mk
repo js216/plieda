@@ -104,7 +104,7 @@ fab: fab/.done
 fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(PCBCHECK)
-	rev=$$($(P)/schgroups -r $(SCH)) && \
+	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev
 	touch $@
 

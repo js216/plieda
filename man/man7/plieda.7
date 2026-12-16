@@ -77,8 +77,8 @@ the standard targets of a board's Makefile,
 .SH PIPELINE
 .nf
 name.sch \-> schdraw \-> name.vec \-> schview; PostScript, PDF
-name.sch \-> schnet \-> name.nl \-> schcheck
-name.sch \-> schgroups \-r \-> the revision for the fab's files
+name.sch \-> schnet \-> name.nl \-> schcheck; its rev record is
+	the revision for the fab's files
 name.pcb + name.nl \-> pcbcheck
 name.pcb \-> pcbgerber, pcbbom, pcbcpl \-> the fab's files
 name.pcb \-> pcbvec \-> layer files \-> pcbview; PostScript, PDF
