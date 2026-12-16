@@ -2837,6 +2837,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	int a = 1; // The first file argument.
 	const char *sel = NULL;
 	const char *notes = NULL;
+	const char *res = NULL; // The instance name, if given.
 	int list = 0;
 	const char *first = NULL; // The first file.
 
@@ -2845,7 +2846,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	catch_signals();
 	(void)XSetErrorHandler(x_error);
 	(void)XSetIOErrorHandler(x_lost);
-	// The options before the files: -s FILE, -n FILE, -l.
+	// The options before the files: -s FILE, -n FILE, -name NAME, -l.
 	while (a < argc) {
 		if (!strcmp(argv[a], "-l")) {
 			list = 1;
@@ -2856,6 +2857,9 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 		} else if (a + 1 < argc && !strcmp(argv[a], "-n")) {
 			notes = argv[a + 1];
 			a += 2;
+		} else if (a + 1 < argc && !strcmp(argv[a], "-name")) {
+			res = argv[a + 1];
+			a += 2;
 		} else {
 			break;
 		}
@@ -2863,10 +2867,10 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	// -l lists the notes of -n FILE with no file of a drawing.
 	first = a < argc ? argv[a] : list ? notes : NULL;
 	if (!first || *first == '-') {
-		(void)fprintf(
-			stderr,
-			"usage: %s [-s FILE] [-n FILE] [-l] FILE.vec...\n",
-			v->name);
+		(void)fprintf(stderr,
+			      "usage: %s [-s FILE] [-n FILE] [-name NAME] [-l] "
+			      "FILE.vec...\n",
+			      v->name);
 		exit(2);
 	}
 	// The files of the selection and of the notes: as given, - for
@@ -2914,7 +2918,7 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 				(unsigned)vg->w, (unsigned)vg->h, 0, vi->depth,
 				InputOutput, vi->visual,
 				CWColormap | CWEventMask, &wa);
-	(void)snprintf(name, sizeof name, "%s", v->name);
+	(void)snprintf(name, sizeof name, "%s", res ? res : v->name);
 	(void)snprintf(cls, sizeof cls, "%c%s", v->name[0] - 'a' + 'A',
 		       v->name + 1);
 	XSetClassHint(vg->dpy, vg->win, &hint);

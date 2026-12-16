@@ -10,6 +10,8 @@ schview \- show the pages of a schematic
 .IR file ]
 .RB [ \-n
 .IR file ]
+.RB [ \-name
+.IR name ]
 .RB [ \-l ]
 .I sheet.vec
 .br
@@ -229,6 +231,11 @@ rather than in
 .IB sheet.vec .notes\fR;
 .B \-n \-
 keeps none, and o does nothing.
+.TP
+.BI "\-name " name
+name the window's instance
+.I name
+in its WM_CLASS rather than the program's name.
 .TP
 .B \-l
 list the notes open, as the file of the notes leaves them, on stdout,
