@@ -23,7 +23,11 @@
 //   but meets no pin;
 //   a pin typed nc on no net needs no nc of the source;
 //   a part, but one marked dnp yes or bom no, without a field the
-//   require record names, or with it empty.
+//   require record names, or with it empty, or without an mpn if it
+//   names mpn;
+//   a part of other mpns than the first of its line of the bill of
+//   materials (of one type, value, footprint and fields, both dnp yes
+//   or neither; a part of bom no on none).
 // The exit status is 1 on a fault, 2 if the file cannot be read.
 
 #include "util.h"
@@ -79,6 +83,10 @@ struct part {
 	// Its value, its fields rating and dielectric, unescaped, and its
 	// key name (NULL for none).
 	char *value, *rating, *dielectric, *name;
+	// Its footprint and its mpns, their words as written (NULL for
+	// none), and whether it is dnp yes, bom no.
+	char *footprint, *mpns;
+	int dnp, nobom;
 };
 
 // A text of the netlist: what it is (text, note GROUP, layout GROUP),
@@ -222,6 +230,17 @@ static void read_part(struct check *ck, char **w, size_t n)
 		} else if ((!strcmp(k, "dnp") && !strcmp(v, "yes")) ||
 			   (!strcmp(k, "bom") && !strcmp(v, "no"))) {
 			q->listed = 0;
+			*(k[0] == 'd' ? &q->dnp : &q->nobom) = 1;
+		} else if (!strcmp(k, "footprint")) {
+			free(q->footprint);
+			q->footprint = xstrdup(v);
+		} else if (mpn_word(k) >= 0) {
+			size_t had = q->mpns ? strlen(q->mpns) : 0;
+
+			q->mpns = xrealloc(q->mpns,
+					   had + strlen(k) + strlen(v) + 3);
+			(void)sprintf(q->mpns + had, "%s%s %s", had ? " " : "",
+				      k, v);
 		} else if (!strcmp(k, "value")) {
 			free(q->value);
 			q->value = xstrdup(v);
@@ -241,14 +260,12 @@ static void read_part(struct check *ck, char **w, size_t n)
 				q->dielectric = xstrdup(eq + 1);
 				(void)field_unput(q->dielectric);
 			}
-		} else if (!strcmp(k, "mpn") || !strcmp(k, "rating")) {
+		} else if (!strcmp(k, "rating")) {
 			// Of an older netlist, a field.
 			f = xmalloc(strlen(k) + strlen(v) + 2);
 			(void)sprintf(f, "%s=%s", k, v);
-			if (k[0] == 'r') {
-				free(q->rating);
-				q->rating = xstrdup(v);
-			}
+			free(q->rating);
+			q->rating = xstrdup(v);
 		}
 		if (f) {
 			q->fields = (char **)xrealloc(
@@ -466,14 +483,70 @@ static void check_fields(struct check *ck)
 				      (!strncmp(q->fields[f], name, len) &&
 				       q->fields[f][len] == '=');
 			}
+			if (!strcmp(name, "mpn")) {
+				has = q->mpns != NULL;
+			}
 			if (!has) {
 				char msg[MSG_LEN];
 
-				xsnprintf(msg, "%.1000s has no field %.1000s",
-					  q->ref, name);
+				xsnprintf(msg, "%.1000s has no %s%.1000s",
+					  q->ref,
+					  strcmp(name, "mpn") ? "field " : "",
+					  name);
 				fault(ck, msg);
 			}
 		}
+	}
+}
+
+// Whether a and b are alike: both NULL, or of one text.
+static int same_text(const char *a, const char *b)
+{
+	return a == b || (a && b && !strcmp(a, b));
+}
+
+// Whether the parts p and q are of one line of the bill of materials:
+// of one type, value, footprint and fields, both dnp yes or neither.
+static int same_line(const struct part *p, const struct part *q)
+{
+	if (p->dnp != q->dnp || p->nfields != q->nfields ||
+	    !same_text(p->type, q->type) || !same_text(p->value, q->value) ||
+	    !same_text(p->footprint, q->footprint)) {
+		return 0;
+	}
+	for (size_t f = 0; f < p->nfields; f++) {
+		size_t g = 0;
+
+		while (g < q->nfields && strcmp(p->fields[f], q->fields[g])) {
+			g++;
+		}
+		if (g == q->nfields) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Each part of the bill of materials of other mpns than the first part
+// of its line, told by its line.
+static void check_lines(struct check *ck)
+{
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+		size_t j = 0;
+
+		while (j < i &&
+		       (ck->parts[j].nobom || !same_line(&ck->parts[j], q))) {
+			j++;
+		}
+		if (q->nobom || j == i ||
+		    same_text(ck->parts[j].mpns, q->mpns)) {
+			continue;
+		}
+		printf("%s:%d: %.1000s is of the line of %.1000s in the bill of "
+		       "materials, of other mpns\n",
+		       ck->file, q->line, q->ref, ck->parts[j].ref);
+		ck->faults = 1;
 	}
 }
 
@@ -1482,6 +1555,7 @@ int main(int argc, char **argv)
 	check_parts(&ck);
 	check_types(&ck);
 	check_fields(&ck);
+	check_lines(&ck);
 	check_tables(&ck);
 	check_ratings(&ck);
 	check_names(&ck);
@@ -1498,6 +1572,8 @@ int main(int argc, char **argv)
 		free(ck.parts[i].rating);
 		free(ck.parts[i].dielectric);
 		free(ck.parts[i].name);
+		free(ck.parts[i].footprint);
+		free(ck.parts[i].mpns);
 		for (size_t f = 0; f < ck.parts[i].nfields; f++) {
 			free(ck.parts[i].fields[f]);
 		}

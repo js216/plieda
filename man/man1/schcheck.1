@@ -15,9 +15,14 @@ reads a netlist,
 .IR netlist (5),
 from the file or stdin, and tells on a line each pin on no net not
 marked nc or typed nc, each net of one pin, each part with all pins on
-one net, each net of two classes, and each part, but one dnp yes or
-bom no, without a field its require record names, or with it empty;
-and what the sections below tell.
+one net, each net of two classes, each part, but one dnp yes or
+bom no, without a field its require record names, or with it empty,
+or without an mpn if it names mpn, and each part of a line of the
+bill of materials (of one type, value, footprint and fields, both dnp
+yes or neither; a part of bom no is of none) with other mpns,
+.IR sch (5),
+than the first part of the line, by its line; and what the sections
+below tell.
 .PP
 Of a part with a pin table of pins (its key table) it tells each pin
 of the table that no pin of its units draws, each number two pins
@@ -133,7 +138,9 @@ sheet.nl: R101.2 is on no net, and not marked nc
 sheet.nl: net N has one pin alone, R101.1
 sheet.nl: C102 has all its pins on net GND
 sheet.nl:12: net N is of class power and of class signal
-sheet.nl: R101 has no field mpn
+sheet.nl: R101 has no field rating
+sheet.nl: R101 has no mpn
+sheet.nl:9: R102 is of the line of R101 in the bill of materials, of other mpns
 sheet.nl: net N joins out U401.6 and out U402.6
 sheet.nl: warning: net N joins tri U401.6 and out U402.6
 sheet.nl: net N: input U401.3, and no driver
