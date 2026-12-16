@@ -76,8 +76,8 @@ out/$(NAME).ps: out/$(NAME).vec $(P)/vecps
 out/$(NAME).pdf: out/$(NAME).ps
 	ps2pdf out/$(NAME).ps $@
 
-# Each part's Datasheet field names a file in DATASHEETS; a PDF there
-# that no part names is a note.
+# Each mpn's datasheet and errata name files in DATASHEETS; a PDF
+# there that no mpn names is a note.
 DSCHECK = sh $(PLIEDA)/tools/datasheets.sh out/$(NAME).nl $(DATASHEETS)
 
 out/datasheets.done: out/$(NAME).nl $(wildcard $(DATASHEETS)/.) \
@@ -94,8 +94,19 @@ NOTECHECK = s=0; for f in $$(find . -name '*.notes' -not -path './fab/*'); do \
 notes: FORCE
 	$(NOTECHECK)
 
+# The status records of the repository's history, if the board is in
+# one: an mpn comes to be tested only as a dated bill of materials
+# shows it.
+HISTCHECK = ! git rev-parse --git-dir >/dev/null 2>&1 || \
+	$(PLIEDA)/tools/hooks/commit-msg --history
+
 out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
-	$(P)/schcheck out/$(NAME).nl && ($(NOTECHECK)) && touch $@
+	$(P)/schcheck out/$(NAME).nl && ($(NOTECHECK)) && ($(HISTCHECK)) && \
+	touch $@
+
+# git refuses a commit that breaks the status records.
+hooks:
+	git config core.hooksPath $(PLIEDA)/tools/hooks
 
 view: out/$(NAME).vec
 	$(P)/schview out/$(NAME).vec
@@ -132,7 +143,8 @@ pcbview: layers
 
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
 # schematic change, and only when the board's check passes; it is built
-# aside in out/fab and swapped in whole.
+# aside in out/fab and swapped in whole, the dated bills of materials of
+# builds ordered kept.
 fab: out/fab.done
 out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
 		out/datasheets.done \
@@ -162,6 +174,8 @@ fabset:
 	ps2pdf out/pcb.ps out/fab/$(F)-pcb.pdf
 	$(if $(FAB_NOTES),cp $(FAB_NOTES) out/fab/gerber/fab_notes.txt)
 	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
+	for f in fab/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
+	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done
 	rm -rf fab && mv out/fab fab
 
 # The viewers' notes stay: they are open work, not output.
@@ -171,5 +185,5 @@ clean:
 
 FORCE:
 
-.PHONY: all vec ps pdf netlist check datasheets notes view pcbcheck gerbers bom cpl layers \
-	pcbview fab fabset clean FORCE
+.PHONY: all vec ps pdf netlist check datasheets notes hooks view pcbcheck gerbers \
+	bom cpl layers pcbview fab fabset clean FORCE

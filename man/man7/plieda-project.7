@@ -64,7 +64,10 @@ every run, and
 .BR datasheets ,
 when the netlist or the files in
 .B DATASHEETS
-change;
+change, and, if the directory is in a git repository, the status
+records of its history (as the hook of
+.B hooks
+checks each commit);
 .I out/check
 touched when all pass.
 .TP
@@ -78,15 +81,25 @@ still open, as
 lists it, by its file.
 .TP
 .B datasheets
-a fault, by the netlist's line, for each file a part's Datasheet
-field (one) or Errata field (a list, by commas) names that is not in
+a fault, by the netlist's line, for each file an mpn's datasheet
+(one) or errata (a list, by commas),
+.IR sch (5),
+names that is not in
 .B DATASHEETS
 (datasheets), each name unescaped as
 .IR netlist (5)
-escapes it; but none of a Datasheet
+escapes it; but none of a datasheet
 .B none
-(no datasheet, by intent); a note for each PDF there that no part
+(no datasheet, by intent); a note for each PDF there that no mpn
 names.
+.TP
+.B hooks
+sets the git repository's hooks to those of PliEDA's
+.IR tools/hooks/ ,
+whose commit-msg refuses a commit that breaks the status records:
+those of
+.IR schsym (5)
+and those of Promotion, below.
 .TP
 .B view
 .IR schview (1)
@@ -173,7 +186,10 @@ the schematic's other
 statements, the view and the board's file).
 Built in
 .I out/fab
-and moved in place whole: a run that fails leaves
+and moved in place whole, with the dated bills of materials of
+.I fab/
+.RI ( *-bom- YYYY-MM-DD .csv ,
+Submitting a build): a run that fails leaves
 .I fab/
 as it was.
 .TP
@@ -181,6 +197,32 @@ as it was.
 removes
 .IR out/ ,
 but the notes files in it.
+.SH SUBMITTING A BUILD
+The bill of materials of a build ordered is
+.IB fab/NAME -bom- YYYY-MM-DD .csv\fR,
+the date of the order: a copy, by hand, of the
+.IB F -bom.csv
+of
+.IR fab/ ,
+edited by hand where the order differs from it (an MPN other than the
+chosen bought), committed with the files of
+.I fab/
+sent.
+Nothing makes or checks it but Promotion.
+.SH PROMOTION
+An mpn's status,
+.IR sch (5),
+becomes tested in a commit with a trailer
+.PP
+.RS
+Tested-on: ENTITY/PROJECT/BOARD/bom-YYYY-MM-DD
+.RE
+.PP
+naming a build of the board that proved it: its bill of materials,
+.IB fab/BOARD -bom- YYYY-MM-DD .csv
+beside the schematic, in the commit, shows that mpn in its MPN column
+on the line of each designator whose mpn becomes tested.
+A commit may carry several.
 .SH VARIABLES
 Each is the default unless the Makefile sets it before the include.
 .TP
