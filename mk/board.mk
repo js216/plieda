@@ -2,13 +2,22 @@
 # board.mk -- the standard targets of a board built with PliEDA
 # Copyright (c) 2026 Jakob Kastelic
 #
-# A board's Makefile sets NAME (and any variable below it wants
-# otherwise) and includes this file; plieda-project(7) is its manual.
+# A board's Makefile includes this file, after setting any variable
+# below it wants otherwise; plieda-project(7) is its manual.
 
 # The tree of PliEDA this file is in.
 PLIEDA ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 P := $(PLIEDA)/build
 L := -L $(PLIEDA)/lib
+
+# The board's name: of the one schematic in the directory.
+ifeq ($(origin NAME),undefined)
+NAME := $(basename $(wildcard *.sch))
+ifneq ($(words $(NAME)),1)
+$(error NAME is not set and the directory holds $(words $(NAME)) .sch \
+	files, not one: $(wildcard *.sch))
+endif
+endif
 
 SCH ?= $(NAME).sch
 BOARD ?= $(wildcard $(NAME).pcb)

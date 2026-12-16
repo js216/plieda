@@ -6,7 +6,6 @@
 plieda-project \- the standard targets of a board's Makefile
 .SH SYNOPSIS
 .nf
-NAME := \fIboard\fP
 \fR[\fP\fIVARIABLE\fP = \fIvalue\fP\fR] ...\fP
 include \fIplieda\fP/mk/board.mk
 .fi
@@ -169,7 +168,9 @@ removes
 Each is the default unless the Makefile sets it before the include.
 .TP
 .B NAME
-the board's name; no default.
+the board's name: that of the one
+.I .sch
+file in the directory; none, or several, is a fault.
 .TP
 .B PLIEDA
 the PliEDA tree: the one
@@ -229,10 +230,7 @@ as
 .B $(call field,field Rev)\fR.
 .SH EXAMPLES
 .nf
-NAME := power_test
-DATE = $(shell date \-d "$(call field,field Date)" +%d%b%y)
-F = $(NAME)\-rev$(REV)
-include $(HOME)/plieda/mk/board.mk
+include ../plieda/mk/board.mk
 .fi
 .SH SEE ALSO
 plieda(7), make(1)
