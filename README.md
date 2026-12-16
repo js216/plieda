@@ -18,6 +18,7 @@ See man pages for details, starting with `plieda(7)`.
 | netdiff   | Compares two netlists by their circuits, not their names       |
 | schview   | Shows a schematic sheet in a window                            |
 | pcbcheck  | Checks the copper of a board against its netlist and rules     |
+| pnr       | Places unplaced parts of a board and joins its open nets       |
 | pcbgerber | Writes the Gerber and drill files of a board                   |
 | pcbbom    | Writes the bill of materials of a board as CSV                 |
 | pcbcpl    | Writes the placement list of a board for assembly, as CSV      |
