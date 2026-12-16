@@ -821,6 +821,19 @@ static void write_fields(const struct sch *s, const struct sch_place *pl)
 		printf("field %s %s %s\n", q->name, q->field[2 * i],
 		       q->field[(2 * i) + 1]);
 	}
+	if (q->nmpn) {
+		const struct mpn *c = &q->mpn[mpn_chosen(q->mpn, q->nmpn)];
+
+		printf("field %s mpn", q->name);
+		for (size_t i = 0; i < q->nmpn; i++) {
+			printf("%s %s", i ? "," : "", q->mpn[i].v[MPN_NAME]);
+		}
+		printf("\n");
+		if (c->v[MPN_JLCPCB]) {
+			printf("field %s jlcpcb %s\n", q->name,
+			       c->v[MPN_JLCPCB]);
+		}
+	}
 	if (q->dnp) {
 		printf("field %s dnp yes\n", q->name);
 	}

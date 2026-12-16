@@ -369,3 +369,41 @@ char *shown_value(const char *ref, const char *value)
 		       *ref == 'C' ? 'F' : 'H');
 	return s;
 }
+
+const char *const mpn_key[MPN_KEYS] = { "mpn",	     "maker",  "jlcpcb",
+					"datasheet", "errata", "status" };
+
+int mpn_word(const char *w)
+{
+	for (int k = 0; k < MPN_KEYS; k++) {
+		if (!strcmp(w, mpn_key[k])) {
+			return k;
+		}
+	}
+	return -1;
+}
+
+int mpn_tested(const struct mpn *m)
+{
+	return m->v[MPN_STATUS] && !strcmp(m->v[MPN_STATUS], "tested");
+}
+
+size_t mpn_chosen(const struct mpn *m, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (mpn_tested(&m[i])) {
+			return i;
+		}
+	}
+	return 0;
+}
+
+void mpn_free(struct mpn *m, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		for (int k = 0; k < MPN_KEYS; k++) {
+			free(m[i].v[k]);
+		}
+	}
+	free(m);
+}

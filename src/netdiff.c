@@ -5,8 +5,8 @@
 // Usage: netdiff a.nl b.nl
 //
 // Reads two netlists (netlist(5)) and matches the parts of one to those
-// of the other by their type, value, footprint and fields, in any order
-// (and board no, a part of the bill of materials alone, dnp and bom no),
+// of the other by their type, value, footprint and fields, in any order,
+// and mpns, in theirs (and board no, a part of the bill of materials alone, dnp and bom no),
 // and by how they are connected; designators play a part only among
 // parts the connections cannot tell apart, the names of nets none, but a
 // global net matches only the global net of its name, and the class of a
@@ -317,10 +317,12 @@ static int live(const struct net *t)
 }
 
 // Whether the key k of the value x of a part record is of a field: field
-// NAME=VALUE, or, of an older netlist, rating or mpn; then adds a hash of
-// it to *sum, so the fields count in any order, and clears *fits if it
-// is too long.
-static int field_key(const char *k, const char *x, uint64_t *sum, int *fits)
+// NAME=VALUE, or, of an older netlist, rating; then adds a hash of it to
+// *sum, so the fields count in any order, and clears *fits if it is too
+// long.  Of an mpn or its subfield, it folds a hash of it into *mpns,
+// so the mpns count in their order.
+static int field_key(const char *k, const char *x, uint64_t *sum,
+		     uint64_t *mpns, int *fits)
 {
 	char kv[VALUE_LEN];
 
@@ -328,7 +330,13 @@ static int field_key(const char *k, const char *x, uint64_t *sum, int *fits)
 		*sum += hash(x);
 		return 1;
 	}
-	if (strcmp(k, "rating") != 0 && strcmp(k, "mpn") != 0) {
+	if (mpn_word(k) >= 0) {
+		*fits = *fits && strlen(k) + strlen(x) + 1 < sizeof kv;
+		(void)snprintf(kv, sizeof kv, "%s=%s", k, x);
+		*mpns = mix(*mpns ^ hash(kv));
+		return 1;
+	}
+	if (strcmp(k, "rating") != 0) {
 		return 0;
 	}
 	*fits = *fits && strlen(k) + strlen(x) + 1 < sizeof kv;
@@ -378,6 +386,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	char v[VALUE_LEN] = "";
 	const char *fp = "";
 	uint64_t fields = 0;
+	uint64_t mpns = 0;
 	struct marks mk = { "", "", "" };
 	char show[SHOW_LEN];
 	size_t len = 0;
@@ -409,7 +418,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 				free(raw);
 			} else if (!strcmp(k, "footprint")) {
 				fp = x;
-			} else if (field_key(k, x, &fields, &fits) ||
+			} else if (field_key(k, x, &fields, &mpns, &fits) ||
 				   mark(k, x, &mk, ln, file)) {
 				// A field, summed, or a mark, set.
 			} else if (!strcmp(k, "swap")) {
@@ -432,7 +441,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	if (!fits || len >= sizeof sig) {
 		fail("a value of a part record is too long", file, ln);
 	}
-	p->sig = hash(sig) + fields;
+	p->sig = hash(sig) + fields + mpns;
 	p->show = dup(show);
 }
 

@@ -20,6 +20,7 @@
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
+#include "util.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,6 +159,20 @@ static void fields(FILE *out, const struct pcb_part *q)
 		}
 		(void)fprintf(out, "field %s %s %s\n", n, q->field[2 * i],
 			      q->field[(2 * i) + 1]);
+	}
+	if (q->nmpn) {
+		const struct mpn *c = &q->mpn[mpn_chosen(q->mpn, q->nmpn)];
+
+		(void)fprintf(out, "field %s mpn", n);
+		for (size_t i = 0; i < q->nmpn; i++) {
+			(void)fprintf(out, "%s %s", i ? "," : "",
+				      q->mpn[i].v[MPN_NAME]);
+		}
+		(void)fprintf(out, "\n");
+		if (c->v[MPN_JLCPCB]) {
+			(void)fprintf(out, "field %s jlcpcb %s\n", n,
+				      c->v[MPN_JLCPCB]);
+		}
 	}
 	if (q->dnp) {
 		(void)fprintf(out, "field %s dnp yes\n", n);

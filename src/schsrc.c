@@ -1072,6 +1072,73 @@ static int just_word(const char *w)
 	return -1;
 }
 
+// Whether a field named k is of what an mpn says now: mpn, jlc,
+// jlcpcb, alt_mpn, datasheet or errata, in any case.
+static int old_field(const char *k)
+{
+	static const char *const old[] = { "mpn",     "jlc",	   "jlcpcb",
+					   "alt_mpn", "datasheet", "errata" };
+
+	for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
+		size_t c = 0;
+
+		while (k[c] && tolower((unsigned char)k[c]) == old[i][c]) {
+			c++;
+		}
+		if (!k[c] && !old[i][c]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Takes the option w a of a part statement, an mpn or a subfield of the
+// last, into q; returns 0 on a fault.
+static int mpn_option(struct reader *rd, struct sch_part *q, const char *w,
+		      const char *a)
+{
+	int k = mpn_word(w);
+	struct mpn *m = q->nmpn ? &q->mpn[q->nmpn - 1] : NULL;
+
+	if (k == MPN_NAME) {
+		if (!a[0]) {
+			bad(rd, "an mpn of no name");
+			return 0;
+		}
+		for (size_t i = 0; i < q->nmpn; i++) {
+			if (!strcmp(q->mpn[i].v[MPN_NAME], a) ||
+			    !strcmp(q->mpn[i].v[MPN_NAME], "none") ||
+			    !strcmp(a, "none")) {
+				bad(rd, "mpn %s with mpn %s", a,
+				    q->mpn[i].v[MPN_NAME]);
+				return 0;
+			}
+		}
+		q->mpn = more(q->mpn, q->nmpn, sizeof *q->mpn);
+		memset(&q->mpn[q->nmpn], 0, sizeof *q->mpn);
+		q->mpn[q->nmpn++].v[MPN_NAME] = xstrdup(a);
+		return 1;
+	}
+	if (!m || !strcmp(m->v[MPN_NAME], "none")) {
+		bad(rd, "%s %s of no mpn", w, a);
+		return 0;
+	}
+	if (m->v[k]) {
+		bad(rd, "%s said twice of mpn %s", w, m->v[MPN_NAME]);
+		return 0;
+	}
+	if (!a[0] ||
+	    (k == MPN_STATUS && strcmp(a, "tested") && strcmp(a, "untested")) ||
+	    (k == MPN_DATASHEET && strchr(a, ',')) ||
+	    (k == MPN_ERRATA &&
+	     (a[0] == ',' || strstr(a, ",,") || a[strlen(a) - 1] == ','))) {
+		bad(rd, "what is %s %s?", w, a);
+		return 0;
+	}
+	m->v[k] = xstrdup(a);
+	return 1;
+}
+
 // Reads the options of a part statement into o, its fields into q;
 // returns 0 on a fault.
 static int part_options(struct reader *rd, struct part_opts *o,
@@ -1124,6 +1191,15 @@ static int part_options(struct reader *rd, struct part_opts *o,
 				       sizeof *q->show);
 			q->show[q->nshow++] = xstrdup(a);
 			o->own++;
+		} else if (mpn_word(w) >= 0) {
+			if (!mpn_option(rd, q, w, a)) {
+				return 0;
+			}
+			o->own++;
+		} else if (!strcmp(w, "field") && k + 1 < l->n &&
+			   old_field(a)) {
+			bad(rd, "field %s: an mpn says it now, sch(5)", a);
+			return 0;
 		} else if (!strcmp(w, "field") && k + 1 < l->n) {
 			q->field = xrealloc((void *)q->field,
 					    (2 * q->nfield + 2) *
@@ -1251,6 +1327,9 @@ static void free_fields(struct sch_part *q)
 	free_list(q->show, q->nshow);
 	q->show = NULL;
 	q->nshow = 0;
+	mpn_free(q->mpn, q->nmpn);
+	q->mpn = NULL;
+	q->nmpn = 0;
 }
 
 // A new part of the statement: its designator, name, value and fields;

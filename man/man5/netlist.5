@@ -38,6 +38,17 @@ escaped as a value: c0603),
 NAME=VALUE (a field of the schematic, any number; in NAME and VALUE
 each byte that is %, =, #, a blank, a control or DEL is written %XX in
 hex, as note=50%25%20X7R),
+.B mpn
+(a part number, any number, in order of preference, escaped as a
+field's VALUE, each followed by its subfields of
+.IR sch (5),
+each a key of its own, escaped so:
+.BR maker ,
+.BR jlcpcb ,
+.BR datasheet ,
+.B errata
+and
+.BR status ),
 .B dnp
 yes (not fitted: on the board, not assembled),
 .B bom
@@ -112,10 +123,11 @@ none), text to the end of the line; after them note records, each a
 note of the schematic to the reader, as a layout record, and text
 records, each a text printed on it, to the end of the line.
 A require record, last, names the fields (escaped as a field's NAME)
-every part but those dnp yes or bom no must have, not empty.
+every part but those dnp yes or bom no must have, not empty, or mpn,
+an mpn.
 .SH EXAMPLES
 .nf
-part R401 resistor value 249R field mpn=RC0603FR-07249RL footprint r0603 swap 1,2 name ch1.gain.rg
+part R401 resistor value 249R field rating=0.1%20W mpn RC0603FR-07249RL maker YAGEO status tested mpn ERJ-3EKF2490V maker Panasonic footprint r0603 swap 1,2 name ch1.gain.rg
 part U401 ti/lmh6609 value LMH6609 footprint soic8 types 2:in,3:in,6:out,4:pwrin,7:pwrin untested table:ti/lmh6609 name ch1.gain.amp
 class power width 0.5
 net GND global class power R401.2
@@ -126,7 +138,7 @@ rev A
 title Date 14 Dec 2026
 layout ch1.gain the feedback resistor at the inverting input
 note ch1.gain a gain of 2, 10 MHz wide
-require mpn
+require mpn rating
 .fi
 .SH SEE ALSO
 schnet(1), netdiff(1), schcheck(1), sch(5), schsym(5)

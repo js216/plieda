@@ -105,4 +105,32 @@ void csv_put(FILE *out, const char *s);
 // it is.
 char *shown_value(const char *ref, const char *value);
 
+// The words of an mpn of a part (sch(5), netlist(5)): mpn and its
+// name, then each subfield's.
+enum {
+	MPN_NAME,
+	MPN_MAKER,
+	MPN_JLCPCB,
+	MPN_DATASHEET,
+	MPN_ERRATA,
+	MPN_STATUS,
+	MPN_KEYS
+};
+extern const char *const mpn_key[MPN_KEYS];
+
+// An mpn: the text of each of its words, NULL where it says none.
+struct mpn {
+	char *v[MPN_KEYS];
+};
+
+// The index of the word w among mpn_key, or -1.
+int mpn_word(const char *w);
+// Whether the mpn m is tested: its status says so.
+int mpn_tested(const struct mpn *m);
+// The index of the chosen of the n mpns m, by preference: the first
+// tested, else the first; 0 for none.
+size_t mpn_chosen(const struct mpn *m, size_t n);
+// Frees the texts of the n mpns m, and m.
+void mpn_free(struct mpn *m, size_t n);
+
 #endif

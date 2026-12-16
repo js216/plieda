@@ -42,7 +42,10 @@ rot R                   turned R degrees counterclockwise: 0, 90, 180, 270
 mirror                  mirrored left to right, before it is turned
 value VALUE             its value or part number
 footprint NAME          its footprint on the board, pcbfp(5)
-field KEY VALUE         a field, as mpn, carried to the netlist
+field KEY VALUE         a field, as rating, carried to the netlist
+mpn MPN [maker MAKER] [jlcpcb NUMBER] [datasheet FILE]
+    [errata FILE,...] [status untested|tested]
+                        a part number it may be bought as
 show KEY                its field KEY drawn, as show does of every part
 dnp                     not fitted: drawn crossed out, DNP after its value
 nobom                   left off the bill of materials
@@ -85,15 +88,12 @@ A field of the title block every page has with the same text is the
 board's, for its silkscreen
 .RI ( netlist (5),
 .IR pcb (5)).
-A field Datasheet names the part's datasheet, a file in the board's
-datasheets/, or none; a field Errata names its errata there, a list
-by commas (a name holds no comma).
 A field rating gives a part's rating, a number, a blank and a unit
 with a prefix or none (50 V, 5 W); a field dielectric a capacitor's
 dielectric, as X7R, C0G or tantalum: both for schcheck(1).
 show draws the named fields of every part, a line each under the
 value; require names fields every part but one dnp or nobom must have,
-for schcheck(1).
+or mpn, an mpn, for schcheck(1).
 class gives each NET a class (letters, digits, \- and _), for the
 board: NET is the net's name, or a pin on it, NAME.PIN; a net of a flag
 of ground, chassis or supply is of class power, unless a class
@@ -164,6 +164,21 @@ opamp                   in+ \-3 1 l, in\- \-3 \-1 l, out 3 0 r,
 bnc                     1 \-2 0 l
 .fi
 .RE
+.SS Part numbers
+Each mpn of a part is a part number it may be bought as, the first
+preferred; each is the same part, of one pinout and package.
+The words after an mpn, up to the next, are of it: maker, its maker;
+jlcpcb, its part number at JLCPCB; datasheet, its datasheet, a file in
+the board's datasheets/ (no comma in its name), or none; errata, its
+errata there, a list by commas; status, untested (by default) or
+tested, proven on a board built
+.RI ( plieda-project (7),
+Promotion).
+An mpn \- is a part number not yet known; mpn none, alone and of no
+subfield, says the part, fitted, cannot be bought.
+The chosen mpn is the first tested, else the first.
+A field named mpn, jlc, jlcpcb, alt_mpn, datasheet or errata, in any
+case, is a fault: an mpn says them.
 .SS Wires, labels and flags
 A wire is a line through its points.
 Each of its points, and any point of a piece of it between two, joins
@@ -197,7 +212,9 @@ and a layout note, a brief for whoever lays out the board, carried
 into the netlist; each of GROUP (\- for none), its marker at X Y.
 .SH FAULTS
 A fault names the line: a statement that cannot be read, a symbol or
-pin table not found, a REF or NAME said twice, a wire's end, a label
+pin table not found, a REF or NAME said twice, an mpn said twice of a
+part or with mpn none, a subfield of no mpn or said twice of one, a
+field an mpn says, a wire's end, a label
 or a flag that meets nothing, a show of a field the part has not, an
 nc mark on no pin's end or on a pin that is joined, two names on one
 net, two classes on one net, a class of no net or of a pin on none, a
@@ -210,7 +227,9 @@ sheet sch_a
 field Rev A
 page Inverting amplifier
 part opamp U1 amp.gain.u 50 40 value LMH6609 mirror rot 180
-part resistor R1 amp.gain.rin 40 41 rot 90 value 1K
+part resistor R1 amp.gain.rin 40 41 rot 90 value 1K \e
+    mpn 0603WAF1001T5E maker UNI-ROYAL jlcpcb C21190 status tested \e
+    mpn RC0603FR-071KL maker YAGEO
 part resistor R2 amp.gain.rf 50 45 rot 90 value 10K
 wire 38 41 34 41
 wire 42 41 47 41
@@ -227,7 +246,8 @@ label OUT 58 40
 The op amp, mirrored and turned half round, has in\- above in+; R1
 lies flat with pin 1 left; the feedback wire runs from R2's pin 1 to
 the T at 46 41.
+R1 is bought as 0603WAF1001T5E, tested, else as RC0603FR-071KL.
 LMH6609 needs a pin table, symbols/ti/lmh6609, as in schsym(5).
 .SH SEE ALSO
 schdraw(1), schnet(1), schgroups(1), schcheck(1), schsym(5),
-netlist(5), pcbfp(5)
+netlist(5), pcbfp(5), plieda-project(7)

@@ -791,6 +791,24 @@ static void set_word(char **s, const char *v)
 	*s = pcb_strdup(v);
 }
 
+// Takes the word k of value v of a part record, an mpn or a subfield of
+// the last, into q; returns 0 on a fault.
+static int mpn_take(struct pcb_part *q, const char *k, const char *v)
+{
+	int i = mpn_word(k);
+	char *t = NULL;
+
+	if (i == MPN_NAME) {
+		q->mpn = pcb_grow(q->mpn, q->nmpn, sizeof *q->mpn);
+		q->nmpn++;
+	} else if (!q->nmpn || q->mpn[q->nmpn - 1].v[i]) {
+		return 0;
+	}
+	t = pcb_strdup(v);
+	q->mpn[q->nmpn - 1].v[i] = t;
+	return field_unput(t);
+}
+
 // Reads a part record of the netlist, of the n words w, line at of
 // path: of board no into the parts off the board.
 static void netlist_part(struct pcb *b, const char *path, int at, char **w,
@@ -819,7 +837,12 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 				pcb_fault(b, path, at, "a bad footprint %s",
 					  w[i + 1]);
 			}
-		} else if (!strcmp(w[i], "mpn") || !strcmp(w[i], "rating")) {
+		} else if (mpn_word(w[i]) >= 0) {
+			if (!mpn_take(&q, w[i], w[i + 1])) {
+				pcb_fault(b, path, at, "a bad %s %s", w[i],
+					  w[i + 1]);
+			}
+		} else if (!strcmp(w[i], "rating")) {
 			add_field(&q, pcb_strdup(w[i]), pcb_strdup(w[i + 1]));
 		} else if (!strcmp(w[i], "field")) {
 			if (!field_word(&q, w[i + 1])) {
@@ -2093,6 +2116,7 @@ static void free_part(struct pcb_part *q)
 		free(q->field[k]);
 	}
 	free((void *)q->field);
+	mpn_free(q->mpn, q->nmpn);
 }
 
 static void free_fp(struct fp *f)

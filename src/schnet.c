@@ -113,6 +113,14 @@ static void write_part(const struct sch_part *q)
 		printf("=");
 		field_put(stdout, q->field[(2 * i) + 1]);
 	}
+	for (size_t i = 0; i < q->nmpn; i++) {
+		for (int k = 0; k < MPN_KEYS; k++) {
+			if (q->mpn[i].v[k]) {
+				printf(" %s ", mpn_key[k]);
+				field_put(stdout, q->mpn[i].v[k]);
+			}
+		}
+	}
 	if (q->footprint) {
 		printf(" footprint ");
 		field_put(stdout, q->footprint);

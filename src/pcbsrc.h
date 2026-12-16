@@ -14,6 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+struct mpn; // util.h
+
 // The shapes of pads: an oval (of a hole's land) is a stadium, its
 // ends round (pcb_spot_oval).
 enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
@@ -113,7 +115,7 @@ struct fp {
 
 // A part of the netlist: its name (fp.power.r), designator, type,
 // value, the name of its footprint (NULL for none) and fields, by name
-// and value in turn; and, once a part statement places it, its
+// and value in turn, and its mpns; and, once a part statement places it, its
 // footprint, place and the statement's line, and the place of its designator (refmode:
 // 0 by rule, 1 as a ref statement says, 2 left off; refside 0 the
 // part's side, 1 the top, 2 the bottom).
@@ -123,6 +125,8 @@ struct pcb_part {
 	char *swap; // Its netlist key swap, pins that may trade, or NULL.
 	char **field;
 	size_t nfield;
+	struct mpn *mpn; // Its mpns, in order of preference.
+	size_t nmpn;
 	size_t seq; // Its place among the part records of the netlist.
 	int dnp, nobom;
 	struct fp *fp;
