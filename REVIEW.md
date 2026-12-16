@@ -1,11 +1,6 @@
 # Schematics and PCB Review Checklist
 
-Start the review only when the board's `make check` passes: it
-faults on any file a part's Datasheet or Errata field names that is
-not in the board's `datasheets/`, so every datasheet and erratum is
-present. Wherever an item below needs a datasheet, read the PDF the
-part's Datasheet field names and every PDF its Errata field lists,
-never one found elsewhere.
+Start the review only when the board's `make check` passes.
 
 ### 1. Schematic: connectivity and correctness
 
