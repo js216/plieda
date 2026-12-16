@@ -5,6 +5,8 @@ short text descriptions.
 
 See man pages for details, starting with `plieda(7)`.
 
+![](screenshot.png)
+
 ### Programs
 
 | Program   | Job                                                            |
