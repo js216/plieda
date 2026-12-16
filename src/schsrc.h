@@ -46,15 +46,30 @@ struct sch_unit {
 	int side;
 };
 
+// A pin of a pin table: its name, package number and electrical type
+// (NULL for none).
+struct sch_tpin {
+	char *name, *num, *type;
+};
+
+// What of a part is untested (schsym(5) status): its symbol, its pin
+// table; or'ed.
+enum { SCH_UNTESTED_SYM = 1, SCH_UNTESTED_TABLE = 2 };
+
 // A symbol, or a symbol with a pin table: its name (the table's,
 // maker/part, for the netlist), its pins, drawing and units (one at
 // least), the letters of its designators, its flag kind (ground,
 // chassis, supply, port or global; NULL for a part), the pins that may
 // trade places and the package pins on no pin (blank-separated, or
-// NULL); of a pin table, the symbol it draws as.
+// NULL); the part number of its table record (NULL for none); what of
+// it is untested; of a pin table, the symbol it draws as and the
+// table's own pins.
 struct sch_sym {
-	char *name, *prefix, *flag, *swap, *nc;
+	char *name, *prefix, *flag, *swap, *nc, *mpn;
+	int untested;
 	const struct sch_sym *shape;
+	struct sch_tpin *tpin;
+	size_t ntpin;
 	struct sch_pin *pin;
 	size_t npin;
 	struct sch_draw *draw;
@@ -138,6 +153,8 @@ struct sch_net {
 	size_t nend;
 };
 
+struct sch_table;
+
 // A fault, at x y of a page in grid units, or of none (SIZE_MAX).
 struct sch_fault {
 	size_t page;
@@ -167,6 +184,8 @@ struct sch {
 	size_t nfault;
 	struct sch_sym **sym;
 	size_t nsym;
+	struct sch_table **table; // The pin tables read.
+	size_t ntable;
 };
 
 // Reads the options of argv: -L LIB, a library, into s, and those of
@@ -216,6 +235,10 @@ char **sch_groups(const struct sch *s, size_t *n);
 // The board's revision, the Rev of every page; NULL if no page has one,
 // or, with a fault, if a page has none or another.
 const char *sch_rev(struct sch *s);
+
+// What of the symbol y is untested, as symbol:NAME,table:MAKER/PART
+// (either alone), into buf of n bytes; empty if nothing.
+void sch_untested(const struct sch_sym *y, char *buf, size_t n);
 
 void sch_free(struct sch *s);
 

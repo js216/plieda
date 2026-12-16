@@ -1,5 +1,6 @@
 # earth.sym -- An earth ground flag, IEEE 315: three bars, each shorter
 # than the one above.
+status untested
 flag ground
 pin 1 0 0 u
 box -0.75 -1.05 0.75 -0.3

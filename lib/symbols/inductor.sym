@@ -2,6 +2,7 @@
 # inductor.sym -- An inductor: four loops, drawn as arches
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 prefix L
 pin 1 0 2 u
 pin 2 0 -2 d

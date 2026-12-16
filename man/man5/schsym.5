@@ -16,6 +16,8 @@ in a backslash goes on on the next:
 .PP
 .RS
 .nf
+status tested|untested
+table MPN
 prefix R
 pin NAME X Y WAY [TYPE] [number NUMBER]
 box X0 Y0 X1 Y1
@@ -65,6 +67,8 @@ TYPE is the pin's electrical type, for
 NUMBER is the pin's package number, the name of its pad, of any
 characters (S, EP); it wins over a pin table's, and a pin with none
 takes the table's or, without a table, its name.
+A pin with no TYPE takes its pin table's; a TYPE other than the
+table's is a fault.
 prefix starts designators; side is where the text goes, as the shape
 stands unturned (a two-pin part: right); swap pins may trade.
 A flag names a net: a shape of one pin placed by a flag statement
@@ -90,6 +94,13 @@ A common pin is one pin of the package, drawn on every unit.
 The units are named in order; a unit named again is a fault.
 .B board no
 marks a bill-of-materials-only part.
+.B status
+is the symbol's status (below).
+.B table
+names the pin table of the part the symbol draws, by its part number
+MPN: a part placed with the symbol has that table, whatever its value,
+and a value with a pin table of its own other than that one is a
+fault.
 .PP
 .nf
 # resistor.sym -- a resistor, IEEE 315 zigzag
@@ -103,25 +114,43 @@ line 0 14.4 0 7.08 -2.07 5.9 2.07 3.54 -2.07 1.18 2.07 -1.18 ...
 .fi
 .SS Pin tables
 .IB symbols / maker / part
-(lower case) maps a shape's pins to a package's numbers:
+(lower case) holds what the part number part says of its package:
 .PP
 .RS
 .nf
-shape opamp
-prefix U
-pin NAME NUMBER
+status tested|untested
+pin NAME NUMBER [TYPE]
 nc NUMBER...
 .fi
 .RE
 .PP
-nc lists package pins on no shape pin; a pin of the shape with its own
-number needs no pin record.
+A pin record gives a pin's name, package number and electrical type
+(as a shape's TYPE; none, passive); a name or number said twice is a
+fault.
+nc lists package pins on no pin.
+A table draws nothing: the symbol of a part, its table record's or
+any whose pins bear the table's names (one that numbers every pin
+itself takes no table but its table record's or one naming it as its
+shape), draws it, split into units as
+the symbol has them, and its pins take the numbers and types of the
+table's pins of their names.
+The units of a part together draw each pin of its table once, and no
+pin it has not
+.RI ( schcheck (1)).
+A table of the project, not of a library, may also say
+.B shape
+.IR SYMBOL ,
+the one symbol that draws its part, and
+.B prefix
+.IR P ,
+the letters of its designators.
 .SS Sheets
 .IB sheets / NAME .sheet
 draws a paper's border and title block, in points from its lower left:
 .PP
 .RS
 .nf
+status tested|untested
 paper W H
 room X0 Y0 X1 Y1
 line X Y X Y ...
@@ -143,5 +172,47 @@ room is where vecps(1) prints a board.
 A line, poly or text record may begin with the word one, drawn only
 when the schematic has one page, or many, drawn only when it has more;
 on paper or room the word is a fault.
+.SS Status
+A status record says whether the symbol, pin table or sheet is proven
+on a board built and working
+.RB ( tested )
+or not
+.RB ( untested );
+a footprint says it alike
+.RI ( pcbfp (5)).
+Each file of the libraries says it once; a file of a library without
+it is a fault, and one of the project without it is untested.
+A part is untested if its symbol, pin table or footprint is:
+.IR schcheck (1)
+and
+.IR pcbcheck (1)
+note it,
+.IR pcbbom (1)
+says it,
+and
+.IR schview (1)
+and
+.IR pcbview (1)
+show it in amber; the drawings printed are as for a part tested.
+.SS The libraries
+The libraries hold parts known by their makers' part numbers, none by
+a house's own: symbols, pin tables and sheets here, footprints in
+.IR pcbfp (5).
+No record links a data sheet: a part is known by its part number.
+A status changes by hand alone, from untested to tested after a board
+built with the part works, in a commit that changes that one part (its
+symbol, pin table or footprint) and nothing else; the commit carries
+the trailer
+.PP
+.RS
+.nf
+Tested-on: ENTITY[/PROJECT]/BOARD
+.fi
+.RE
+.PP
+naming the board (Tested-on: ACME/AMP1/MAIN).
+A commit that sets a part back to untested carries
+.B Defect-on:
+and the board that showed the fault, alike.
 .SH SEE ALSO
-schdraw(1), schcheck(1), vecps(1), sch(5)
+schdraw(1), schcheck(1), vecps(1), sch(5), pcbfp(5)

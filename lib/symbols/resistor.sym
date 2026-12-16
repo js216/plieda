@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Jakob Kastelic
 
 # Six peaks 2.36 pt apart and 2.07 pt off the axis, 14.2 pt in all.
+status untested
 prefix R
 pin 1 0 2 u
 pin 2 0 -2 d

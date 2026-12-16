@@ -1,5 +1,6 @@
 # frame.sym -- A chassis or frame ground flag, IEEE 315: a rake, a bar
 # with three strokes slanting down from it.
+status untested
 flag chassis
 pin 1 0 0 u
 box -1.05 -1.05 0.75 -0.3

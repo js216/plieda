@@ -2,6 +2,7 @@
 # diode.sym -- A diode: a triangle against a bar
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 prefix D
 pin 1 0 2 u
 pin 2 0 -2 d

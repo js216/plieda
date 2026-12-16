@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Jakob Kastelic
 
 # The circle is 3.4 pt across, white inside.
+status untested
 flag port
 pin 1 0 0 r
 box 0 0 0 0

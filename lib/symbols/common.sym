@@ -1,5 +1,6 @@
 # common.sym -- A signal ground or common flag, IEEE 315: an open
 # triangle that points down.
+status untested
 flag ground
 pin 1 0 0 u
 box -0.75 -1.05 0.75 -0.3

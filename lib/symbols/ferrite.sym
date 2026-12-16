@@ -2,6 +2,7 @@
 # ferrite.sym -- A ferrite bead: a cylinder seen from the side
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 prefix FB
 pin 1 0 2 u
 pin 2 0 -2 d

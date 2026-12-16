@@ -6,6 +6,7 @@
 # the inputs at a quarter of its height from each corner.  The supply
 # leads leave its sides halfway along.  Placed mirror rot 180, the
 # inputs trade places with their signs, the output still on the right.
+status untested
 prefix U
 pin in+ -3 1 l
 pin in- -3 -1 l

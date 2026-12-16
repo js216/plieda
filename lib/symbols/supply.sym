@@ -2,6 +2,7 @@
 # supply.sym -- The supply flag: the name of the rail alone
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 flag supply
 pin 1 0 0 d
 box 0 0 0 0

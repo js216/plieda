@@ -52,6 +52,8 @@
 
 // A sheet template: its paper and records.
 struct sheet {
+	char *name;
+	int untested; // Its status record: 1 untested, 0 tested, -1 none.
 	double paper[2];
 	char **rec;
 	size_t nrec;
@@ -80,6 +82,8 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 	int no = 0;
 
 	memset(sh, 0, sizeof *sh);
+	sh->name = xstrdup(name);
+	sh->untested = -1;
 	xsnprintf(file, "%s.sheet", name);
 	path = sch_lib_file(s, "sheets", file);
 	f = path ? fopen(path, "r") : NULL;
@@ -96,6 +100,14 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 		k += !strncmp(r, "one ", 4)  ? 4 :
 		     !strncmp(r, "many ", 5) ? 5 :
 					       0;
+		if (!strcmp(r, "status tested") ||
+		    !strcmp(r, "status untested")) {
+			if (sh->untested >= 0) {
+				die("%s:%d: a second status record", path, no);
+			}
+			sh->untested = r[7] == 'u';
+			continue;
+		}
 		if (!*r || *r == '#' || !strncmp(r, "room ", 5) ||
 		    scan(&pa, "paper %lf %lf", &sh->paper[0], &sh->paper[1]) ==
 			    2) {
@@ -116,11 +128,20 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 	if (!(sh->paper[0] > 0 && sh->paper[1] > 0)) {
 		die("%s: no paper", path);
 	}
+	// A project's sheet without a status is untested; a library's must
+	// say it.
+	if (sh->untested < 0 &&
+	    (strncmp(path, s->root[0], strlen(s->root[0])) ||
+	     path[strlen(s->root[0])] != '/')) {
+		die("%s: no status record (schsym(5))", path);
+	}
+	sh->untested = sh->untested != 0;
 	free(path);
 }
 
 static void free_sheet(struct sheet *sh)
 {
+	free(sh->name);
 	for (size_t i = 0; i < sh->nrec; i++) {
 		free(sh->rec[i]);
 	}
@@ -805,6 +826,22 @@ static void write_fields(const struct sch *s, const struct sch_place *pl)
 	}
 	if (q->nobom) {
 		printf("field %s bom no\n", q->name);
+	}
+	if (q->sym->untested) {
+		char what[LINE_LEN];
+
+		sch_untested(q->sym, what, sizeof what);
+		printf("field %s untested ", q->name);
+		for (const char *c = what; *c; c++) {
+			(void)fputs(*c == ':' ? " " :
+				    *c == ',' ? ", " :
+						"",
+				    stdout);
+			if (*c != ':' && *c != ',') {
+				(void)putchar(*c);
+			}
+		}
+		(void)putchar('\n');
 	}
 }
 
@@ -1875,6 +1912,9 @@ int main(int argc, char **argv)
 	for (size_t k = 0; k < s.npage; k++) {
 		printf("page %g %g %zu %s\n", sh[k].paper[0], sh[k].paper[1],
 		       k + 1, s.page[k].title);
+		if (sh[k].untested) {
+			printf("untested sheet %s\n", sh[k].name);
+		}
 		write_sheet(&s, k, &sh[k]);
 		write_nets(&s, k, dot, ndot);
 		for (size_t j = 0; j < s.nplace; j++) {

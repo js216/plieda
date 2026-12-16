@@ -2,6 +2,7 @@
 # chassis.sym -- The chassis flag: a bar with three strokes under it
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 flag chassis
 pin 1 0 0 u
 box -0.75 -1.05 0.75 -0.3

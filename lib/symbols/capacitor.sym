@@ -2,6 +2,7 @@
 # capacitor.sym -- A capacitor: two plates
 # Copyright (c) 2026 Jakob Kastelic
 
+status untested
 prefix C
 pin 1 0 2 u
 pin 2 0 -2 d

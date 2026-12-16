@@ -4,6 +4,7 @@
 
 # In points from the lower left corner; the title block stands in the
 # lower right corner.  The room is where vecps(1) prints a board.
+status untested
 paper 792 612
 room 36 104 756 576
 line 18 18 774 18 774 594 18 594 18 18

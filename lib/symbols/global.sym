@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Jakob Kastelic
 
 # The diamond is 2.4 pt across, filled, on the end of the wire.
+status untested
 flag global
 pin 1 0 0 r
 box 0 0 0 0
