@@ -21,89 +21,18 @@
 
 #define USAGE "usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch"
 
-// A group: its name and the dots in it.
-struct group {
-	char *name;
-	size_t depth;
-};
-
-// Prints the groups of the parts on the board.
+// Prints the groups of the parts on the board, then board.
 static void groups(const struct sch *s)
 {
-	struct group *g = NULL;
 	size_t n = 0;
+	char **g = sch_groups(s, &n);
 
-	for (size_t j = 0; j < s->npart; j++) {
-		const char *name = s->part[j].name;
-		const char *dot = strchr(name, '.');
-		size_t depth = 0;
-
-		if (s->part[j].sym->offboard) {
-			continue;
-		}
-		while (dot && (dot = strchr(dot + 1, '.')) != NULL) {
-			size_t len = (size_t)(dot - name);
-			size_t k = 0;
-
-			depth++;
-			while (k < n && (strlen(g[k].name) != len ||
-					 strncmp(g[k].name, name, len))) {
-				k++;
-			}
-			if (k == n) {
-				g = xrealloc(g, (n + 1) * sizeof *g);
-				g[n].name = xmalloc(len + 1);
-				memcpy(g[n].name, name, len);
-				g[n].name[len] = 0;
-				g[n++].depth = depth;
-			}
-		}
-	}
-	// The deepest first, those of one depth kept in order.
-	for (size_t k = 1; k < n; k++) {
-		for (size_t m = k; m > 0 && g[m - 1].depth < g[m].depth; m--) {
-			struct group t = g[m];
-
-			g[m] = g[m - 1];
-			g[m - 1] = t;
-		}
-	}
 	for (size_t k = 0; k < n; k++) {
-		printf("%s\n", g[k].name);
-		free(g[k].name);
+		printf("%s\n", g[k]);
+		free(g[k]);
 	}
 	printf("board\n");
-	free(g);
-}
-
-// The board's revision: the Rev of every page, alike; NULL on a fault.
-static const char *revision(struct sch *s)
-{
-	const char *rev = NULL;
-
-	for (size_t k = 0; k < s->npage; k++) {
-		const struct sch_page *pg = &s->page[k];
-		const char *r = NULL;
-
-		for (size_t i = 0; i < pg->nfield; i++) {
-			if (!strcmp(pg->field[i].key, "Rev")) {
-				r = pg->field[i].text;
-			}
-		}
-		if (!r) {
-			sch_fault(s, pg->line, k, 0, 0,
-				  "page %zu has no field Rev", k + 1);
-			return NULL;
-		}
-		if (rev && strcmp(r, rev) != 0) {
-			sch_fault(s, pg->line, k, 0, 0,
-				  "page %zu is of Rev %s, not %s", k + 1, r,
-				  rev);
-			return NULL;
-		}
-		rev = r;
-	}
-	return rev;
+	free((void *)g);
 }
 
 int main(int argc, char **argv)
@@ -118,7 +47,13 @@ int main(int argc, char **argv)
 		die("%s", USAGE);
 	}
 	if (opt[1]) {
-		rev = revision(&s);
+		size_t before = s.nfault;
+
+		rev = sch_rev(&s);
+		if (!rev && s.nfault == before && s.npage) {
+			sch_fault(&s, s.page[0].line, 0, 0, 0,
+				  "page 1 has no field Rev");
+		}
 		faults += !rev;
 	}
 	if (!faults && rev) {

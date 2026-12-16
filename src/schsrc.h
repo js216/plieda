@@ -207,6 +207,16 @@ char *sch_lib_file(const struct sch *s, const char *dir, const char *name);
 void sch_unit_ref(const struct sch *s, const struct sch_place *pl, char *buf,
 		  size_t n);
 
+// The groups of the parts on the board, in the order of layout: the
+// deepest first, those of one depth in the order of the source.  A
+// group is a prefix of a part's name past its first word and short of
+// the part's own.  A new array of *n new strings.
+char **sch_groups(const struct sch *s, size_t *n);
+
+// The board's revision, the Rev of every page; NULL if no page has one,
+// or, with a fault, if a page has none or another.
+const char *sch_rev(struct sch *s);
+
 void sch_free(struct sch *s);
 
 #endif

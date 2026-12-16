@@ -1805,6 +1805,106 @@ int sch_options(struct sch *s, int argc, char **argv, const char *flags,
 	return i;
 }
 
+// A group: its name and the dots in it.
+struct group {
+	char *name;
+	size_t depth;
+};
+
+char **sch_groups(const struct sch *s, size_t *count)
+{
+	struct group *g = NULL;
+	char **names = NULL;
+	size_t n = 0;
+
+	for (size_t j = 0; j < s->npart; j++) {
+		const char *name = s->part[j].name;
+		const char *dot = strchr(name, '.');
+		size_t depth = 0;
+
+		if (s->part[j].sym->offboard) {
+			continue;
+		}
+		while (dot && (dot = strchr(dot + 1, '.')) != NULL) {
+			size_t len = (size_t)(dot - name);
+			size_t k = 0;
+
+			depth++;
+			while (k < n && (strlen(g[k].name) != len ||
+					 strncmp(g[k].name, name, len))) {
+				k++;
+			}
+			if (k == n) {
+				g = xrealloc(g, (n + 1) * sizeof *g);
+				g[n].name = xmalloc(len + 1);
+				memcpy(g[n].name, name, len);
+				g[n].name[len] = 0;
+				g[n++].depth = depth;
+			}
+		}
+	}
+	// The deepest first, those of one depth kept in order.
+	for (size_t k = 1; k < n; k++) {
+		for (size_t m = k; m > 0 && g[m - 1].depth < g[m].depth; m--) {
+			struct group t = g[m];
+
+			g[m] = g[m - 1];
+			g[m - 1] = t;
+		}
+	}
+	names = xmalloc((n + 1) * sizeof *names);
+	for (size_t k = 0; k < n; k++) {
+		names[k] = g[k].name;
+	}
+	free(g);
+	*count = n;
+	return names;
+}
+
+// The Rev field of page pg, or NULL.
+static const char *page_rev(const struct sch_page *pg)
+{
+	const char *r = NULL;
+
+	for (size_t i = 0; i < pg->nfield; i++) {
+		if (!strcmp(pg->field[i].key, "Rev")) {
+			r = pg->field[i].text;
+		}
+	}
+	return r;
+}
+
+const char *sch_rev(struct sch *s)
+{
+	const char *rev = NULL;
+	size_t k = 0;
+
+	while (k < s->npage && !page_rev(&s->page[k])) {
+		k++;
+	}
+	if (k == s->npage) {
+		return NULL;
+	}
+	for (k = 0; k < s->npage; k++) {
+		const struct sch_page *pg = &s->page[k];
+		const char *r = page_rev(pg);
+
+		if (!r) {
+			sch_fault(s, pg->line, k, 0, 0,
+				  "page %zu has no field Rev", k + 1);
+			return NULL;
+		}
+		if (rev && strcmp(r, rev) != 0) {
+			sch_fault(s, pg->line, k, 0, 0,
+				  "page %zu is of Rev %s, not %s", k + 1, r,
+				  rev);
+			return NULL;
+		}
+		rev = r;
+	}
+	return rev;
+}
+
 static void free_sym(struct sch_sym *y)
 {
 	const struct sch_sym *sh = y->shape;
