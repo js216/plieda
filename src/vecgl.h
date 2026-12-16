@@ -228,6 +228,8 @@ struct vg {
 	Display *dpy;
 	Window win;
 	int srgb, help, fresh, redraw, loading;
+	// Colors are drawn linear: sRGB is on for the scene, off over it.
+	int lin;
 	char shot[VG_SHOT_LEN];
 	// Why the last reload read nothing, the drawing before it kept; ""
 	// once one reads; and the file it could not read.

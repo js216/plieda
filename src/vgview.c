@@ -345,8 +345,9 @@ static double linear(double c)
 void vg_color(struct vg *vg, const double c[3], double a)
 {
 	// Linear only where the framebuffer turns it back to sRGB: the
-	// overlay is drawn with that off, and takes c as it is.
-	int lin = vg->srgb && glIsEnabled(GL_FRAMEBUFFER_SRGB);
+	// overlay is drawn with that off, and takes c as it is.  (Asked of
+	// vg, not of GL: this is called between glBegin and glEnd too.)
+	int lin = vg->lin;
 
 	glColor4d(lin ? linear(c[0]) : c[0], lin ? linear(c[1]) : c[1],
 		  lin ? linear(c[2]) : c[2], a);
@@ -2609,6 +2610,7 @@ static void frame(struct vg *vg)
 	if (vg->srgb) {
 		glEnable(GL_FRAMEBUFFER_SRGB);
 	}
+	vg->lin = vg->srgb;
 	glViewport(0, 0, vg->w, vg->h);
 	glClearColor((float)(vg->srgb ? linear(bg[0]) : bg[0]),
 		     (float)(vg->srgb ? linear(bg[1]) : bg[1]),
@@ -2626,6 +2628,7 @@ static void frame(struct vg *vg)
 		vg_draw(vg, &vg->find_file, dark_run, find_ink);
 	}
 	glDisable(GL_FRAMEBUFFER_SRGB);
+	vg->lin = 0;
 	glLoadIdentity();
 	glOrtho(0, vg->w, 0, vg->h, -1, 1);
 	if (vg->viewer->overlay) {
