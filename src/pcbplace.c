@@ -3041,9 +3041,30 @@ static int at_fix(const struct placer *pl, size_t k)
 	       fabs(pl->b.part[k].y - strtod(st->w[4], NULL)) < HALF_UNIT;
 }
 
+// Whether part k, a root of the group alone at an offset of a part
+// outside it (place_root), stands turned other than R from that part
+// as it stands now (known_turn): its turn changed since, so the place
+// is stale.
+static int root_turned(struct placer *pl, size_t k)
+{
+	long a = pl->anchor[k];
+	struct placing pg;
+	int t = -1;
+
+	if (!pl->scope || pl->b.onboard || pl->stmt_of[k] < 0 || a < 0 ||
+	    in_scope(pl, (size_t)a) || !is_at(&pl->b.stmt[pl->stmt_of[k]])) {
+		return 0;
+	}
+	pg = placing_of(pl, k);
+	t = known_turn(pl, (size_t)a);
+	return t >= 0 &&
+	       pl->b.part[k].rot != ((pg.rot < 0 ? 0 : pg.rot) + t) % TURN;
+}
+
 // Which parts keep their place, into kept: the layout's, by the same
 // statement and the same nets on its pads, against parts that kept
-// theirs.  A block is placed anew each time, from its own layout; the rest
+// theirs, and a root at an offset of a part outside as turned from it
+// now (root_turned).  A block is placed anew each time, from its own layout; the rest
 // are placed anew.  Returns how many.
 static size_t keep_parts(struct placer *pl, int *kept, int *done)
 {
@@ -3068,6 +3089,7 @@ static size_t keep_parts(struct placer *pl, int *kept, int *done)
 					   (edge_excepted(pl, k) ||
 					    off_board(pl, k, why, sizeof why) ==
 						    ON_BOARD));
+		kept[k] = kept[k] && !root_turned(pl, k);
 		free(by);
 	}
 	for (int changed = 1; changed;) {
