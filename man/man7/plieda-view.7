@@ -196,6 +196,12 @@ for each part of a selection of more than one;
 in a selection of more than one) and the lines after it; and the
 lines of a click on a wire, text, track, via, pad, zone or silkscreen,
 as the viewer's own page gives them.
+A click on a wire or a track selects too the straight segment of it
+nearest the click, drawn amber; its lines end in
+.B segment
+.I "K X0 Y0 X1 Y1"
+(its number along the points, from 1, and its two ends, in the
+drawing's units).
 .I NAME
 is a part's name, its dotted name in the schematic.
 .SH COMMANDS

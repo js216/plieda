@@ -839,19 +839,12 @@ static long flag_at(struct schv *sv, struct vg_point p, double tol, int *at)
 // The distance of (x, y) from wire wr.
 static double wire_dist(const struct wire *wr, double x, double y)
 {
-	double best = FAR;
+	const double p[2] = { x, y };
+	double best = wr->n ? vg_seg_dist(p, wr->xy, wr->xy) : FAR;
 
-	for (size_t k = 0; k < wr->n; k++) {
-		const double *a = &wr->xy[2 * k];
-		const double *b = k + 1 < wr->n ? &wr->xy[(2 * k) + 2] : a;
-		double dx = b[0] - a[0];
-		double dy = b[1] - a[1];
-		double l = (dx * dx) + (dy * dy);
-		double u = l > 0 ? ((x - a[0]) * dx + (y - a[1]) * dy) / l : 0;
-
-		u = fmin(fmax(u, 0), 1);
-		best = fmin(best,
-			    hypot(x - a[0] - (u * dx), y - a[1] - (u * dy)));
+	for (size_t k = 0; k + 1 < wr->n; k++) {
+		best = fmin(best, vg_seg_dist(p, &wr->xy[2 * k],
+					      &wr->xy[(2 * k) + 2]));
 	}
 	return best;
 }
@@ -901,22 +894,11 @@ static long wire_at(const struct schv *sv, int n, double x, double y)
 // -1 for none.
 static long seg_at(const struct schv *sv, long wire, double x, double y)
 {
-	long best = -1;
-	double bd = FAR;
+	const double p[2] = { x, y };
 
-	for (size_t k = 0; wire >= 0 && k + 1 < sv->wires[wire].n; k++) {
-		struct wire one = sv->wires[wire];
-		double d = NAN;
-
-		one.xy += 2 * k;
-		one.n = 2;
-		d = wire_dist(&one, x, y);
-		if (d < bd - PIN_TOL) {
-			best = (long)k;
-			bd = d;
-		}
-	}
-	return best;
+	return wire >= 0 ? vg_seg_near(sv->wires[wire].xy, sv->wires[wire].n, p,
+				       PIN_TOL) :
+			   -1;
 }
 
 // Compares two pins, a run of digits by its number (U1.9 before

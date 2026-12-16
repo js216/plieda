@@ -447,6 +447,12 @@ void vg_touching(const struct vg_file *f, const double b[4], double px,
 // inside it, or with cross touching it.
 int vg_seg_in(const double a[2], const double c[2], double hw,
 	      const double b[4], int cross);
+// The distance of the point p from the segment from a to c.
+double vg_seg_dist(const double p[2], const double a[2], const double c[2]);
+// The straight segment of the path of n points xy (x y each) nearest
+// the point p, from its point k to point k + 1 (k from 0), of two
+// within tie as near the first; -1 for none (fewer than two points).
+long vg_seg_near(const double *xy, size_t n, const double p[2], double tie);
 // Whether box o is in box b: wholly inside it, or with cross touching it.
 int vg_box_in(const double o[4], const double b[4], int cross);
 // What the files read say of the part: the first designator and the
@@ -517,7 +523,7 @@ void vg_box_text(const struct vg *vg);
 // left end of its baseline, in the color of glColor.
 void vg_stroke(struct vg *vg, double x, double y, const char *s);
 // Draws text in the stroke font in a box (vg_box_ground) in the upper
-// right corner of the window.
+// right corner of the window, a line at each newline.
 void vg_corner(struct vg *vg, const char *s);
 // Reads the file at path whole, for a reload (or with vg->waiting set,
 // the first read), into a stream of its text from memory (*in, its

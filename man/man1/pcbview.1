@@ -53,7 +53,14 @@ statements, and in a window the zones; Shift adds them to the
 selection, Ctrl takes each in or out of it.
 A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
-showing net, width and routed length), else the part under the
+showing net, width and routed length) and with it the straight
+segment of the track nearest the click, drawn amber and shown after
+them
+.RB ( segment
+.I K
+.B of
+.IR N ,
+its ends and its length), else the part under the
 pointer, on a layer shown or within its courtyard (the courtyards
 shown or not, for a part on a layer shown; Shift toggles), else a zone
 (net and layer).
@@ -102,6 +109,11 @@ A click adds a line after it of what it hit:
 .B track
 .I "NET LAYER W X Y X Y ..."
 (the track clicked as its layer's file draws it: width and points),
+then
+.B segment
+.I "K X0 Y0 X1 Y1"
+(the straight segment of that track nearest the click: its number
+along the points, from 1, and its two ends),
 .B via
 .I "NET X Y D"
 .RI [ DRILL ]
@@ -425,7 +437,7 @@ For example:
 .nf
 note 1 add 2026-12-14T22:17:37Z view top at 123.8495 162.8902 sel net GND text "trace too close to the pad"
 note 2 add 2026-12-14T22:17:39Z view top at 152.8330 155.4485 under select fixture.mount.hs2 ; pad H108.1 F.Cu 152.5270 154.9400 GND text "hole"
-note 3 add 2026-12-14T22:17:42Z view bottom at 141.0829 94.7398 under net 15V_GND ; track 15V_GND B.Cu 2.5000 132.0800 101.3460 135.6300 101.3460 text "bottom note"
+note 3 add 2026-12-14T22:17:42Z view bottom at 141.0829 94.7398 under net 15V_GND ; track 15V_GND B.Cu 2.5000 132.0800 101.3460 135.6300 101.3460 ; segment 1 132.0800 101.3460 135.6300 101.3460 text "bottom note"
 note 2 delete 2026-12-14T22:18:02Z view top at 152.8330 155.4485
 .fi
 .PP

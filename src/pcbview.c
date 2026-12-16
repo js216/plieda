@@ -290,10 +290,12 @@ enum { ITEM_TRACK, ITEM_VIA, ITEM_ZONE, ITEM_SILK, ITEM_NET, ITEM_PART };
 // What the viewer keeps of an item: the file of a track's line, a via's
 // disk or a silk item's strokes, or of a zone's copper and of what
 // clears it, drawn brightened over its layer; of a net whole, its zones
-// on each layer, a file a layer.
+// on each layer, a file a layer; of a track, the straight segment of it
+// clicked (from point seg to the next, -1 none) and its file, amber.
 struct own {
-	struct vg_file f;
+	struct vg_file f, sf;
 	struct vg_file *netz;
+	long seg;
 };
 
 // The board shown: the viewer; the layers, their files; whether the bar
@@ -334,6 +336,8 @@ struct pcbv {
 	int osolo, ooutline;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
+// Amber (#FFB000) for the segment clicked of a track selected.
+static const double amber[4] = { 1, 0xb0 / 255.0, 0, 1 };
 
 // Whether s starts with pre.
 static int starts(const char *s, const char *pre)
@@ -464,6 +468,13 @@ static void bright(struct vg *vg, const struct vg_run *r)
 	(void)r;
 	brighten(pv->now->rgba, s);
 	vg_color(&pv->vg, s, 1);
+}
+
+// The color of the segment clicked of a track selected: amber.
+static void seg_ink(struct vg *vg, const struct vg_run *r)
+{
+	(void)r;
+	vg_color(vg, amber, 1);
 }
 
 // Draws layer l at depth, a clear record erasing what came before it
@@ -797,6 +808,7 @@ static void draw_selected(struct pcbv *pv)
 			glDepthMask(GL_FALSE);
 			pv->now = &pv->ls[l];
 			vg_draw(&pv->vg, &o->f, dark, bright);
+			vg_draw(&pv->vg, &o->sf, dark, seg_ink);
 			glEnable(GL_STENCIL_TEST);
 		}
 	}
@@ -985,14 +997,16 @@ static void lit_ink(struct vg *vg, const struct vg_run *r)
 	vg_color(vg, hilite, hilite[3]);
 }
 
-// File f (a track or a zone selected, the zones of a net) in HILITE,
-// its clear runs erasing as a layer's do.
-static void real_lit(struct pcbv *pv, const struct vg_file *f)
+// File f (a track or a zone selected, the zones of a net) in color c
+// (HILITE; amber for a track's segment clicked), its clear runs
+// erasing as a layer's do.
+static void real_lit(struct pcbv *pv, const struct vg_file *f,
+		     const double c[4])
 {
 	struct layer z = { 0 };
 
 	z.f = *f;
-	memcpy(z.rgba, hilite, sizeof z.rgba);
+	memcpy(z.rgba, c, sizeof z.rgba);
 	draw_layer(pv, &z, 1);
 }
 
@@ -1020,11 +1034,12 @@ static void real_selected(struct pcbv *pv)
 
 		for (size_t i = 0; it->kind == ITEM_NET && i < pv->nls; i++) {
 			if (pv->ls[i].shown && o->netz[i].nrun) {
-				real_lit(pv, &o->netz[i]);
+				real_lit(pv, &o->netz[i], hilite);
 			}
 		}
 		if (it->kind != ITEM_NET && pv->ls[it->a].shown) {
-			real_lit(pv, &o->f);
+			real_lit(pv, &o->f, hilite);
+			real_lit(pv, &o->sf, amber);
 		}
 	}
 }
@@ -1261,6 +1276,32 @@ static int bar_at(struct pcbv *pv, int x, int y)
 // color is light or dark, a hidden one's plain, z on gray while the
 // zones are filled, the key of the layer on top underlined; the name of
 // the key under the pointer under it.
+// The box in the upper right corner of item it selected alone: its
+// line; of a track, then its segment clicked, if any: "segment K of N",
+// its ends and its length in mm.
+static void corner(struct pcbv *pv, const struct vg_item *it)
+{
+	const struct own *o = it->own;
+	const struct track *t = NULL;
+	const double *p = NULL;
+	char s[2 * NET_LEN];
+
+	if (it->kind != ITEM_TRACK || o->seg < 0) {
+		vg_corner(&pv->vg, it->line);
+		return;
+	}
+	t = &pv->ls[it->a].names->tracks[it->b];
+	p = &t->xy[2 * o->seg];
+	// A text too long for the box is cut.
+	if (snprintf(s, sizeof s,
+		     "%s\nsegment %ld of %d  %.4f %.4f to %.4f %.4f  %.3f mm",
+		     it->line, o->seg + 1, t->n - 1, p[0], p[1], p[2], p[3],
+		     hypot(p[2] - p[0], p[3] - p[1])) < 0) {
+		*s = 0;
+	}
+	vg_corner(&pv->vg, s);
+}
+
 static void overlay(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
@@ -1282,9 +1323,9 @@ static void overlay(struct vg *vg)
 	double ch = KEY_H;
 
 	// The track, via, zone, silk item or net selected alone, in the
-	// upper right corner: its line.
+	// upper right corner: its line, and a track's segment clicked.
 	if (vg_alone(vg)) {
-		vg_corner(&pv->vg, vg->item[0].line);
+		corner(pv, &vg->item[0]);
 	}
 
 	for (int i = 0; pv->bar_on && i < n; i++) {
@@ -2052,24 +2093,14 @@ static int command(struct vg *vg, const char *s)
 	return 1;
 }
 
-// The distance from (x, y) to the segment from a to b.
-static double seg_dist(double x, double y, const double *a, const double *b)
-{
-	double dx = b[0] - a[0];
-	double dy = b[1] - a[1];
-	double l = (dx * dx) + (dy * dy);
-	double u = l > 0 ? (((x - a[0]) * dx) + ((y - a[1]) * dy)) / l : 0;
-
-	u = fmin(1, fmax(0, u));
-	return hypot(x - a[0] - (u * dx), y - a[1] - (u * dy));
-}
-
 // The track under a point of the board within tol, on the copper shown
 // from the layer on top down, out of the pads (a pad is its part's), and
 // its layer into *layer; NULL for none.
 static const struct track *track_at(struct pcbv *pv, double x, double y,
 				    double tol, size_t *layer)
 {
+	const double p[2] = { x, y };
+
 	sort_layers(pv);
 	for (size_t o = pv->nls; o-- > 0;) {
 		size_t i = pv->order[o];
@@ -2083,7 +2114,7 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 				const double *a = &r->xy[(2 * j) - 2];
 				const double *b = &r->xy[2 * (size_t)j];
 
-				if (seg_dist(x, y, a, b) <= r->w / 2 + tol &&
+				if (vg_seg_dist(p, a, b) <= r->w / 2 + tol &&
 				    !pad_at(nm, x, y)) {
 					*layer = i;
 					return r;
@@ -2099,6 +2130,7 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 // is out), its disk, or within half its width of its line.
 static int in_zrec(const struct zrec *z, double x, double y)
 {
+	const double p[2] = { x, y };
 	const double *v = z->v;
 	int in = 0;
 
@@ -2112,7 +2144,7 @@ static int in_zrec(const struct zrec *z, double x, double y)
 		for (int k = 1; k + 1 < z->n; k += 2) {
 			const double *b = k + 3 < z->n ? &v[k + 2] : &v[k];
 
-			if (seg_dist(x, y, &v[k], b) <= v[0] / 2) {
+			if (vg_seg_dist(p, &v[k], b) <= v[0] / 2) {
 				return 1;
 			}
 		}
@@ -2311,6 +2343,7 @@ static struct own *own_new(void)
 	if (!o) {
 		out_of_memory();
 	}
+	o->seg = -1;
 	return o;
 }
 
@@ -2324,6 +2357,7 @@ static void item_free(struct vg *vg, struct vg_item *it)
 		return;
 	}
 	vg_free(vg, &o->f);
+	vg_free(vg, &o->sf);
 	for (size_t i = 0; o->netz && i < pv->nls; i++) {
 		vg_free(vg, &o->netz[i]);
 	}
@@ -2413,11 +2447,32 @@ static void track_line(struct pcbv *pv, const struct track *t, char *s,
 static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
 			size_t n);
 
+// The line of track t from its point k0 up to point k1 (not it), as
+// its file would draw it, into f.
+static void track_drawn(struct pcbv *pv, const struct track *t, int k0, int k1,
+			struct vg_file *f)
+{
+	FILE *out = tmpfile();
+
+	if (!out) {
+		no_temp();
+	}
+	// An error of a write shows as the file is read back.
+	(void)fprintf(out, "line %.5f", t->w);
+	for (int j = 2 * k0; j < 2 * k1; j++) {
+		(void)fprintf(out, " %.5f", t->xy[j]);
+	}
+	(void)fprintf(out, "\n");
+	read_drawn(pv, f, out);
+}
+
 // Item b of its kind on layer l into the selection (a track, a via, a
 // zone, a silk item), drawn brightened over its layer, with its line
 // (as the corner shows it) and its name (its net, or a silk item's
-// source); with flip, out of it if in.
-static void item_put(struct pcbv *pv, int kind, size_t l, size_t b, int flip)
+// source); of a track, its segment seg clicked (-1 none) amber; with
+// flip, out of it if in.
+static void item_put(struct pcbv *pv, int kind, size_t l, size_t b, long seg,
+		     int flip)
 {
 	struct vg *vg = &pv->vg;
 	const struct names *nm = pv->ls[l].names;
@@ -2434,6 +2489,19 @@ static void item_put(struct pcbv *pv, int kind, size_t l, size_t b, int flip)
 		return;
 	}
 	o = own_new();
+	if (kind == ITEM_TRACK) {
+		const struct track *t = &nm->tracks[b];
+
+		track_drawn(pv, t, 0, t->n, &o->f);
+		if (seg >= 0 && seg + 1 < t->n) {
+			o->seg = seg;
+			track_drawn(pv, t, (int)seg, (int)seg + 2, &o->sf);
+		}
+		(void)snprintf(src, sizeof src, "%s", t->net);
+		track_line(pv, t, line, sizeof line);
+		vg_item_add(vg, kind, (long)l, (long)b, src, line, o);
+		return;
+	}
 	if (kind == ITEM_ZONE) {
 		const struct zone *zn = &nm->zones[b];
 		const char *c = class_of(pv, zn->net);
@@ -2459,17 +2527,7 @@ static void item_put(struct pcbv *pv, int kind, size_t l, size_t b, int flip)
 		return;
 	}
 	// An error of a write shows as the file is read back.
-	if (kind == ITEM_TRACK) {
-		const struct track *t = &nm->tracks[b];
-
-		(void)fprintf(out, "line %.5f", t->w);
-		for (int j = 0; j < 2 * t->n; j++) {
-			(void)fprintf(out, " %.5f", t->xy[j]);
-		}
-		(void)fprintf(out, "\n");
-		(void)snprintf(src, sizeof src, "%s", t->net);
-		track_line(pv, t, line, sizeof line);
-	} else if (kind == ITEM_VIA) {
+	if (kind == ITEM_VIA) {
 		const struct via *v = &nm->vias[b];
 		const char *c = class_of(pv, v->net);
 
@@ -2568,8 +2626,11 @@ static double drill_at(const struct pcbv *pv, double x, double y)
 }
 
 // What a click selected, besides its net or part, on stdout: track t
-// of layer l, as its file draws it, "track NET LAYER W X Y X Y ...".
-static void report_track(struct pcbv *pv, size_t l, const struct track *t)
+// of layer l, as its file draws it, "track NET LAYER W X Y X Y ...";
+// and its segment seg clicked, if any (not -1), "segment K X0 Y0 X1
+// Y1", K counted from 1 along the track.
+static void report_track(struct pcbv *pv, size_t l, const struct track *t,
+			 long seg)
 {
 	char layer[LAYER_LEN];
 
@@ -2579,6 +2640,21 @@ static void report_track(struct pcbv *pv, size_t l, const struct track *t)
 		vg_say(&pv->vg, " %.4f", t->xy[j]);
 	}
 	vg_say(&pv->vg, "\n");
+	if (seg >= 0 && seg + 1 < t->n) {
+		const double *p = &t->xy[2 * seg];
+
+		vg_say(&pv->vg, "segment %ld %.4f %.4f %.4f %.4f\n", seg + 1,
+		       p[0], p[1], p[2], p[3]);
+	}
+}
+
+// The straight segment of track t nearest (x, y), from its point k to
+// point k + 1, of two as near the first; -1 for none.
+static long track_seg(const struct track *t, double x, double y)
+{
+	const double p[2] = { x, y };
+
+	return vg_seg_near(t->xy, (size_t)t->n, p, JOIN_TOL);
 }
 
 // Via v, "via NET X Y D [DRILL]", the drill of the hole there.
@@ -2609,6 +2685,8 @@ static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 				       double tol, size_t *layer)
 {
+	const double p[2] = { x, y };
+
 	sort_layers(pv);
 	for (size_t o = pv->nls; o-- > 0;) {
 		size_t i = pv->order[o];
@@ -2620,7 +2698,7 @@ static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 			for (size_t j = 0; j < it->n; j++) {
 				const double *s = &it->seg[j * 5];
 
-				if (seg_dist(x, y, s, s + 2) <= s[4] + tol) {
+				if (vg_seg_dist(p, s, s + 2) <= s[4] + tol) {
 					*layer = i;
 					return it;
 				}
@@ -2686,8 +2764,10 @@ static void tell(struct vg *vg, const struct vg_item *it)
 	const struct names *nm = it->kind == ITEM_NET ? NULL : pv->ls[l].names;
 
 	if (it->kind == ITEM_TRACK) {
+		const struct own *o = it->own;
+
 		vg_report_net(vg, nm->tracks[it->b].net);
-		report_track(pv, l, &nm->tracks[it->b]);
+		report_track(pv, l, &nm->tracks[it->b], o->seg);
 	} else if (it->kind == ITEM_VIA) {
 		vg_report_net(vg, nm->vias[it->b].net);
 		report_via(pv, &nm->vias[it->b]);
@@ -2700,11 +2780,12 @@ static void tell(struct vg *vg, const struct vg_item *it)
 	}
 }
 
-// Item b of its kind on layer l selected alone, and said (tell).
-static void select_item(struct pcbv *pv, int kind, size_t l, size_t b)
+// Item b of its kind on layer l selected alone, a track's segment seg
+// (-1 none), and said (tell).
+static void select_item(struct pcbv *pv, int kind, size_t l, size_t b, long seg)
 {
 	vg_select(&pv->vg, -1);
-	item_put(pv, kind, l, b, 0);
+	item_put(pv, kind, l, b, seg, 0);
 	if (pv->vg.nitem) {
 		tell(&pv->vg, &pv->vg.item[0]);
 	}
@@ -2713,21 +2794,24 @@ static void select_item(struct pcbv *pv, int kind, size_t l, size_t b)
 // What a click at (x, y) of the board hits, as click takes it: a via,
 // a track, out of the pads of the pins an item of a silkscreen, a part
 // (returning ITEM_PART), a zone; its kind, its layer and its index into
-// *l and *b; -1 for none.
+// *l and *b, and of a track the segment nearest the click into *seg (-1
+// else); -1 for none.
 static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
-	       size_t *b)
+	       size_t *b, long *seg)
 {
 	const struct via *v = via_at(pv, w.x, w.y, tol, l);
 	const struct track *t = v ? NULL : track_at(pv, w.x, w.y, tol, l);
 	const struct silk_item *s = NULL;
 	int z = -1;
 
+	*seg = -1;
 	if (v) {
 		*b = (size_t)(v - pv->ls[*l].names->vias);
 		return ITEM_VIA;
 	}
 	if (t) {
 		*b = (size_t)(t - pv->ls[*l].names->tracks);
+		*seg = track_seg(t, w.x, w.y);
 		return ITEM_TRACK;
 	}
 	s = pin_pad_at(pv, w.x, w.y, l) ? NULL : silk_at(pv, w.x, w.y, tol, l);
@@ -2762,15 +2846,16 @@ static int click(struct vg *vg, int x, int y)
 	double tol = 3 / pv->vg.zoom;
 	size_t l = 0;
 	size_t b = 0;
+	long seg = -1;
 	const struct pad *p = NULL;
 	int kind = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
 	}
-	kind = hit(pv, w, tol, &l, &b);
+	kind = hit(pv, w, tol, &l, &b, &seg);
 	if (kind >= 0 && kind != ITEM_PART) {
-		select_item(pv, kind, l, b);
+		select_item(pv, kind, l, b, seg);
 		return 1;
 	}
 	vg_select(vg, kind == ITEM_PART ? pick(vg, w.x, w.y, tol) : -1);
@@ -2794,17 +2879,18 @@ static int toggle(struct vg *vg, int x, int y)
 	int k = bar_at(pv, x, y);
 	size_t l = 0;
 	size_t b = 0;
+	long seg = -1;
 	int kind = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
 	}
-	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b);
+	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b, &seg);
 	if (kind == ITEM_PART) {
 		return 0;
 	}
 	if (kind >= 0) {
-		item_put(pv, kind, l, b, 1);
+		item_put(pv, kind, l, b, seg, 1);
 	}
 	return 1;
 }
@@ -2843,7 +2929,7 @@ static void found(struct pcbv *pv, int kind, size_t l, size_t k, int flip,
 {
 	*any = 1;
 	if (take) {
-		item_put(pv, kind, l, k, flip);
+		item_put(pv, kind, l, k, -1, flip);
 	}
 }
 
@@ -2953,7 +3039,7 @@ static int add_click(struct vg *vg, int x, int y)
 	if (v) {
 		report_via(pv, v);
 	} else if (t) {
-		report_track(pv, l, t);
+		report_track(pv, l, t, track_seg(t, w.x, w.y));
 	} else if (p) {
 		report_pad(pv, l, p);
 	}
@@ -2994,7 +3080,7 @@ static int under(struct vg *vg, int x, int y)
 		report_via(pv, v);
 	} else if (t) {
 		vg_report_net(vg, t->net);
-		report_track(pv, l, t);
+		report_track(pv, l, t, track_seg(t, w.x, w.y));
 	} else if (part >= 0) {
 		vg_say(vg, "select %s\n", vg_part_name(vg, part));
 		p = pin_pad_at(pv, w.x, w.y, &l);

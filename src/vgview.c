@@ -365,14 +365,33 @@ void vg_box_text(const struct vg *vg)
 
 void vg_corner(struct vg *vg, const char *s)
 {
-	// Room for the descenders, a third of the capitals, and a margin.
-	double w = stroke_width(s, VG_CAP) + (2 * PAD_X);
-	double h = (VG_CAP * 4 / 3) + (2 * PAD_Y);
+	char *t = xstrdup(s);
+	double w = 0;
+	size_t n = 1;
+	double h = 0;
+	char *e = t;
 
+	for (char *c = t; *c; c++) {
+		if (*c == '\n') {
+			*c = 0;
+			n++;
+		}
+	}
+	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
+		w = fmax(w, stroke_width(e, VG_CAP) + (2 * PAD_X));
+	}
+	// Room for the descenders of the last line, a third of the
+	// capitals, and a margin.
+	h = ((double)(n - 1) * HELP_LEAD) + (VG_CAP * 4 / 3) + (2 * PAD_Y);
 	vg_box_ground(vg, 1);
 	glRectd(vg->w - w, vg->h, vg->w, vg->h - h);
 	vg_box_text(vg);
-	vg_stroke(vg, vg->w - w + PAD_X, vg->h - PAD_Y - VG_CAP, s);
+	e = t;
+	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
+		vg_stroke(vg, vg->w - w + PAD_X,
+			  vg->h - PAD_Y - VG_CAP - ((double)i * HELP_LEAD), e);
+	}
+	free(t);
 }
 
 // The first line of the box of part p: its designator (its name, if

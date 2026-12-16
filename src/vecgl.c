@@ -1192,8 +1192,7 @@ static double box_dist(const double p[2], const double b[4])
 	return hypot(dx, dy);
 }
 
-// The distance of the point p from the segment from a to c.
-static double seg_dist(const double p[2], const double a[2], const double c[2])
+double vg_seg_dist(const double p[2], const double a[2], const double c[2])
 {
 	double dx = c[0] - a[0];
 	double dy = c[1] - a[1];
@@ -1238,7 +1237,7 @@ static double seg_box_dist(const double a[2], const double c[2],
 		return 0;
 	}
 	for (int i = 0; i < 4; i++) {
-		d = fmin(d, seg_dist(corner[i], a, c));
+		d = fmin(d, vg_seg_dist(corner[i], a, c));
 	}
 	return d;
 }
@@ -1296,6 +1295,22 @@ int vg_seg_in(const double a[2], const double c[2], double hw,
 	}
 	return fmin(a[0], c[0]) - hw >= b[0] && fmin(a[1], c[1]) - hw >= b[1] &&
 	       fmax(a[0], c[0]) + hw <= b[2] && fmax(a[1], c[1]) + hw <= b[3];
+}
+
+long vg_seg_near(const double *xy, size_t n, const double p[2], double tie)
+{
+	long best = -1;
+	double bd = FAR;
+
+	for (size_t k = 0; k + 1 < n; k++) {
+		double d = vg_seg_dist(p, &xy[2 * k], &xy[(2 * k) + 2]);
+
+		if (d < bd - tie) {
+			best = (long)k;
+			bd = d;
+		}
+	}
+	return best;
 }
 
 int vg_box_in(const double o[4], const double b[4], int cross)
