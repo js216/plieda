@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# datasheets.sh -- Check that each part's datasheet is in the board
+# Copyright (c) 2026 Jakob Kastelic
+#
+# usage: sh datasheets.sh NETLIST [DIR]
+# A fault for each part whose Datasheet field names no file in DIR
+# (default datasheets), and a note for each PDF in DIR no part names.
+nl=${1:?usage: sh datasheets.sh NETLIST [DIR]}
+dir=${2:-datasheets}
+[ -r "$nl" ] || { echo "$nl: cannot read the netlist" >&2; exit 1; }
+named=$(awk -v nl="$nl" '
+function unescape(s,  o, i, c) {
+	o = ""
+	for (i = 1; i <= length(s); i++) {
+		c = substr(s, i, 1)
+		if (c == "%" && i + 2 <= length(s)) {
+			o = o sprintf("%c", hex(substr(s, i + 1, 2)))
+			i += 2
+		} else {
+			o = o c
+		}
+	}
+	return o
+}
+function hex(h,  n, i) {
+	n = 0
+	for (i = 1; i <= 2; i++)
+		n = n * 16 + index("0123456789abcdef",
+				   tolower(substr(h, i, 1))) - 1
+	return n
+}
+$1 == "part" {
+	for (i = 3; i < NF; i++)
+		if ($i == "field" && index($(i + 1), "Datasheet=") == 1)
+			print FNR "\t" $2 "\t" \
+			    unescape(substr($(i + 1), 11))
+}' "$nl")
+s=0
+tab=$(printf '\t')
+while IFS=$tab read -r line ref file; do
+	[ -n "$file" ] || continue
+	if [ ! -f "$dir/$file" ]; then
+		echo "$nl:$line: part $ref names datasheet $dir/$file," \
+			"which is not there"
+		s=1
+	fi
+done <<EOF
+$named
+EOF
+for f in "$dir"/*.pdf "$dir"/*.PDF; do
+	[ -f "$f" ] || continue
+	b=${f#"$dir"/}
+	printf '%s\n' "$named" | cut -f3 | grep -qxF -- "$b" ||
+		echo "$f: note: no part names this datasheet"
+done
+exit $s

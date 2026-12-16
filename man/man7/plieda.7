@@ -120,6 +120,15 @@ vecps \-w 300 200 600 400 name.vec | /usr/bin/gs \-q \-dSAFER \e
 	\-sOutputFile=crop.png \-
 .fi
 .PP
+Each part's datasheet in the board's datasheets/, by its Datasheet
+field, for a board whose Makefile does not include project.mk (it
+faults by the netlist's line, and notes a PDF no part names;
+PLIEDA is the tree of PliEDA):
+.PP
+.nf
+sh $PLIEDA/lib/datasheets.sh out/name.nl datasheets
+.fi
+.PP
 Two drawings compared: render both the same way (same window, colours
 and resolution), then
 .PP

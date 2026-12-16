@@ -14,6 +14,7 @@ SCH ?= $(NAME).sch
 BOARD ?= $(wildcard $(NAME).pcb)
 SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/sch_*.sheet)
 PCBSRC ?= $(BOARD) $(wildcard footprints/*)
+DATASHEETS ?= datasheets
 
 # The fields of the drawings, from the schematic.
 field = $(shell sed -n 's/^$(1) //p' $(SCH) | head -1)
@@ -46,6 +47,8 @@ ps: out/$(NAME).ps
 pdf: out/$(NAME).pdf
 netlist: out/$(NAME).nl
 check: out/check
+datasheets: out/$(NAME).nl
+	$(DSCHECK)
 
 out/$(NAME).vec: $(SCH) $(P)/schdraw $(SYM)
 	mkdir -p out
@@ -61,8 +64,12 @@ out/$(NAME).ps: out/$(NAME).vec $(P)/vecps
 out/$(NAME).pdf: out/$(NAME).ps
 	ps2pdf out/$(NAME).ps $@
 
+# Each part's Datasheet field names a file in DATASHEETS; a PDF there
+# that no part names is a note.
+DSCHECK = sh $(PLIEDA)/lib/datasheets.sh out/$(NAME).nl $(DATASHEETS)
+
 out/check: out/$(NAME).nl $(P)/schcheck FORCE
-	$(P)/schcheck out/$(NAME).nl && touch $@
+	$(P)/schcheck out/$(NAME).nl && $(DSCHECK) && touch $@
 
 view: out/$(NAME).vec
 	$(P)/schview out/$(NAME).vec
@@ -102,7 +109,9 @@ pcbview: layers
 # aside in out/fab and swapped in whole.
 fab: fab/.done
 fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
+		$(wildcard $(DATASHEETS)/*) $(PLIEDA)/lib/datasheets.sh \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
+	$(DSCHECK)
 	$(PCBCHECK)
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev
@@ -133,5 +142,5 @@ clean:
 
 FORCE:
 
-.PHONY: all vec ps pdf netlist check view pcbcheck gerbers bom cpl layers \
+.PHONY: all vec ps pdf netlist check datasheets view pcbcheck gerbers bom cpl layers \
 	pcbview fab fabset clean FORCE

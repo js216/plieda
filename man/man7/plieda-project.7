@@ -59,9 +59,19 @@ from
 .TP
 .B check
 .IR schcheck (1)
-of the netlist, every run;
+of the netlist and
+.BR datasheets , every run;
 .I out/check
-touched when it passes.
+touched when both pass.
+.TP
+.B datasheets
+a fault, by the netlist's line, for each part whose Datasheet field
+names no file in
+.B DATASHEETS
+(datasheets), the field's value
+unescaped as
+.IR netlist (5)
+escapes it; a note for each PDF there that no part names.
 .TP
 .B view
 .IR schview (1)
@@ -105,8 +115,10 @@ outline and the holes.
 .IR fab/ ,
 remade when the board, its footprints, the netlist or the schematic
 drawing change, and only when
+.B datasheets
+and
 .B pcbcheck
-passes and
+pass and
 the netlist's rev record,
 .IR netlist (5),
 gives the revision

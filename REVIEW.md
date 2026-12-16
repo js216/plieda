@@ -1,5 +1,11 @@
 # Schematics and PCB Review Checklist
 
+Start the review only when the board's `make check` passes: it
+faults on any part whose Datasheet field names no file in the
+board's `datasheets/`, so every datasheet is present. Wherever an
+item below needs a datasheet, read the PDF that the part's
+Datasheet field names, never one found elsewhere.
+
 ### 1. Schematic: connectivity and correctness
 
 101. Check for net-name and label typos and near-duplicate net names; a typo
