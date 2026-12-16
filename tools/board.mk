@@ -119,7 +119,7 @@ cpl:
 	mkdir -p out
 	$(P)/pcbcpl $(L) $(BOARD) > out/$(NAME)-cpl.csv
 layers:
-	rm -rf out/vec
+	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 # The layers in pcbview, the first underneath: the bottom's, the
@@ -151,7 +151,7 @@ fabset:
 	$(P)/pcbbom $(L) $(BOARD) > out/fab/$(F)-bom.csv
 	$(if $(filter yes,$(FAB_CPL)),$(P)/pcbcpl $(L) $(BOARD) > out/fab/$(F)-cpl.csv)
 	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf
-	rm -rf out/vec
+	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
