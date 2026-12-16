@@ -110,12 +110,20 @@ No copper leaves a pad that a pour joins by spokes joined by fewer
 than rule spokes, where it was joined by as many before; none leaves a
 pad, via or track that a pour joined no longer joined.
 .SS The parts it places
-A part is placed on the top unless a hint says bottom, turned 0, 90,
+A part is placed with the footprint the netlist names for it (a part to
+place whose footprint is not known is a fault); it is placed on the
+top unless a hint says bottom, turned 0, 90,
 180 or 270, its courtyard clear of every other on its side, clear of
 the edge (but of a part overedge,
 .IR pcb (5)),
 of screw keep-outs, holes and keepout areas, and its designator,
 placed by rule, clear of other ink.
+A part a near hint puts at a pin stands as near it as fits, turned so
+that its pad of the pin's net is nearest the pin; a part with no near
+hint, as near the placed pads of its nets as fits.
+Parts are placed in turn: those of near hints in the order of the
+hints, then those sharing the most pins with parts placed, then in the
+order of the netlist.
 A part already placed is never moved.
 .SS Options
 .TP
@@ -163,10 +171,12 @@ on the board before and after it writes its lines, and prints each
 fault of the result as
 .IR pcbcheck (1)
 does, a fault the board already had marked (before pnr).
-A board with a fault before of a kind other than a part not placed or
-a net in pieces, by the kind
+A board with a fault before of a kind other than a part not placed, a
+net in pieces or a decoupling capacitor too far by copper from its pin,
+by the kind
 .IR pcbcheck (1)
-gives each fault, is not worked on.
+gives each fault (unplaced, pieces, decap), is not worked on, and
+nothing is written.
 .PP
 On any fault, or a connection or part not made,
 .I board.pcb
