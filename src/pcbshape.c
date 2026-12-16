@@ -150,9 +150,7 @@ static int boxes_meet(const double c[4], double g, const double d[4])
 	       c[3] + g >= d[1];
 }
 
-// The clearance between copper of pour r and of net n (-1 none): the
-// larger of their nets'.
-static double gap_to(const struct pcb *b, const struct pcb_pour *r, int n)
+double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n)
 {
 	double g = b->net[r->net].clearance;
 
@@ -178,20 +176,21 @@ static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
 
 // Takes into s the pads and holes of part q near box c that pour r
 // keeps clear of: the pads of other nets on its layer by the clearance
-// (a plated hole's drill by rule holegap), the unplated holes by rule
-// holegap, and on an outer layer the keep-out of each screw hole of
-// another net or unplated.
+// (a plated hole's drill by rule holegap, where that reaches past),
+// the unplated holes by rule holegap, and of a pour on an outer layer
+// the keep-out of each screw hole of another net or unplated.
 static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
 		      const double c[4], struct pg_set *s)
 {
 	const struct pcb_part *p = &b->part[q];
-	int outer = r->layer == 0 || r->layer + 1 == (int)b->nlayer;
+	int outer = !r->plane &&
+		    (r->layer == 0 || r->layer + 1 == (int)b->nlayer);
 
 	for (size_t k = 0; k < p->fp->npad; k++) {
 		struct pcb_spot sp;
 		struct pcb_disk d;
 		int n = pcb_net_of(b, q, k);
-		double g = gap_to(b, r, n);
+		double g = pcb_pour_gap(b, r, n);
 		double t[4];
 
 		pcb_spot(b, p, k, &sp);
@@ -211,7 +210,8 @@ static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
 			continue;
 		}
 		pad_grown(s, &sp, g);
-		if (sp.layer < 0) {
+		if (sp.layer < 0 &&
+		    (sp.drill / 2) + b->holegap > (fmin(sp.w, sp.h) / 2) + g) {
 			pg_disk(s, sp.x, sp.y, (sp.drill / 2) + b->holegap);
 		}
 	}
@@ -246,7 +246,7 @@ static void pour_cuts(const struct pcb *b, const struct pcb_pour *r,
 	}
 	for (size_t i = 0; i < b->ntrack; i++) {
 		const struct pcb_track *t = &b->track_[i];
-		double w = (t->w / 2) + gap_to(b, r, t->net);
+		double w = (t->w / 2) + pcb_pour_gap(b, r, t->net);
 
 		for (size_t j = 1;
 		     t->net != r->net && t->layer == r->layer && j < t->n;
@@ -265,7 +265,7 @@ static void pour_cuts(const struct pcb *b, const struct pcb_pour *r,
 	for (size_t i = 0; i < b->nvia; i++) {
 		const struct pcb_via *v = &b->via[i];
 		const double d[4] = { v->x, v->y, v->x, v->y };
-		double vr = fmax((v->dia / 2) + gap_to(b, r, v->net),
+		double vr = fmax((v->dia / 2) + pcb_pour_gap(b, r, v->net),
 				 (v->drill / 2) + b->holegap);
 
 		if (v->net != r->net && boxes_meet(d, vr, c)) {
@@ -274,13 +274,15 @@ static void pour_cuts(const struct pcb *b, const struct pcb_pour *r,
 	}
 }
 
-// The width of the spokes of a thermal relief of pad s, no wider than
-// the pad; 0 for none, narrower than rule fillwidth.
-static double spoke_width(const struct pcb *b, const struct pcb_spot *s)
+// The width of the spokes of a thermal relief of pad s in pour r, no
+// wider than the pad; of a pour 0 for none, narrower than rule
+// fillwidth.
+static double spoke_width(const struct pcb *b, const struct pcb_pour *r,
+			  const struct pcb_spot *s)
 {
 	double w = fmin(b->spokewidth, fmin(s->w, s->h));
 
-	return b->fillwidth > 0 && w < b->fillwidth ? 0 : w;
+	return !r->plane && b->fillwidth > 0 && w < b->fillwidth ? 0 : w;
 }
 
 // Spoke i of the thermal relief of pad s, w wide, along x and y, or of
@@ -313,17 +315,17 @@ static void spoke(const struct pcb *b, const struct pcb_spot *s, int i,
 	out[1] = s->y + (dy * (e + g + (w / 2)));
 }
 
-// Takes the thermal relief of pad k of q: its gap round the pad into
-// gap, its spokes into spokes.
-static void relief(const struct pcb *b, size_t q, size_t k, struct pg_set *gap,
-		   struct pg_set *spokes)
+// Takes the thermal relief of pad k of q in pour r: its gap round the
+// pad into gap, its spokes into spokes.
+static void relief(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		   size_t k, struct pg_set *gap, struct pg_set *spokes)
 {
 	struct pcb_spot s;
 	double w = 0;
 
 	pcb_spot(b, &b->part[q], k, &s);
 	pad_grown(gap, &s, b->thermalgap);
-	w = spoke_width(b, &s);
+	w = spoke_width(b, r, &s);
 	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
 		double xy[2 * BOX_PTS];
 		double in[2];
@@ -332,6 +334,20 @@ static void relief(const struct pcb *b, size_t q, size_t k, struct pg_set *gap,
 		spoke(b, &s, i, w, xy, in, out);
 		pg_poly(spokes, xy, BOX_PTS);
 	}
+}
+
+struct pg_set pcb_relief(const struct pcb *b, const struct pcb_pour *r,
+			 size_t q, size_t k)
+{
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set spokes = { NULL, 0, 0 };
+	struct pg_set s;
+
+	relief(b, r, q, k, &gap, &spokes);
+	s = pg_op(&gap, &spokes, PG_DIFF);
+	pg_free(&gap);
+	pg_free(&spokes);
+	return s;
 }
 
 int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
@@ -370,7 +386,7 @@ static void pour_reliefs(const struct pcb *b, const struct pcb_pour *r,
 			t[2] = sp.x + (sp.w / 2);
 			t[3] = sp.y + (sp.h / 2);
 			if (boxes_meet(t, b->thermalgap, c)) {
-				relief(b, q, k, &gap, &spokes);
+				relief(b, r, q, k, &gap, &spokes);
 			}
 		}
 	}
@@ -537,7 +553,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	struct pg_set edge = { NULL, 0, 0 };
 	struct pg_set less = { NULL, 0, 0 };
 	struct pg_set on;
-	double e = b->edge;
+	double e = r->plane ? PCB_PLANE_INSET : b->edge;
 	const double in[4] = { b->board[0] + e, b->board[1] + e,
 			       b->board[2] - e, b->board[3] - e };
 	double c[4];
@@ -556,7 +572,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	}
 	pour_cuts(b, r, c, &less);
 	pour_reliefs(b, r, c, &less);
-	for (const struct pcb_pour *o = b->pour; o < r; o++) {
+	for (const struct pcb_pour *o = b->pour; !r->plane && o < r; o++) {
 		const struct pcb_area *d = &done[o - b->pour];
 
 		if (o->layer == r->layer && o->net != r->net && d->cut.n &&
@@ -568,7 +584,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	a.cut = pg_op(&on, &less, PG_DIFF);
 	// No copper narrower than rule fillwidth: what a disk of that width
 	// inside it covers.
-	if (b->fillwidth > 0) {
+	if (!r->plane && b->fillwidth > 0) {
 		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
 
 		pg_straighten(&wide, 1);
@@ -576,7 +592,11 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 		a.cut = wide;
 	}
 	a.kept = pcb_alloc(a.cut.npiece + 1);
-	keep_joined(b, r, &a);
+	if (r->plane) {
+		memset(a.kept, 1, a.cut.npiece + 1);
+	} else {
+		keep_joined(b, r, &a);
+	}
 	pg_free(&shape);
 	pg_free(&edge);
 	pg_free(&on);
@@ -603,15 +623,15 @@ void pcb_free_pours(const struct pcb *b, struct pcb_area *a)
 	free(a);
 }
 
-int pcb_spokes_joined(const struct pcb *b, const struct pcb_area *a, size_t q,
-		      size_t k)
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_pour *r,
+		      const struct pcb_area *a, size_t q, size_t k)
 {
 	struct pcb_spot s;
 	double w = 0;
 	int held = 0;
 
 	pcb_spot(b, &b->part[q], k, &s);
-	w = spoke_width(b, &s);
+	w = spoke_width(b, r, &s);
 	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
 		double xy[2 * BOX_PTS];
 		double in[2];

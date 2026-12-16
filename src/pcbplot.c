@@ -185,7 +185,8 @@ static void ring(const struct plotter *pl, const struct pg_ring *g)
 	free(xy);
 }
 
-// The pours on layer l, as filled (pcb_pours): of each net the pieces kept of all of them, one copper,
+// The pours and planes on layer l but the whole planes, as filled
+// (pcb_pours): of each net the pieces kept of all of them, one copper,
 // each piece its outline dark and its holes clear, under its net; the
 // pieces that lie in the holes of others after them, so no hole clears
 // copper of another piece.
@@ -202,11 +203,13 @@ static void pours(const struct plotter *pl, int l)
 		const struct pcb_pour *r = &b->pour[i];
 		struct pg_set all = { NULL, 0, 0 };
 		struct pg_set none = { NULL, 0, 0 };
-		int seen = r->layer != l || !pl->pour[i].cut.n;
+		int seen = r->layer != l || !pl->pour[i].cut.n ||
+			   r->plane == PCB_WHOLE;
 
 		// Each net once, at its first pour of the layer.
 		for (size_t j = 0; !seen && j < i; j++) {
 			seen = b->pour[j].layer == l && pl->pour[j].cut.n &&
+			       b->pour[j].plane != PCB_WHOLE &&
 			       b->pour[j].net == r->net;
 		}
 		if (seen) {
@@ -217,6 +220,7 @@ static void pours(const struct plotter *pl, int l)
 
 			for (size_t k = 0;
 			     b->pour[j].layer == l &&
+			     b->pour[j].plane != PCB_WHOLE &&
 			     b->pour[j].net == r->net && k < a->cut.n;
 			     k++) {
 				struct pg_set one = { &a->cut.r[k], 1, 0 };
@@ -276,6 +280,177 @@ static void pours(const struct plotter *pl, int l)
 	free(pc);
 }
 
+// Whether the box c, grown by g, comes into the box t of a whole plane.
+static int in_plane(const double t[4], const double c[4], double g)
+{
+	return c[0] - g < t[2] && c[2] + g > t[0] && c[1] - g < t[3] &&
+	       c[3] + g > t[1];
+}
+
+// Clears each ring of the clean set s, as a region.
+static void clear_set(const struct plotter *pl, const struct pg_set *s)
+{
+	for (size_t i = 0; i < s->n; i++) {
+		ring(pl, &s->r[i]);
+	}
+}
+
+// Clears the plane r of box t round the pads of other nets on its
+// layer, by the clearance and round a plated hole by rule holegap, and
+// the thermal relief of each pad it joins by spokes.
+static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
+		       const double t[4])
+{
+	const struct pcb *b = pl->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
+		     k++) {
+			struct pcb_spot s;
+			int n = pcb_net_of(b, q, k);
+			double g = pcb_pour_gap(b, r, n);
+			double c[4];
+
+			pcb_spot(b, &b->part[q], k, &s);
+			c[0] = s.x - (s.w / 2);
+			c[1] = s.y - (s.h / 2);
+			c[2] = s.x + (s.w / 2);
+			c[3] = s.y + (s.h / 2);
+			if (pcb_spoked(b, r, q, k) &&
+			    in_plane(t, c, b->thermalgap)) {
+				struct pg_set rl = pcb_relief(b, r, q, k);
+
+				clear_set(pl, &rl);
+				pg_free(&rl);
+				continue;
+			}
+			if ((s.layer == r->layer || s.layer < 0) &&
+			    n != r->net && in_plane(t, c, g)) {
+				pad(pl, &s, g);
+				if (s.layer < 0 &&
+				    (s.drill / 2) + b->holegap >
+					    (fmin(s.w, s.h) / 2) + g) {
+					struct plot_flash f = {
+						0, s.x, s.y,
+						s.drill + (2 * b->holegap), 0
+					};
+
+					pl->p->flash(pl->ctx, f);
+				}
+			}
+		}
+	}
+}
+
+// Clears the plane r of box t round the unplated holes by rule holegap,
+// the vias of other nets by the clearance (their drills by rule
+// holegap) and the tracks of its layer of other nets by the clearance.
+static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
+			const double t[4])
+{
+	const struct pcb *b = pl->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < p->fp->nnpth; k++) {
+			struct pcb_disk d;
+			double c[4];
+
+			pcb_npth_at(p, k, &d);
+			c[0] = c[2] = d.x;
+			c[1] = c[3] = d.y;
+			if (in_plane(t, c, d.r + b->holegap)) {
+				struct plot_flash f = { 0, d.x, d.y,
+							2 * (d.r + b->holegap),
+							0 };
+
+				pl->p->flash(pl->ctx, f);
+			}
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double c[4] = { v->x, v->y, v->x, v->y };
+		double vd = fmax(v->dia + (2 * pcb_pour_gap(b, r, v->net)),
+				 v->drill + (2 * b->holegap));
+
+		if (v->net != r->net && in_plane(t, c, vd / 2)) {
+			via_disk(pl, v, vd);
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *k = &b->track_[i];
+		double g = pcb_pour_gap(b, r, k->net) + (k->w / 2);
+		int in = 0;
+
+		for (size_t j = 1; !in && k->layer == r->layer &&
+				   k->net != r->net && j < k->n;
+		     j++) {
+			const double *e = &k->xy[(2 * j) - 2];
+			const double c[4] = { fmin(e[0], e[2]),
+					      fmin(e[1], e[3]),
+					      fmax(e[0], e[2]),
+					      fmax(e[1], e[3]) };
+
+			in = in_plane(t, c, g);
+		}
+		if (in) {
+			track(pl, k, k->w + (2 * pcb_pour_gap(b, r, k->net)));
+		}
+	}
+}
+
+// The whole plane r, of its net: the board PCB_PLANE_INSET in, dark,
+// then cleared round the cutouts by as much, the rule areas forbidding
+// pours on its layer, and round what is not of its net (pcb_pours).
+static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
+{
+	const struct pcb *b = pl->b;
+	const struct pcb_plot *p = pl->p;
+	const double in = PCB_PLANE_INSET;
+	const double t[4] = { b->board[0] + in, b->board[1] + in,
+			      b->board[2] - in, b->board[3] - in };
+	struct pg_set less = { NULL, 0, 0 };
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set clear;
+	struct pcb_rulearea *a = NULL;
+	size_t na = 0;
+	double xy[2 * RECT_PTS];
+
+	if (!(t[2] > t[0] && t[3] > t[1])) {
+		return;
+	}
+	p->net(pl->ctx, b->net[r->net].name);
+	box_outline(t, xy);
+	p->region(pl->ctx, xy, RECT_PTS);
+	p->dark(pl->ctx, 0);
+	for (size_t k = 0; k < b->ncut; k++) {
+		const double *u = b->cut[k];
+		double cr = b->cutr[k];
+		const double box[4] = { u[0] + cr, u[1] + cr, u[2] - cr,
+					u[3] - cr };
+
+		pg_box(&less, box, cr + in);
+	}
+	a = pcb_ruleareas(b, &na);
+	for (size_t i = 0; i < na; i++) {
+		if ((a[i].forbid & PCB_KEEP_POURS) &&
+		    (a[i].layer < 0 || a[i].layer == r->layer)) {
+			pg_poly(&less, a[i].xy, a[i].n);
+		}
+	}
+	pcb_free_ruleareas(a, na);
+	clear = pg_op(&less, &none, PG_UNION);
+	clear_set(pl, &clear);
+	pg_free(&clear);
+	pg_free(&less);
+	plane_pads(pl, r, t);
+	plane_holes(pl, r, t);
+	p->net(pl->ctx, NULL);
+	p->dark(pl->ctx, 1);
+}
+
 // Names pad k of part p at s, for a writer that names pins.
 static void pad_pin(const struct plotter *pl, const struct pcb_part *p,
 		    size_t k, const struct pcb_spot *s)
@@ -321,7 +496,8 @@ static void layer_pads(const struct plotter *pl, int l)
 	}
 }
 
-// The copper of layer l: its pours, then the pads, tracks and vias.
+// The copper of layer l: its whole planes, its pours and other planes,
+// then the pads, tracks and vias.
 static void copper(const struct plotter *pl, int l)
 {
 	const struct pcb *b = pl->b;
@@ -330,6 +506,11 @@ static void copper(const struct plotter *pl, int l)
 
 	(void)snprintf(fn, sizeof fn, "Copper,L%d,%s", l + 1, copper_pos(b, l));
 	p->begin(pl->ctx, (struct plot_file){ pcb_layer_name(b, l), fn });
+	for (size_t i = 0; i < b->npour; i++) {
+		if (b->pour[i].layer == l && b->pour[i].plane == PCB_WHOLE) {
+			whole_plane(pl, &b->pour[i]);
+		}
+	}
 	pours(pl, l);
 	layer_pads(pl, l);
 	for (size_t i = 0; i < b->ntrack; i++) {

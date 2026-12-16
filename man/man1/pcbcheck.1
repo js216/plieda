@@ -20,8 +20,9 @@ checks the whole board of the source
 against its netlist and rules, from what it draws, as
 .IR pcbgerber (1)
 draws it: pads, track segments and vias join where they touch on a
-layer (a via and a plated hole on every layer), and a pour, as filled,
-joins what its copper touches; but a track or via joins a pad only
+layer (a via and a plated hole on every layer), and a pour or plane,
+as filled, joins what its copper touches (pours and planes of one net
+on a layer join where they overlap); but a track or via joins a pad only
 where their overlap holds a disk half as wide as the narrower of the
 two (the pad's narrow side, the track's width, the via's diameter): a
 graze, or a nicked corner, joins nothing.
@@ -34,8 +35,8 @@ FILE:LINE: WORDS at X Y
 .RE
 .PP
 LINE the statement that made what is at fault (a part statement for
-its pads, courtyard and footprint silk; a track, via, pour, ref, text
-or silk statement), X Y where; a fault is told once at its first
+its pads, courtyard and footprint silk; a track, via, pour, plane, ref,
+text or silk statement), X Y where; a fault is told once at its first
 place.
 Faults of the source are told on stderr
 .RI ( pcb (5)).
@@ -70,10 +71,10 @@ another net, nearer than rule maskweb (an opening is the pad's shape
 grown by its mask: round about a round pad or oval, a box about any
 other).
 .TP
-.B Pours
-a pad a pour joins by spokes joined by fewer than rule spokes (a
-starved thermal).
-A pour that keeps no copper is a note, not a fault.
+.B Pours and planes
+a pad a pour or plane joins by spokes joined by fewer than rule spokes
+(a starved thermal).
+A pour or plane that keeps no copper is a note, not a fault.
 .TP
 .B Parts
 two courtyards of one side overlapping (but of two parts an overlap

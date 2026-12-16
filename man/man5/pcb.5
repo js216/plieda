@@ -29,6 +29,7 @@ ref PART off
 track NET LAYER X Y X Y... [width W]
 via NET X Y [size DIA DRILL]
 pour NET LAYER X Y X Y X Y... [solid]
+plane NET LAYER [X Y X Y X Y...]
 overlap PART PART
 text X Y TEXT [size H] [rot R] [bottom]
 silk X Y X Y... [width W] [bottom]
@@ -71,7 +72,8 @@ unplated 0.5    the least drill of an unplated hole
 drillgap 0.25   between the walls of two drills
 viagap 0.3      a via to a soldered pad of its net (0: via in pad)
 maskweb 0.1     between two mask openings, or an opening and a via
-zonegap 0.5     between pours of two nets on one layer
+zonegap 0.5     between a pour and a pour or plane of
+                another net on its layer
 fillwidth 0.25  the narrowest copper of a pour
 thermalgap 0.5  the gap round a pad a pour joins by spokes
 spokewidth 0.5  the width of a spoke
@@ -156,8 +158,8 @@ the polygon, rule edge in from the outline and the cutouts, less the
 net's clearance round the pads, tracks and vias of other nets on the
 layer (rule holegap round their drills; round unplated holes too, and
 on the top and bottom the keep-out of a screw hole), less rule zonegap
-round each pour before it of another net there (the pour said first
-wins), less the footprints' keepout areas forbidding pours, then
+round each pour or plane before it of another net there (the one said
+first wins), less the footprints' keepout areas forbidding pours, then
 opened so none of it is narrower than rule fillwidth.
 It joins each pad of its net it covers on its layer (and each hole)
 by a thermal relief: a gap of rule thermalgap round the pad, crossed
@@ -170,6 +172,20 @@ A pour joins its net's vias and tracks it touches.
 Draw pours over the whole board and let them be cut: a ground pour on
 a layer is pour GND bottom X0 Y0 X1 Y0 X1 Y1 X0 Y1, the board's
 corners.
+.PP
+plane fills LAYER with copper of NET: the whole layer, or the polygon
+given (three corners or more, its edges not crossing), 0.3 mm in from
+the outline and the cutouts, less the net's clearance round the pads,
+tracks and vias of other nets on the layer (rule holegap round their
+drills and round unplated holes), less the footprints' keepout areas
+forbidding pours.
+Its pads join it by thermal reliefs as a pour's (the spokes never
+dropped for rule fillwidth; with a part's solid, whole).
+All of it is copper: no piece is dropped, none opened by rule
+fillwidth, and no zonegap is cut from it.
+Planes of one net on a layer are one copper where they overlap; planes
+of two nets are kept apart by their polygons alone.
+A plane joins its net's pads, vias and tracks as a pour does.
 .SS Silkscreen
 text writes TEXT on the top silkscreen (bottom: the bottom's,
 mirrored), its middle at X Y, its capitals H high (rule silktext),

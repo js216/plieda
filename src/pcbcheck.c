@@ -9,7 +9,7 @@
 // segments and vias join where they touch on a layer (a via or a plated
 // hole on every layer), but a track or via joins a pad only where their
 // overlap holds a disk half as wide as the narrower of the two
-// (joins_pad); a pour, as filled, joins what its pieces touch.
+// (joins_pad); a pour or plane, as filled, joins what its pieces touch.
 // Each fault is a line FILE:LINE: WORDS at X Y on stdout, the line of
 // the statement that made the thing at fault (a part's pads, its
 // silkscreen and courtyard, a track, a via, a pour, a ref, text or silk
@@ -642,6 +642,58 @@ static int in_poly(const double *xy, size_t n, double x, double y)
 	return in;
 }
 
+// What r is: a pour or a plane.
+static const char *kind_word(const struct pcb_pour *r)
+{
+	return r->plane ? "plane" : "pour";
+}
+
+// The end of the piece of the clean set s whose outline is ring i: the
+// ring after its last hole.
+static size_t piece_end(const struct pg_set *s, size_t i)
+{
+	size_t e = i + 1;
+
+	while (e < s->n && s->r[e].hole) {
+		e++;
+	}
+	return e;
+}
+
+// Joins each kept piece of pour i to each kept piece of pour j that it
+// overlaps.
+static void join_overlaps(struct check *ck, size_t i, size_t j)
+{
+	const struct pg_set *u = &ck->pours[i].cut;
+	const struct pg_set *v = &ck->pours[j].cut;
+
+	for (size_t a = 0; a < u->n; a = piece_end(u, a)) {
+		struct pg_set pa = { &u->r[a], piece_end(u, a) - a, 1 };
+		const int64_t *ba = u->r[a].box;
+
+		if (!ck->pours[i].kept[u->r[a].piece]) {
+			continue;
+		}
+		for (size_t c = 0; c < v->n; c = piece_end(v, c)) {
+			struct pg_set pc = { &v->r[c], piece_end(v, c) - c, 1 };
+			const int64_t *bc = v->r[c].box;
+			struct pg_set both;
+
+			if (!ck->pours[j].kept[v->r[c].piece] ||
+			    ba[0] >= bc[2] || bc[0] >= ba[2] ||
+			    ba[1] >= bc[3] || bc[1] >= ba[3]) {
+				continue;
+			}
+			both = pg_op(&pa, &pc, PG_COMMON);
+			if (both.n) {
+				join(ck, ck->pbase[i] + u->r[a].piece,
+				     ck->pbase[j] + v->r[c].piece);
+			}
+			pg_free(&both);
+		}
+	}
+}
+
 // Joins the pieces of pour i to what of its net they touch: its pads
 // (pcb_pad_pieces), vias, and the tracks of its layer; tells each pad
 // joined by fewer spokes than the rule.
@@ -671,17 +723,18 @@ static void join_pour(struct check *ck, size_t i)
 		pcb_spot(b, &b->part[e->part], e->pad, &s);
 		if (pcb_spoked(b, r, e->part, e->pad) &&
 		    in_poly(r->xy, r->n, s.x, s.y)) {
-			int n = pcb_spokes_joined(b, a, e->part, e->pad);
+			int n = pcb_spokes_joined(b, r, a, e->part, e->pad);
 			char nm[NAME_LEN];
 
 			if (n < b->spokes) {
 				fault(ck, r->line, s.x, s.y,
-				      "%s joins the pour by %d spoke%s, under "
+				      "%s joins the %s by %d spoke%s, under "
 				      "rule spokes %d: a starved thermal",
 				      item_name(ck,
 						ck->padbase[e->part] + e->pad,
 						nm),
-				      n, n == 1 ? "" : "s", b->spokes);
+				      kind_word(r), n, n == 1 ? "" : "s",
+				      b->spokes);
 			}
 		}
 	}
@@ -732,9 +785,15 @@ static void pours(struct check *ck)
 			kept += ck->pours[i].kept[p] != 0;
 		}
 		if (!kept) {
-			printf("%s:%d: note: the pour of %s keeps no copper\n",
-			       b->file, b->pour[i].line,
+			printf("%s:%d: note: the %s of %s keeps no copper\n",
+			       b->file, b->pour[i].line, kind_word(&b->pour[i]),
 			       b->net[b->pour[i].net].name);
+		}
+		for (size_t j = 0; j < i; j++) {
+			if (b->pour[j].net == b->pour[i].net &&
+			    b->pour[j].layer == b->pour[i].layer) {
+				join_overlaps(ck, j, i);
+			}
 		}
 	}
 }

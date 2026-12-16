@@ -1441,7 +1441,7 @@ static void st_via(struct pcb *b, const struct stmt *st)
 
 static void st_pour(struct pcb *b, const struct stmt *st)
 {
-	struct pcb_pour r = { -1, -1, 0, st->line, NULL, 0, { 1, 0, 0, 0 } };
+	struct pcb_pour r = { -1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 } };
 	int i = 3;
 	long m = 0;
 	double none = 0;
@@ -1463,6 +1463,52 @@ static void st_pour(struct pcb *b, const struct stmt *st)
 	r.n = (size_t)m;
 	r.solid = option(b, st, &i, "solid", 0, &none);
 	rest(b, st, i);
+	if (r.net < 0 || r.layer < 0) {
+		free(r.xy);
+		return;
+	}
+	for (size_t k = 0; k < r.n; k++) {
+		box_grow(r.box, r.xy[2 * k], r.xy[(2 * k) + 1], r.xy[2 * k],
+			 r.xy[(2 * k) + 1]);
+	}
+	b->pour = pcb_grow(b->pour, b->npour, sizeof *b->pour);
+	b->pour[b->npour++] = r;
+}
+
+static void st_plane(struct pcb *b, const struct stmt *st)
+{
+	struct pcb_pour r = { -1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 } };
+	int i = 3;
+	long m = 0;
+
+	if (st->n < 3) {
+		bad(b, st, "plane NET LAYER [X Y X Y X Y...]");
+		return;
+	}
+	r.plane = PCB_PLANE;
+	r.net = net_word(b, st, st->w[1]);
+	r.layer = layer_word(b, st, st->w[2]);
+	if (st->n == 3) {
+		const double *c = b->board;
+		const double xy[8] = { c[0], c[1], c[2], c[1],
+				       c[2], c[3], c[0], c[3] };
+
+		r.plane = PCB_WHOLE;
+		m = 4;
+		r.xy = pcb_alloc(sizeof xy);
+		memcpy(r.xy, xy, sizeof xy);
+	} else {
+		m = points(st, &i, &r.xy);
+		if (m < POLY_LEAST || poly_crosses(r.xy, (size_t)m)) {
+			pcb_fault(b, NULL, st->line,
+				  "plane: a polygon of 3 corners or more, its "
+				  "edges not crossing");
+			free(r.xy);
+			return;
+		}
+		rest(b, st, i);
+	}
+	r.n = (size_t)m;
 	if (r.net < 0 || r.layer < 0) {
 		free(r.xy);
 		return;
@@ -1567,6 +1613,7 @@ static const struct kind kinds[] = {
 	{ "track", 2, st_track },   { "via", 2, st_via },
 	{ "pour", 2, st_pour },	    { "overlap", 2, st_overlap },
 	{ "text", 2, st_text },	    { "silk", 2, st_silk },
+	{ "plane", 2, st_plane },
 };
 
 // The widths and clearance of each net: of its class, else the rules;

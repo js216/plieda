@@ -169,14 +169,19 @@ struct pcb_via {
 	double x, y, dia, drill;
 };
 
-// A pour: its net, layer, polygon (n corners, x and y by turns) and
-// box; solid, its pads join it solid, not by thermal reliefs.
+// A pour, or a plane (plane NET LAYER [X Y...]): its net, layer,
+// polygon (n corners, x and y by turns; of a whole plane the board's
+// corners) and box; solid, its pads join it solid, not by thermal
+// reliefs; plane, PCB_POUR for a pour, else PCB_PLANE, or PCB_WHOLE for
+// a plane of the whole layer.
+enum { PCB_POUR, PCB_PLANE, PCB_WHOLE };
 struct pcb_pour {
-	int net, layer, solid, line;
+	int net, layer, solid, line, plane;
 	double *xy;
 	size_t n;
 	double box[4];
 };
+#define PCB_PLANE_INSET 0.3 // How far a plane keeps in from the edge, mm.
 
 // An allowance (overlap PART PART): the courtyards of the two parts may
 // overlap.
@@ -227,7 +232,7 @@ struct pcb {
 	size_t ntrack;
 	struct pcb_via *via;
 	size_t nvia;
-	struct pcb_pour *pour;
+	struct pcb_pour *pour; // The pours and planes, in their order.
 	size_t npour;
 	struct pcb_overlap *overlap;
 	size_t noverlap;
@@ -334,7 +339,11 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // each pad of its net it joins by spokes (pcb_spoked), less rule zonegap
 // round each pour before it of another net there, less the rule areas
 // forbidding pours, then opened by rule fillwidth; a piece holding no
-// pad or via of its net is dropped.
+// pad or via of its net is dropped.  A plane is its polygon (whole, the
+// board), PCB_PLANE_INSET in from the outline and the cutouts, less the
+// same clearances and reliefs (its spokes never too narrow) and the
+// rule areas; every piece of it is kept, nothing opened or dropped, and
+// no zonegap cut from it; a pour is cut round a plane before it too.
 struct pcb_area {
 	struct pg_set cut;
 	char *kept;
@@ -346,9 +355,17 @@ void pcb_free_pours(const struct pcb *b, struct pcb_area *a);
 // layer or a hole, neither the part nor the pour solid.
 int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
 	       size_t k);
-// How many spokes of pad k of q join a kept piece of pour copper a.
-int pcb_spokes_joined(const struct pcb *b, const struct pcb_area *a, size_t q,
-		      size_t k);
+// How many spokes of pad k of q join a kept piece of the copper a of
+// pour r.
+int pcb_spokes_joined(const struct pcb *b, const struct pcb_pour *r,
+		      const struct pcb_area *a, size_t q, size_t k);
+// The thermal relief of pad k of q in pour r: its gap round the pad
+// less its spokes, a clean set freed by the caller.
+struct pg_set pcb_relief(const struct pcb *b, const struct pcb_pour *r,
+			 size_t q, size_t k);
+// The clearance between copper of pour r and of net n (-1 none): the
+// larger of their nets'.
+double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n);
 // Marks in on[] each piece of cut that pad e's copper on layer meets.
 void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    struct pcb_end e, char *on);
