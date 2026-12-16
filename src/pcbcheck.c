@@ -1220,7 +1220,8 @@ static struct item opening(const struct check *ck, const struct item *x)
 }
 
 // Tells mask openings nearer each other than rule maskweb (but of the
-// pads of one pin of a part), and an opening nearer a via.
+// pads of one pin of a part, or of one tie record), and an opening
+// nearer a via.
 static void mask(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -1252,6 +1253,7 @@ static void mask(struct check *ck)
 					g = gap(&ox, y, at);
 				} else if (y->kind != PAD ||
 					   !pcb_opening(b, f, side, p) ||
+					   tied(ck, x, y) ||
 					   (y->part == x->part &&
 					    !strcmp(b->part[x->part]
 							    .fp->pad[x->pad]
