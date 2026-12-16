@@ -22,7 +22,7 @@
 
 #define USAGE "usage: schnet [-L LIB]... sheet.sch > sheet.nl"
 
-enum { DECIMAL = 10 };
+enum { DECIMAL = 10, UNTESTED_LEN = 1024 };
 
 static const struct sch *src; // The source, for the comparisons.
 
@@ -115,6 +115,7 @@ static void write_part(const struct sch_part *q)
 	if (y->swap) {
 		put_swap(y, y->swap);
 	}
+	numbered = y->ntpin > 0;
 	for (size_t p = 0; p < y->npin; p++) {
 		numbered |= y->pin[p].num != y->pin[p].name;
 	}
@@ -128,6 +129,16 @@ static void write_part(const struct sch_part *q)
 			       y->pin[p].num, y->pin[p].type);
 			first = 0;
 		}
+	}
+	for (size_t i = 0; i < y->ntpin; i++) {
+		printf("%s%s:%s", i ? "," : " table ", y->tpin[i].name,
+		       y->tpin[i].num);
+	}
+	if (y->untested) {
+		char what[UNTESTED_LEN];
+
+		sch_untested(y, what, sizeof what);
+		printf(" untested %s", what);
 	}
 	printf("%s%s name %s\n", y->offboard ? " board no" : "",
 	       q->nobom ? " bom no" : "", q->name);
