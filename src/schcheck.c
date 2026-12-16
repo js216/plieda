@@ -18,8 +18,9 @@
 //   pair of types on the net;
 //   an input on a net no output, passive, tristate or bidirectional pin
 //   drives, or a power input on one no power output drives (KiCad's
-//   pin not driven and power pin not driven): a net of class power, a
-//   supply flag's, is driven as by a power output, but meets no pin;
+//   pin not driven and power pin not driven): a net of class power
+//   or power.NAME, a supply flag's, is driven as by a power output,
+//   but meets no pin;
 //   a pin typed nc on no net needs no nc of the source;
 //   a part, but one marked dnp yes or bom no, without a field the
 //   require record names, or with it empty.
@@ -240,7 +241,7 @@ static void caution(const struct check *ck, const char *msg)
 
 // The first pin of the net record w[0] .. w[n-1], past its words global
 // and class CLASS; a second class is a fault of the line.  *power is set
-// if a class is power.
+// if a class is power or power.NAME.
 static size_t first_pin(struct check *ck, char **w, size_t n, char *power)
 {
 	size_t first = 2;
@@ -257,7 +258,8 @@ static size_t first_pin(struct check *ck, char **w, size_t n, char *power)
 			ck->faults = 1;
 		}
 		c = w[first + 1];
-		*power = *power || !strcmp(c, "power");
+		*power = *power || !strcmp(c, "power") ||
+			 !strncmp(c, "power.", strlen("power."));
 	}
 	return first;
 }

@@ -83,7 +83,8 @@ value; require names fields every part but one dnp or nobom must have,
 for schcheck(1).
 class gives each NET a class (letters, digits, \- and _), for the
 board: NET is the net's name, or a pin on it, NAME.PIN; a net of a flag
-of ground, chassis or supply is of class power.
+of ground, chassis or supply is of class power, unless a class
+statement puts it in a class power.NAME, which is of power too.
 width W gives the class the least width of its tracks, in mm, and
 their width where a track says none
 .RI ( pcb (5),

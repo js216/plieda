@@ -2013,9 +2013,18 @@ static void silk(struct check *ck)
 // ---- Decoupling (pcb(5), Decoupling)
 
 #define GROUND "GND" // A net whose name holds this is a ground.
-#define POWER "power" // The class of a supply net.
+#define POWER "power" // The class of a supply net, or POWER.NAME.
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
 #define LOAD_PINS 3 // A part of this many pads or more is a load.
+
+// Whether net n is of class power or power.NAME.
+static int power_net(const struct pcb_net *n)
+{
+	size_t k = strlen(POWER);
+
+	return n->klass && !strncmp(n->klass, POWER, k) &&
+	       (!n->klass[k] || n->klass[k] == '.');
+}
 
 // Prints a note of line at (x, y).
 static void note(const struct check *ck, int line, double x, double y,
@@ -2055,8 +2064,7 @@ static int ground(const struct pcb *b, int n)
 // Whether net n is a supply: of class power, and no ground.
 static int supply(const struct pcb *b, int n)
 {
-	return n >= 0 && b->net[n].klass && !strcmp(b->net[n].klass, POWER) &&
-	       !ground(b, n);
+	return n >= 0 && power_net(&b->net[n]) && !ground(b, n);
 }
 
 // Whether part q is a load on supply n: of LOAD_PINS pads or more, with
@@ -3197,8 +3205,7 @@ static void rails(struct check *ck)
 		const struct pcb_net *n = &b->net[t->net];
 		double len = 0;
 
-		if (!n->klass || strcmp(n->klass, POWER) != 0 ||
-		    to_testpoint(ck, t)) {
+		if (!power_net(n) || to_testpoint(ck, t)) {
 			continue;
 		}
 		for (size_t j = 1; j < t->n; j++) {
@@ -3231,8 +3238,7 @@ static void rails(struct check *ck)
 		double span = 0;
 		double at[2] = { 0, 0 };
 
-		if (told[k] || !n->klass || strcmp(n->klass, POWER) != 0 ||
-		    has_pour(b, (int)k)) {
+		if (told[k] || !power_net(n) || has_pour(b, (int)k)) {
 			continue;
 		}
 		for (size_t i = 0; i < n->nend; i++) {

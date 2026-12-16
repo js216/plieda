@@ -114,7 +114,7 @@ A track of a net of no width is no narrower than rule trackmin.
 .SS Decoupling
 A decoupling capacitor is a part of the symbol capacitor and two pins,
 one on a ground (a net whose name holds GND) and one on a supply (a
-net of class power, no ground); a load on a supply is a part of three
+net of class power or power.NAME, no ground); a load on a supply is a part of three
 pins or more with a pin on a ground, or with one pin alone on the
 supply.
 It decouples the pin a decap statement names; else the pin of a load
@@ -136,7 +136,8 @@ on, where no courtyard of a part that is not flat (a test point, or
 of contact pads alone) covers its pad or comes within rule probe of
 it.
 .PP
-On a board with inner layers a rail, a net of class power, is a pour
+On a board with inner layers a rail, a net of class power or
+power.NAME, is a pour
 or plane: no track of it runs more than rule railtrack off the pours
 and planes of its net (but one to a test point), and a rail of more
 than 6 pads, or pads farther apart than rule railtrack (test points

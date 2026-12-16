@@ -1751,7 +1751,7 @@ static struct sch_net *pin_net(struct sch *s, const char *w, int line)
 }
 
 // Gives the nets their classes by the class statements, each net named
-// by its name or a pin on it.
+// by its name or a pin on it; a net of power may go to power.NAME.
 static void classes(struct sch *s, const struct klass *c, size_t n)
 {
 	for (size_t i = 0; i < n; i++) {
@@ -1767,6 +1767,10 @@ static void classes(struct sch *s, const struct klass *c, size_t n)
 		}
 		if (!t) {
 			continue;
+		} else if (t->klass && !strcmp(t->klass, "power") &&
+			   !strncmp(c[i].klass, "power.", strlen("power."))) {
+			free(t->klass);
+			t->klass = xstrdup(c[i].klass);
 		} else if (t->klass && strcmp(t->klass, c[i].klass) != 0) {
 			sch_fault(s, c[i].line, SIZE_MAX, 0, 0,
 				  "net %s is of class %s and of class %s",
