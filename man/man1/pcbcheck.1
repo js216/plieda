@@ -9,125 +9,87 @@ pcbcheck \- check a board against its netlist and rules
 [
 .B \-l
 ] [
-.B \-r
-] [
 .B \-L
 .I lib
 ] ...
 .I board.pcb
-.RI < board.layout
 .SH DESCRIPTION
 .I Pcbcheck
-checks the whole board, as the board's section of the layout has it,
-against its source
+checks the whole board of the source
 .RI ( pcb (5))
-and netlist, from the copper alone: copper joins where it touches, vias
-and holes on every layer, planes, regions and areas as
+against its netlist and rules, from what it draws, as
 .IR pcbgerber (1)
-draws them; but a track or via of a pad's net joins the pad only where
-their overlap holds a disk half as wide as the narrower of the two (the
-pad's narrow side, the track's width, the via's diameter): a graze, or a
-nicked corner, joins nothing.
-Check a block by grepping the board's check for its name.
+draws it: pads, track segments and vias join where they touch on a
+layer (a via and a plated hole on every layer), and a pour, as filled,
+joins what its copper touches; but a track or via joins a pad only
+where their overlap holds a disk half as wide as the narrower of the
+two (the pad's narrow side, the track's width, the via's diameter): a
+graze, or a nicked corner, joins nothing.
+It is the only judge of the board.
 .SS Faults
-Statements naming nothing known or malformed; a plane via in no region;
-zones nearer than rule zonegap; area copper narrower than rule
-fillwidth, longer than the rule's width, with about how wide and how
-long; a pad joined to a zone by fewer spokes than rule spokes (a
-starved thermal); a net in pieces (a piece that only a graze would
-join told at the graze, and named with it), or a piece of two
-nets (but where only the pads of a net tie's tie record join them,
-.IR pcbfp (5));
-a pin of a net tie on no net, two pins of one tie record on one net,
-or its pads not joining them; pads of one pin on a net that no joined record of the footprint
-.RI ( pcbfp (5))
-names and no copper joins; copper nearer than clearance (rule
-clearance, or a class's
-.RI ( pcb (5)))
-or the edge rule, or a hole's wall
-than holegap; a track not ending
-on a pad, via, plane, fork, tee or step in its connection's width
-.RI ( pcb (5),
-Widths); a track not square
-.RI ( pcb (5),
-Shape): a run askew (at A degrees), leaving a pad off its axis, or
-turning nearer the pad's edge than its width; copper narrower than its
-width (a neck narrowed to pass straight, and a track of a net with a
-least width, width NET W min M, as
-.IR pcb (5)
-Widths lets, are held to that instead); a
-track off the layer an on statement says, two pins of a path in turn
-with no track between them, or a track statement not
-laid as written; a track in a pass strip or clear courtyard (a pass,
-path or on the layout marks unmet, as
-.IR pcb (5)
-Copper says, is broken in a note instead); a via
-within viagap, drills within drillgap, a plated hole or via
-drilled under rule drill or with a ring under rule ring or viaring, an
-unplated hole under rule unplated, mask webs under maskweb; a small
-two-pin part heated unevenly; on boards with inner layers, a rail
-(power class) with more track than rule railtrack, or without plane,
-region or area of over 6 pads or pads farther apart; a test point
-not on the side a probe reaches it from (the top, the bottom by a probe
-statement), under a part of that side, or within rule probe of a
-non-flat part of it;
-overlapping courtyards (but of an overlap statement's parts), or parts
-in a screw keep-out, past the outline
-or in a cutout; a part with no place, or not as its statements now
-place it; copper not made by the current statements; a track lying on
-an area of its own net, but a track statement's; a decoupling
-capacitor reaching its pin by more than rule decap (or its decap
-statement) or only by the plane;
-silkscreen overlaps, ink on exposed copper, an unplated hole or off the
-board; silkscreen of a footprint, a designator, a text or a silk
-statement narrower than
-rule silkwidth, lower than rule silktext, or within rule silkgap of a
-mask opening or an unplated hole; a silk fill
-.RI ( pcbfp (5))
-past the outline or in a cutout, within rule silkgap of a mask opening
-or an unplated hole, overlapping other silkscreen of its side, or
-narrower than rule silkwidth, longer than twice the rule's width, with
-about how wide and how long, naming its line and footprint; a
-designator shrunk below rule refsize, or off the board.
-A note tells a designator left off for want of room (pcb(5), ref).
+Each fault is a line on stdout,
 .PP
-A decoupling capacitor has two pins, one on a GND net, one on a power
-net reaching a pin of a load; it decouples the pin pcb(5) Rules
-names.
-Faults end with the answers, placement first; a designator's with the
-ref statement that would fit.
-.SS Notes
-Notes are not faults: unplaced groups and their
-nets; the overlapping courtyards of an overlap statement's parts;
-doubled tracks (but two decoupling capacitors joined each to the pin
-it decouples, two pins); tracks of one net lying on each other,
-parallel and
-off by less than the narrower width (but not on one line) along more
-than that width, out of their net's pads and vias (but doubled tracks,
-noted as such): copper widened there; a track bending at an acute angle (its runs meeting at
-under 90 degrees), and a run of a track under 0.05 mm long but in a pad
-or via of its net; a track turning at a right angle (its runs meeting
-at 80 to 100 degrees, each at least the track's width long, the corner
-in no pad) with no cut at 45 degrees
-.RI ( pcb (5),
-Shape), with where and why: laid as a track statement says, other
-copper of its net joining it there, no room past a pad (the stub a cut
-would shorten) or no room (the copper a cut would come too near), or
-that a cut fits; a jog
-.RI ( pcb (5),
-Shape) that a way round it fits, keeping every rule, with the
-track's ends, the jog and the way: a straight join, a join at 45
-degrees, the runs either side met at one corner, the run before a
-short one at an end laid through the end, or the jog moved into the
-pad or via at the track's end or start; a pair running apart; a loose
-group of three
-parts or more in a block; a decoupling capacitor far from its pin, past
-a series part, or with a series part on its ground pad; its join to its
-pin entering a pad at 45 degrees, and a neck to a via at an exact place
-not square
-.RI ( pcb (5),
-Shape); and always how
-full the board is and its largest empty rectangle.
+.RS
+FILE:LINE: WORDS at X Y
+.RE
+.PP
+LINE the statement that made what is at fault (a part statement for
+its pads, courtyard and footprint silk; a track, via, pour, ref, text
+or silk statement), X Y where; a fault is told once at its first
+place.
+Faults of the source are told on stderr
+.RI ( pcb (5)).
+.TP
+.B Copper
+copper of two nets touching: a short, or a track or via on the wrong
+net (pads of a net tie's tie record excepted,
+.IR pcbfp (5));
+copper of two nets nearer than their clearance (rule clearance, or a
+class's larger one), or than rule holegap from the wall of a plated
+hole of the other; any copper within rule holegap of an unplated hole;
+copper within rule edge of the outline or a cutout (but pads of a part
+overedge).
+Pads of one part are the footprint's, never checked against each
+other; but a pin of a net tie's tie record must be on a net, and not on
+another tied pin's.
+.TP
+.B Nets
+pads of a net no copper joins to the rest of it, each piece told by
+its first pad, but the piece of the most pads (pads of one pin are one
+only where the footprint's joined record says so; a piece that only a
+graze would join told at the graze, and named with it); a track or via
+joining none of its net's pads; a track end on no other copper; a
+track narrower than its net's class width, else rule trackmin.
+.TP
+.B Holes and mask
+a via or plated hole drilled under rule drill, its ring under rule
+viaring or ring; an unplated hole under rule unplated; two drills'
+walls nearer than rule drillgap; a via within rule viagap of a soldered
+pad of its net; mask openings of two pins, or an opening and a via of
+another net, nearer than rule maskweb.
+.TP
+.B Pours
+a pad a pour joins by spokes joined by fewer than rule spokes (a
+starved thermal).
+A pour that keeps no copper is a note, not a fault.
+.TP
+.B Parts
+two courtyards of one side overlapping; a courtyard past the edge (but
+of a part overedge); a courtyard of another part, a via, or a track on
+the top or bottom of another net, in the keep-out of a screw hole; a
+track or via in a footprint's keepout area forbidding it.
+.TP
+.B Silkscreen
+a line narrower than rule silkwidth; a designator or text lower than
+rule silktext; ink within rule silkgap of a mask opening or an
+unplated hole (round about a round pad); a designator or text
+overlapping other ink of its side; ink off the board (but of a part
+overedge); a silk fill
+.RI ( pcbfp (5))
+off the board (but of a part overedge), within rule silkgap of a mask
+opening or an unplated hole, under a designator or text of its side,
+or narrower than rule silkwidth, longer than twice the rule's width,
+with about how wide and how long.
 .SS Warnings
 Warnings are not faults: FILE:LINE: warning: and a text of the
 silkscreen drawn with ?, a designator at the line of the netlist
@@ -137,38 +99,31 @@ has not
 as U+ and its code point and the character itself (a control by its
 code point alone), or UTF-8 not well formed, as its bytes in hex; each
 character once a text.
-.SS Output
-Each line names first what it is about (net, part, group), so grep
-finds a group's lines; parts by name and designator (ch1.gain.rf
-(R401)); source faults on stderr.
-.PP
+.SS Options
+.TP
 .B \-l
-prints track length and vias per net, and the current loop area, in
-plan view (each lobe of a loop that crosses itself counted), of each
-two-pin part on two nets: from each pad along its copper to the nearest
-pad of another part or via, closed straight; of a decoupling capacitor
-(or a capacitor whose reference is C and a number), from its supply pad
-by its copper (or, joined only by a plane, by its via and the pin's) to
-its pin, then the nearest pin of that part on its other net (with none,
-its nearest pin on another supply and that pin's decoupling capacitor)
-and that pin's copper to a via or another part's pad (or that pin
-alone), back to its other pad;
-.B \-r
-the free room round each courtyard, out to 5 mm, for choosing a ref:
-.PP
+prints each net's track length and vias, a line each:
 .RS
-.nf
+.PP
 length NET MM vias N
-loop PART REF NET NET MM2
-room PART REF above MM below MM left MM right MM
-.fi
 .RE
+.TP
+.BI \-L " lib"
+looks for footprints in
+.IR lib /footprints
+too, after the source's own.
 .SH EXAMPLES
 .nf
-pcbcheck -l outputs.pcb < outputs.layout | sort -k3 -n
-pcbcheck ps.pcb < ps.layout | grep ps.mount
+pcbcheck reg5.pcb
+pcbcheck -l reg5.pcb | grep '^length' | sort -k3 -n
 .fi
-.SH SEE ALSO
-pcb(5), pcbroute(1), pcb-howto(7)
+.PP
+.nf
+reg5.pcb:30: a track of +5V ends on no copper at 20.150 17.000
+reg5.pcb:19: the courtyard of reg5.led.d (D1) overlaps that of
+    reg5.led.r (R1, line 18) at 24.000 17.000
+.fi
 .SH DIAGNOSTICS
-Exit status 1 on a fault.
+Exit status 1 on a fault of the board or of the source.
+.SH SEE ALSO
+pcb(5), pcbfp(5), pcbgerber(1), pcbview(1)

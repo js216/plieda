@@ -2,7 +2,7 @@
 // pcbplot.h -- What each layer of a board draws, for pcbgerber and pcbvec
 // Copyright (c) 2026 Jakob Kastelic
 
-// The layers of a laid-out board as calls of a few primitives, so the
+// The layers of a board as calls of a few primitives, so the
 // Gerbers and the vectors of a viewer come from one description.
 
 #ifndef PCBPLOT_H
@@ -51,18 +51,13 @@ struct pcb_plot {
 	void (*source)(void *ctx, const char *file, int line);
 };
 
-// Draws each copper layer (a signal layer its pads, tracks and vias; a
-// whole plane cut to the outline 0.3 mm in and cleared by the clearance
-// round what is not of its net, by rule holegap round the plated
-// holes not of its net and the unplated holes, and by the thermal relief
-// of each pad of its net it joins by spokes; the areas and
-// the regions of planes over things as laid, pcb_areas, each piece a
-// region of its outline and a clear region of each hole; no copper at
-// an unplated hole), the outline, and the mask (open over an unplated
-// hole as wide as its drill), the paste, the courtyards and the
-// silkscreen of each side (its lines, and each piece of a fill a region,
-// its holes joined in, pcb_fill_outline), by the primitives of p with
-// ctx.
+// Draws each copper layer (its pours as filled, pcb_pours, each piece
+// a region of its outline and a clear region of each hole; then its
+// pads, tracks and vias), the outline, and the mask (open over an
+// unplated hole as wide as its drill), the paste, the courtyards and
+// the silkscreen of each side (its lines, and each piece of a fill a
+// region, its holes joined in, pcb_fill_outline), by the primitives of
+// p with ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
 #endif

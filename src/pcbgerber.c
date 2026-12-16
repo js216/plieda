@@ -2,10 +2,10 @@
 // pcbgerber.c -- Write the Gerber and drill files of a board
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.layout
+// Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the layout,
-// and writes into DIR one RS-274X file for each copper layer, named
+// Reads the source (pcb(5)), its netlist and footprints, and writes
+// into DIR one RS-274X file for each copper layer, named
 // after the layer (top.gbr, in1.gbr, ..., bottom.gbr), the outline
 // (edge.gbr), the solder mask and paste of each side (topmask.gbr,
 // toppaste.gbr, bottommask.gbr, bottompaste.gbr), the courtyards and
@@ -396,15 +396,15 @@ static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb < board.layout";
+		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb";
 	struct pcb b;
 	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0 };
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;
 
+	memset(&b, 0, sizeof b);
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
-			pcb_add_lib(&lib, argv[++i]);
+			pcb_add_lib(&b, argv[++i]);
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
 			g.dir = argv[++i];
 		} else if (!strcmp(argv[i], "-n") && i + 1 < argc) {
@@ -416,11 +416,12 @@ int main(int argc, char **argv)
 	if (i != argc - 1 || !g.dir) {
 		pcb_die("%s", usage);
 	}
-	memset(&b, 0, sizeof b);
-	pcb_read(&b, argv[i], &lib, stdin, NULL);
-	pcb_regions(&b, 0);
+	pcb_read(&b, argv[i]);
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
 	npth_drill(&g);
-	return b.failed;
+	free(g.aps);
+	i = b.failed;
+	pcb_free(&b);
+	return i;
 }

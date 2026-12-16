@@ -1,752 +1,239 @@
 .\" SPDX-License-Identifier: GPL-3.0-only
-.\" pcb.5 -- Manual page of the board source and its layout
+.\" pcb.5 -- Manual page of the board source
 .\" Copyright (c) 2026 Jakob Kastelic
 .TH PCB 5
 .SH NAME
-pcb \- board source and layout
+pcb \- board source
 .SH DESCRIPTION
-The board source says in words where the parts go and how their copper
-runs; it is the only file anyone edits.
-There are no coordinates but those the mechanics fix.
-.PP
-Names are the netlist's (schnet): a part is TOP.GROUP...PART
-(outputs.ch1.term.r1), a pin PART.PIN by the symbol's pin name or
-number (outputs.ch1.jack.j.1), a group the part's path without the part.
-A pin of several pads names all of them; PART.PIN/N names its N-th pad
-(power.pos5.reg.2/2).
-No track joins the pads of one pin: a footprint's joined record says
-they are joined inside the part
-.RI ( pcbfp (5)).
-A net tie is a part of two pins or more, each on a net of its own in
-the schematic, whose footprint's tie record joins them by its own
-copper
-.RI ( pcbfp (5)):
-the nets stay apart.
-.PP
-A statement a line, words separated by blanks; # starts a comment.
-Lengths are mm; angles degrees, rot R 0, 90, 180 or 270.
-A file the source names (netlist FILE) is found relative to the
-source's own directory, not the current one, unless its path is
-absolute; so is the directory footprints
-.RI ( pcbfp (5)).
-A file that cannot be read is a fault naming the path so found.
+A board source says where each thing of a printed circuit board
+stands.
+Nothing is placed or routed for it: the board is what it says, and
+.IR pcbcheck (1)
+judges it.
+One statement a line, words separated by blanks; a word in double
+quotes may hold blanks (a quote in it doubled); # starts a comment;
+a line that ends in a backslash goes on on the next.
 .PP
 .RS
 .nf
-netlist FILE                         the netlist(5)
-board rect X0 Y0 X1 Y1               the outline
-cutout rect X0 Y0 X1 Y1 [round R]    a hole, corners of radius R (<= 8)
-layer NAME signal | plane NET        copper layers, top first
-layer NAME plane                     a plane layer of regions alone
-layer NAME plane NET over THING...   a region of the plane
-rule clearance D | track W | via DIA DRILL
-rule viagap D | maskweb D | drillgap D | holegap D
-rule ring D | viaring D | drill D | unplated D
-rule planemargin D
-rule edge D [except PART...]
-rule railtrack L | decap L | probe D | refsize S
-rule silkwidth W | silktext H | silkgap D
-rule zonegap D [on LAYER]
-rule fillwidth W
-rule thermalgap D | spokewidth W | spokes N
-footprint KEY FP                     the footprint of the parts KEY names
-block GROUP                          a group laid out alone
-block GROUP as GROUP                 a copy of the second block
-fix PART at X Y [rot R] [bottom]     where the mechanics put it
-place PART WAY of THING [GAP] [rot R] [by PIN] [align SIDE]
-place PART between A B [rot R]
-row A B... [GAP]
-column A B... [GAP]
-place PART WAY from PIN [rot R]
-place GROUP WAY from PIN
-place PART|GROUP near THING [WAY] [GAP] [rot R]
-place PART at DX DY [rot R] of PART
-overlap PART PART                    courtyards that may overlap
-width NET W [min M]
-width PIN PIN W
-class CLASS width W
-class CLASS clearance D
-path NET PIN PIN...
-fork NET PIN to PIN PIN
-pair NET NET [GAP]
-pass NET WAY of THING [to THING]
-via PIN [WAY [DIST]]
-via PIN at DX DY of PART
-via PIN by PIN2
-on LAYER NET
-on LAYER PIN PIN
-decap PIN PIN L
-hop NET under NET... [on LAYER]
-hop PIN PIN under NET... [on LAYER]
-track PIN PIN [on LAYER] [width W] poly X Y [via X Y]... of PART
-area NET on LAYER over THING... [GAP]
-area NET on LAYER poly X Y X Y X Y... of PART
-solid PART|PIN...
-anew NET...
-clear PART|GROUP
-probe PART|GROUP... bottom
-unplaced GROUP
-ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
-ref PART|GROUP [top|bottom]
-ref PART|GROUP off
-ref PART at DX DY [rot R] [size H] of PART [top|bottom]
-text TEXT at X Y [rot R] [size H] [of PART] [bottom]
-silk W X Y X Y... [of PART] [bottom]
-note TEXT                            for the readers
+netlist FILE
+board X0 Y0 X1 Y1
+cutout X0 Y0 X1 Y1 [round R]
+layers N
+rule NAME VALUE
+rule via DIA DRILL
+class CLASS [width W] [clearance D]
+part PART FOOTPRINT X Y [rot R] [bottom] [solid] [overedge]
+ref PART X Y [size H] [rot R] [top|bottom]
+ref PART off
+track NET LAYER X Y X Y... [width W]
+via NET X Y [size DIA DRILL]
+pour NET LAYER X Y X Y X Y... [solid]
+text X Y TEXT [size H] [rot R] [bottom]
+silk X Y X Y... [width W] [bottom]
 .fi
 .RE
 .PP
-A THING is a part (its courtyard), a group (the box of its parts'
-courtyards) or a pin (its pads); where said, also cutout [N] (the Nth,
-default the first) or edge.
-WAY is right, up, left or down (above, below for ref), in board
-directions, x right and y up.
-A statement naming nothing known (but footprint, below), a net not of
-the netlist, a pin of a part not placed yet, or malformed words is a
-fault, as is a first word of no statement above (told with the nearest
-that is, if one is near).
-A pin of the netlist, on a net or in a pin record, that its part's
-footprint has no pad of, and a pad of a footprint that names no pin of
-its part, is a fault; a part of no pins may have any pads.
-.SS Footprints
-A footprint statement's KEY names a part, every part of a group, every
-part whose field mpn is KEY, or every part with no mpn whose type (the
-symbol or pin table, as resistor or ti/lm393) is KEY; a value is no
-key.
-Of the statements naming a part, the closest holds: its name, then
-its group (the deeper the closer), then its mpn, then its type; of two
-as close, the later.
-A part on the board no statement names is a fault.
-A KEY naming no part is a note, so a footprint may be given ahead of
-the schematic, or outlive a part it dropped; but it is a fault if it is
-the value of a part, its type past the maker, or its mpn or type but
-for case.
-.PP
-.nf
-footprint capacitor c100
-footprint outputs.ch1.big c200
-footprint outputs.loads to220_2
-.fi
-.SS Turns and sides
-Rot R turns a part counterclockwise about its origin: footprint (x, y)
-stands at (x cos R \- y sin R, x sin R + y cos R).
-A part is on the bottom only if its fix says bottom or it is placed
-against a bottom part; there its footprint is mirrored about its x axis
-before turning: (x cos R + y sin R, x sin R \- y cos R), as KiCad turns
-a footprint on B.Cu.
-The schematic's placement words say nothing of the board.
-Parts are kept apart by their courtyards' shapes; near, ref, clear,
-pass, over and group boxes use the courtyard's box (of a part of court
-none, its extent:
-.IR pcbfp (5)).
-The two parts of an overlap statement may overlap courtyards on one
-side where a fix, an exact place or the layout puts them, never where a
-part is pushed or sought; their keep-outs, holes and copper are kept
-as any part's.
-An overlap naming one part twice, or a pair stated before, is a fault.
+Statements may come in any order.
+.SS Coordinates
+Lengths are mm, x right and y up, seen from the top, from an origin
+of your choosing (the outline's lower left corner, say).
+R is 0, 90, 180 or 270, degrees counterclockwise.
+.SS The board
+netlist names the
+.IR netlist (5)
+of the board, written by
+.IR schnet (1),
+relative to the source's directory unless absolute; it gives the parts,
+their designators, values and fields, and the nets.
+board is the outline, a rectangle; cutout a rectangular hole through
+the board, its corners rounded to radius R (up to 8 cutouts).
+layers is the number of copper layers, even, 2 by default; they are
+top, in1, in2, ... and bottom, top first.
 .SS Rules
-Defaults in mm.
-.B clearance
-copper of two nets (0.2);
-.B track
-track width (0.2);
-.B via
-diameter and drill (0.6 0.3);
-.B viagap
-soldered pad (with paste, or a plated hole) to a via ring of its net
-(0.3), a contact pad (no paste) may hold a via;
-.B maskweb
-mask between openings, and between a soldered pad's opening and a via
-(0.1);
-.B drillgap
-between the walls of any two drills (0.25);
-.B holegap
-from a hole's wall to copper: of an unplated hole, copper of any net on
-any layer; of a plated hole or a via, copper of other nets (0.25);
-.B ring
-the annular ring of a plated hole, its copper's narrow side less its
-drill, halved (0.18);
-.B viaring
-the annular ring of a via (0.1);
-.B drill
-the drill of a plated hole or a via (0.3);
-.B unplated
-the drill of an unplated hole (0.5);
-KiCad's board setup defaults, raised to JLCPCB's least where they fall
-short.
-.B edge
-copper to outline and cutouts (0.5); a part excepted may stand over
-the outline or a cutout, its courtyard, pads, holes and silkscreen
-with it;
-.B planemargin
-a region past its courtyards (0.5);
-.B railtrack
-on a board with inner layers, the most track of a power-class net in
-one connection (10);
-.B decap
-the most copper, pad center to pad center, from a decoupling
-capacitor's supply pad to its pin (2.5);
-.B probe
-room from a test point's pad to the courtyard of a non-flat part on
-the side its probe reaches it from (1.5);
-.B zonegap
-between zones (planes, regions, areas) of two nets on one layer (0.5,
-at least rule clearance, less is a fault), per layer with on LAYER, the
-last line holding;
-.B fillwidth
-the narrowest copper of an area (0.25, 0 for none);
-.B thermalgap
-the gap of a thermal relief round its pad (0.5);
-.B spokewidth
-the width of its spokes (0.5);
-.B spokes
-the least spokes that join a pad, 0 to 4 (2; fewer is a fault);
-.B refsize
-designator size, 0.5 to 2.0 (1.0; outside is a fault);
-.B silkwidth
-the narrowest silkscreen line (0.15);
-.B silktext
-the lowest designator or text (1.0);
-.B silkgap
-silkscreen ink to a mask opening or an unplated hole (0.15).
-Silkscreen past these three is a fault, from a footprint, a designator,
-a text or a silk statement alike; the defaults are JLCPCB's least.
-.PP
-class CLASS clearance D keeps the pads, tracks and vias of the nets of
-the class (from the netlist) D from copper of other nets, on a layer
-they share, as rule clearance does; between two classes the larger
-holds.
-D under rule clearance, or a width or clearance said twice of a class,
-is a fault.
-.IR pcbroute (1),
-the planes, the regions and the areas keep rule clearance alone;
-.IR pcbcheck (1)
-faults what is nearer than a class's clearance.
-.PP
-decap CAP.PIN PIN L pairs a decoupling capacitor with the pin it
-decouples, whichever load is nearer, and allows L for that one join
-where no place is nearer; CAP.PIN is its supply pin, on PIN's net,
-else a fault.
-A load on a supply is a part of three pins or more with a pin on a
-ground (a net whose name holds GND), or with one pin alone on the
-supply: a part of two pins on one supply and none on a ground (a
-trimmer as a rheostat) is no load.
-Without a decap statement a capacitor decouples the pin of a load on
-its supply that the first statement joining its supply pin to one
-names (on LAYER PIN PIN, track, path with the two side by side, via
-PIN by PIN2); else the pin on its supply that its place statement puts
-it from (place CAP WAY from PIN); else,
-nearest its center, the pin of a load on its supply in its own group,
-else of another part there but a capacitor (a filter's inductor or
-bead), else of a load in the group round that, and so out to its top
-group, else of a load anywhere:
-.PP
-.nf
-decap ps.pri.cspike.1 ps.xfmr.t.2 14.2
-.fi
-.SS Widths
-Copper between two pins is as wide as a width PIN PIN naming them, else
-width NET, else the class's
-.RB ( class ,
-from the netlist), else rule track, end to end.
-The copper of a fork from its pin to the middle of its targets' copper
-is a branch to each of them: a width PIN PIN of its pin and either
-target holds it, of the first target if both are said, and lays no
-copper of its own: the fork lays the branch.
-With min M, a connection of the net's width (not one a width PIN PIN
-or a track statement names) that finds no way at W is laid at the
-widest of three widths stepping down from W to M that finds one; then
-each of its runs, in order, where W keeps every rule and its tracks
-square, is W wide again, the track split into tracks that join end to
-end where its width steps.
-A note names the width, the runs left narrowed and where the first
-starts, and where W found no way; no less than M is held.
-A neck, the track from a pad to its via, plane or (with no via room)
-its net's copper, is as wide as its net but no wider than the pad's
-narrow side, and on a plane net's two-pin part no wider than its other
-pad's copper; width statements do not hold necks.
-A neck to a via its statement places exactly (via PIN WAY DIST, or at DX
-DY of PART), on the pad's axis, that at that width would break a rule
-of copper (the clearance or holegap from a via beside it) narrows just
-enough to pass straight, in steps of 0.001 mm, to no less than rule
-track; with none that fits it is laid as Shape says.
-It narrows for every via placed exactly, whichever is laid first; for
-a via placed otherwise, only one laid before it.
-A decoupling capacitor (symbol capacitor, two pins, one on a net whose
-name holds GND, one on a power-class plane net) whose center is within
-its own length of the pad of the pin it decouples (Rules) is joined
-to that pad by a track of its own, as wide as its neck.
-.SS Planes
-At least one layer is a signal layer; layers stack in the order of
-their first statements.
-plane NET takes the whole layer.
-over makes a region: the things' box grown by rule planemargin, cut to
-the outline and cutouts, following its parts.
-More over statements add regions, of one net (overlaps are one copper)
-or of others; each region is cut by rule zonegap round earlier regions
-of other nets, so write first the net that should win.
-A pin names one pad's place (a transformer's center tap).
-.PP
-.nf
-layer top signal
-layer in1 plane SMPS_GND over ps.sw ps.ctl
-layer in1 plane 15V_GND over ps.pos ps.neg ps.ctl.u
-layer bottom signal
-.fi
-.PP
-Each pad of a plane net gets a via
-.RI ( pcbroute (1))
-joining the plane where it stands whole in a region of its net; a pad
-whose middle is in a region on its own layer needs none.
-A pad whose neck to its via would cross a pad of its net on its layer
-that has a via joins that pad instead, by a track straight on along
-the neck into it and on to its middle, where that keeps every rule;
-a pad a via statement names keeps a via of its own.
-A via in no region is a fault: name another thing in over, or turn the
-via.
-A block with no fixed part lays no regions; one with a fixed part lays
-those whose things all stand in its round.
-.PP
-A zone (a plane, a region or an area) joins each pad of its net on its
-layer, through-hole or surface, by a thermal relief: a gap of rule
-thermalgap round the pad's shape, crossed by 4 spokes of rule
-spokewidth (no wider than the pad's narrow side) from the pad's middle,
-along x and y, of a round pad at 45 degrees.
-An area draws no spokes narrower than rule fillwidth.
-A pad of a solid statement joins solid; a pad the plane joins by a
-neck (Widths) is cleared of it by the clearance.
-A pad in a zone joined by fewer spokes than rule spokes (a spoke joins
-where its copper crosses the gap to the zone) is a starved thermal, a
-fault.
-.SS Placement
-fix puts a part where the mechanics put it.
-.TP
-.B of
-GAP off THING on that side, origin centered across the way (by PIN:
-that pad; align SIDE: that courtyard edge in line); a taken spot
-slides across up to half the part's width, else moves out.
-.TP
-.B from
-its pad of the pin's net by the pin; without rot, the turn bringing
-that pad nearest.
-WAY is in board directions, whichever way the pin's part is turned: a
-WAY back into that part, against the way the pin faces out of it, puts
-the part on that side of it, pushed out past its body, with a note
-naming the way the pin faces.
-A pin faces along its pad's length (of a pad as long as wide, the axis
-it stands farther out on), away from the middle of its part's
-courtyard box, where its center is out from that middle by half its
-length or more along it; else it faces no way.
-.TP
-.B between
-centered in the gap of A's and B's courtyards, turned as A or R.
-.TP
-.BR row ", " column
-B after A along A's x (y) axis, turned as A, GAP (0) apart, then C.
-.TP
-.B at
-origin DX DY from PART's in its frame, turned R more, for copying a
-reference; both of one block, or the first the root of a movable
-block.
-.TP
-.B near
-the nearest clear spot inside the edge rule, out from THING (also a
-cutout or edge) in 0.1 mm steps, on side WAY, GAP (0) off; a block
-moves whole; unturned without rot.
-.PP
-A test point is probed from the top;
-.B probe
-names test points, or groups of them, probed from the bottom.
-The probe rule measures from the side the probe reaches it from,
-whose parts may not cover it; a test point on the other side is a
-fault.
-.PP
-at, align, between, row and column are exact: not clear is a fault
-naming what is in the way.
-The parts of a between or row are of one block.
-.SS Copper
-Each connection runs on the layer of its first pad (of a hole, its
-second's, else the top); bottom parts have bottom pads, plated holes
-are on every layer.
-No layer is chosen for it: one with no way is a fault.
-Statements hold on every layer.
-.TP
-.B path
-wires the pins in that order.
-.TP
-.B fork
-joins the two pins after to (top pads), then the first pin to the
-middle of that copper, a branch as wide as Widths says.
-.TP
-.B pair
-routes the second net beside the first's longest track on the top,
-GAP apart (rule clearance, never less), on the side its two farthest
-pads lie, never crossing it; no length or impedance is matched.
-With no room for half the way, after rerouting the first net up to 4
-times, it is a fault and the second is routed freely: open the place,
-or swap the nets.
-Both are routed in one round; the second keeps its copper only while
-the first keeps all of its.
-.TP
-.B pass
-closes to the net's tracks the strip from THING's box to the edge (or
-to THING2, which must lie that way, else a fault) opposite WAY; the
-box itself stays open, and statements add up.
-Of a pin of the net, the strip starts no nearer the pin than the
-net's copper ending at the centers of its pads reaches, so the net's
-own copper at its own pad never closes its pass.
-In a block's round it holds only where the round knows THING.
-.TP
-.B via
-No WAY: the way of the shortest neck that fits (of a tie, the way out of
-the part, else the first of right, up, left, down), told in a note.
-WAY: nearest clear place straight out that way only, its fault of no
-room naming each way that fits and its via's distance from the pad's
-center.
-WAY DIST: exactly DIST
-(0 to 10) from the pad's center; at DX DY of PART: exactly there.
-An exact place not clear is the fault no room for the via.
-by PIN2: no via, joining the plane through PIN2's via by copper a
-statement (decap, on, path, track, width) lays between them; PIN2 of
-its net, not itself by another; PIN2 ending with no via is a fault.
-Of a pin of a net with no plane but an area, a via statement gives
-its pad a via, on a neck, placed as a plane pad's, standing in the
-net's areas on every layer it reaches and joined by them, a stitch to
-the area on the other side; it joins no other copper instead, so no
-room for it is a fault, and the neck is no track doubling the area.
-A via statement of a pin with no via to turn (of no plane, area or on
-statement), or of a pin an earlier via statement names, is a fault.
-.TP
-.B on
-LAYER NET puts all its tracks on that signal layer (not for plane
-nets); LAYER PIN PIN joins two pins there first, a pad off the layer
-getting a via.
-Of a net with both, the connection the pins name runs on the layer of
-LAYER PIN PIN, the rest on that of LAYER NET.
-Of a plane net it lays a track, its first pin then taking no plane via
-(but a pin of a non-capacitor keeps its via, shared with its
-capacitor).
-.TP
-.B hop
-crosses the tracks of the nets named by one run between two vias on
-the bottom (from the top, else the top, or LAYER), the rest staying on
-its layer; NET form for two-pad nets.
-It crosses where the connection's way meets those tracks, after they are
-routed; a plated hole is its own end of the run.
-One hop per connection; a way that crosses none of the nets, or a via
-with no room, is a fault.
-.TP
-.B track
-lays two pins of a non-plane net exactly, pad center through the
-points, one or more (via X Y: a via to the other layer), on LAYER or
-the first pad's, W or the pins' width.
-The points are in PART's frame: from its origin, turned and mirrored
-with it as its pads are.
-One that breaks a rule, has no PART place, or runs out of time is not
-laid, a fault, and nothing else joins the two.
-.TP
-.B area
-fills copper of a net on a signal layer: the things' box grown by GAP
-(planemargin; 0 the box), or a polygon of PART's frame (3 points or
-more, not crossing).
-Cut by clearance round other nets, zonegap round earlier areas,
-edge from the outline; then what is narrower than rule fillwidth
-(what no disk of that width inside it covers) is taken off; pads of
-its net join it by thermal reliefs (Planes); pieces holding nothing of
-its net are dropped.
-It is no plane, but its copper joins: pads of its net that one piece of
-it joins (by spokes or solid, or through copper of their connections
-standing on it, as
-.IR pcbcheck (1)
-has it) are joined, and no track is routed between them; a track
-routed is taken off where it lies on it, but a track statement's,
-which is kept as it says.
-A block's round lays it only if it knows all its things.
-.TP
-.B solid
-the pads of the parts and pins named join the zones of their net
-solid, with no thermal relief.
-.TP
-.B anew
-lays the nets' copper anew once, and does nothing else.
-A connection is kept while the statements of its net are unchanged,
-in their order; their order among other nets' statements is not of
-them, so lines moved among other nets' keep the copper laid.
-To lay copper in a new order of the lines, name in anew the nets
-moved and those laid before them that wall them: adding or changing it
-lays them anew in the next round, and the layout marks it acted on
-(net NAME by ... ; anewed: anew NAME...); while it stands as it is, it
-lays nothing more, and moving or removing it changes nothing.
-.IR pcbcheck (1)
-reads no anew.
-.TP
-.B clear
-no track of a net with no pad on the part enters its courtyard on its
-side.
-.PP
-A kept connection a pass, clear or on now forbids is made anew.
-A pass, path or on with which its net finds no way is a hint: a round
-that lays the net without it, and lays the hint (a path or on LAYER
-PIN PIN in the round of its tracks), warns, naming it, and the layout
-marks it (net NAME by ... ; unmet: STATEMENT); while the net's
-statements and its pads stand as they are and no anew names it, that
-round lays the net without it; else, and in any other round, the hint
-is tried again.
-.PP
-.nf
-pass ref10m.ocxo.ref up of cutout
-via dsp.core.u.12 right 0.8
-via power.decoupling.rn5.1 by dsp.board.core.u.39
-on bottom ps.pos.c1.2 ps.fan.j.2
-hop dsp.board.sw3.sc.A8 under dsp.board.sw1.sa.A5
-area SMPS_GND on top over ps.ctl.u ps.ctl.css
-.fi
-.SS Shape
-Each run of routed copper goes along x or y or at 45 degrees to them.
-A track leaves and enters a pad along the pad's axis (of a long pad,
-twice as long as wide or more, its length, or across it, through a
-long side, where the pad is three times as wide as the track or more
-and the track a width clear of its ends;
-of any other, a round one too, x or y),
-straight past the edge by the track's width before it bends; inside the
-pad, legs along x and y reach its center.
-Two pads of one net facing each other may be joined by a bridge, square
-though it leaves a long pad across its length: one straight run along x
-or y from the center of the one to the center of the other, where the
-gap it crosses between them is no longer than either pad along the run
-and the track is no wider than either pad across it.
-A neck is such a stub and, to a via off the axis, a jog of 45 degrees;
-to a via on the axis it is one straight run, narrowed if it must be
-(Widths).
-A via stands straight out of its pad, or the way its statement says;
-with no statement and no clear place out, at the nearest straight along
-x or y another way, and nowhere else.
-A track takes the fewest runs that keep this shape and every rule,
-never a longer way, nor one with more bends at an acute angle or more
-runs under 0.05 mm long; but a track statement's, a neck or a pair's
-stays as laid.
-A track that turns right back along its line loses the turn: the
-copper past the point it turns back to goes, its joins kept.
-A jog, a run shorter than the track is wide (but one in a pad or via
-of its net and 0.05 mm long or more), goes where a way round it leaves
-the track fewer jogs and no more runs and keeps every rule: a join of
-fewer runs, one straight (exactly along an axis or at 45 degrees,
-not only within 0.001 mm) or two meeting at 45 degrees, from the jog's
-first point or one of the two before it to its last or one of the two
-after it; the runs either side of it met at one corner; of a jog under
-0.05 mm at an end of the track, the run before it laid through the
-end, met by the run before that; else the jog moved, with
-the runs on to an end of the track (up to six), into the pad or via
-there, the track as long; never with more turns at right angles (of
-runs 0.05 mm long or more) and sharp together, nor more sharp, nor opening a sliver, a gap under rule
-clearance between copper of its net where that copper touched it or
-stood farther off, nor a hole, no copper wholly enclosed by copper of
-its net, nor laying a run beside
-a run of its net, parallel and off its line by less than the narrower
-width, for longer than that width, where none lay so before.
-A track straightened, or turned back, does none of these either.
-A run lying on other copper of its net, parallel to a run of it and
-off its line by less than the narrower width, is laid on that line,
-its ends where the runs before and after it meet the line, where that
-keeps every rule and opens no sliver or hole, the track no more than the
-offset longer: the copper there no wider than a track.
-A corner of two runs at right angles is cut with a run at 45 degrees
-where it fits, its legs up to three times the track's width, keeping
-every rule and the stubs; where a stub leaves no room, the run after
-the corner moves out by the legs, the track getting no more than 1.42
-legs longer.
-A corner beside the cut corner of another track turning the same ways,
-inside it, is cut concentric with it: the two cuts as far apart as the
-nearer pair of their runs, so a bus's cuts stay evenly spaced.
-A corner stays square in a pad, at a via or where other copper of its
-net joins it, in an area of its net, where nothing fits, and on a
-neck, a pair's track or a track statement's.
-.PP
-Three shapes are allowed, as notes, not faults: the copper of a
-.B track
-statement; a neck to the place a
-.B via
-.I PIN
-.B at
-statement says that no square neck reaches, laid straight; and the
-join of a decoupling capacitor (as under Widths, or a capacitor whose
-reference is C and a number) to the pin it decouples, where no square
-track is found within the copper rule decap (or its decap statement)
-allows: of the two pads' centers in line along x or y, one straight
-run from the one center to the other, leaving a pad off its axis if it
-must; else a straight stub out of one pad along its axis, past
-the edge by the track's width, and one run at 45 degrees into the
-other.
-Kept copper that breaks the shape and cannot be laid anew square
-stays, a fault.
-.SS Text
-.B ref
-SIDE puts a designator by that side of its part's frame, the box of
-its courtyard and its own silkscreen lines together, at its start,
-middle (default) or end, rot 90 reading upward, H tall (rule refsize);
-top or bottom prints it on that side's silkscreen, not its part's,
-reading there as any text of the side; off leaves it off;
-at DX DY of PART centers it exactly at that point of PART's frame:
-from its origin, turned and mirrored with it as its pads are; rot R
-turns it R more than PART, reading left to right or upward.
-A group's ref holds for its parts without one.
-Without ref, or with only top or bottom, a designator takes the first
-clear place by its frame, centered on a side,
-sizes from refsize down to rule silktext, never moving a part, clear
-of courtyards, of other parts' silkscreen lines, of text and silk
-statements, of other designators
-and by rule silkgap of mask openings and unplated holes.
-Those with no such place then take, in turn, the first clear place
-from refsize down, in rings out from the frame to about 2 mm: at
-the start or end of a side, then also its middle, either way turned.
-One with none still is left off the silkscreen, as by ref PART off,
-told in a note of
-.IR pcbcheck (1),
-which tells one shrunk too; it stays in the placement file and the
-bill of materials.
-A designator a ref statement places (SIDE, or at) stands where it
-says: what it runs into is a fault naming it.
-Only at puts one inside its part's own silkscreen lines.
-.B text
-writes on the top (or bottom) silkscreen, baseline from X Y, H tall
-(1.0), reading left to right;
-rot R turns its box R about X Y, counterclockwise as its side is
-seen (the bottom from below), the text in it reading left to right
-or upward as a designator's does: rot 90 reads upward, its box left
-of X; rot 180 and 270 turn the box, but not the text over.
-Both use the stroke font of
-.IR vec (5),
-stroked 0.15 of their height (0.15 mm at 1.0).
-.B silk
-draws on the top (or bottom) silkscreen a line W wide through the
-points, two or more, as a footprint's silk record does.
-With of PART, the points of a text or silk statement are in PART's
-frame: from its origin, turned and mirrored with it as its pads are,
-and a text turns R more than PART;
-with PART not placed it is not drawn, and naming no part is a fault.
-Lines of silk statements may cross each other, but no other
-silkscreen.
-.B unplaced
-leaves a group off the board, and out of any block holding it: its
-nets wait unrouted, plane vias aside.
-.SS Blocks
-Every group is a block, laid out alone by one run of
-.I pcbplace
-and
-.I pcbroute
-naming it, the deepest first in
-.IR schgroups (1)
-order, then
-.BR board ,
-which places blocks whole, fixed parts and parts of no group, and routes
-the nets between them.
-A group part placed in the board's round, or block PAGE, is a fault.
-Groups of one or two parts inside a block may stay loose.
-.PP
-A block with no fixed part is relative to its root, its one part placed
-against something outside; a second such is a fault (unless two or
-more are placed against fixed parts: then it is laid where it stands).
-In its own round the root stands where its layout has it (at the origin
-when first laid out), its near statement not carried out when what it names
-(a part, pin, group, edge or cutout) is outside the block; so a block's
-root is placed by one near statement for both rounds.
-In the round round it, the block is rigid, moved unturned to its root's
-place, pushed out until clear.
-Only near and from place a block whole: place GROUP WAY of THING is a
-fault, naming the root to place instead; so is a part placed WAY of a
-group none of whose parts has a place.
-A block with a fixed part is laid in board coordinates, never moves,
-and also routes its nets to parts fixed outside blocks and the
-statements of tracks naming them.
-Statements of tracks (on LAYER PIN PIN, path, fork, width PIN PIN,
-track) naming fixed pins are laid by the deepest such block's round
-holding all their pins.
-A round sees, as fixed obstacles, the blocks whose place is known (a
-fixed part, an offset of a known part, or placed in the current section
-of the round round it), but not their copper that their own rounds lay
-anew: of a net whose statements changed since it was laid, that an
-anew names, or marked unsettled.
-A block laid out on the board (one with a fixed part) also sees the
-copper the layout holds of the rounds round it, but its own: what it
-lays anew keeps clear of each connection there with a pad outside the
-block whose parts stand where they stood, so a block laid out again
-leaves the copper round it as it was; a via its statement places
-exactly takes its place all the same, and that copper is laid anew.
-A block's copper that comes on the copper of another block laid
-before it stood there stays, a warning: that block's round lays its
-own copper anew round it.
-A block laid out anew leaves its neighbours unknown until the round
-round runs again.
-Blocks of one depth run in schematic order; a block placed at an offset
-of a part of a block not yet laid out is a fault.
-.PP
-.nf
-block ps.sw
-fix ps.sw.q2 at 29.21 1.905 rot 180
-place ps.sw.rsense up of ps.sw.q2 1
-.fi
-.PP
-block COPY as SOURCE copies SOURCE's sections, renamed, and its
-statements; place only the copy's root (fixed parts each by their own
-fix).
-The groups must have the same parts on matching nets; nets leaving the
-blocks match pad for pad, so a pad may be on another net.
-A statement of the copy placing what SOURCE places, a SOURCE that is no
-block or holds a copy, one group holding the other, or SOURCE shallower
-than COPY is a fault.
-.SS Layout
-The layout is generated, never edited, but kept: its diff reviews an
-edit.
-It is named after the source: board.layout for board.pcb.
-The board's section comes first, then one per block from
-.B group
-.IR GROUP .
-A section of a group that is no block, its group or its block
-statement gone, is dropped, with a note, by the next run of
-.IR pcbplace (1)
-or
-.IR pcbroute (1)
-that writes the layout.
+rule sets one rule, in mm (spokes a count).
+The defaults are JLCPCB's least, or KiCad's where looser:
 .PP
 .RS
 .nf
-part NAME REF X Y ROT top|bottom nets PAD NET ... by STATEMENT
-net NAME by STATEMENTS
-pad NET PART.PAD REF X Y W H top|bottom|all
-link NET PART.PAD PART.PAD|via|plane W [at X Y]
-track NET LAYER W X Y X Y...
-via NET X Y DIA DRILL
+clearance 0.2   copper of two nets
+track 0.25      a track's width where it says none
+trackmin 0.15   the narrowest track
+via 0.6 0.3     a via's diameter and drill where it says none
+edge 0.5        copper to the outline and the cutouts
+holegap 0.25    a hole's wall to copper of another net (of an
+                unplated hole, to any copper)
+drill 0.3       the least drill of a via or plated hole
+ring 0.13       the least ring of a plated hole
+viaring 0.1     the least ring of a via
+unplated 0.5    the least drill of an unplated hole
+drillgap 0.25   between the walls of two drills
+viagap 0.3      a via to a soldered pad of its net (0: via in pad)
+maskweb 0.1     between two mask openings, or an opening and a via
+zonegap 0.5     between pours of two nets on one layer
+fillwidth 0.25  the narrowest copper of a pour
+thermalgap 0.5  the gap round a pad a pour joins by spokes
+spokewidth 0.5  the width of a spoke
+spokes 2        the fewest spokes that may join a pad, 0 to 4
+refsize 1.0     a designator's height where it says none
+silktext 1.0    the lowest text of the silkscreen
+silkwidth 0.15  the narrowest line of the silkscreen
+silkgap 0.15    ink to a mask opening or an unplated hole
 .fi
 .RE
 .PP
-A link is one connection, its tracks and vias after it (none where an
-area it lies on took them off: the area joins it); at X Y marks a tee
-ending on other copper; a pin of several pads names each by its
-place (j.2/1).
+class gives the nets the netlist puts in CLASS (as the schematic's
+.B class
+statement, or power for a supply flag) their own track width, which
+is then both their tracks' width where a track says none and the
+narrowest they may be, and their own clearance, held where it is
+larger than rule clearance (between two nets, the larger holds).
+.SS Parts
+part puts the part of the netlist named PART (its name, as
+fp.power.r) on the board with the origin of FOOTPRINT at X Y.
+Every part of the netlist but those of board no needs one.
+FOOTPRINT is a file of
+.IR pcbfp (5)
+in footprints/ beside the source, else in each library given by
+.B \-L
+.IR LIB ,
+LIB/footprints.
+A point x y of the footprint stands at
+.PP
+.RS
+.nf
+rot 0:    X + x, Y + y        rot 180:  X \- x, Y \- y
+rot 90:   X \- y, Y + x        rot 270:  X + y, Y \- x
+.fi
+.RE
+.PP
+on the top; with bottom the part is on the bottom side, its footprint
+first mirrored, y for \-y, then turned as above, and its pads are on
+the bottom layer.
+A hole is on every layer.
+solid joins the part's pads to the pours of their nets solid, not by
+thermal spokes (a screw hole, a hot tab); overedge lets the part, its
+pads and its silkscreen stand over the outline or a cutout (a
+connector overhanging the edge).
+.PP
+A pad is on the net the netlist gives its pin: a pin REF.N is every pad
+of the footprint named N.
+A pin of the netlist the footprint has no pad of, and a pad of a part
+with pins that names none, is a fault.
+.PP
+The designator (the netlist's REF) is drawn on the silkscreen of the
+part's side, mirrored on the bottom, its capitals refsize high,
+centered over the part's courtyard, rule silkgap above it.
+ref places it instead with its middle at X Y, H high, turned R about
+its middle, on the top or bottom silkscreen; ref PART off leaves it
+off.
+A text of capital height H is (5n \- 1) H/6 wide for n characters.
+.SS Copper
+track lays copper of NET on LAYER through the points, W wide (the
+net's class width, else rule track), with round ends.
+Every track says its net; copper it touches of another net is a short,
+and so caught.
+Each end of a track must lie on other copper: a pad, a via, another
+track, or a pour of its net (a pad's center is a sure place).
 A track or via joins a pad of its net only where their overlap holds
 a disk half as wide as the narrower of the two
 .RI ( pcbcheck (1));
 one that only grazes the pad, or nicks a corner of it, joins nothing.
-Parts and nets are in name order.
-A net whose copper a round that failed made is marked unsettled (net
-NAME by unsettled ; ...): its copper is made anew in the next round,
-and is not stale.
-What still matches is kept; the rest is made anew, and
+A track joins what it touches on its layer: tracks cross on one layer
+only where they join.
+via drills a plated hole through every layer at X Y, of NET,
+DIA across and DRILL drilled (rule via by default); it joins the
+copper of every layer it touches.
+.PP
+pour fills a polygon of three corners or more, its edges not
+crossing, with copper of NET on LAYER, as
+.IR pcbgerber (1)
+draws it:
+the polygon, rule edge in from the outline and the cutouts, less the
+net's clearance round the pads, tracks and vias of other nets on the
+layer (rule holegap round their drills; round unplated holes too, and
+on the top and bottom the keep-out of a screw hole), less rule zonegap
+round each pour before it of another net there (the pour said first
+wins), less the footprints' keepout areas forbidding pours, then
+opened so none of it is narrower than rule fillwidth.
+It joins each pad of its net it covers on its layer (and each hole)
+by a thermal relief: a gap of rule thermalgap round the pad, crossed
+by 4 spokes of rule spokewidth (no wider than the pad) from its middle
+along x and y (of a round pad at 45 degrees); with solid, or a part's
+solid, the pad joins it whole.
+A piece of the fill that touches no pad, via or track of its net is
+dropped.
+A pour joins its net's vias and tracks it touches.
+Draw pours over the whole board and let them be cut: a ground pour on
+a layer is pour GND bottom X0 Y0 X1 Y0 X1 Y1 X0 Y1, the board's
+corners.
+.SS Silkscreen
+text writes TEXT on the top silkscreen (bottom: the bottom's,
+mirrored), its middle at X Y, its capitals H high (rule silktext),
+turned R; silk draws a line W wide (rule silkwidth) through the
+points.
+.IR pcbgerber (1)
+cuts the silkscreen rule silkgap clear of each mask opening and
+unplated hole;
 .IR pcbcheck (1)
-tells what is stale and why.
-Deleting a line, or the layout, resolves that anew.
-Designators are for the reader.
-Placement and routing are best effort, but lay nothing
+faults ink that comes so near.
+.SH FAULTS
 .IR pcbcheck (1)
-faults.
+and every program reading the source tell a fault of the source on
+stderr as FILE:LINE: and its words: a statement it cannot read, a word
+it does not know, a part, net, layer or footprint not found, a part
+placed twice or not at all.
+The faults of the board itself, from a short to ink on a pad, are
+.IR pcbcheck (1)'s ,
+each at the line of the statement that made what is at fault.
 .SH EXAMPLES
+A 5 V regulator, 7 to 20 V in at a two-pin header on the left, out at
+one on the right, all parts on the top, both layers a ground pour.
+The footprints are those whose pin 1 is at their origin:
+dpak's input pad 1 at 0 0, its output pad 3 at 4.57 0 and its tab,
+pad 2, at 2.285 5.88; c0603's pads 1.55 apart, r0603's 1.65, led0805's
+1.875 along x; hdr2's holes 2.54 apart along x, turned 90 here to run
+up; hole_440 a 5.72 mm land with a 6.4 mm keep-out.
+.PP
 .nf
-fix outputs.ch1.jack.j at 93.5736 -141.224
-place outputs.ch1.gain.amp up of outputs.ch1.jack.j 9 rot 270
-place outputs.ch1.vpos.c down from outputs.ch1.gain.amp.v+
-width outputs.ch1.term.out 0.635
-block outputs.ch2 as outputs.ch1
+netlist reg5.nl
+board 0 0 30 22
+class power width 0.5
+
+part reg5.in.j hdr2 4.5 9 rot 90
+part reg5.in.c c0603 8.5 3
+part reg5.reg.u dpak 12 6 solid
+part reg5.out.c c0603 19.5 3
+part reg5.out.j hdr2 26 9 rot 90
+part reg5.led.r r0603 20.15 17
+part reg5.led.d led0805 24 17
+part reg5.mount.h1 hole_440 4 18.5 solid
+part reg5.mount.h2 hole_440 26 3.5 solid
+ref reg5.mount.h1 8.2 18.5
+ref reg5.mount.h2 22 1.2
+
+track VIN top 4.5 9 8.5 9 8.5 3
+track VIN top 8.5 6 12 6
+track +5V top 16.57 6 19.5 6 19.5 3
+track +5V top 19.5 6 19.5 9 26 9
+track +5V top 20.15 9 20.15 17
+track reg5.led.r.2 top 21.8 17 24 17
+
+pour GND top 0 0 30 0 30 22 0 22
+pour GND bottom 0 0 30 0 30 22 0 22
+via GND 9 14
+via GND 15 18
+via GND 28 16
+
+text 13 20 "5V REG A" size 1.2
+silk 9.5 18.8 16.5 18.8
 .fi
+.PP
+VIN and +5V are of class power in the netlist, so 0.5 mm wide; the
+second VIN track starts on the first at 8.5 6.
+The ground pads of the capacitors, the LED and the headers join the
+top pour by spokes, the tab and the screw holes whole; the vias stitch
+the two pours together.
 .SH SEE ALSO
-pcbplace(1), pcbroute(1), pcbcheck(1), pcbgerber(1), pcbfp(5),
-pcb-howto(7)
+pcbfp(5), netlist(5), pcbcheck(1), pcbgerber(1), pcbvec(1),
+pcbview(1), pcbbom(1), pcbcpl(1)

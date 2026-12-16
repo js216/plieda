@@ -13,8 +13,6 @@ descriptions.
 | schcheck  | Checks a netlist for what a schematic leaves undone            |
 | netdiff   | Compares two netlists by their circuits, not their names       |
 | schview   | Shows a schematic sheet in a window                            |
-| pcbplace  | Places the parts of a board as its source says                 |
-| pcbroute  | Routes the copper of a board as its source says                |
 | pcbcheck  | Checks the copper of a board against its netlist and rules     |
 | pcbgerber | Writes the Gerber and drill files of a board                   |
 | pcbbom    | Writes the bill of materials of a board as CSV                 |

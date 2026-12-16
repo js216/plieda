@@ -64,9 +64,6 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 // A disk's arcs are chords outside it, so it takes off up to PG_CHORD
 // more than the disk would.
 struct pg_set pg_open(const struct pg_set *s, double r);
-// What of the clean set s pg_open takes off: s less the disks; but a
-// piece of it less than least in area (mm2) may be left out.
-struct pg_set pg_thin(const struct pg_set *s, double r, double least);
 // Takes from each ring of s the corners it can do without, so that
 // none it drops is more than d units, in whole units, off the edge that
 // passes it: each kept one the farthest on from the last that does so;
@@ -75,9 +72,6 @@ struct pg_set pg_thin(const struct pg_set *s, double r, double least);
 void pg_straighten(struct pg_set *s, double d);
 // The piece of the clean set s that holds the point (x, y), mm, or -1.
 long pg_piece_at(const struct pg_set *s, double x, double y);
-// Whether the disk at (x, y) of radius r lies whole in a piece of the
-// clean set s: its center in the piece and r or more from its rings.
-int pg_holds(const struct pg_set *s, double x, double y, double r);
 // Whether the point (x, y), mm, is inside ring r, by the even-odd rule.
 int pg_in_ring(const struct pg_ring *r, double x, double y);
 // The points of ring r in mm, closed: n + 1 of them, x and y by turns.

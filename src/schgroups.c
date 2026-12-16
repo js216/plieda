@@ -4,9 +4,9 @@
 
 // Usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch
 //
-// Reads the source (sch(5)) and prints its groups one name a line, as
-// pcbplace(1) and pcbroute(1) take them: the deepest first, those of
-// one depth in the order of the source, then board.  A group is a
+// Reads the source (sch(5)) and prints its groups one name a line, an
+// order in which to lay out the board by hand: the deepest first, those
+// of one depth in the order of the source, then board.  A group is a
 // prefix of the name of a part on the board, past its first word and
 // short of the part's own.  With -l GROUP it prints instead the layout
 // notes of that group (of board, those of none), a text a line, in

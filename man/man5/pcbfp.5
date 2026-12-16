@@ -58,9 +58,8 @@ copper of the board joins.
 A tie record, after the pads, makes the part a net tie: it names two
 pins or more, each on a net of its own, that the footprint's own
 copper joins, its pads of those pins touching.
-The nets stay apart in the netlist and in routing: each is routed
-alone, never through the tie
-.RI ( pcbroute (1)).
+The nets stay apart in the netlist and on the board: no track of
+one runs into the other's pad.
 The pads of one tie record keep no clearance or mask web from each
 other; other
 copper keeps clearance from them as from any pad, and any other copper
@@ -79,44 +78,32 @@ last point to its first.
 The filled area is what the outline winds round (other than zero
 times) less what any hole winds round; the holes are left open, and
 what else the silkscreen draws there shows.
-It is turned and mirrored with the part as its pads are, cut clear of
-the mask openings and unplated holes as silk lines are, and in the
+It is turned and mirrored with the part as its pads are, and in the
 Gerbers a region, each hole joined into the outline by a cut.
-A fill past the outline or in a cutout, within rule silkgap of a mask
-opening or an unplated hole, overlapping other silkscreen of its side
-(but its own part's lines and fills), or narrower anywhere than rule
-silkwidth (a disk that wide inside it does not reach all of it) is a
-fault
-.RI ( pcbcheck (1));
-designators keep clear of it as of silk lines.
+A fill off the board, within rule silkgap of a mask opening or an
+unplated hole, under a designator or a text, or narrower anywhere
+than rule silkwidth (a disk that wide inside it does not reach all of
+it) is a fault
+.RI ( pcbcheck (1)).
 A keepout record is a rule area, as KiCad's: a box, or a polygon of
 three points or more whose edges do not cross, where no track, via or
-pour (area or region of a plane) of any net may come, of those it
+pour of any net may come, of those it
 names (all three if it names none), on the part's side (top), the
 other side (bottom) or every copper layer (neither); turned and
 mirrored with the part as its pads are.
 Its copper may not reach into the area at all; parts and pads may
 stand in it.
-A track of a net to its own pad that the area holds some of (that
-the track's width from the area reaches) enters by the way in: its middle
-runs, within the track's width of the area, in the strip as wide as
-the pad, from it straight out of the area by the side of the area's
-box nearest the pad's center (of sides as near, the first of right,
-up, left, down), its copper as wide as it is.
-.IR pcbroute (1)
-routes no track or via there,
 .IR pcbcheck (1)
-faults one, naming the record's line and the part, and pours leave the
-area bare.
+faults a track or via there, naming the record's line and the part,
+and pours leave the area bare.
 A bad keepout record is a fault.
 The courtyard is the union of its court records; courtyards on one
 side may not overlap.
 court none, alone of court records, gives a part that stands over
 others (a heat sink, a shield can, a bracket) no courtyard, as KiCad's
 allow missing courtyard: it overlaps no courtyard, and the parts under
-it are kept apart by their own; its extent, by which it is placed and
-kept inside the edge rule, is the box of its pads, silk lines and
-silk fills.
+it are kept apart by their own; its extent, the box of its pads, silk
+lines and silk fills, places its designator.
 The assembly record gives the body for pick and place: its centre
 (DX, DY) and its zero, turned R degrees counterclockwise from the
 footprint's.
@@ -211,4 +198,4 @@ bom no
 cpl no
 .fi
 .SH SEE ALSO
-pcb(5), pcbcheck(1), pcbroute(1)
+pcb(5), pcbcheck(1)

@@ -2,13 +2,13 @@
 // pcbbom.c -- Write the bill of materials of a board
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbbom [-L LIB]... board.pcb < board.layout > bom.csv
+// Usage: pcbbom [-L LIB]... board.pcb > bom.csv
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the layout,
-// and writes the bill of materials as CSV (RFC 4180): a row for each
-// set of parts of one value, footprint and fields, the parts of the
-// bill of materials alone (board no) and of unplaced groups among them,
-// but none the schematic leaves off it (bom no).
+// Reads the source (pcb(5)), its netlist and footprints, and writes
+// the bill of materials as CSV (RFC 4180): a row for each set of parts
+// of one value, footprint and fields, the parts of the bill of
+// materials alone (board no) among them, but none the schematic leaves
+// off it (bom no).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
 // designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity, and
@@ -53,7 +53,7 @@ static const char *value_of(const struct pcb_part *q)
 
 static const char *footprint_of(const struct pcb_part *q)
 {
-	return q->given ? q->given->name : "";
+	return q->fp ? q->fp->name : "";
 }
 
 // Whether p and q go in one row: of one value, footprint and fields,
@@ -85,8 +85,9 @@ static int by_seq(const void *lhs, const void *rhs)
 }
 
 // Gathers the parts of b, on the board and off it, but those left off
-// the bill of materials (bom no, of the part or its footprint), in the order of the netlist, and the
-// names of their fields in the order of first sight.
+// the bill of materials (bom no, of the part or its footprint), in the
+// order of the netlist, and the names of their fields in the order of
+// first sight.
 static void gather(const struct pcb *b, struct bom *m)
 {
 	m->part = (const struct pcb_part **)xcalloc(b->npart + b->noff + 1,
@@ -202,16 +203,16 @@ static void write_bom(const struct bom *m)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbbom [-L LIB]... board.pcb < board.layout > bom.csv";
+		"usage: pcbbom [-L LIB]... board.pcb > bom.csv";
 	struct pcb b;
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	struct bom m = { NULL, 0, NULL, 0, NULL };
 	int i = 1;
 	int failed = 0;
 
+	memset(&b, 0, sizeof b);
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
-			pcb_add_lib(&lib, argv[++i]);
+			pcb_add_lib(&b, argv[++i]);
 		} else {
 			pcb_die("%s", usage);
 		}
@@ -219,8 +220,7 @@ int main(int argc, char **argv)
 	if (i != argc - 1) {
 		pcb_die("%s", usage);
 	}
-	memset(&b, 0, sizeof b);
-	pcb_read(&b, argv[i], &lib, stdin, NULL);
+	pcb_read(&b, argv[i]);
 	gather(&b, &m);
 	write_bom(&m);
 	if (fflush(stdout) || ferror(stdout)) {
@@ -231,6 +231,5 @@ int main(int argc, char **argv)
 	free((void *)m.name);
 	free(m.row);
 	pcb_free(&b);
-	pcb_free_lib(&lib);
 	return failed;
 }

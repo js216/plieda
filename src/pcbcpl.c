@@ -2,10 +2,10 @@
 // pcbcpl.c -- Write the placement list of a board for assembly
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcpl [-L LIB]... board.pcb < board.layout > cpl.csv
+// Usage: pcbcpl [-L LIB]... board.pcb > cpl.csv
 //
-// Reads the source (pcb(5)), its netlist and footprints, and the layout,
-// and writes the component placement list as CSV (RFC 4180), a row for
+// Reads the source (pcb(5)), its netlist and footprints, and writes
+// the component placement list as CSV (RFC 4180), a row for
 // each part on the board but those not fitted (dnp) or of a footprint
 // of cpl no, in the order of the
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
@@ -102,17 +102,17 @@ static void write_row(const struct pcb_part *q)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbcpl [-L LIB]... board.pcb < board.layout > cpl.csv";
+		"usage: pcbcpl [-L LIB]... board.pcb > cpl.csv";
 	struct pcb b;
-	struct pcb_lib lib = { NULL, 0, NULL, 0, 0, 0 };
 	const struct pcb_part **part = NULL;
 	size_t n = 0;
 	int i = 1;
 	int failed = 0;
 
+	memset(&b, 0, sizeof b);
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
-			pcb_add_lib(&lib, argv[++i]);
+			pcb_add_lib(&b, argv[++i]);
 		} else {
 			pcb_die("%s", usage);
 		}
@@ -120,9 +120,8 @@ int main(int argc, char **argv)
 	if (i != argc - 1) {
 		pcb_die("%s", usage);
 	}
-	memset(&b, 0, sizeof b);
-	pcb_read(&b, argv[i], &lib, stdin, NULL);
-	failed = faults(&b) > 0;
+	pcb_read(&b, argv[i]);
+	failed = faults(&b) > 0 || b.failed;
 	part = (const struct pcb_part **)xcalloc(b.npart + 1, sizeof *part);
 	for (size_t q = 0; q < b.npart; q++) {
 		if (b.part[q].fp && !b.part[q].dnp && !b.part[q].fp->nocpl) {
@@ -142,6 +141,5 @@ int main(int argc, char **argv)
 	failed = failed || b.failed;
 	free((void *)part);
 	pcb_free(&b);
-	pcb_free_lib(&lib);
 	return failed;
 }
