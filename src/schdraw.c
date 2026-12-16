@@ -812,13 +812,90 @@ static void flag_place(const struct sch_mark *m, struct sch_place *pl)
 	pl->y = m->y - py;
 }
 
+// The box of the strokes of the text t, its pen with them, into b.
+static void text_box(const struct text *t, double b[4])
+{
+	double w = stroke_width(t->s, t->size);
+	double a0 = -(double)t->just * w / 2;
+	double lo = stroke_descends(t->s) ? t->size / 3 : 0;
+	double pen = LINT_PEN * t->size;
+
+	if (t->angle == 90) {
+		b[0] = t->x - t->size - pen;
+		b[1] = t->y + a0 - pen;
+		b[2] = t->x + lo + pen;
+		b[3] = t->y + a0 + w + pen;
+	} else {
+		b[0] = t->x + a0 - pen;
+		b[1] = t->y - lo - pen;
+		b[2] = t->x + a0 + w + pen;
+		b[3] = t->y + t->size + pen;
+	}
+}
+
+// The part of the segment s inside the box b, from t0 to t1 along it,
+// into t; 0 if none.
+static int clip_seg(const double b[4], const double *s, double t[2])
+{
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+
+	t[0] = 0;
+	t[1] = 1;
+	for (int a = 0; a < 2; a++) {
+		double lo = (b[a] - s[a]);
+		double hi = (b[a + 2] - s[a]);
+
+		if (fabs(d[a]) < NEAR) {
+			if (lo > 0 || hi < 0) {
+				return 0;
+			}
+			continue;
+		}
+		lo /= d[a];
+		hi /= d[a];
+		t[0] = fmax(t[0], fmin(lo, hi));
+		t[1] = fmin(t[1], fmax(lo, hi));
+	}
+	return t[0] <= t[1];
+}
+
+// Whether a wire of the net of the mark m, on its page, runs into the
+// box of the text t.
+static int net_through(const struct sch *s, const struct sch_mark *m,
+		       const struct text *t)
+{
+	double b[4];
+
+	text_box(t, b);
+	for (size_t w = 0; w < s->nwire; w++) {
+		const struct sch_wire *wi = &s->wire[w];
+
+		for (size_t j = 0;
+		     wi->page == m->page && wi->net == m->net && j + 1 < wi->n;
+		     j++) {
+			const double *p = &wi->xy[2 * j];
+			const double sg[4] = { p[0] * G, p[1] * G, p[2] * G,
+					       p[3] * G };
+			double c[2];
+
+			if (clip_seg(b, sg, c)) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // The text of the label or flag m into t: a label's from its point the
 // way it is turned, a flag's out past its body the way its pin's wire
 // comes in, FLAG_GAP off it, the gap under one above below its descent;
 // of a global or port turned to point up or down, along its wire,
-// reading upward;
+// reading upward, or where a wire of its net would run through it,
+// beside its wire FLAG_GAP off it, from level with its body, right of
+// one pointing up and left of one pointing down;
 // 0 for a ground or chassis, which draws none.
-static int flag_text(const struct sch_mark *m, struct text *t)
+static int flag_text(const struct sch *s, const struct sch_mark *m,
+		     struct text *t)
 {
 	t->s = m->name;
 	t->size = FLAG_TEXT;
@@ -848,6 +925,17 @@ static int flag_text(const struct sch_mark *m, struct text *t)
 			t->just = out == SCH_U ? 0 : 2;
 			t->x = (m->x * G) + (FLAG_TEXT / 2);
 			t->y = out == SCH_U ? b[3] + FLAG_GAP : b[1] - FLAG_GAP;
+			if (net_through(s, m, t)) {
+				double lo = stroke_descends(m->name) ?
+						    FLAG_DESCENT :
+						    0;
+
+				t->x = out == SCH_U ?
+					       (m->x * G) + FLAG_GAP +
+						       FLAG_TEXT :
+					       (m->x * G) - FLAG_GAP - lo;
+				t->y = out == SCH_U ? b[1] : b[3];
+			}
 			return 1;
 		}
 		t->angle = 0;
@@ -883,7 +971,7 @@ static void write_flag(const struct sch *s, const struct sch_mark *m)
 		flag_place(m, &pl);
 		write_drawing(m->sym, &pl);
 	}
-	if (flag_text(m, &t)) {
+	if (flag_text(s, m, &t)) {
 		put_text(&t);
 	}
 	printf("flag %s %.3f %.3f %s\nnet\n", m->name, m->x * G, m->y * G,
@@ -1023,27 +1111,6 @@ struct lints {
 	struct lint *t;
 	size_t n, cap;
 };
-
-// The box of the strokes of the text t, its pen with them, into b.
-static void text_box(const struct text *t, double b[4])
-{
-	double w = stroke_width(t->s, t->size);
-	double a0 = -(double)t->just * w / 2;
-	double lo = stroke_descends(t->s) ? t->size / 3 : 0;
-	double pen = LINT_PEN * t->size;
-
-	if (t->angle == 90) {
-		b[0] = t->x - t->size - pen;
-		b[1] = t->y + a0 - pen;
-		b[2] = t->x + lo + pen;
-		b[3] = t->y + a0 + w + pen;
-	} else {
-		b[0] = t->x + a0 - pen;
-		b[1] = t->y - lo - pen;
-		b[2] = t->x + a0 + w + pen;
-		b[3] = t->y + t->size + pen;
-	}
-}
 
 // Adds the segment x0 y0 x1 y1 to the strokes of l.
 static void add_seg(struct lint *l, double x0, double y0, double x1, double y1)
@@ -1256,7 +1323,7 @@ static void lint_things(const struct sch *s, size_t k, struct lints *ts)
 			add_nc(ts, m, i);
 		}
 		if ((m->kind == SCH_FLAG || m->kind == SCH_LABEL) &&
-		    flag_text(m, &t)) {
+		    flag_text(s, m, &t)) {
 			add_text(ts,
 				 m->kind == SCH_FLAG ? LINT_FLAG : LINT_LABEL,
 				 &t, m->line, SIZE_MAX, i, 0);
@@ -1392,32 +1459,6 @@ static double point_seg(double x, double y, const double *s)
 
 	t = fmax(0, fmin(1, t));
 	return hypot(x - (s[0] + (t * dx)), y - (s[1] + (t * dy)));
-}
-
-// The part of the segment s inside the box b, from t0 to t1 along it,
-// into t; 0 if none.
-static int clip_seg(const double b[4], const double *s, double t[2])
-{
-	const double d[2] = { s[2] - s[0], s[3] - s[1] };
-
-	t[0] = 0;
-	t[1] = 1;
-	for (int a = 0; a < 2; a++) {
-		double lo = (b[a] - s[a]);
-		double hi = (b[a + 2] - s[a]);
-
-		if (fabs(d[a]) < NEAR) {
-			if (lo > 0 || hi < 0) {
-				return 0;
-			}
-			continue;
-		}
-		lo /= d[a];
-		hi /= d[a];
-		t[0] = fmax(t[0], fmin(lo, hi));
-		t[1] = fmin(t[1], fmax(lo, hi));
-	}
-	return t[0] <= t[1];
 }
 
 // How far apart the segments a and b are, 0 if they meet.
@@ -1572,21 +1613,18 @@ static void lint_wires(const struct sch *s, size_t k, const struct lints *ts)
 }
 
 // Whether the piece sg of a wire keeps no room from the text t: it
-// touches the end of the pin t numbers, or the point of the flag t
-// names.
+// touches the end of the pin t numbers.  (A flag's name keeps room
+// from its own wire like a label's, so one drawn over a wire that
+// runs on past the flag is warned of.)
 static int wire_own(const struct sch *s, const struct lint *t, const double *sg)
 {
 	double x = 0;
 	double y = 0;
 
-	if (t->kind == LINT_NUM) {
-		sch_pin_at(s, &s->place[t->place], t->pin, &x, &y);
-	} else if (t->kind == LINT_FLAG) {
-		x = s->mark[t->mark].x;
-		y = s->mark[t->mark].y;
-	} else {
+	if (t->kind != LINT_NUM) {
 		return 0;
 	}
+	sch_pin_at(s, &s->place[t->place], t->pin, &x, &y);
 	return point_seg(x * G, y * G, sg) < NEAR;
 }
 
