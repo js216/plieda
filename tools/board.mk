@@ -30,6 +30,9 @@ field = $(shell sed -n 's/^$(1) //p' $(SCH) | head -1)
 TITLE ?= $(call field,page)
 DRAWN ?= $(call field,field Drawn)
 DATE ?= $(call field,field Date)
+# The schematic's other title fields, for the board's title block too.
+FIELDS = $(filter-out Title Rev Date Drawn View File,$(shell sed -n \
+	's/^field \([^ ]*\) .*/\1/p' $(SCH) | sort -u))
 
 # The fab set: its files' prefix (REV is the board's revision there),
 # the sheet and pages of the board's drawing, and what goes in it.
@@ -77,8 +80,12 @@ out/$(NAME).pdf: out/$(NAME).ps
 # that no part names is a note.
 DSCHECK = sh $(PLIEDA)/tools/datasheets.sh out/$(NAME).nl $(DATASHEETS)
 
-out/check: out/$(NAME).nl $(P)/schcheck FORCE
-	$(P)/schcheck out/$(NAME).nl && $(DSCHECK) && touch $@
+out/datasheets.done: out/$(NAME).nl $(wildcard $(DATASHEETS)/.) \
+		$(PLIEDA)/tools/datasheets.sh
+	$(DSCHECK) && touch $@
+
+out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
+	$(P)/schcheck out/$(NAME).nl && touch $@
 
 view: out/$(NAME).vec
 	$(P)/schview out/$(NAME).vec
@@ -118,9 +125,8 @@ pcbview: layers
 # aside in out/fab and swapped in whole.
 fab: out/fab.done
 out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
-		$(wildcard $(DATASHEETS)) $(PLIEDA)/tools/datasheets.sh \
+		out/datasheets.done \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
-	$(DSCHECK)
 	$(PCBCHECK)
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev
@@ -139,6 +145,7 @@ fabset:
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
 	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
+	    $(foreach k,$(FIELDS),-f "$(k)=$(call field,field $(k))") \
 	    -f View=top -f File=$(BOARD) \
 	    $(PCBPAGES) > ../pcb.ps
 	ps2pdf out/pcb.ps out/fab/$(F)-pcb.pdf

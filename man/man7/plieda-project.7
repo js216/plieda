@@ -58,8 +58,11 @@ from
 .TP
 .B check
 .IR schcheck (1)
-of the netlist and
-.BR datasheets , every run;
+of the netlist, every run, and
+.BR datasheets ,
+when the netlist or the files in
+.B DATASHEETS
+change;
 .I out/check
 touched when both pass.
 .TP
@@ -153,7 +156,9 @@ its title block filled with
 .BR REV ,
 .BR DATE ,
 .BR DRAWN ,
-the view and the board's file).
+the schematic's other
+.B field
+statements, the view and the board's file).
 Built in
 .I out/fab
 and moved in place whole: a run that fails leaves
