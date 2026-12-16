@@ -160,6 +160,24 @@ static const char *field(const struct sch *s, size_t k, const char *key,
 	return NULL;
 }
 
+// Tells a warning: on stderr, and as a warning record at x y.
+static void lint_say(double x, double y, const char *fmt, ...)
+	__attribute__((format(printf, 3, 4)));
+
+// Warns of each character of the text v that the font draws as ?, of
+// the thing named what, of line, at x y in points.
+static void glyph_warn(const struct sch *s, int line, const char *what,
+		       const char *v, double x, double y)
+{
+	char lack[LINE_LEN];
+	size_t at = 0;
+
+	while (stroke_missing(v, &at, lack, sizeof lack)) {
+		lint_say(x, y, "%s:%d: warning: %s has %s; drawn as ?", s->file,
+			 line, what, lack);
+	}
+}
+
 // Writes the sheet's records for page k: a text of a field filled in,
 // or left out if the field is empty; one or many as there are pages.
 static void write_sheet(const struct sch *s, size_t k, const struct sheet *sh)
@@ -180,6 +198,19 @@ static void write_sheet(const struct sch *s, size_t k, const struct sheet *sh)
 			const char *v = field(s, k, d + 2, &line);
 
 			if (v && *v) {
+				double x = 0;
+				double y = 0;
+
+				if (line &&
+				    sscanf(r, "text %*s %*s %*s %lf %lf", &x,
+					   &y) == 2) {
+					char what[LINE_LEN];
+
+					(void)snprintf(what, sizeof what,
+						       "the field %s (%s)",
+						       d + 2, v);
+					glyph_warn(s, line, what, v, x, y);
+				}
 				if (line) {
 					printf("source %s:%d\n", s->file, line);
 				}
@@ -1078,7 +1109,8 @@ static void write_faults(const struct sch *s, size_t k)
 // naming both: two bodies nearer than LINT_BODY, a text nearer than
 // LINT_TEXT to the strokes of a body, to a text of another thing or to
 // a wire, two texts side by side on one line nearer than a space, and
-// a wire through a body.
+// a wire through a body; and a text with a character the font draws as
+// ? (glyph_warn), by its line, once a character.
 
 // A thing drawn that may clash: what it is, its box in points (of the
 // strokes of a text, its pen with them), its statement, its owner (a
@@ -1391,8 +1423,6 @@ static void lint_name(const struct sch *s, const struct lint *l, char *buf,
 
 // Tells a warning: on stderr, and as a warning record at x y.
 static void lint_say(double x, double y, const char *fmt, ...)
-	__attribute__((format(printf, 3, 4)));
-static void lint_say(double x, double y, const char *fmt, ...)
 {
 	char msg[2 * LINE_LEN];
 	va_list ap;
@@ -1693,12 +1723,24 @@ static void lint_text_wires(const struct sch *s, size_t k,
 	}
 }
 
-// Warns of what clashes on page k.
+// Warns of the texts of page k drawn with ?, and of what clashes there.
 static void lint_page(const struct sch *s, size_t k)
 {
 	struct lints ts = { NULL, 0, 0 };
 
 	lint_things(s, k, &ts);
+	for (size_t i = 0; i < ts.n; i++) {
+		const struct lint *l = &ts.t[i];
+
+		if (l->kind < LINT_BODY_PART) {
+			char name[LINE_LEN];
+
+			lint_name(s, l, name, sizeof name);
+			glyph_warn(s, l->line, name, l->s,
+				   (l->b[0] + l->b[2]) / 2,
+				   (l->b[1] + l->b[3]) / 2);
+		}
+	}
 	for (size_t i = 0; i < ts.n; i++) {
 		for (size_t j = i + 1; j < ts.n; j++) {
 			const struct lint *a = &ts.t[i];

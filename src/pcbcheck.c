@@ -85,6 +85,8 @@
 // not faults, tell what waits for parts not placed, and each decoupling
 // capacitor farther from its supply pin than its length, past a bead,
 // or with a bead against its ground pad.
+// A warning, not a fault, tells a designator or a text statement with
+// a character the stroke font draws as ? (check_glyphs).
 // One note is always printed: the share of the board the courtyards of
 // both sides cover, and its largest empty rectangle.
 // With -l each net's track length and vias are printed too, one net a
@@ -1566,6 +1568,51 @@ static void check_silk_fills(struct check *ck, const struct openings *os,
 	free(told);
 }
 
+// Warns of each character of the text t, of the thing named what, of
+// line, that the font draws as ? (stroke_missing).
+static void glyph_warn(struct check *ck, int line, const char *what,
+		       const char *t)
+{
+	char lack[NAME_LEN];
+	size_t at = 0;
+
+	while (stroke_missing(t, &at, lack, sizeof lack)) {
+		tell(ck, "%s:%d: warning: %s has %s; drawn as ?\n", ck->b.file,
+		     line, what, lack);
+	}
+}
+
+// Warns of each designator on the silkscreen, by the line of the netlist
+// statement, and each text statement, by its line, that has a character
+// the font draws as ?.
+static void check_glyphs(struct check *ck, const struct pcb_strokes *ss)
+{
+	const struct pcb *b = &ck->b;
+	char what[NAME_LEN];
+	for (size_t i = 0; i < ss->nt; i++) {
+		(void)snprintf(what, sizeof what, "the designator of %s",
+			       label(ck, &b->part[ss->t[i].part]));
+		glyph_warn(ck, b->netline, what, ss->t[i].text);
+	}
+	for (size_t i = 0; i < b->nstmt; i++) {
+		const struct pcb_stmt *st = &b->stmt[i];
+		int a = st->n - 1;
+		char *t = NULL;
+
+		if (strcmp(st->w[0], "text") != 0) {
+			continue;
+		}
+		// TEXT is the words before the last at.
+		while (a > 1 && strcmp(st->w[a], "at") != 0) {
+			a--;
+		}
+		t = pcb_words(st->w + 1, a - 1);
+		(void)snprintf(what, sizeof what, "the text %s", t);
+		glyph_warn(ck, st->line, what, t);
+		free(t);
+	}
+}
+
 // The silkscreen against the openings of the mask: one fault a part.
 static void check_silk(struct check *ck)
 {
@@ -1587,6 +1634,7 @@ static void check_silk(struct check *ck)
 		     "a ref statement places it, else ref %s off says so\n",
 		     ck->b.file, label(ck, p), p->name);
 	}
+	check_glyphs(ck, &ss);
 	check_refs(ck, &ss);
 	check_shrunk(ck, &ss);
 	check_ref_edge(ck, &ss);

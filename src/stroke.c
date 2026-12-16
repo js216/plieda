@@ -18,6 +18,18 @@ enum {
 	UTF8_BITS = 6, // the bits of the code point such a byte holds;
 	UTF8_LONGEST = 4 // the most bytes of a character.
 };
+// Code points: of no character, for UTF-8 not well formed; the last;
+// the surrogates, never a character; delete and the controls past it.
+#define BAD_CODE 0xFFFFFFFFUL
+#define LAST_CODE 0x10FFFFUL
+#define SURROGATE_FIRST 0xD800UL
+#define SURROGATE_LAST 0xDFFFUL
+#define DEL_CODE 0x7FUL
+#define C1_FIRST 0x80UL
+#define C1_LAST 0x9FUL
+// The least code point of a character of n bytes, by n.
+static const unsigned long least_code[UTF8_LONGEST + 1] = { 0, 0, 0x80, 0x800,
+							    0x10000 };
 
 // The strokes of the characters from the space to the tilde: a string of
 // x and y + 2 digits for each point of a stroke, the strokes
@@ -178,33 +190,102 @@ size_t stroke_back(const char *s, size_t i)
 	return i;
 }
 
-// The glyph of the character of n bytes at s (stroke_char): of its code
-// point if UTF-8 is well formed there and the font has it, else ?.
-static const char *glyph_of(const char *s, size_t n)
+// The code point of the character of n bytes at s (stroke_char), or
+// BAD_CODE where its UTF-8 is not well formed: a lead byte of n ones and
+// a zero, the code point in the fewest bytes, and no surrogate.
+static unsigned long code_of(const char *s, size_t n)
 {
 	unsigned c = (unsigned char)*s;
 	unsigned long code = 0;
 
 	if (n == 1) {
-		return c >= FIRST_GLYPH && c < END_GLYPH ?
-			       glyph[c - FIRST_GLYPH] :
-			       glyph['?' - FIRST_GLYPH];
+		return c < UTF8_ON ? c : BAD_CODE;
 	}
-	// A lead byte of n bytes: n ones and a zero over its bits.
 	if (n > UTF8_LONGEST || (c >> (7 - n)) != (0xFFu >> (7 - n)) - 1) {
-		return glyph['?' - FIRST_GLYPH];
+		return BAD_CODE;
 	}
 	code = c & (0x7Fu >> n);
 	for (size_t k = 1; k < n; k++) {
 		code = (code << UTF8_BITS) |
 		       ((unsigned char)s[k] & ~(unsigned)UTF8_TOP);
 	}
+	if (code < least_code[n] || code > LAST_CODE ||
+	    (code >= SURROGATE_FIRST && code <= SURROGATE_LAST)) {
+		return BAD_CODE;
+	}
+	return code;
+}
+
+// The glyph of the character of n bytes at s (stroke_char): of its code
+// point if UTF-8 is well formed there and the font has it, else NULL.
+static const char *has_glyph(const char *s, size_t n)
+{
+	unsigned long code = code_of(s, n);
+
+	if (code >= FIRST_GLYPH && code < END_GLYPH) {
+		return glyph[code - FIRST_GLYPH];
+	}
 	for (size_t k = 0; k < sizeof past_ascii / sizeof *past_ascii; k++) {
 		if (past_ascii[k].code == code) {
 			return past_ascii[k].glyph;
 		}
 	}
-	return glyph['?' - FIRST_GLYPH];
+	return NULL;
+}
+
+// The glyph of the character of n bytes at s, or ?.
+static const char *glyph_of(const char *s, size_t n)
+{
+	const char *g = has_glyph(s, n);
+
+	return g ? g : glyph['?' - FIRST_GLYPH];
+}
+
+int stroke_missing(const char *s, size_t *at, char *buf, size_t len)
+{
+	for (size_t i = *at, n = 0; s[i]; i += n) {
+		unsigned long code = 0;
+		size_t k = 0;
+
+		n = stroke_char(s + i);
+		if (has_glyph(s + i, n)) {
+			continue;
+		}
+		// Told once: not if it came before.
+		for (size_t m = 0; k < i; k += m) {
+			m = stroke_char(s + k);
+			if (m == n && !memcmp(s + k, s + i, n)) {
+				break;
+			}
+		}
+		if (k < i) {
+			continue;
+		}
+		*at = i + n;
+		code = code_of(s + i, n);
+		if (code == BAD_CODE) {
+			int c = snprintf(buf, len, "UTF-8 not well formed (");
+			for (k = 0; k < n && c >= 0 && (size_t)c < len; k++) {
+				c += snprintf(buf + c, len - (size_t)c,
+					      k ? " %02X" : "%02X",
+					      (unsigned char)s[i + k]);
+			}
+			if (c >= 0 && (size_t)c < len) {
+				(void)snprintf(buf + c, len - (size_t)c, ")");
+			}
+		} else if (code < FIRST_GLYPH || code == DEL_CODE ||
+			   (code >= C1_FIRST && code <= C1_LAST)) {
+			(void)snprintf(buf, len,
+				       "U+%04lX, which the font lacks", code);
+		} else {
+			(void)snprintf(buf, len,
+				       "U+%04lX (%.*s), which the font lacks",
+				       code, (int)n, s + i);
+		}
+		return 1;
+	}
+	*at = strlen(s);
+	return 0;
 }
 
 double stroke_width(const char *s, double h)

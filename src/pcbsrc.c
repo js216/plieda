@@ -3701,6 +3701,7 @@ static void st_netlist(struct pcb *b, const struct pcb_stmt *st,
 	} else {
 		(void)snprintf(path, room, "%s", name);
 	}
+	b->netline = st->line;
 	read_netlist(b, path, st->line, pd);
 	free(path);
 }

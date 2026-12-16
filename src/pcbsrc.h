@@ -382,6 +382,7 @@ struct pcb {
 	// planes, the regions of planes and the areas.
 	double zonegap;
 	int zoneline; // The line of rule zonegap, 0 for none.
+	int netline; // The line of the netlist statement, 0 for none.
 	// The narrowest copper of an area, 0 for no least.
 	double fillwidth;
 	// A thermal relief: the gap round a pad its zone keeps, the width of

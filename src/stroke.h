@@ -47,5 +47,11 @@ int stroke_descends(const char *s);
 // caller); returns their number.  A character the font has not, or of
 // UTF-8 not well formed, is drawn as ?.
 size_t stroke_text(const char *s, double h, double **seg);
+// A character of s from index *at on that is drawn as ?, but not one
+// that came before: names it into buf of size len, "U+00D7 (and the
+// character itself), which the font lacks" (no character for a
+// control), or "UTF-8 not well formed (E2 89)", its bytes in hex; sets
+// *at past it and returns 1; with none, sets *at to the end, returns 0.
+int stroke_missing(const char *s, size_t *at, char *buf, size_t len);
 
 #endif
