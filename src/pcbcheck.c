@@ -2,7 +2,7 @@
 // pcbcheck.c -- Check a board: its copper against its netlist and rules
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcheck [-l] [-L LIB]... board.pcb
+// Usage: pcbcheck [-k] [-l] [-L LIB]... board.pcb
 //
 // Reads the source (pcb(5)), its netlist and footprints, and checks the
 // whole board from what it draws, as pcbgerber draws it.  Pads, track
@@ -62,7 +62,10 @@
 // decoupling capacitor far from its pin or behind a series part.
 // A warning, not a fault, tells a designator or a text statement with
 // a character the stroke font draws as ? (glyphs).
-// With -l it prints each net's track length and vias.  The exit status
+// With -k each line of a fault begins with a word for its kind, of a
+// note with note, of a warning with warning (and faults of the source
+// on stderr with source, or unplaced for a part not placed).  With -l
+// it prints each net's track length and vias.  The exit status
 // is 1 on a fault of the board or of the source.
 
 #include "pcbcopper.h"
@@ -89,12 +92,13 @@ struct check {
 	char **told;
 	size_t ntold;
 	int faults;
+	int kinds; // Each line of a fault, note or warning begins with its kind.
 };
 
 // Prints a fault of line at (x, y): of words said of that line before,
 // only the first place.
-static void fault(struct check *ck, int line, double x, double y,
-		  const char *fmt, ...)
+static void fault(struct check *ck, const char *kind, int line, double x,
+		  double y, const char *fmt, ...)
 {
 	char msg[MSG_LEN];
 	char all[MSG_LEN + NAME_LEN];
@@ -113,7 +117,8 @@ static void fault(struct check *ck, int line, double x, double y,
 	ck->told = (char **)pcb_grow((void *)ck->told, ck->ntold,
 				     sizeof *ck->told);
 	ck->told[ck->ntold++] = pcb_strdup(all);
-	printf("%s at %.3f %.3f\n", all, x, y);
+	printf("%s%s%s at %.3f %.3f\n", ck->kinds ? kind : "",
+	       ck->kinds ? " " : "", all, x, y);
 }
 
 static const char *net_name(const struct check *ck, int n)
@@ -166,7 +171,7 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 	      pcb_disk_gap(y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2, 0) <
 		      PCB_TOUCH) &&
 	    g < ck->b.viagap - SLACK) {
-		fault(ck, x->line, at[0], at[1],
+		fault(ck, "viagap", x->line, at[0], at[1],
 		      "%s is %.3f mm from the soldered %s (line %d), under "
 		      "rule viagap %.3f",
 		      item_name(ck, (size_t)(x - ck->cu.it), n1), g,
@@ -198,21 +203,21 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 	(void)item_name(ck, a, n1);
 	(void)item_name(ck, c, n2);
 	if (g <= PCB_TOUCH) {
-		fault(ck, y->line, at[0], at[1], "%s touches %s (line %d)", n2,
-		      n1, x->line);
+		fault(ck, "short", y->line, at[0], at[1],
+		      "%s touches %s (line %d)", n2, n1, x->line);
 		return;
 	}
 	d = fmax(x->net >= 0 ? ck->b.net[x->net].clearance : ck->b.clearance,
 		 y->net >= 0 ? ck->b.net[y->net].clearance : ck->b.clearance);
 	if (g < d - SLACK) {
-		fault(ck, y->line, at[0], at[1],
+		fault(ck, "clearance", y->line, at[0], at[1],
 		      "%s is %.3f mm from %s (line %d), under the clearance "
 		      "%.3f",
 		      n2, g, n1, x->line, d);
 	}
 	h = pcb_hole_gap(x, y);
 	if (h < ck->b.holegap - SLACK) {
-		fault(ck, y->line, at[0], at[1],
+		fault(ck, "holegap", y->line, at[0], at[1],
 		      "%s is %.3f mm from %s (line %d) hole to copper, under "
 		      "rule holegap %.3f",
 		      n2, h, n1, x->line, ck->b.holegap);
@@ -247,7 +252,7 @@ static void spokes(struct check *ck, size_t i)
 			char nm[NAME_LEN];
 
 			if (n < b->spokes) {
-				fault(ck, r->line, s.x, s.y,
+				fault(ck, "thermal", r->line, s.x, s.y,
 				      "%s joins the %s by %d spoke%s, under "
 				      "rule spokes %d: a starved thermal",
 				      item_name(ck,
@@ -274,8 +279,9 @@ static void pours(struct check *ck)
 			kept += ck->cu.pours[i].kept[p] != 0;
 		}
 		if (!kept) {
-			printf("%s:%d: note: the %s of %s keeps no copper\n",
-			       b->file, b->pour[i].line, kind_word(&b->pour[i]),
+			printf("%s%s:%d: note: the %s of %s keeps no copper\n",
+			       ck->kinds ? "note " : "", b->file,
+			       b->pour[i].line, kind_word(&b->pour[i]),
 			       b->net[b->pour[i].net].name);
 		}
 	}
@@ -364,7 +370,7 @@ static void net_pieces(struct check *ck, const struct pcb_net *t)
 				       item_name(ck, i, nm), size[r] - 1);
 		}
 		graze_said(ck, r, msg, sizeof msg, at);
-		fault(ck, x->line, at[0], at[1], "%s", msg);
+		fault(ck, "pieces", x->line, at[0], at[1], "%s", msg);
 		size[r] = 0; // Told.
 	}
 	free(size);
@@ -391,7 +397,7 @@ static void nets(struct check *ck)
 
 		if (x->kind != PCB_PAD && !pad[pcb_find(&ck->cu, i)] &&
 		    (x->kind == PCB_VIA || x->seg == 1)) {
-			fault(ck, x->line, x->ax, x->ay,
+			fault(ck, "unjoined", x->line, x->ax, x->ay,
 			      "%s joins none of its net's pads",
 			      item_name(ck, i, nm));
 		}
@@ -404,7 +410,7 @@ static void nets(struct check *ck)
 
 			if (ck->cu.pours[r].kept[p] &&
 			    !pad[pcb_find(&ck->cu, ck->cu.pbase[r] + p)]) {
-				fault(ck, b->pour[r].line,
+				fault(ck, "unjoined", b->pour[r].line,
 				      (double)cut->r[a].p[0].x * PG_UNIT,
 				      (double)cut->r[a].p[0].y * PG_UNIT,
 				      "a piece of the %s of %s joins none of "
@@ -470,13 +476,13 @@ static void neck(struct check *ck, size_t i)
 		return;
 	}
 	if (from < ck->cu.nit) {
-		fault(ck, t->line, t->xy[0], t->xy[1],
+		fault(ck, "width", t->line, t->xy[0], t->xy[1],
 		      "a track of %s is %.3f mm wide, under its net's width "
 		      "%.3f, for %.3f mm out of %s, over rule neck %.3f",
 		      n->name, t->w, n->minwidth, least,
 		      item_name(ck, from, nm), b->neck);
 	} else {
-		fault(ck, t->line, t->xy[0], t->xy[1],
+		fault(ck, "width", t->line, t->xy[0], t->xy[1],
 		      "a track of %s is %.3f mm wide, under its net's width "
 		      "%.3f, and ends in no pad of its net: no neck",
 		      n->name, t->w, n->minwidth);
@@ -501,16 +507,16 @@ static void tracks(struct check *ck)
 		t = &b->track_[s->track];
 		n = &b->net[t->net];
 		if (s->seg == 1 && !pcb_end_meets(&ck->cu, s, s->ax, s->ay)) {
-			fault(ck, s->line, s->ax, s->ay,
+			fault(ck, "end", s->line, s->ax, s->ay,
 			      "%s starts on no copper", item_name(ck, i, nm));
 		}
 		if (s->seg + 1 == t->n &&
 		    !pcb_end_meets(&ck->cu, s, s->bx, s->by)) {
-			fault(ck, s->line, s->bx, s->by, "%s ends on no copper",
-			      item_name(ck, i, nm));
+			fault(ck, "end", s->line, s->bx, s->by,
+			      "%s ends on no copper", item_name(ck, i, nm));
 		}
 		if (s->seg == 1 && t->w < n->neckmin - SLACK) {
-			fault(ck, s->line, s->ax, s->ay,
+			fault(ck, "width", s->line, s->ax, s->ay,
 			      "%s is %.3f mm wide, under its least %.3f",
 			      item_name(ck, i, nm), t->w, n->neckmin);
 		} else if (s->seg == 1 && t->w < n->minwidth - SLACK) {
@@ -542,10 +548,10 @@ static void holes_and_edge(struct check *ck)
 		if (x->kind == PCB_PAD && b->part[x->part].overedge) {
 			// Its part stands over the edge.
 		} else if (d < -SLACK) {
-			fault(ck, x->line, at[0], at[1],
+			fault(ck, "edge", x->line, at[0], at[1],
 			      "%s runs past the edge", item_name(ck, i, nm));
 		} else if (d < b->edge - SLACK) {
-			fault(ck, x->line, at[0], at[1],
+			fault(ck, "edge", x->line, at[0], at[1],
 			      "%s is %.3f mm from the edge, under rule edge "
 			      "%.3f",
 			      item_name(ck, i, nm), d, b->edge);
@@ -560,7 +566,7 @@ static void holes_and_edge(struct check *ck)
 				pcb_npth_at(p, k, &h);
 				g = pcb_disk_gap(x, h.x, h.y, h.r);
 				if (g < b->holegap - SLACK) {
-					fault(ck, x->line, h.x, h.y,
+					fault(ck, "holegap", x->line, h.x, h.y,
 					      "%s is %.3f mm from the unplated "
 					      "hole of %s (%s), under rule "
 					      "holegap %.3f",
@@ -585,7 +591,7 @@ static void drills(struct check *ck)
 
 		if (v->drill < b->drillmin - SLACK ||
 		    (v->dia - v->drill) / 2 < b->viaring - SLACK) {
-			fault(ck, v->line, v->x, v->y,
+			fault(ck, "drill", v->line, v->x, v->y,
 			      "a via of %s, %.3f drilled %.3f, under rule drill "
 			      "%.3f or viaring %.3f",
 			      b->net[v->net].name, v->dia, v->drill,
@@ -602,7 +608,7 @@ static void drills(struct check *ck)
 			pcb_spot(b, p, d[i].k, &s);
 			if (s.drill < b->drillmin - SLACK ||
 			    (fmin(s.w, s.h) - s.drill) / 2 < b->ring - SLACK) {
-				fault(ck, line, s.x, s.y,
+				fault(ck, "drill", line, s.x, s.y,
 				      "the hole of pad %s.%s (%s), drilled "
 				      "%.3f in %.3f, under rule drill %.3f or "
 				      "ring %.3f",
@@ -612,7 +618,7 @@ static void drills(struct check *ck)
 			}
 		}
 		if (d[i].npth && d[i].d < b->unplated - SLACK) {
-			fault(ck, line, d[i].x, d[i].y,
+			fault(ck, "drill", line, d[i].x, d[i].y,
 			      "the unplated hole of %s (%s), %.3f, under rule "
 			      "unplated %.3f",
 			      p->name, pcb_ref(p), d[i].d, b->unplated);
@@ -624,7 +630,7 @@ static void drills(struct check *ck)
 						 b->part[d[j].q].line;
 
 			if (w < b->drillgap - SLACK) {
-				fault(ck, lj, d[j].x, d[j].y,
+				fault(ck, "drillgap", lj, d[j].x, d[j].y,
 				      "a drill %.3f mm from the drill at %.3f "
 				      "%.3f (line %d), under rule drillgap %.3f",
 				      w, d[i].x, d[i].y, line, b->drillgap);
@@ -686,7 +692,7 @@ static void mask(struct check *ck)
 				if (g < b->maskweb - SLACK &&
 				    !(x->net == y->net && x->net >= 0 &&
 				      g <= 0)) {
-					fault(ck, y->line, y->ax, y->ay,
+					fault(ck, "mask", y->line, y->ax, y->ay,
 					      "the mask web from %s to %s (line "
 					      "%d) is %.3f mm, under rule "
 					      "maskweb %.3f",
@@ -714,7 +720,7 @@ static void keep_of(struct check *ck, size_t h, const struct pcb_disk *d, int n)
 
 		if (o != h && q->placed && !q->fp->nocourt &&
 		    pcb_court_dist(q, d->x, d->y) < d->r - SLACK) {
-			fault(ck, q->line, d->x, d->y,
+			fault(ck, "keepout", q->line, d->x, d->y,
 			      "the courtyard of %s (%s) is in the keep-out of "
 			      "the screw hole of %s (%s)",
 			      q->name, pcb_ref(q), p->name, pcb_ref(p));
@@ -727,7 +733,7 @@ static void keep_of(struct check *ck, size_t h, const struct pcb_disk *d, int n)
 		if ((x->kind == PCB_VIA ||
 		     (x->kind == PCB_SEG && outer && (n < 0 || x->net != n))) &&
 		    pcb_disk_gap(x, d->x, d->y, d->r) <= 0) {
-			fault(ck, x->line, d->x, d->y,
+			fault(ck, "keepout", x->line, d->x, d->y,
 			      "%s is in the keep-out of the screw hole of %s "
 			      "(%s)",
 			      item_name(ck, i, nm), p->name, pcb_ref(p));
@@ -756,7 +762,7 @@ static void ties(struct check *ck, size_t q)
 			const struct pcb_item *x =
 				&ck->cu.it[ck->cu.padbase[q] + k];
 
-			fault(ck, p->line, x->ax, x->ay,
+			fault(ck, "tie", p->line, x->ax, x->ay,
 			      "%s, of a net tie, is on %s",
 			      item_name(ck, ck->cu.padbase[q] + k, n1),
 			      n < 0 ? "no net" :
@@ -797,7 +803,7 @@ static void parts(struct check *ck)
 			if (r->placed && r->bottom == p->bottom &&
 			    !overlap_allowed(b, q, o) &&
 			    pcb_courts_meet(p, r, SLACK)) {
-				fault(ck, p->line, p->x, p->y,
+				fault(ck, "court", p->line, p->x, p->y,
 				      "the courtyard of %s (%s) overlaps that "
 				      "of %s (%s, line %d)",
 				      p->name, pcb_ref(p), r->name, pcb_ref(r),
@@ -813,7 +819,7 @@ static void parts(struct check *ck)
 					   pcb_edge_dist(b, 1, c.v, 0, at);
 
 			if (d < -SLACK) {
-				fault(ck, p->line, at[0], at[1],
+				fault(ck, "court", p->line, at[0], at[1],
 				      "the courtyard of %s (%s) is past the edge",
 				      p->name, pcb_ref(p));
 			}
@@ -859,7 +865,7 @@ static void keepouts(struct check *ck)
 			    pcb_in_area(x, a[k].xy, a[k].n) &&
 			    !(x->kind == PCB_SEG &&
 			      pcb_way_in(&ck->cu, &a[k], x))) {
-				fault(ck, x->line, x->ax, x->ay,
+				fault(ck, "keepout", x->line, x->ax, x->ay,
 				      "%s is in the keepout of %s (%s), %s:%d",
 				      item_name(ck, i, nm), p->name, pcb_ref(p),
 				      a[k].fp->path, a[k].line);
@@ -934,7 +940,7 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 		}
 		g = pcb_gap(&ink, &x, at);
 		if (g < b->silkgap - SLACK) {
-			fault(ck, s->line, at[0], at[1],
+			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s comes within rule silkgap %.3f of the mask "
 			      "opening of %s",
 			      ink_name(ck, s, n1), b->silkgap,
@@ -954,7 +960,7 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 					 at) -
 			    h.r - (s->w / 2);
 			if (g < b->silkgap - SLACK) {
-				fault(ck, s->line, at[0], at[1],
+				fault(ck, "silk", s->line, at[0], at[1],
 				      "%s comes within rule silkgap %.3f of the "
 				      "unplated hole of %s (%s)",
 				      ink_name(ck, s, n1), b->silkgap, p->name,
@@ -1034,8 +1040,8 @@ static void fill_edge(struct check *ck, size_t q, size_t i,
 		off = pg_piece_at(s, at[0], at[1]) >= 0;
 	}
 	if (off) {
-		fault(ck, b->part[q].line, at[0], at[1], "%s is off the board",
-		      fill_name(&b->part[q], i, nm));
+		fault(ck, "silk", b->part[q].line, at[0], at[1],
+		      "%s is off the board", fill_name(&b->part[q], i, nm));
 	}
 }
 
@@ -1066,7 +1072,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 		}
 		g = fill_gap(s, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, at);
 		if (g < b->silkgap - SLACK) {
-			fault(ck, b->part[q].line, at[0], at[1],
+			fault(ck, "silk", b->part[q].line, at[0], at[1],
 			      "%s comes within rule silkgap %.3f of the mask "
 			      "opening of %s",
 			      fill_name(&b->part[q], i, n1), b->silkgap,
@@ -1088,7 +1094,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 			x.r = h.r;
 			if (fill_gap(s, &x, h.x, h.y, at) <
 			    b->silkgap - SLACK) {
-				fault(ck, b->part[q].line, at[0], at[1],
+				fault(ck, "silk", b->part[q].line, at[0], at[1],
 				      "%s comes within rule silkgap %.3f of the "
 				      "unplated hole of %s (%s)",
 				      fill_name(&b->part[q], i, n1), b->silkgap,
@@ -1123,7 +1129,7 @@ static void fill_under_text(struct check *ck, size_t q, size_t i,
 		x.by = t->y1;
 		x.r = fmax((t->w / 2) - INK, 0);
 		if (fill_gap(s, &x, t->x0, t->y0, at) <= PCB_TOUCH) {
-			fault(ck, t->line, at[0], at[1],
+			fault(ck, "silk", t->line, at[0], at[1],
 			      "%s overlaps %s (line %d)", ink_name(ck, t, n1),
 			      fill_name(&b->part[q], i, n2), b->part[q].line);
 		}
@@ -1188,7 +1194,7 @@ static void fill_width(struct check *ck, size_t q, size_t i,
 	pg_free(&open);
 	pg_free(&thin);
 	if (best > 0) {
-		fault(ck, p->line, at[0], at[1],
+		fault(ck, "silk", p->line, at[0], at[1],
 		      "%s is about %.3f mm wide for %.3f mm, under rule "
 		      "silkwidth %.3f",
 		      fill_name(p, i, nm), wide, best / 2, w);
@@ -1229,8 +1235,9 @@ static void glyph_warn(const struct check *ck, int line, const char *what,
 	size_t at = 0;
 
 	while (stroke_missing(t, &at, lack, sizeof lack)) {
-		printf("%s:%d: warning: %s has %s; drawn as ?\n", ck->b.file,
-		       line, what, lack);
+		printf("%s%s:%d: warning: %s has %s; drawn as ?\n",
+		       ck->kinds ? "warning " : "", ck->b.file, line, what,
+		       lack);
 	}
 }
 
@@ -1271,7 +1278,7 @@ static void silk(struct check *ck)
 		double h = p->refsize > 0 ? p->refsize : b->refsize;
 
 		if (p->placed && p->refmode != 2 && h < b->silktext - SLACK) {
-			fault(ck, p->refline ? p->refline : p->line,
+			fault(ck, "silk", p->refline ? p->refline : p->line,
 			      p->refmode ? p->refx : p->x,
 			      p->refmode ? p->refy : p->y,
 			      "the designator of %s (%s) is %.3f mm high, under "
@@ -1281,7 +1288,7 @@ static void silk(struct check *ck)
 	}
 	for (size_t i = 0; i < b->nlabel; i++) {
 		if (b->label[i].size < b->silktext - SLACK) {
-			fault(ck, b->label[i].line, b->label[i].x,
+			fault(ck, "silk", b->label[i].line, b->label[i].x,
 			      b->label[i].y,
 			      "the text is %.3f mm high, under rule silktext "
 			      "%.3f",
@@ -1295,13 +1302,13 @@ static void silk(struct check *ck)
 		int over = s->part < b->npart && b->part[s->part].overedge;
 
 		if (!s->ref && s->w < b->silkwidth - SLACK) {
-			fault(ck, s->line, s->x0, s->y0,
+			fault(ck, "silk", s->line, s->x0, s->y0,
 			      "%s is %.3f mm wide, under rule silkwidth %.3f",
 			      ink_name(ck, s, n1), s->w, b->silkwidth);
 		}
 		if (!over && pcb_edge_dist(b, 0, e, s->w / 2, at) < -SLACK) {
-			fault(ck, s->line, at[0], at[1], "%s is off the board",
-			      ink_name(ck, s, n1));
+			fault(ck, "silk", s->line, at[0], at[1],
+			      "%s is off the board", ink_name(ck, s, n1));
 		}
 		ink_on_pads(ck, s);
 		for (size_t j = 0; s->ref && j < ss.n; j++) {
@@ -1317,7 +1324,7 @@ static void silk(struct check *ck)
 			}
 			if (pcb_seg_seg(a0, a1, c0, c1, at) <
 			    ((s->w + t->w) / 2) - INK) {
-				fault(ck, s->line, at[0], at[1],
+				fault(ck, "silk", s->line, at[0], at[1],
 				      "%s overlaps %s (line %d)",
 				      ink_name(ck, s, n1), ink_name(ck, t, n2),
 				      t->line);
@@ -1341,7 +1348,8 @@ static void note(const struct check *ck, int line, double x, double y,
 	va_start(ap, fmt);
 	(void)vsnprintf(msg, sizeof msg, fmt, ap);
 	va_end(ap);
-	printf("%s:%d: note: %s at %.3f %.3f\n", ck->b.file, line, msg, x, y);
+	printf("%s%s:%d: note: %s at %.3f %.3f\n", ck->kinds ? "note " : "",
+	       ck->b.file, line, msg, x, y);
 }
 
 // The copper of a net as a graph: its track points, pads' middles and
@@ -1655,12 +1663,12 @@ static void decaps(struct check *ck)
 					       "rule decap %.2f", dc.most);
 			}
 			if (len >= 0) {
-				fault(ck, x->line, x->ax, x->ay,
+				fault(ck, "decap", x->line, x->ax, x->ay,
 				      "%s decouples %s by %.2f mm of copper, "
 				      "over %s",
 				      n1, n2, len, over);
 			} else {
-				fault(ck, x->line, x->ax, x->ay,
+				fault(ck, "decap", x->line, x->ax, x->ay,
 				      "%s decouples %s, but %s", n1, n2,
 				      has_pour(b, dc.net) ?
 					      "reaches it only through a pour" :
@@ -1708,7 +1716,7 @@ static void shape_told(struct check *ck, int line, int dj, const double p[2],
 		note(ck, line, p[0], p[1],
 		     "%s: the join of a decoupling capacitor to its pin", msg);
 	} else {
-		fault(ck, line, p[0], p[1], "%s", msg);
+		fault(ck, "shape", line, p[0], p[1], "%s", msg);
 	}
 }
 
@@ -2103,14 +2111,14 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 		}
 		(void)item_name(ck, ck->cu.padbase[q] + k, nm);
 		if (under) {
-			fault(ck, p->line, mid[0], mid[1],
+			fault(ck, "probe", p->line, mid[0], mid[1],
 			      "test point %s lies under the courtyard of %s "
 			      "(%s): no probe reaches it",
 			      nm, op->name, pcb_ref(op));
 			return;
 		}
 		if (g < b->probe - SLACK) {
-			fault(ck, p->line, mid[0], mid[1],
+			fault(ck, "probe", p->line, mid[0], mid[1],
 			      "the courtyard of %s (%s) comes %.2f mm from test "
 			      "point %s, under rule probe %.2f",
 			      op->name, pcb_ref(op), g, nm, b->probe);
@@ -2213,7 +2221,7 @@ static void rails(struct check *ck)
 		}
 		if (len > b->railtrack + SLACK) {
 			told[t->net] = 1;
-			fault(ck, t->line, t->xy[0], t->xy[1],
+			fault(ck, "rail", t->line, t->xy[0], t->xy[1],
 			      "a track of %s, a rail, runs %.1f mm off its "
 			      "pours, over rule railtrack %.1f: on a board "
 			      "with inner layers a rail is a pour",
@@ -2255,7 +2263,7 @@ static void rails(struct check *ck)
 			}
 		}
 		if (pads > RAIL_PADS || span > b->railtrack + SLACK) {
-			fault(ck, b->netline, at[0], at[1],
+			fault(ck, "rail", b->netline, at[0], at[1],
 			      "net %s, a rail of %zu pads %.1f mm apart, has no "
 			      "pour: on a board with inner layers a rail is a "
 			      "pour",
@@ -2341,7 +2349,7 @@ static void heat(struct check *ck)
 			wa = widest_join(ck, a);
 			wc = widest_join(ck, c);
 			if (wc > 0 && wa > wc + SLACK) {
-				fault(ck, p->line, ck->cu.it[a].ax,
+				fault(ck, "heat", p->line, ck->cu.it[a].ax,
 				      ck->cu.it[a].ay,
 				      "heated unevenly: %s joins its net, which "
 				      "has a plane, by a track %.3f mm wide, %s "
@@ -2413,7 +2421,7 @@ static void hot_pads(struct check *ck)
 				}
 			}
 			if (has < need) {
-				fault(ck, p->line, (x->ax + x->bx) / 2,
+				fault(ck, "hot", p->line, (x->ax + x->bx) / 2,
 				      (x->ay + x->by) / 2,
 				      "hot %s has %zu via%s under it, under the "
 				      "%zu of rule hotpitch %.2f for its %.2f mm2",
@@ -2515,7 +2523,7 @@ static void connectors(struct check *ck)
 				}
 			}
 			if (g < b->conngap - SLACK) {
-				fault(ck, p->line, at[0], at[1],
+				fault(ck, "connector", p->line, at[0], at[1],
 				      "the courtyard of %s (%s) comes %.2f mm "
 				      "from that of connector %s (%s, line %d), "
 				      "under rule conngap %.2f",
@@ -2553,7 +2561,7 @@ static void fiducials(struct check *ck)
 				b, 0, (const double[4]){ s.x, s.y, s.x, s.y },
 				0, at);
 			if (d < b->fidedge - SLACK) {
-				fault(ck, p->line, s.x, s.y,
+				fault(ck, "fiducial", p->line, s.x, s.y,
 				      "fiducial %s (%s) is %.2f mm from the "
 				      "edge, under rule fidedge %.2f",
 				      p->name, pcb_ref(p), d, b->fidedge);
@@ -2561,7 +2569,7 @@ static void fiducials(struct check *ck)
 		}
 	}
 	if (n < b->fiducials) {
-		fault(ck, b->netline, b->board[0], b->board[1],
+		fault(ck, "fiducial", b->netline, b->board[0], b->board[1],
 		      "the board has %d fiducials, under rule fiducials %d", n,
 		      b->fiducials);
 	}
@@ -2645,7 +2653,8 @@ static void untested(const struct check *ck)
 					continue;
 				}
 				if (j == i) {
-					printf("%s:%d: note: untested %s: %s",
+					printf("%s%s:%d: note: untested %s: %s",
+					       ck->kinds ? "note " : "",
 					       b->file,
 					       q->line ? q->line : b->netline,
 					       item, pcb_ref(q));
@@ -2874,12 +2883,12 @@ static void polarity(struct check *ck)
 			cy += f->pad[k].y / (double)f->npad;
 		}
 		if (!f->nsilk && !f->nfill) {
-			fault(ck, p->line, p->x, p->y,
+			fault(ck, "polarity", p->line, p->x, p->y,
 			      "%s (%s) is polarized, but its footprint %s has "
 			      "no silkscreen to mark it",
 			      p->name, pcb_ref(p), f->name);
 		} else if ((t = unmarked_turn(p, cx, cy)) != 0) {
-			fault(ck, p->line, p->x, p->y,
+			fault(ck, "polarity", p->line, p->x, p->y,
 			      "%s (%s) is polarized, but the silkscreen of its "
 			      "footprint %s marks no way round: turned %d "
 			      "degrees, its pads and silkscreen fall on "
@@ -2892,7 +2901,7 @@ static void polarity(struct check *ck)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbcheck [-l] [-L LIB]... board.pcb";
+		"usage: pcbcheck [-k] [-l] [-L LIB]... board.pcb";
 	struct check ck;
 	int lens = 0;
 	int i = 1;
@@ -2903,6 +2912,9 @@ int main(int argc, char **argv)
 			pcb_add_lib(&ck.b, argv[++i]);
 		} else if (!strcmp(argv[i], "-l")) {
 			lens = 1;
+		} else if (!strcmp(argv[i], "-k")) {
+			ck.kinds = 1;
+			ck.b.kinds = 1;
 		} else {
 			pcb_die("%s", usage);
 		}

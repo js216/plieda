@@ -7,6 +7,8 @@ pcbcheck \- check a board against its netlist and rules
 .SH SYNOPSIS
 .B pcbcheck
 [
+.B \-k
+] [
 .B \-l
 ] [
 .B \-L
@@ -153,6 +155,96 @@ as U+ and its code point and the character itself (a control by its
 code point alone), or UTF-8 not well formed, as its bytes in hex; each
 character once a text.
 .SS Options
+.TP
+.B \-k
+begins each line of a fault with a word for its kind and a blank,
+each note with note, each warning with warning; and on stderr each
+fault of the source with source, but a part no part statement places
+with unplaced.
+The kinds of the faults of the board:
+.RS
+.PP
+.PD 0
+.TP 10
+.B short
+copper of two nets touching
+.TP
+.B clearance
+copper of two nets nearer than their clearance
+.TP
+.B holegap
+copper too near the wall of a hole
+.TP
+.B edge
+copper near or past the edge
+.TP
+.B pieces
+pads of a net no copper joins to the rest of it
+.TP
+.B unjoined
+a track, via or piece of a pour or plane joining none of its net's pads
+.TP
+.B end
+a track end on no other copper
+.TP
+.B width
+a track too narrow
+.TP
+.B shape
+a run askew, a pad left off its axis or a turn short of its stub
+.TP
+.B decap
+a decoupling capacitor too far by copper from its pin
+.TP
+.B probe
+a test point without probe room
+.TP
+.B rail
+a rail as a long track, or with no pour
+.TP
+.B heat
+a small part of two pins heated unevenly
+.TP
+.B hot
+a hot pad with too few vias
+.TP
+.B drill
+a drill or ring too small
+.TP
+.B drillgap
+two drills too near
+.TP
+.B viagap
+a via too near a soldered pad of its net
+.TP
+.B mask
+mask openings too near
+.TP
+.B thermal
+a starved thermal
+.TP
+.B court
+courtyards overlapping, or a courtyard past the edge
+.TP
+.B connector
+a courtyard too near a connector's
+.TP
+.B keepout
+something in the keep-out of a screw hole or a keepout area
+.TP
+.B tie
+a pin of a net tie on no net or on another tied pin's
+.TP
+.B fiducial
+too few fiducials, or one too near the edge
+.TP
+.B polarity
+a polarized part whose silkscreen marks no way round
+.TP
+.B silk
+a fault of the silkscreen
+.PD
+.RE
 .TP
 .B \-l
 prints each net's track length and vias, a line each:
