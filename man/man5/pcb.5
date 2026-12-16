@@ -723,6 +723,10 @@ A link is one connection, its tracks and vias after it (none where an
 area it lies on took them off: the area joins it); at X Y marks a tee
 ending on other copper; a pin of several pads names each by its
 place (j.2/1).
+A track or via joins a pad of its net only where their overlap holds
+a disk half as wide as the narrower of the two
+.RI ( pcbcheck (1));
+one that only grazes the pad, or nicks a corner of it, joins nothing.
 Parts and nets are in name order.
 A net whose copper a round that failed made is marked unsettled (net
 NAME by unsettled ; ...): its copper is made anew in the next round,

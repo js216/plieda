@@ -159,6 +159,8 @@ struct check {
 	size_t (*edge)[2];
 	double *elen;
 	size_t nedges;
+	size_t (*graze)[2]; // Items, a pad and copper on it, that graze.
+	size_t ngraze;
 	// The areas as laid, and with them the regions of the planes
 	// (pcb_areas, of planes 0 and 1): each laid once, the areas
 	// shared, as one is laid alike in both.
@@ -1820,7 +1822,19 @@ static double pair_reach(const struct check *ck)
 	return d + SLACK;
 }
 
-// Joins pieces i and j of copper that touch; tells them if they are of
+// Whether pieces a and c of copper, touching on a layer they share,
+// only graze: a pad and a track or via of its net on it that do not
+// join it soundly (pcb_joins_pad).
+static int grazes(const struct pcb_piece *a, const struct pcb_piece *c)
+{
+	if (a->net < 0 || a->net != c->net || (a->part < 0) == (c->part < 0)) {
+		return 0;
+	}
+	return a->part >= 0 ? !pcb_joins_pad(*a, *c) : !pcb_joins_pad(*c, *a);
+}
+
+// Joins pieces i and j of copper that touch, but for a graze (grazes),
+// kept for check_pieces; tells them if they are of
 // two nets and nearer than the clearance (of a class, class_clear), or
 // the plated hole of either nearer the copper of the other than rule
 // holegap.
@@ -1835,7 +1849,11 @@ static void pair_gap(struct check *ck, size_t i, size_t j)
 		return;
 	}
 	g = pcb_gap(a, b);
-	if (g <= TOUCH) {
+	if (g <= TOUCH && grazes(a, b)) {
+		ck->graze = pcb_grow(ck->graze, ck->ngraze, sizeof *ck->graze);
+		ck->graze[ck->ngraze][0] = i;
+		ck->graze[ck->ngraze++][1] = j;
+	} else if (g <= TOUCH) {
 		ck->up[find(ck, i)] = find(ck, j);
 	} else if (a->net != b->net && g < ck->b.clearance - SLACK) {
 		char msg[MSG_LEN];
@@ -2292,6 +2310,51 @@ static int of_net(const struct check *ck, size_t i, size_t k)
 	return it->net == (int)k && it->rect + (it->r > 0) != 0;
 }
 
+// Adds to msg, of size n, the first graze (grazes) from the piece of
+// root r to another piece, "; a track (via) only grazes pad PART.PAD
+// (REF)", its place to at: the point of the copper nearest the pad's
+// middle.
+static void graze_said(struct check *ck, size_t r, char *msg, size_t n,
+		       double at[2])
+{
+	for (size_t g = 0; g < ck->ngraze; g++) {
+		const struct pcb_piece *a = &ck->items[ck->graze[g][0]];
+		const struct pcb_piece *c = &ck->items[ck->graze[g][1]];
+		size_t m = strlen(msg);
+		double u = 0;
+		double x = 0;
+		double y = 0;
+		double dx = 0;
+		double dy = 0;
+
+		if ((find(ck, ck->graze[g][0]) == r) ==
+		    (find(ck, ck->graze[g][1]) == r)) {
+			continue;
+		}
+		if (a->part < 0) {
+			const struct pcb_piece *t = a;
+
+			a = c;
+			c = t;
+		}
+		x = (a->ax + a->bx) / 2;
+		y = (a->ay + a->by) / 2;
+		dx = c->bx - c->ax;
+		dy = c->by - c->ay;
+		if ((dx * dx) + (dy * dy) > 0) {
+			u = (((x - c->ax) * dx) + ((y - c->ay) * dy)) /
+			    ((dx * dx) + (dy * dy));
+			u = fmin(fmax(u, 0), 1);
+		}
+		(void)snprintf(msg + m, n - m, "; %s only grazes pad %s",
+			       c->via ? "a via" : "a track",
+			       pad_name(ck, (size_t)a->part, (size_t)a->pad));
+		at[0] = c->ax + (u * dx);
+		at[1] = c->ay + (u * dy);
+		return;
+	}
+}
+
 // Each net one piece, else each piece apart from its largest (of the
 // most items, the first on a tie) told by its first copper; a net that
 // waits whole for parts not placed (of no plane) may be in pieces.
@@ -2330,6 +2393,7 @@ static void check_pieces(struct check *ck)
 		for (size_t i = 0; root != (size_t)-1 && i < ck->nitems; i++) {
 			const struct pcb_piece *it = &ck->items[i];
 			char msg[MSG_LEN];
+			double at[2] = { it->ax, it->ay };
 
 			if (!of_net(ck, i, k) || find(ck, i) == root ||
 			    !size[find(ck, i)]) {
@@ -2339,7 +2403,8 @@ static void check_pieces(struct check *ck)
 			(void)snprintf(msg, sizeof msg,
 				       "%s is not joined to the rest of net %s",
 				       it->what, ck->b.net[k].name);
-			fault(ck, msg, it->ax, it->ay);
+			graze_said(ck, find(ck, i), msg, sizeof msg, at);
+			fault(ck, msg, at[0], at[1]);
 		}
 	}
 	free(size);
@@ -2542,6 +2607,9 @@ static void check_copper(struct check *ck)
 	check_pieces(ck);
 	check_shorts(ck);
 	check_ties(ck);
+	free((void *)ck->graze);
+	ck->graze = NULL;
+	ck->ngraze = 0;
 }
 
 // Why a part's layout is stale, from its words now (by) and the layout's
@@ -3411,7 +3479,8 @@ static int search_path(const struct check *ck, const size_t ab[2],
 			if (sr->from[j] == ck->nitems &&
 			    ck->items[j].net == ck->items[a].net &&
 			    pcb_same_layer(&ck->items[i], &ck->items[j]) &&
-			    pcb_gap(&ck->items[i], &ck->items[j]) <= TOUCH) {
+			    pcb_gap(&ck->items[i], &ck->items[j]) <= TOUCH &&
+			    !grazes(&ck->items[i], &ck->items[j])) {
 				sr->from[j] = i;
 				sr->queue[tail++] = j;
 			}

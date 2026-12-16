@@ -24,14 +24,18 @@ against its source
 and netlist, from the copper alone: copper joins where it touches, vias
 and holes on every layer, planes, regions and areas as
 .IR pcbgerber (1)
-draws them.
+draws them; but a track or via of a pad's net joins the pad only where
+their overlap holds a disk half as wide as the narrower of the two (the
+pad's narrow side, the track's width, the via's diameter): a graze, or a
+nicked corner, joins nothing.
 Check a block by grepping the board's check for its name.
 .SS Faults
 Statements naming nothing known or malformed; a plane via in no region;
 zones nearer than rule zonegap; area copper narrower than rule
 fillwidth, longer than the rule's width, with about how wide and how
 long; a pad joined to a zone by fewer spokes than rule spokes (a
-starved thermal); a net in pieces, or a piece of two
+starved thermal); a net in pieces (a piece that only a graze would
+join told at the graze, and named with it), or a piece of two
 nets (but where only the pads of a net tie's tie record join them,
 .IR pcbfp (5));
 a pin of a net tie on no net, two pins of one tie record on one net,

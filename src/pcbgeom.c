@@ -243,6 +243,28 @@ static void piece_box(const struct pcb_piece *p, double d, double c[4])
 	c[3] = fmax(p->ay, p->by) + g;
 }
 
+int pcb_joins_pad(struct pcb_piece a, struct pcb_piece c)
+{
+	double side = a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 2 * a.r;
+	double in = fmin(side, 2 * c.r) / 4;
+	double ab[4];
+	double cb[4];
+
+	if (a.rect) {
+		a.ax += in;
+		a.ay += in;
+		a.bx -= in;
+		a.by -= in;
+	} else {
+		a.r -= in;
+	}
+	c.r -= in;
+	piece_box(&a, 0, ab);
+	piece_box(&c, 0, cb);
+	return pcb_box_gap(ab, cb) <= PCB_TOUCH && pcb_same_layer(&a, &c) &&
+	       pcb_gap(&a, &c) <= PCB_TOUCH;
+}
+
 // How far past a piece of copper a rule reaches, the farthest, in mm.
 static double reach(const struct pcb *b)
 {

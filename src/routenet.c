@@ -157,40 +157,8 @@ static void zone_groups(const struct router *rt, struct net_ends *ne)
 	free(mark);
 }
 
-// Whether copper c, a run of a track or a via, joins pad a: on a layer
-// they share, they overlap, as pcbcheck(1) joins copper, and soundly,
-// not by a graze or a nick of a corner: their overlap holds a disk
-// half as wide as the narrower of the two.
-static int joins_pad(struct pcb_piece a, struct pcb_piece c)
-{
-	double side = a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 2 * a.r;
-	double in = fmin(side, 2 * c.r) / 4;
-	double ab[4];
-	double cb[4];
-
-	if (a.rect) {
-		a.ax += in;
-		a.ay += in;
-		a.bx -= in;
-		a.by -= in;
-	} else {
-		a.r -= in;
-	}
-	c.r -= in;
-	ab[0] = fmin(a.ax, a.bx) - a.r;
-	ab[1] = fmin(a.ay, a.by) - a.r;
-	ab[2] = fmax(a.ax, a.bx) + a.r;
-	ab[3] = fmax(a.ay, a.by) + a.r;
-	cb[0] = fmin(c.ax, c.bx) - c.r;
-	cb[1] = fmin(c.ay, c.by) - c.r;
-	cb[2] = fmax(c.ax, c.bx) + c.r;
-	cb[3] = fmax(c.ay, c.by) + c.r;
-	return pcb_box_gap(ab, cb) <= PCB_TOUCH && pcb_same_layer(&a, &c) &&
-	       pcb_gap(&a, &c) <= PCB_TOUCH;
-}
-
 // Merges, with ne zoned, the group of each end of ne whose pad the
-// copper of a connection of its net overlaps (joins_pad) into the
+// copper of a connection of its net overlaps (pcb_joins_pad) into the
 // connection's: the pad is joined by it, whatever pads it names.
 // The statements' connections are joined by name alone, as pcbcheck(1)
 // checks them.
@@ -221,7 +189,7 @@ static void touch_groups(const struct router *rt, struct net_ends *ne,
 
 			for (size_t j = 0; j < m; j++) {
 				if (ne->g[j] != ne->g[x] &&
-				    joins_pad(pad[j], p)) {
+				    pcb_joins_pad(pad[j], p)) {
 					(void)merge(ne, x, j);
 				}
 			}
@@ -233,7 +201,7 @@ static void touch_groups(const struct router *rt, struct net_ends *ne,
 		struct pcb_piece p = pcb_via_piece(&rt->b, v);
 
 		for (size_t j = 0; x < m && v->net == ne->net && j < m; j++) {
-			if (ne->g[j] != ne->g[x] && joins_pad(pad[j], p)) {
+			if (ne->g[j] != ne->g[x] && pcb_joins_pad(pad[j], p)) {
 				(void)merge(ne, x, j);
 			}
 		}

@@ -57,6 +57,11 @@ double pcb_hole_gap(const struct pcb *b, const struct pcb_piece *a,
 int pcb_same_layer(const struct pcb_piece *a, const struct pcb_piece *b);
 // The distance between two boxes, x0 y0 x1 y1; 0 if they overlap.
 double pcb_box_gap(const double *a, const double *c);
+// Whether copper c, a run of a track or a via, joins pad a: on a layer
+// they share, they overlap, and soundly, not by a graze or a nick of a
+// corner: their overlap holds a disk half as wide as the narrower of
+// the two (pcbcheck(1)).
+int pcb_joins_pad(struct pcb_piece a, struct pcb_piece c);
 
 // A rule a piece of copper breaks: its name (clearance, holegap, edge,
 // viagap, maskweb, drillgap, keepout, strip), its value and the distance; what
