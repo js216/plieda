@@ -1475,6 +1475,30 @@ static void st_pour(struct pcb *b, const struct stmt *st)
 	b->pour[b->npour++] = r;
 }
 
+static void st_overlap(struct pcb *b, const struct stmt *st)
+{
+	long q[2] = { -1, -1 };
+
+	if (st->n != 3) {
+		bad(b, st, "overlap PART PART");
+		return;
+	}
+	for (int k = 0; k < 2; k++) {
+		q[k] = part_named(b, st->w[k + 1]);
+		if (q[k] < 0) {
+			pcb_fault(b, NULL, st->line, "overlap: no part %s",
+				  st->w[k + 1]);
+		}
+	}
+	if (q[0] >= 0 && q[1] >= 0) {
+		b->overlap =
+			pcb_grow(b->overlap, b->noverlap, sizeof *b->overlap);
+		b->overlap[b->noverlap++] = (struct pcb_overlap){ (size_t)q[0],
+								  (size_t)q[1],
+								  st->line };
+	}
+}
+
 static void st_text(struct pcb *b, const struct stmt *st)
 {
 	struct pcb_label t = { NULL, 0, 0, b->silktext, 0, 0, st->line };
@@ -1541,8 +1565,8 @@ static const struct kind kinds[] = {
 	{ "rule", 0, st_rule },	    { "class", 0, st_class },
 	{ "part", 1, st_part },	    { "ref", 2, st_ref },
 	{ "track", 2, st_track },   { "via", 2, st_via },
-	{ "pour", 2, st_pour },	    { "text", 2, st_text },
-	{ "silk", 2, st_silk },
+	{ "pour", 2, st_pour },	    { "overlap", 2, st_overlap },
+	{ "text", 2, st_text },	    { "silk", 2, st_silk },
 };
 
 // The widths and clearance of each net: of its class, else the rules;
@@ -1816,6 +1840,7 @@ void pcb_free(struct pcb *b)
 	free(b->track_);
 	free(b->via);
 	free(b->pour);
+	free(b->overlap);
 	free(b->silk);
 	free(b->label);
 	free((void *)b->fps);

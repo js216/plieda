@@ -29,6 +29,7 @@ ref PART off
 track NET LAYER X Y X Y... [width W]
 via NET X Y [size DIA DRILL]
 pour NET LAYER X Y X Y X Y... [solid]
+overlap PART PART
 text X Y TEXT [size H] [rot R] [bottom]
 silk X Y X Y... [width W] [bottom]
 .fi
@@ -115,6 +116,8 @@ solid joins the part's pads to the pours of their nets solid, not by
 thermal spokes (a screw hole, a hot tab); overedge lets the part, its
 pads and its silkscreen stand over the outline or a cutout (a
 connector overhanging the edge).
+overlap lets the courtyards of the two parts overlap (a capacitor
+under an inductor's body).
 .PP
 A pad is on the net the netlist gives its pin: a pin REF.N is every pad
 of the footprint named N.

@@ -178,6 +178,13 @@ struct pcb_pour {
 	double box[4];
 };
 
+// An allowance (overlap PART PART): the courtyards of the two parts may
+// overlap.
+struct pcb_overlap {
+	size_t a, c;
+	int line;
+};
+
 // A silk statement's line, and a text statement.
 struct pcb_silkline {
 	double w, *xy;
@@ -222,6 +229,8 @@ struct pcb {
 	size_t nvia;
 	struct pcb_pour *pour;
 	size_t npour;
+	struct pcb_overlap *overlap;
+	size_t noverlap;
 	struct pcb_silkline *silk;
 	size_t nsilk;
 	struct pcb_label *label;

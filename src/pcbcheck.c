@@ -1184,6 +1184,20 @@ static void ties(struct check *ck, size_t q)
 	}
 }
 
+// Whether an overlap statement lets the courtyards of parts q and o
+// overlap.
+static int overlap_allowed(const struct pcb *b, size_t q, size_t o)
+{
+	for (size_t i = 0; i < b->noverlap; i++) {
+		const struct pcb_overlap *v = &b->overlap[i];
+
+		if ((v->a == q && v->c == o) || (v->a == o && v->c == q)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Tells overlapping courtyards of one side, courtyards past the edge,
 // and what is in the keep-out of a screw hole.
 static void parts(struct check *ck)
@@ -1200,6 +1214,7 @@ static void parts(struct check *ck)
 			const struct pcb_part *r = &b->part[o];
 
 			if (r->placed && r->bottom == p->bottom &&
+			    !overlap_allowed(b, q, o) &&
 			    pcb_courts_meet(p, r, SLACK)) {
 				fault(ck, p->line, p->x, p->y,
 				      "the courtyard of %s (%s) overlaps that "
