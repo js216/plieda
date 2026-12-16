@@ -46,8 +46,9 @@
 //   hole; a courtyard past the edge (but of a part overedge); a track
 //   or via in a footprint's keepout area that forbids it, but a track's
 //   way in to its own pad (way_in); a fiducial's pad nearer the edge
-//   than rule fidedge (fiducials); a courtyard of a part on the
-//   surface nearer that of a through-hole connector than rule conngap
+//   than rule fidedge, fewer fiducials than rule fiducials
+//   (fiducials); a courtyard of a part on the surface nearer that of a
+//   through-hole connector than rule conngap
 //   (connectors); a hot pad with too few vias under it (hot_pads); a
 //   polarized part whose footprint's silkscreen marks no way round
 //   (polarity);
@@ -3565,10 +3566,12 @@ static void connectors(struct check *ck)
 #define FIDUCIAL "fiducial" // The symbol of a fiducial.
 
 // Tells each pad of a fiducial whose middle is nearer the edge, the
-// outline or a cutout, than rule fidedge.
+// outline or a cutout, than rule fidedge, and a board of fewer
+// fiducials placed than rule fiducials.
 static void fiducials(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
+	int n = 0;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
@@ -3576,6 +3579,7 @@ static void fiducials(struct check *ck)
 		if (!p->placed || strcmp(p->type, FIDUCIAL) != 0) {
 			continue;
 		}
+		n++;
 		for (size_t k = 0; k < p->fp->npad; k++) {
 			struct pcb_spot s;
 			double at[2];
@@ -3592,6 +3596,11 @@ static void fiducials(struct check *ck)
 				      p->name, pcb_ref(p), d, b->fidedge);
 			}
 		}
+	}
+	if (n < b->fiducials) {
+		fault(ck, b->netline, b->board[0], b->board[1],
+		      "the board has %d fiducials, under rule fiducials %d", n,
+		      b->fiducials);
 	}
 }
 

@@ -9,6 +9,7 @@
 #include "pcbsrc.h"
 #include "util.h"
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -1287,6 +1288,12 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		b->spokes = (int)v[0];
 		return;
 	}
+	if (st->n == 3 && !strcmp(st->w[1], "fiducials") &&
+	    number(st->w[2], v) && v[0] >= 0 && v[0] <= INT_MAX &&
+	    fmod(v[0], 1) == 0) {
+		b->fiducials = (int)v[0];
+		return;
+	}
 	for (size_t i = 0; st->n == 3 && i < sizeof at / sizeof at[0]; i++) {
 		if (!strcmp(st->w[1], name[i]) && number(st->w[2], v) &&
 		    v[0] >= 0) {
@@ -1913,6 +1920,7 @@ static void defaults(struct pcb *b)
 	b->probe = 1.5;
 	b->railtrack = 10;
 	b->fidedge = 5;
+	b->fiducials = 3;
 	b->conngap = 1;
 	b->hotpitch = 1.2;
 }

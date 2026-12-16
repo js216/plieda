@@ -238,6 +238,7 @@ struct pcb {
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe, railtrack;
 	double fidedge, conngap, hotpitch;
+	int fiducials; // The fewest fiducials the board may have.
 	struct pcb_decap *decaps; // The decap statements.
 	size_t ndecap;
 	struct pcb_class *klass;
