@@ -1809,7 +1809,8 @@ static void lint_page(const struct sch *s, size_t k)
 							     t->kind ==
 								     LINT_NUM ?
 						     NUM_CLEAR :
-						     LINT_TEXT)) {
+						     LINT_TEXT) -
+						    NEAR) {
 					lint_warn(s, t, bd, d);
 				}
 			} else if (texts_crowd(a, b, !one_owner(a, b), &d) &&
