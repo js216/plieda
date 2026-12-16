@@ -75,7 +75,7 @@ out/$(NAME).pdf: out/$(NAME).ps
 
 # Each part's Datasheet field names a file in DATASHEETS; a PDF there
 # that no part names is a note.
-DSCHECK = sh $(PLIEDA)/mk/datasheets.sh out/$(NAME).nl $(DATASHEETS)
+DSCHECK = sh $(PLIEDA)/tools/datasheets.sh out/$(NAME).nl $(DATASHEETS)
 
 out/check: out/$(NAME).nl $(P)/schcheck FORCE
 	$(P)/schcheck out/$(NAME).nl && $(DSCHECK) && touch $@
@@ -118,7 +118,7 @@ pcbview: layers
 # aside in out/fab and swapped in whole.
 fab: fab/.done
 fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
-		$(wildcard $(DATASHEETS)) $(PLIEDA)/mk/datasheets.sh \
+		$(wildcard $(DATASHEETS)) $(PLIEDA)/tools/datasheets.sh \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(DSCHECK)
 	$(PCBCHECK)

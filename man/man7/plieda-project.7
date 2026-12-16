@@ -7,10 +7,10 @@ plieda-project \- the standard targets of a board's Makefile
 .SH SYNOPSIS
 .nf
 \fR[\fP\fIVARIABLE\fP = \fIvalue\fP\fR] ...\fP
-include \fIplieda\fP/mk/board.mk
+include \fIplieda\fP/tools/board.mk
 .fi
 .SH DESCRIPTION
-.I mk/board.mk
+.I tools/board.mk
 of the PliEDA tree, included by a board's Makefile, builds the board's
 outputs from
 .IB NAME .sch
@@ -229,7 +229,7 @@ as
 .B $(call field,field Rev)\fR.
 .SH EXAMPLES
 .nf
-include ../plieda/mk/board.mk
+include ../plieda/tools/board.mk
 .fi
 .SH SEE ALSO
 plieda(7), make(1)
