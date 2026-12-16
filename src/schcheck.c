@@ -69,6 +69,10 @@ struct part {
 	char **fields;
 	size_t nfields;
 	int listed;
+	// Its type, its keys pins, table and untested (NULL for none), and
+	// the line of its record.
+	char *type, *pins, *table, *untested;
+	int line;
 };
 
 // A pin of a part: its part's designator, its number, its net (NULL for
@@ -172,10 +176,10 @@ static void read_part(struct check *ck, char **w, size_t n)
 
 	ck->parts = xrealloc(ck->parts, (ck->nparts + 1) * sizeof *ck->parts);
 	q = &ck->parts[ck->nparts++];
+	memset(q, 0, sizeof *q);
 	q->ref = xstrdup(w[1]);
-	q->types = NULL;
-	q->fields = NULL;
-	q->nfields = 0;
+	q->type = xstrdup(w[2]);
+	q->line = ck->line;
 	q->listed = 1;
 	for (size_t i = 3; i + 1 < n; i += 2) {
 		const char *k = w[i];
@@ -185,6 +189,14 @@ static void read_part(struct check *ck, char **w, size_t n)
 
 		if (!strcmp(k, "types")) {
 			q->types = xstrdup(v);
+		} else if (!strcmp(k, "pins") || !strcmp(k, "table") ||
+			   !strcmp(k, "untested")) {
+			char **to = k[0] == 'p' ? &q->pins :
+				    k[0] == 't' ? &q->table :
+						  &q->untested;
+
+			free(*to);
+			*to = xstrdup(v);
 		} else if ((!strcmp(k, "dnp") && !strcmp(v, "yes")) ||
 			   (!strcmp(k, "bom") && !strcmp(v, "no"))) {
 			q->listed = 0;
@@ -472,6 +484,168 @@ static void check_types(struct check *ck)
 	free(first);
 }
 
+// The pins of a key pins or table, NAME:NUMBER,...: their names and
+// numbers, into *name and *num, n of them.
+static size_t pin_list(const char *v, char ***name, char ***num)
+{
+	char *buf = xstrdup(v ? v : "");
+	char *s = buf;
+	size_t n = 0;
+
+	*name = NULL;
+	*num = NULL;
+	for (char *w = token(&s, ","); w; w = token(&s, ",")) {
+		char *colon = strrchr(w, ':');
+
+		*name = (char **)xrealloc((void *)*name,
+					  (n + 1) * sizeof **name);
+		*num = (char **)xrealloc((void *)*num, (n + 1) * sizeof **num);
+		(*num)[n] = xstrdup(colon ? colon + 1 : w);
+		if (colon) {
+			*colon = 0;
+		}
+		(*name)[n++] = xstrdup(w);
+	}
+	free(buf);
+	return n;
+}
+
+static void free_pin_list(char **name, char **num, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(name[i]);
+		free(num[i]);
+	}
+	free((void *)name);
+	free((void *)num);
+}
+
+// Whether num is one of the n numbers nums.
+static int has_num(char **nums, size_t n, const char *num)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (!strcmp(nums[i], num)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Each part of a pin table: its units together draw each pin of the
+// table once, and no pin of none.
+static void check_tables(struct check *ck)
+{
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+		char **dname = NULL;
+		char **dnum = NULL;
+		char **tname = NULL;
+		char **tnum = NULL;
+		size_t nd = 0;
+		size_t nt = 0;
+		char msg[MSG_LEN];
+
+		if (!q->table) {
+			continue;
+		}
+		nd = pin_list(q->pins, &dname, &dnum);
+		nt = pin_list(q->table, &tname, &tnum);
+		for (size_t a = 0; a < nd; a++) {
+			for (size_t b = 0; b < a; b++) {
+				if (!strcmp(dnum[a], dnum[b])) {
+					xsnprintf(msg,
+						  "%.400s: pin %.100s is drawn "
+						  "twice, as %.400s and %.400s",
+						  q->ref, dnum[a], dname[b],
+						  dname[a]);
+					fault(ck, msg);
+				}
+			}
+			if (!has_num(tnum, nt, dnum[a])) {
+				xsnprintf(msg,
+					  "%.400s: pin %.400s (%.100s) is no "
+					  "pin of pin table %.400s",
+					  q->ref, dname[a], dnum[a], q->type);
+				fault(ck, msg);
+			}
+		}
+		for (size_t t = 0; t < nt; t++) {
+			if (!has_num(dnum, nd, tnum[t])) {
+				xsnprintf(msg,
+					  "%.400s: pin %.400s (%.100s) of pin "
+					  "table %.400s is on no unit",
+					  q->ref, tname[t], tnum[t], q->type);
+				fault(ck, msg);
+			}
+		}
+		free_pin_list(dname, dnum, nd);
+		free_pin_list(tname, tnum, nt);
+	}
+}
+
+// Notes each untested symbol and pin table (key untested), at the line
+// of the first part of it, with the designators of all its parts.
+static void note_untested(const struct check *ck)
+{
+	char **item = NULL;
+	size_t nitem = 0;
+
+	for (size_t i = 0; i < ck->nparts; i++) {
+		char *buf = xstrdup(
+			ck->parts[i].untested ? ck->parts[i].untested : "");
+		char *s = buf;
+
+		for (char *w = token(&s, ","); w; w = token(&s, ",")) {
+			size_t k = 0;
+
+			while (k < nitem && strcmp(item[k], w)) {
+				k++;
+			}
+			if (k < nitem) {
+				continue;
+			}
+			item = (char **)xrealloc((void *)item,
+						 (nitem + 1) * sizeof *item);
+			item[nitem++] = xstrdup(w);
+		}
+		free(buf);
+	}
+	for (size_t k = 0; k < nitem; k++) {
+		char *colon = strchr(item[k], ':');
+		int first = 1;
+
+		if (colon) {
+			*colon = ' ';
+		}
+		for (size_t i = 0; i < ck->nparts; i++) {
+			const struct part *q = &ck->parts[i];
+			char *buf = xstrdup(q->untested ? q->untested : "");
+			char *s = buf;
+			int has = 0;
+
+			for (char *w = token(&s, ","); w; w = token(&s, ",")) {
+				char *c = strchr(w, ':');
+
+				if (c) {
+					*c = ' ';
+				}
+				has = has || !strcmp(w, item[k]);
+			}
+			free(buf);
+			if (has && first) {
+				printf("%s:%d: note: untested %s: %s", ck->file,
+				       q->line, item[k], q->ref);
+				first = 0;
+			} else if (has) {
+				printf(" %s", q->ref);
+			}
+		}
+		printf("\n");
+		free(item[k]);
+	}
+	free((void *)item);
+}
+
 int main(int argc, char **argv)
 {
 	struct check ck = { .file = "stdin" };
@@ -496,8 +670,14 @@ int main(int argc, char **argv)
 	check_parts(&ck);
 	check_types(&ck);
 	check_fields(&ck);
+	check_tables(&ck);
+	note_untested(&ck);
 	for (size_t i = 0; i < ck.nparts; i++) {
 		free(ck.parts[i].ref);
+		free(ck.parts[i].type);
+		free(ck.parts[i].pins);
+		free(ck.parts[i].table);
+		free(ck.parts[i].untested);
 		free(ck.parts[i].types);
 		for (size_t f = 0; f < ck.parts[i].nfields; f++) {
 			free(ck.parts[i].fields[f]);

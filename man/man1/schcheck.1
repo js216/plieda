@@ -18,6 +18,15 @@ marked nc or typed nc, each net of one pin, each part with all pins on
 one net, each net of two classes, and each part, but one dnp yes or
 bom no, without a field its require record names, or with it empty.
 .PP
+Of a part with a pin table of pins (its key table) it tells each pin
+of the table that no pin of its units draws, each number two pins
+draw, and each pin drawn that is no pin of the table.
+.PP
+Each untested symbol and pin table (the key untested,
+.IR schsym (5))
+is a note, at the line of the record of its first part, with the
+designators of all its parts; a note is no fault.
+.PP
 By the electrical types of the pins
 .RB ( types ,
 .IR netlist (5);
@@ -58,8 +67,12 @@ sheet.nl: net N joins out U401.6 and out U402.6
 sheet.nl: warning: net N joins tri U401.6 and out U402.6
 sheet.nl: net N: input U401.3, and no driver
 sheet.nl: net N: power input U401.4, and no power output or class power
+sheet.nl: U401: pin V+ (7) of pin table ti/lmh6609 is on no unit
+sheet.nl: U401: pin 4 is drawn twice, as V- and GND
+sheet.nl: U401: pin NC (5) is no pin of pin table ti/lmh6609
+sheet.nl:9: note: untested table ti/lmh6609: U401 U402
 .fi
 .RE
 .PP
-Warnings do not change the exit status: 1 on a fault, 2 if the file
+Warnings and notes do not change the exit status: 1 on a fault, 2 if the file
 cannot be read.
