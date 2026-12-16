@@ -66,8 +66,9 @@ runs the connection of the two pins on LAYER, a pad off it joined by a
 via.
 .TP
 .B width
-lays the connection of the two pins W wide, no narrower than the
-board's width for its net.
+lays the connection of the two pins W wide, no narrower than its
+net's least width
+.RI ( pcb (5)).
 .TP
 .B via
 gives the pad of PIN a via of its own, out of the pad that way if said.
@@ -84,6 +85,9 @@ naming pins of two nets where one is meant, or malformed words is a
 fault.
 A statement about a part already placed, or a net already joined, does
 nothing.
+A hint that keeps the only way of a connection shut is a fault of
+.IR pnr (1),
+named by its line.
 .SH EXAMPLES
 .nf
 footprint capacitor c0603

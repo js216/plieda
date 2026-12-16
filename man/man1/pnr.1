@@ -100,7 +100,11 @@ two runs meet at an acute angle; a track has the fewest runs that keep
 these rules, and a corner of two runs at right angles is cut at 45
 degrees where it fits.
 .IP \(bu 2
-No track is narrower than its net's class width, else rule track.
+A track is as wide as
+.IR pcb (5)
+gives its net, and a neck into a pad no narrower than
+.IR pcb (5)
+allows.
 .IP \(bu 2
 No copper leaves a pad that a pour joins by spokes joined by fewer
 than rule spokes, where it was joined by as many before; none leaves a
@@ -149,8 +153,9 @@ pnr: PART: no place
 .fi
 .RE
 .PP
-each with what stood in the way; a hint that kept the way shut is
-named by its line.
+each with what stood in the way.
+A hint that keeps the only way shut is a fault: the connection is not
+made and the hint is named by its line.
 .I Pnr
 runs
 .IR pcbcheck (1)
@@ -158,10 +163,10 @@ on the board before and after it writes its lines, and prints each
 fault of the result as
 .IR pcbcheck (1)
 does, a fault the board already had marked (before pnr).
-A board whose
+A board with a fault before of a kind other than a part not placed or
+a net in pieces, by the kind
 .IR pcbcheck (1)
-faults before are other than unplaced parts and nets in pieces is not
-worked on.
+gives each fault, is not worked on.
 .PP
 On any fault, or a connection or part not made,
 .I board.pcb

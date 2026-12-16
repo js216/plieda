@@ -72,8 +72,8 @@ gives the same output whatever the load):
   section 5), and the hint file. Faults of either stop the run.
 - Run pcbcheck on the input. Faults other than "no part statement
   places it" and "net in pieces" are faults pnr cannot mend; the run
-  stops and names them. (Classifying pcbcheck's lines is open
-  question Q3.)
+  stops and names them. pcbcheck gains a flag that prints a kind word
+  on each fault line, and pnr sorts the faults by it (D3).
 - Number all pads, tracks, vias, pours; build a spatial index (a
   uniform bucket grid of about 2 mm) over every copper item, courtyard,
   keep-out, keepout area and drill.
@@ -103,7 +103,7 @@ first; ties by netlist order.
   "no place".
 
 Considered and set aside: quadratic/force-directed placement and
-annealing. The corpus boards are placed by hand; pnr places a few
+annealing. The corpus boards are placed already; pnr places a few
 parts at a time (decoupling capacitors, a pull resistor), where a
 greedy legal search is predictable and its result explainable.
 Revisit if whole boards are to be placed.
@@ -197,17 +197,20 @@ rename over the source (or `-o`), or to `NAME.fail.pcb` on any fault.
 
 ## 4. Rules the output obeys, and where they came from
 
-Each is a rule of pnr's output; the source is in brackets. pcbcheck
-checks those marked (c) on pcbxy; the others pnr checks itself until
-pcbcheck does (Q1, Q2).
+Each is a rule of pnr's output; the source is in brackets. Those
+marked (c) pcbcheck checks on every board, hand-drawn or pnr's
+(main's merge 0ce967c carries the graze rule, D1; the track shape is
+pcbcheck's too, D2); pnr validates the rest itself.
 
 1. **45 degree shapes only**: every run along x, y or at 45 degrees.
+   (c)
    [old pcb.5 Shape; 080c875, port of plicad 25ca42f, e6f43a8]
 2. **Pads entered along their axis**: a long pad (twice as long as wide)
    along its length, or across a long side where it is three times the
    track's width and the track a width clear of its ends; other pads
    along x or y; straight past the edge by the track's width before
-   any bend; ending at the pad's center. [old pcb.5 Shape; 080c875]
+   any bend; ending at the pad's center. (c) [old pcb.5 Shape;
+   080c875]
 3. **Bridges and decap joins**: two facing pads of a net joined center
    to center by one straight run where the gap is no longer than either
    pad along it and the track no wider than either across it; a
@@ -234,8 +237,8 @@ pcbcheck does (Q1, Q2).
 8. **A graze is not a joint**: a track or via joins a pad only where
    their overlap holds a disk half as wide as the narrower of the two;
    pnr's tracks end at pad centers, and pnr never counts a graze as a
-   join of existing copper. [bdb5c7d, 69a9f28; not in pcbxy's
-   pcbcheck, Q1]
+   join of existing copper. (c) [bdb5c7d, 69a9f28; restored on
+   main by the merge 0ce967c, D1]
 9. **No redundant links**: one connection per join of two pieces
    (spanning tree); no track beside or on copper of its net, parallel
    within the narrower width for longer than that width; a gap of
@@ -246,10 +249,14 @@ pcbcheck does (Q1, Q2).
 11. **Tidy runs**: no turn back, no run under 0.05 mm, no acute bend,
     fewest runs, never longer; right-angle corners cut at 45 where they
     fit. [a3ab4b1, 6f0d98e, 0ee72ec, old pcb.5 Shape]
-12. **Widths**: never under the net's class width, else rule trackmin;
-    default the class width, else rule track. pcbxy makes the class
-    width the least, so the old neck narrowing (0e196a7) and
-    `width ... min` narrowing (8ee0c9b) are gone. (c) [pcbxy pcb.5; Q4]
+12. **Widths as pcb.5 has them**: a class width is the default width,
+    not a minimum; a separate per-net least width exists (the old
+    `width NET W min M`), and a neck into a pad may be narrower than
+    the default. pcb.5 defines all three; pnr follows it and does not
+    restate it. pnr lays the default width, narrows a neck only where
+    the pad needs it, and narrows a connection toward its least width
+    only along the runs where the default does not fit. (c)
+    [0e196a7, 8ee0c9b; D4]
 13. **Tracks end on copper**: each end on a pad's center, a track or a
     via of its net; never on a pour alone, whose fill moves with every
     later edit. (c, the "ends on no copper" half) [pcbxy pcb.5]
@@ -263,9 +270,10 @@ pcbcheck does (Q1, Q2).
     the pin it decouples, turned to bring its pad nearest, its ground
     via at its ground pad. [old pcbplace.1, pcb.5 Placement, pcb-howto.7
     Practice; a7e1559, 8e97d2d]
-16. **Hints are hints**: a hint pnr cannot meet is a fault naming its
-    line, never silently dropped. [925f690 dropped and warned; pnr has
-    no marks to remember a drop, Q5]
+16. **A hint that blocks fails the run**: a hint that keeps the only
+    way of a connection shut is a fault naming its line, never silently
+    dropped. [925f690 dropped and warned; pnr has no marks to remember
+    a drop; D5]
 
 Lessons that no longer apply, and why: blocks and rounds, kept/anew,
 unsettled and unmet marks, stale block copper (744f9ea, 28e7977,
@@ -302,24 +310,25 @@ What pnr needs that does not exist yet as a library function:
    `src/pcbcopper.c` used by both; pcbcheck's verdicts must not change.
 2. **Connectivity**: find, join, join_pour, joined_pins, tied, as one
    function giving each item and pour piece its piece of the net.
-3. **The graze rule**: pcb_joins_pad (bdb5c7d, in pcbgeom.c on main,
-   deleted by pcbxy, which branched at c8dcc19 before it). Needed by
-   pnr and, for pcbcheck to stay the judge, by pcbcheck too (Q1).
-4. **The shape test**: pcb_track_square from the old pcbgeom.c
-   (run angles, pad exits, stubs), rewritten for the coordinate format
-   (Q2).
-5. **The other per-item checks** pnr validates with: drills (drillgap),
+3. **The graze rule**: in pcbcheck since the merge 0ce967c (D1); to
+   be callable from the library, not static in pcbcheck.c.
+4. **The shape test**: pcbcheck's check of track shape (run angles,
+   pad exits, stubs; D2), callable from the library so pnr validates
+   each candidate with the same test.
+5. **The fault kind flag** of pcbcheck (D3), and a stable kind word for
+   "part not placed" and "net in pieces".
+6. **The other per-item checks** pnr validates with: drills (drillgap),
    mask (maskweb, viagap), keep_of and keepouts, end_meets, now static
    in pcbcheck.c.
-6. **A local pour refill**: pcb_pours fills every pour of the board
+7. **A local pour refill**: pcb_pours fills every pour of the board
    from the source; pnr needs to refill one pour within a window round
    a candidate, with extra items not yet in struct pcb, and get the
    same answer as the full fill there.
-7. **Reading an incomplete board**: pcb_read faults each part with no
+8. **Reading an incomplete board**: pcb_read faults each part with no
    `part` line ("no part statement places it"); pnr needs a flag that
    leaves such parts unplaced without a fault, and adds parts and
    copper to a struct pcb in memory.
-8. **Footprints of unplaced parts**: the coordinate format names a
+9. **Footprints of unplaced parts**: the coordinate format names a
    footprint only on a `part` line, so pnr needs a footprint lookup by
    name (the reader's footprint loader, now internal to pcbsrc.c),
    keyed from pnrhint's `footprint` statements.
@@ -334,20 +343,26 @@ OOMPolicy=kill`).
 
 ### Corpus and its state (checked 2026-12-16)
 
-| Board | Path (read only) | Format |
-|-------|------------------|--------|
-| front_panel | fp.pcb | relations (fix, place, block, path), 99 lines |
-| power_test | power_test.pcb | relations, 470 lines |
-| dsp_test | dsp_test.pcb | relations (fix, on, via, area, block), 989 lines |
+| Board | Source (read only) | Lines |
+|-------|--------------------|-------|
+| front_panel | fp.pcb | 73: 13 parts, 15 tracks, 1 via, 2 pours |
+| power_test | power_test.pcb | 397: 85 parts, 111 tracks, 27 vias, 4 pours |
+| dsp_test | dsp_xy.pcb | 1376: 239 parts, 557 tracks, 289 vias, 21 pours, 6 layers |
 
-None is in the coordinate format yet; each still has its old
-`.layout`. Conversion is by hand, by the board sessions, and is a
-prerequisite of the plan. Order of use once converted: front_panel
-(smallest), power_test, dsp_test (most layers, finest pitch).
+front_panel and power_test are in the coordinate format, their
+gerbers identical to the old tools'. dsp_test's converted board lies
+in another session's scratchpad; it has everything but the inner
+planes, which branch plane is adding, so until then its plane nets
+are joined by pnr's own tracks and the variants that delete them say
+little. Its `netlist out/dsp_test.nl` resolves in a copy of
+dsp_test with dsp_xy.pcb put beside
+dsp_test.pcb. Order of use: front_panel (smallest), power_test,
+dsp_test (most layers, finest pitch).
 
-### Procedure, per converted board
+### Procedure, per board
 
-1. Copy into a scratch directory: `cp -rL BOARD_DIR $SCRATCH/NAME`. Run
+1. Copy into a scratch directory: `cp -rL BOARD_DIR $SCRATCH/NAME`
+   (for dsp_test, then `cp` dsp_xy.pcb into it). Run
    pcbcheck on the copy; it must be clean, else record the faults and
    stop (pnr's gate cannot pass a board that fails without it).
 2. Idempotence: `pnr NAME.pcb` on the clean copy appends nothing,
@@ -372,36 +387,23 @@ prerequisite of the plan. Order of use once converted: front_panel
    pnr (or in the shared library, keeping pcbcheck's verdicts), then
    the whole procedure is rerun on every board.
 
-## 7. Open questions for the user
+## 7. Decisions (the user's answers to the spec's questions)
 
-- **Q1. Graze rule in pcbcheck.** pcbxy's pcbcheck joins any copper
-  that touches (TOUCH 1e-6); bdb5c7d ("a graze does not join a pad")
-  is on main but not in pcbxy, and the staged merge drops it. Port it
-  into the shared library and pcbcheck as part of the merge, or before
-  pnr starts?
-- **Q2. Shape rules in pcbcheck.** The old pcbcheck faulted runs off
-  45 degrees, exits off the pad axis and short stubs; pcbxy's does not.
-  Should pcbcheck gain them again (hand-drawn tracks would then be held
-  to them too), or does pnr check its own shape and pcbcheck stay
-  shape-blind?
-- **Q3. Classifying pcbcheck's faults.** pnr's pre-check must tell
-  "nets in pieces" and "parts not placed" from all other faults. Parse
-  pcbcheck's words, or add a flag (`pcbcheck -k`, a kind word per
-  fault line)?
-- **Q4. Necks.** pcbxy makes a class width the least width, so a power
-  net cannot narrow to enter a pad narrower than its class width. The
-  old router narrowed necks. Accept the class width into small pads,
-  or should pcb.5 allow a neck?
-- **Q5. A hint with no way.** pnr fails, naming the hint (proposed), or
-  routes without it and warns, as the old router did from its third
-  try?
-- **Q6. In place by default.** pnr replaces board.pcb when everything
-  passes (proposed), or always writes to `-o` / stdout?
-- **Q7. Pour nets.** Joining a pad to its net's pour on another layer
-  by a via straight out of the pad is just one way to join pieces in
-  this design. Is that enough, or should a pour net's pads always get a
-  via of their own (as the old plane vias did) even when a track would
-  join them?
-- **Q8. Placement scope.** Few parts at a time (decaps, pulls) with a
-  greedy search, as proposed, or should pnr be able to place a whole
-  group from nothing?
+- **D1. Graze rule.** Restored in pcbcheck; main's merge 0ce967c
+  carries it. pnr and pcbcheck judge joints alike.
+- **D2. Track shape.** pcbcheck checks it, so hand-drawn tracks follow
+  it too; pnr validates its candidates with the same test.
+- **D3. Fault kinds.** pcbcheck gets a flag that prints a kind word per
+  fault; pnr's pre-check and its "(before pnr)" marks use it.
+- **D4. Widths.** A class width is a default, not a minimum; necks into
+  pads may be narrower; a separate per-net least width exists (the old
+  `width NET W min M`). pcb.5 defines them; pnr.1, pnrhint.5 and this
+  note refer to it.
+- **D5. A blocking hint.** A hint that blocks the only route makes pnr
+  fail and name the hint.
+- **D6. In place.** pnr replaces board.pcb in place on success.
+- **D7. Pour nets.** A via into the pour is one way to join a pour
+  net's pad, not one via per pad: it competes with tracks in the
+  spanning tree like any other join.
+- **D8. Placement.** Greedy placement of a few parts first; groups
+  later, if ever.
