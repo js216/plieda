@@ -1,0 +1,2736 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// pnrroute.c -- The connections of pnr and the search for their ways
+// Copyright (c) 2026 Jakob Kastelic
+
+// A connection joins two pieces of a net's copper.  Its way is searched
+// on an octilinear lattice of PITCH mm per copper layer, anchored at
+// the pad it starts from (so every run lies along x, y or at 45 degrees
+// and every point on the 0.001 mm grid), by A* in a window round its
+// ends that grows when no way is found.  Each proposal is then tested
+// exactly, as pcbcheck tests it (pcbcopper.h), and a proposal that fails
+// is blocked where it failed and searched again.
+
+#include "pnr.h"
+#include <math.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PITCH 50 // The lattice, in um.
+#define UM 1e-3 // An um in mm.
+#define BUCKET 2.0 // The side of a bucket of the grid of items, mm.
+#define MARGIN 0.004 // Kept beyond each rule on the lattice, mm.
+#define SLACK (-1e-7) // Kept beyond each rule in the exact test, mm.
+#define RAY 2.0 // How far out a pad is entered from, at most, mm.
+#define VIA_COST 1.5 // A via's cost, as mm of track.
+#define BEND45 0.1 // A turn of 45 degrees, as mm of track.
+#define BEND90 0.4 // A turn of 90 degrees.
+#define BACK_COST 1.25 // Track on the bottom costs this much more.
+#define INNER_COST 1.1 // Track on an inner layer.
+#define TRIES 12 // Proposals of one search, at most.
+#define CORRIDOR_MIN 40000 // Windows of more cells search a corridor first.
+#define LANE 2 // The corridor's half width beyond its way, coarse cells.
+#define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
+#define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
+
+enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
+static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+static const int DY[NDIR] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+
+// ---- The pieces and the grid of items
+
+size_t pnr_find(const struct pnr *p, size_t i)
+{
+	while (p->up[i] != i) {
+		p->up[i] = p->up[p->up[i]];
+		i = p->up[i];
+	}
+	return i;
+}
+
+static void bucket_add(struct pnr *p, size_t i)
+{
+	const struct pcb_item *t = &p->it[i];
+	long x0 = (long)floor((t->box[0] - p->gx) / BUCKET);
+	long y0 = (long)floor((t->box[1] - p->gy) / BUCKET);
+	long x1 = (long)floor((t->box[2] - p->gx) / BUCKET);
+	long y1 = (long)floor((t->box[3] - p->gy) / BUCKET);
+
+	for (long y = y0 < 0 ? 0 : y0; y <= y1 && y < (long)p->gh; y++) {
+		for (long x = x0 < 0 ? 0 : x0; x <= x1 && x < (long)p->gw;
+		     x++) {
+			size_t k = ((size_t)y * p->gw) + (size_t)x;
+
+			if (p->nbk[k] == p->capbk[k]) {
+				p->capbk[k] = p->capbk[k] ? 2 * p->capbk[k] : 8;
+				p->bk[k] =
+					realloc(p->bk[k],
+						p->capbk[k] * sizeof *p->bk[k]);
+				if (!p->bk[k]) {
+					pcb_die("pnr: out of memory");
+				}
+			}
+			p->bk[k][p->nbk[k]++] = i;
+		}
+	}
+}
+
+// The items whose boxes meet box c, each once, into *out (grown), their
+// number returned.
+static size_t items_near(const struct pnr *p, const double c[4], size_t **out,
+			 size_t *cap, uint32_t *stamp, uint32_t mark)
+{
+	long x0 = (long)floor((c[0] - p->gx) / BUCKET);
+	long y0 = (long)floor((c[1] - p->gy) / BUCKET);
+	long x1 = (long)floor((c[2] - p->gx) / BUCKET);
+	long y1 = (long)floor((c[3] - p->gy) / BUCKET);
+	size_t n = 0;
+
+	for (long y = y0 < 0 ? 0 : y0; y <= y1 && y < (long)p->gh; y++) {
+		for (long x = x0 < 0 ? 0 : x0; x <= x1 && x < (long)p->gw;
+		     x++) {
+			size_t k = ((size_t)y * p->gw) + (size_t)x;
+
+			for (size_t j = 0; j < p->nbk[k]; j++) {
+				size_t i = p->bk[k][j];
+				const double *b = p->it[i].box;
+
+				if (stamp[i] == mark || b[0] > c[2] ||
+				    b[2] < c[0] || b[1] > c[3] || b[3] < c[1]) {
+					continue;
+				}
+				stamp[i] = mark;
+				if (n == *cap) {
+					*cap = *cap ? 2 * *cap : 64;
+					*out = realloc(*out,
+						       *cap * sizeof **out);
+					if (!*out) {
+						pcb_die("pnr: out of memory");
+					}
+				}
+				(*out)[n++] = i;
+			}
+		}
+	}
+	return n;
+}
+
+// A query of the grid: its list and the stamps of the items seen.
+struct query {
+	size_t *got, cap;
+	uint32_t *stamp, mark;
+	size_t nstamp;
+};
+
+static size_t query(const struct pnr *p, struct query *qy, const double c[4])
+{
+	if (qy->nstamp < p->nit) {
+		qy->stamp =
+			realloc(qy->stamp, (p->nit + 1) * sizeof *qy->stamp);
+		if (!qy->stamp) {
+			pcb_die("pnr: out of memory");
+		}
+		memset(qy->stamp + qy->nstamp, 0,
+		       (p->nit + 1 - qy->nstamp) * sizeof *qy->stamp);
+		qy->nstamp = p->nit + 1;
+	}
+	if (++qy->mark == 0) {
+		memset(qy->stamp, 0, qy->nstamp * sizeof *qy->stamp);
+		qy->mark = 1;
+	}
+	return items_near(p, c, &qy->got, &qy->cap, qy->stamp, qy->mark);
+}
+
+static void free_query(struct query *qy)
+{
+	free(qy->got);
+	free(qy->stamp);
+	memset(qy, 0, sizeof *qy);
+}
+
+// Adds item t of node piece to what pnr laid.
+static void add_item(struct pnr *p, struct pcb_item t, size_t piece)
+{
+	p->it = pcb_grow(p->it, p->nit, sizeof *p->it);
+	p->piece = pcb_grow(p->piece, p->nit, sizeof *p->piece);
+	pcb_item_box(&t);
+	p->it[p->nit] = t;
+	p->piece[p->nit] = piece;
+	bucket_add(p, p->nit++);
+}
+
+// The spokes of each thermal of each pour: from the pad's middle out
+// past the gap, so a track of another net keeps clear of them.
+static void spokes(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+
+	for (size_t r = 0; r < b->npour; r++) {
+		const struct pcb_pour *o = &b->pour[r];
+		const struct pcb_net *t = &b->net[o->net];
+
+		for (size_t j = 0; j < t->nend; j++) {
+			const struct pcb_end *e = &t->end[j];
+			struct pcb_spot s;
+			double w = 0;
+
+			if (!b->part[e->part].placed ||
+			    !pcb_spoked(b, o, e->part, e->pad)) {
+				continue;
+			}
+			pcb_spot(b, &b->part[e->part], e->pad, &s);
+			if (!pcb_in_poly(o->xy, o->n, s.x, s.y)) {
+				continue;
+			}
+			w = fmin(b->spokewidth, fmin(s.w, s.h));
+			for (int i = 0; i < PCB_SPOKES; i++) {
+				int round = s.shape == PAD_CIRCLE;
+				double a =
+					(i * M_PI / 2) + (round ? M_PI / 4 : 0);
+				double dx = cos(a);
+				double dy = sin(a);
+				double half = round	     ? s.w / 2 :
+					      fabs(dx) > 0.5 ? s.w / 2 :
+							       s.h / 2;
+				double len = half + b->thermalgap + w;
+				long pc = pg_piece_at(
+					&p->cu.pours[r].cut,
+					s.x + (dx * (len - (w / 2))),
+					s.y + (dy * (len - (w / 2))));
+				struct pnr_spoke k;
+
+				if (pc < 0 || !p->cu.pours[r].kept[pc]) {
+					continue; // No copper there to join.
+				}
+				k.xy[0] = s.x;
+				k.xy[1] = s.y;
+				k.xy[2] = s.x + (dx * len);
+				k.xy[3] = s.y + (dy * len);
+				k.r = w / 2;
+				k.layer = o->layer;
+				k.net = o->net;
+				p->sp = pcb_grow(p->sp, p->nsp, sizeof *p->sp);
+				p->sp[p->nsp++] = k;
+			}
+		}
+	}
+}
+
+static void disk_add(struct pnr *p, const struct pcb_disk *h, int keep, int net)
+{
+	struct pnr_disk d = { h->x, h->y, h->r, keep, net };
+
+	p->dk = pcb_grow(p->dk, p->ndk, sizeof *p->dk);
+	p->dk[p->ndk++] = d;
+}
+
+// The unplated holes and the keep-outs of the screw holes.
+static void disks(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		for (size_t k = 0; pt->placed && k < pt->fp->nnpth; k++) {
+			struct pcb_disk h;
+
+			pcb_npth_at(pt, k, &h);
+			disk_add(p, &h, 0, -1);
+			if (pcb_npth_keepout(pt, k, &h)) {
+				disk_add(p, &h, 1, -1);
+			}
+		}
+		for (size_t k = 0; pt->placed && k < pt->fp->npad; k++) {
+			struct pcb_disk h;
+
+			if (pcb_keepout(b, pt, k, &h)) {
+				disk_add(p, &h, 2, pcb_net_of(b, q, k));
+			}
+		}
+	}
+}
+
+void pnr_begin(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+
+	pnr_end(p);
+	pcb_connect(&p->cu, b);
+	p->nit = 0;
+	p->nnode = p->cu.nnode;
+	p->up = pcb_alloc((p->nnode + 1) * sizeof *p->up);
+	for (size_t i = 0; i < p->nnode; i++) {
+		p->up[i] = i;
+	}
+	p->gx = b->board[0] - BUCKET;
+	p->gy = b->board[1] - BUCKET;
+	p->gw = (size_t)((b->board[2] - p->gx) / BUCKET) + 3;
+	p->gh = (size_t)((b->board[3] - p->gy) / BUCKET) + 3;
+	p->bk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->bk);
+	p->nbk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->nbk);
+	p->capbk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->capbk);
+	for (size_t i = 0; i < p->cu.nit; i++) {
+		add_item(p, p->cu.it[i], pcb_find(&p->cu, i));
+	}
+	p->dr = pcb_drills(b, &p->ndr);
+	disks(p);
+	p->ra = pcb_ruleareas(b, &p->nra);
+	spokes(p);
+	p->sbk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->sbk);
+	p->nsbk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->nsbk);
+	p->sstamp = pcb_alloc((p->nsp + 1) * sizeof *p->sstamp);
+	for (size_t i = 0; i < p->nsp; i++) {
+		const struct pnr_spoke *k = &p->sp[i];
+		long x0 = (long)floor(
+			(fmin(k->xy[0], k->xy[2]) - k->r - p->gx) / BUCKET);
+		long y0 = (long)floor(
+			(fmin(k->xy[1], k->xy[3]) - k->r - p->gy) / BUCKET);
+		long x1 = (long)floor(
+			(fmax(k->xy[0], k->xy[2]) + k->r - p->gx) / BUCKET);
+		long y1 = (long)floor(
+			(fmax(k->xy[1], k->xy[3]) + k->r - p->gy) / BUCKET);
+
+		for (long y = y0 < 0 ? 0 : y0; y <= y1 && y < (long)p->gh;
+		     y++) {
+			for (long x = x0 < 0 ? 0 : x0;
+			     x <= x1 && x < (long)p->gw; x++) {
+				size_t c = ((size_t)y * p->gw) + (size_t)x;
+
+				p->sbk[c] = pcb_grow(p->sbk[c], p->nsbk[c],
+						     sizeof *p->sbk[c]);
+				p->sbk[c][p->nsbk[c]++] = i;
+			}
+		}
+	}
+}
+
+void pnr_end(struct pnr *p)
+{
+	pcb_cu_free(&p->cu);
+	free(p->it);
+	free(p->piece);
+	free(p->up);
+	for (size_t k = 0; p->bk && k < p->gw * p->gh; k++) {
+		free(p->bk[k]);
+	}
+	free((void *)p->bk);
+	free(p->nbk);
+	free(p->capbk);
+	free(p->dr);
+	if (p->ra) {
+		pcb_free_ruleareas(p->ra, p->nra);
+	}
+	free(p->sp);
+	for (size_t k = 0; p->sbk && k < p->gw * p->gh; k++) {
+		free(p->sbk[k]);
+	}
+	free((void *)p->sbk);
+	free(p->nsbk);
+	free(p->sstamp);
+	free(p->sgot);
+	p->sbk = NULL;
+	p->nsbk = NULL;
+	p->sstamp = NULL;
+	p->sgot = NULL;
+	p->nsgot = 0;
+	free(p->dk);
+	p->dk = NULL;
+	p->ndk = 0;
+	p->it = NULL;
+	p->piece = NULL;
+	p->up = NULL;
+	p->bk = NULL;
+	p->nbk = p->capbk = NULL;
+	p->dr = NULL;
+	p->ra = NULL;
+	p->sp = NULL;
+	p->nit = p->nnode = p->ndr = p->nra = p->nsp = 0;
+}
+
+// The spokes whose boxes come within r of box c, each once, into
+// p->sgot; their number returned.
+static size_t spokes_near(struct pnr *p, const double c[4], double r)
+{
+	long x0 = (long)floor((c[0] - r - p->gx) / BUCKET);
+	long y0 = (long)floor((c[1] - r - p->gy) / BUCKET);
+	long x1 = (long)floor((c[2] + r - p->gx) / BUCKET);
+	long y1 = (long)floor((c[3] + r - p->gy) / BUCKET);
+	size_t n = 0;
+
+	if (++p->smark == 0) {
+		memset(p->sstamp, 0, (p->nsp + 1) * sizeof *p->sstamp);
+		p->smark = 1;
+	}
+	for (long y = y0 < 0 ? 0 : y0; y <= y1 && y < (long)p->gh; y++) {
+		for (long x = x0 < 0 ? 0 : x0; x <= x1 && x < (long)p->gw;
+		     x++) {
+			size_t k = ((size_t)y * p->gw) + (size_t)x;
+
+			for (size_t j = 0; j < p->nsbk[k]; j++) {
+				size_t i = p->sbk[k][j];
+
+				if (p->sstamp[i] == p->smark) {
+					continue;
+				}
+				p->sstamp[i] = p->smark;
+				if (n == p->nsgot) {
+					p->nsgot = p->nsgot ? 2 * p->nsgot : 64;
+					p->sgot = realloc(
+						p->sgot,
+						p->nsgot * sizeof *p->sgot);
+					if (!p->sgot) {
+						pcb_die("pnr: out of memory");
+					}
+				}
+				p->sgot[n++] = i;
+			}
+		}
+	}
+	return n;
+}
+
+// ---- Rules of a piece of new copper
+
+// The clearance between copper of nets n and m (-1 none).
+static double clear_of(const struct pcb *b, int n, int m)
+{
+	return fmax(n >= 0 ? b->net[n].clearance : b->clearance,
+		    m >= 0 ? b->net[m].clearance : b->clearance);
+}
+
+static int outer(const struct pcb *b, int l)
+{
+	return l == 0 || l + 1 == (int)b->nlayer;
+}
+
+// Whether new copper x, a segment of a track or a via of net x->net,
+// keeps every rule, each m beyond it; nohints, but the keepout hints.
+// Where it does not into at.
+static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
+		double m, int nohints, double at[2])
+{
+	const struct pcb *b = &p->b;
+	double reach = p->cu.reach + x->r + 1;
+	const double c[4] = { x->box[0] - reach, x->box[1] - reach,
+			      x->box[2] + reach, x->box[3] + reach };
+	size_t n = query(p, qy, c);
+	int via = x->kind == PCB_VIA;
+	double d = 0;
+
+	at[0] = x->ax;
+	at[1] = x->ay;
+	d = x->kind == PCB_VIA ?
+		    pcb_edge_dist(b, 0,
+				  (const double[4]){ x->ax, x->ay, x->ax,
+						     x->ay },
+				  x->r, NULL) :
+		    pcb_edge_dist(b, 0,
+				  (const double[4]){ x->ax, x->ay, x->bx,
+						     x->by },
+				  x->r, NULL);
+	if (d < b->edge + m) {
+		return 0;
+	}
+	for (size_t k = 0; k < n; k++) {
+		const struct pcb_item *o = &p->it[qy->got[k]];
+		double g = 0;
+
+		if (!pcb_same_layer(o, x)) {
+			continue;
+		}
+		g = pcb_gap(o, x, at);
+		if (o->net == x->net && x->net >= 0) {
+			if (via && o->kind == PCB_PAD &&
+			    pcb_soldered(&b->part[o->part], o->pad) &&
+			    !(b->part[o->part].fp->pad[o->pad].hot &&
+			      pcb_disk_gap(o, x->ax, x->ay, 0) < PCB_TOUCH) &&
+			    g < b->viagap + m) {
+				return 0;
+			}
+			continue;
+		}
+		if (g < clear_of(b, o->net, x->net) + m ||
+		    pcb_hole_gap(o, x) < b->holegap + m) {
+			return 0;
+		}
+		if (via && o->kind == PCB_PAD) {
+			for (int side = 0; side < 2; side++) {
+				struct pcb_end e = { o->part, o->pad };
+				double box[4];
+				struct pcb_item op;
+
+				if (!pcb_opening(b, e, side, box)) {
+					continue;
+				}
+				op = pcb_opening_item(b, o);
+				if (pcb_gap(&op, x, at) < b->maskweb + m) {
+					return 0;
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < p->ndk; i++) {
+		const struct pnr_disk *h = &p->dk[i];
+
+		if (fabs(h->x - x->ax) > reach + h->r + 5 ||
+		    fabs(h->y - x->ay) > reach + h->r + 5) {
+			continue;
+		}
+		if (h->keep == 0 &&
+		    pcb_disk_gap(x, h->x, h->y, h->r) < b->holegap + m) {
+			return 0;
+		}
+		if (h->keep &&
+		    (via || (outer(b, x->layer) &&
+			     (h->keep == 1 || h->net != x->net))) &&
+		    pcb_disk_gap(x, h->x, h->y, h->r) <= m) {
+			return 0;
+		}
+	}
+	if (via) {
+		for (size_t i = 0; i < p->ndr; i++) {
+			const struct pcb_drill *e = &p->dr[i];
+
+			if (hypot(e->x - x->ax, e->y - x->ay) - (e->d / 2) -
+				    (x->drill / 2) <
+			    b->drillgap + m) {
+				return 0;
+			}
+		}
+	}
+	for (size_t i = 0; i < p->nra; i++) {
+		const struct pcb_rulearea *a = &p->ra[i];
+
+		if ((a->forbid & (via ? PCB_KEEP_VIAS : PCB_KEEP_TRACKS)) &&
+		    (a->layer < 0 || via || a->layer == x->layer) &&
+		    x->box[2] >= a->box[0] - m && x->box[0] <= a->box[2] + m &&
+		    x->box[3] >= a->box[1] - m && x->box[1] <= a->box[3] + m) {
+			struct pcb_item g = *x;
+
+			g.r += m;
+			if (pcb_in_area(&g, a->xy, a->n) &&
+			    (via || !pcb_way_in(&p->cu, a, x))) {
+				return 0;
+			}
+		}
+	}
+	size_t nsn = spokes_near(p, x->box, p->cu.reach + m + 1);
+
+	for (size_t si = 0; si < nsn; si++) {
+		const struct pnr_spoke *s = &p->sp[p->sgot[si]];
+		struct pcb_item k;
+
+		double cl = clear_of(b, s->net, x->net) + m + s->r;
+
+		if (s->net == x->net || (!via && s->layer != x->layer) ||
+		    fmin(s->xy[0], s->xy[2]) - cl > x->box[2] ||
+		    fmax(s->xy[0], s->xy[2]) + cl < x->box[0] ||
+		    fmin(s->xy[1], s->xy[3]) - cl > x->box[3] ||
+		    fmax(s->xy[1], s->xy[3]) + cl < x->box[1]) {
+			continue;
+		}
+		memset(&k, 0, sizeof k);
+		k.ax = s->xy[0];
+		k.ay = s->xy[1];
+		k.bx = s->xy[2];
+		k.by = s->xy[3];
+		k.r = s->r;
+		k.layer = s->layer;
+		pcb_item_box(&k);
+		if (pcb_gap(&k, x, at) < clear_of(b, s->net, x->net) + m) {
+			return 0;
+		}
+	}
+	for (size_t i = 0; !nohints && i < p->nh; i++) {
+		if (pnr_hint_keeps(p, i, x->net, via ? -1 : x->layer, x->ax,
+				   x->ay, x->r + m) ||
+		    pnr_hint_keeps(p, i, x->net, via ? -1 : x->layer, x->bx,
+				   x->by, x->r + m) ||
+		    pnr_hint_keeps(p, i, x->net, via ? -1 : x->layer,
+				   (x->ax + x->bx) / 2, (x->ay + x->by) / 2,
+				   x->r + m)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// ---- The connections
+
+// The distance between items a and c, whatever their layers.
+static double item_dist(const struct pcb_item *a, const struct pcb_item *c)
+{
+	double at[2];
+
+	return pcb_gap(a, c, at);
+}
+
+// The pin of the hint pin k as a node.
+static size_t pin_item(const struct pnr *p, const struct pnr_pin *k)
+{
+	return p->cu.padbase[k->part] + k->pad;
+}
+
+static int by_conn(const void *lhs, const void *rhs)
+{
+	const struct pnr_conn *a = lhs;
+	const struct pnr_conn *c = rhs;
+
+	if (a->rank != c->rank) {
+		return a->rank - c->rank;
+	}
+	if (a->len != c->len) {
+		return a->len < c->len ? -1 : 1;
+	}
+	if (a->net != c->net) {
+		return a->net - c->net;
+	}
+	return (a->from > c->from) - (a->from < c->from);
+}
+
+// The hint of kind on net n, of the first pin, or NULL.
+static const struct pnr_hint *hint_on(const struct pnr *p, int kind, int n)
+{
+	for (size_t i = 0; i < p->nh; i++) {
+		if (p->h[i].kind == kind && p->h[i].npin &&
+		    p->h[i].pin[0].net == n) {
+			return &p->h[i];
+		}
+	}
+	return NULL;
+}
+
+// The hint of kind naming pads a and c (either way), or NULL.
+static const struct pnr_hint *hint_of(const struct pnr *p, int kind, size_t a,
+				      size_t c)
+{
+	for (size_t i = 0; i < p->nh; i++) {
+		const struct pnr_hint *h = &p->h[i];
+
+		if (h->kind == kind && h->npin >= 2) {
+			size_t x = pin_item(p, &h->pin[0]);
+			size_t y = pin_item(p, &h->pin[1]);
+
+			if ((x == a && y == c) || (x == c && y == a)) {
+				return h;
+			}
+		}
+	}
+	return NULL;
+}
+
+static void add_conn(struct pnr *p, struct pnr_conn **cs, size_t *n, int net,
+		     size_t a, size_t c, size_t from, size_t to, int rank,
+		     double len)
+{
+	struct pnr_conn k;
+	const struct pnr_hint *h = NULL;
+
+	memset(&k, 0, sizeof k);
+	k.net = net;
+	k.a = a;
+	k.c = c;
+	k.from = from;
+	k.to = to;
+	k.rank = rank;
+	k.len = len;
+	k.layer = -1;
+	k.width = p->b.net[net].width;
+	if (to != SIZE_MAX && (h = hint_of(p, H_WIDTH, from, to)) != NULL) {
+		k.width = fmax(h->width, p->b.net[net].minwidth);
+		k.hintline = h->line;
+	}
+	if (to != SIZE_MAX && (h = hint_of(p, H_LAYER, from, to)) != NULL) {
+		k.layer = h->layer;
+		k.hintline = h->line;
+	}
+	*cs = pcb_grow(*cs, *n, sizeof **cs);
+	(*cs)[(*n)++] = k;
+}
+
+// The lengths of the edges, for their sort.
+static const double *sort_len;
+
+static int by_len(const void *lhs, const void *rhs)
+{
+	size_t a = *(const size_t *)lhs;
+	size_t c = *(const size_t *)rhs;
+
+	if (sort_len[a] != sort_len[c]) {
+		return sort_len[a] < sort_len[c] ? -1 : 1;
+	}
+	return (a > c) - (a < c);
+}
+
+// The connections of net n: its pieces joined by a tree, a chain hint's
+// or the least over the distance between them, decoupling capacitors
+// to their pins and first hints first.
+static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_net *t = &b->net[n];
+	size_t *pc = pcb_alloc((t->nend + 1) * sizeof *pc);
+	size_t np = 0;
+	size_t *its = NULL;
+	size_t nits = 0;
+	const struct pnr_hint *ch = hint_on(p, H_CHAIN, n);
+
+	for (size_t j = 0; j < t->nend; j++) {
+		const struct pcb_end *e = &t->end[j];
+		size_t i = 0;
+		size_t r = 0;
+		size_t k = 0;
+
+		if (!b->part[e->part].placed) {
+			continue;
+		}
+		i = p->cu.padbase[e->part] + e->pad;
+		r = pnr_find(p, p->piece[i]);
+		while (k < np && pc[k] != r) {
+			k++;
+		}
+		if (k == np) {
+			pc[np++] = r;
+		}
+	}
+	if (np < 2) {
+		free(pc);
+		return;
+	}
+	for (size_t i = 0; i < p->nit; i++) {
+		if (p->it[i].net == n) {
+			its = pcb_grow(its, nits, sizeof *its);
+			its[nits++] = i;
+		}
+	}
+	// A union-find of the pieces, by their index in pc.
+	size_t *u = pcb_alloc((np + 1) * sizeof *u);
+
+	for (size_t k = 0; k < np; k++) {
+		u[k] = k;
+	}
+#define PIECE_OF(i) (pnr_find(p, p->piece[(i)]))
+	size_t(*e)[3] = NULL; // Pairs: from item, to item, and.
+	double *el = NULL;
+	size_t ne = 0;
+	struct pnr_decap {
+		size_t cap, pin;
+		double most;
+	} *dj = NULL;
+	size_t ndj = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		struct pcb_decoupling dc;
+
+		if (pcb_is_decap(&p->cu, q, 0, &dc) && dc.net == n) {
+			dj = pcb_grow(dj, ndj, sizeof *dj);
+			dj[ndj].cap = p->cu.padbase[q] + dc.pad;
+			dj[ndj].most = dc.most;
+			dj[ndj++].pin = dc.pin;
+		}
+	}
+	// Of each pair of pieces, the nearest pair of their items, the
+	// first a pad.
+	if (!ch) {
+		size_t *px = pcb_alloc((nits + 1) * sizeof *px);
+		double *bd = pcb_alloc((np * np + 1) * sizeof *bd);
+		size_t *bi = pcb_alloc((np * np + 1) * sizeof *bi);
+		size_t *bj = pcb_alloc((np * np + 1) * sizeof *bj);
+
+		for (size_t i = 0; i < nits; i++) {
+			size_t r = PIECE_OF(its[i]);
+
+			px[i] = 0;
+			while (px[i] < np && pc[px[i]] != r) {
+				px[i]++;
+			}
+		}
+		for (size_t k = 0; k < np * np; k++) {
+			bd[k] = HUGE_VAL;
+		}
+		for (size_t i = 0; i < nits; i++) {
+			const struct pcb_item *a = &p->it[its[i]];
+
+			if (a->kind != PCB_PAD || px[i] == np) {
+				continue;
+			}
+			for (size_t j = 0; j < nits; j++) {
+				size_t k = 0;
+				double d = 0;
+
+				if (px[j] == np || px[j] == px[i]) {
+					continue;
+				}
+				k = px[i] < px[j] ? (px[i] * np) + px[j] :
+						    (px[j] * np) + px[i];
+				d = item_dist(a, &p->it[its[j]]);
+				if (d < bd[k]) {
+					bd[k] = d;
+					bi[k] = its[i];
+					bj[k] = its[j];
+				}
+			}
+		}
+		for (size_t x = 0; x < np; x++) {
+			for (size_t y = x + 1; y < np; y++) {
+				size_t k = (x * np) + y;
+
+				if (bd[k] < HUGE_VAL) {
+					e = pcb_grow((void *)e, ne, sizeof *e);
+					el = pcb_grow(el, ne, sizeof *el);
+					e[ne][0] = bi[k];
+					e[ne][1] = bj[k];
+					e[ne][2] = 0;
+					el[ne++] = bd[k];
+				}
+			}
+		}
+		free(px);
+		free(bd);
+		free(bi);
+		free(bj);
+	}
+	// Chains, first hints and decoupling capacitors first.
+	for (size_t i = 0; i < p->nh; i++) {
+		const struct pnr_hint *h = &p->h[i];
+
+		if ((h->kind != H_FIRST && h->kind != H_CHAIN) || !h->npin ||
+		    h->pin[0].net != n) {
+			continue;
+		}
+		for (size_t k = 0; k + 1 < h->npin; k++) {
+			size_t a = pin_item(p, &h->pin[k]);
+			size_t c = pin_item(p, &h->pin[k + 1]);
+			size_t ia = 0;
+			size_t ic = 0;
+
+			while (ia < np && pc[ia] != PIECE_OF(a)) {
+				ia++;
+			}
+			while (ic < np && pc[ic] != PIECE_OF(c)) {
+				ic++;
+			}
+			while (u[ia] != ia) {
+				ia = u[ia];
+			}
+			while (u[ic] != ic) {
+				ic = u[ic];
+			}
+			if (ia == ic) {
+				continue;
+			}
+			u[ia] = ic;
+			add_conn(p, cs, nc, n, PIECE_OF(a), PIECE_OF(c), a, c,
+				 h->kind == H_FIRST ? 0 : 2,
+				 h->kind == H_FIRST ?
+					 (double)h->line :
+					 item_dist(&p->it[a], &p->it[c]));
+		}
+	}
+	for (size_t k = 0; !ch && k < ndj; k++) {
+		size_t ia = 0;
+		size_t ic = 0;
+
+		while (ia < np && pc[ia] != PIECE_OF(dj[k].cap)) {
+			ia++;
+		}
+		while (ic < np && pc[ic] != PIECE_OF(dj[k].pin)) {
+			ic++;
+		}
+		if (ia == np || ic == np) {
+			continue;
+		}
+		while (u[ia] != ia) {
+			ia = u[ia];
+		}
+		while (u[ic] != ic) {
+			ic = u[ic];
+		}
+		if (ia == ic) {
+			continue;
+		}
+		u[ia] = ic;
+		add_conn(p, cs, nc, n, PIECE_OF(dj[k].cap), PIECE_OF(dj[k].pin),
+			 dj[k].cap, dj[k].pin, 1,
+			 item_dist(&p->it[dj[k].cap], &p->it[dj[k].pin]));
+		(*cs)[*nc - 1].decap = 1;
+		(*cs)[*nc - 1].most = dj[k].most;
+	}
+	// Kruskal over the rest.
+	size_t *ord = pcb_alloc((ne + 1) * sizeof *ord);
+
+	for (size_t k = 0; k < ne; k++) {
+		ord[k] = k;
+	}
+	sort_len = el;
+	qsort(ord, ne, sizeof *ord, by_len);
+	for (size_t oi = 0; oi < ne; oi++) {
+		size_t best = ord[oi];
+
+		size_t ia = 0;
+		size_t ic = 0;
+
+		while (ia < np && pc[ia] != PIECE_OF(e[best][0])) {
+			ia++;
+		}
+		while (ic < np && pc[ic] != PIECE_OF(e[best][1])) {
+			ic++;
+		}
+		while (u[ia] != ia) {
+			ia = u[ia];
+		}
+		while (u[ic] != ic) {
+			ic = u[ic];
+		}
+		if (ia == ic) {
+			continue;
+		}
+		u[ia] = ic;
+		add_conn(p, cs, nc, n, PIECE_OF(e[best][0]),
+			 PIECE_OF(e[best][1]), e[best][0], SIZE_MAX, 2,
+			 el[best]);
+	}
+	free(ord);
+#undef PIECE_OF
+	free(u);
+	free(pc);
+	free(its);
+	free((void *)e);
+	free(el);
+	free(dj);
+}
+
+struct pnr_conn *pnr_conns(struct pnr *p, size_t *n)
+{
+	struct pnr_conn *cs = NULL;
+
+	*n = 0;
+	for (size_t k = 0; k < p->b.nnet; k++) {
+		int skip = 0;
+
+		for (size_t i = 0; i < p->nh && !skip; i++) {
+			for (size_t j = 0;
+			     p->h[i].kind == H_SKIP && j < p->h[i].npin; j++) {
+				skip |= p->h[i].pin[j].net == (int)k;
+			}
+		}
+		if (!skip) {
+			net_conns(p, (int)k, &cs, n);
+		}
+	}
+	if (*n) {
+		qsort(cs, *n, sizeof *cs, by_conn);
+	}
+	return cs;
+}
+
+// ---- The lattice
+
+// The search of one connection: its net, width and layer; its window of
+// the lattice, W by H cells of each of L layers, anchored at (ax, ay) um
+// with cell (0, 0) at lattice point (i0, j0); per cell of each layer
+// whether a track is blocked there, a goal, in a pour of the target;
+// per cell whether a via fits (0 not known, 1 yes, 2 no) and the
+// distance to the nearest goal; per state the cost so far and how it
+// was reached.
+struct lat {
+	struct pnr *p;
+	int net, layer, nohints;
+	double w, neck; // The width, and the least of a neck.
+	double *stubw; // Of each way out of the source and layer, its width.
+	long ax, ay, i0, j0;
+	size_t W, H, L, N;
+	uint8_t *blk, *goal, *pour, *via, *how;
+	uint8_t *lane; // Of each coarse cell, whether the corridor holds it.
+	int nolane; // Whether the corridor failed.
+	float *dt, *g;
+	struct query qy;
+	// The goals entering a pad: its item, layer, the way out of it, and
+	// the lattice line it is entered along (fixed coordinate in um, and
+	// the offset e of the pad's middle from it).
+	struct ray {
+		size_t item;
+		int layer, dir;
+		long fix, e;
+	} *ray;
+	size_t nray;
+	size_t target; // The root of the target piece, or the target pad.
+	int single;
+	size_t *pours; // The pours of the target's net.
+	// Per pour and row, where the kept pieces of the target cross the
+	// row: their x in turn, in and out (done once the row is worked).
+	struct prow {
+		double *x;
+		size_t n;
+		int done;
+	} *rows;
+	size_t npours;
+};
+
+static double cx(const struct lat *a, size_t i)
+{
+	return (double)(a->ax + ((a->i0 + (long)i) * PITCH)) * UM;
+}
+
+static double cy(const struct lat *a, size_t j)
+{
+	return (double)(a->ay + ((a->j0 + (long)j) * PITCH)) * UM;
+}
+
+// The cells a box of mm covers, clipped, into ix0..ix1 and iy0..iy1;
+// whether any.
+static int cells_of(const struct lat *a, double x0, double y0, double x1,
+		    double y1, long r[4])
+{
+	r[0] = (long)ceil(((x0 / UM) - (double)a->ax) / PITCH) - a->i0;
+	r[1] = (long)ceil(((y0 / UM) - (double)a->ay) / PITCH) - a->j0;
+	r[2] = (long)floor(((x1 / UM) - (double)a->ax) / PITCH) - a->i0;
+	r[3] = (long)floor(((y1 / UM) - (double)a->ay) / PITCH) - a->j0;
+	r[0] = r[0] < 0 ? 0 : r[0];
+	r[1] = r[1] < 0 ? 0 : r[1];
+	r[2] = r[2] >= (long)a->W ? (long)a->W - 1 : r[2];
+	r[3] = r[3] >= (long)a->H ? (long)a->H - 1 : r[3];
+	return r[0] <= r[2] && r[1] <= r[3];
+}
+
+// The distance from (x, y) to the copper of item o, negative inside a
+// round one.
+static double pt_dist(const struct pcb_item *o, double x, double y)
+{
+	if (o->rect) {
+		return hypot(fmax(fmax(o->box[0] - x, x - o->box[2]), 0),
+			     fmax(fmax(o->box[1] - y, y - o->box[3]), 0));
+	}
+	return pcb_seg_dist((const double[2]){ x, y },
+			    (const double[2]){ o->ax, o->ay },
+			    (const double[2]){ o->bx, o->by },
+			    (double[2]){ 0, 0 }) -
+	       o->r;
+}
+
+// Works out which layers a track of the search may pass cell k on:
+// a->blk of each layer of it 1 free, 2 blocked.
+static void cell_test(struct lat *a, size_t k)
+{
+	struct pnr *p = a->p;
+	const struct pcb *b = &p->b;
+	size_t LC = a->W * a->H;
+	double x = cx(a, k % a->W);
+	double y = cy(a, k / a->W);
+	double hw = a->w / 2;
+	double r = p->cu.reach + hw + MARGIN + 0.01;
+	const double c[4] = { x - r, y - r, x + r, y + r };
+	unsigned long bad = 0; // Bit m: layer m blocked.
+	unsigned long all = (1UL << a->L) - 1;
+	int edge = x - b->board[0] < 1 + b->edge + a->w ||
+		   b->board[2] - x < 1 + b->edge + a->w ||
+		   y - b->board[1] < 1 + b->edge + a->w ||
+		   b->board[3] - y < 1 + b->edge + a->w;
+
+	for (size_t m = 0; !edge && m < b->ncut; m++) {
+		edge = x > b->cut[m][0] - 2 && x < b->cut[m][2] + 2 &&
+		       y > b->cut[m][1] - 2 && y < b->cut[m][3] + 2;
+	}
+	if (edge && pcb_edge_dist(b, 0, (const double[4]){ x, y, x, y }, hw,
+				  NULL) < b->edge + MARGIN) {
+		bad = all;
+	}
+	if (bad != all) {
+		size_t n = query(p, &a->qy, c);
+
+		for (size_t i = 0; i < n && bad != all; i++) {
+			const struct pcb_item *o = &p->it[a->qy.got[i]];
+			unsigned long on = o->layer < 0 ? all : 1UL << o->layer;
+
+			if ((o->net == a->net && a->net >= 0) ||
+			    (bad & on) == on) {
+				continue;
+			}
+			if (pt_dist(o, x, y) - hw <
+			    clear_of(b, o->net, a->net) + MARGIN) {
+				bad |= on;
+			}
+			if (o->drill > 0 && hypot(x - ((o->ax + o->bx) / 2),
+						  y - ((o->ay + o->by) / 2)) -
+							    (o->drill / 2) -
+							    hw <
+						    b->holegap + MARGIN) {
+				bad = all;
+			}
+		}
+	}
+	for (size_t i = 0; bad != all && i < p->ndk; i++) {
+		const struct pnr_disk *h = &p->dk[i];
+		double d = 0;
+
+		if (fabs(h->x - x) > h->r + r || fabs(h->y - y) > h->r + r) {
+			continue;
+		}
+		d = hypot(h->x - x, h->y - y) - h->r - hw;
+		if (h->keep == 0 && d < b->holegap + MARGIN) {
+			bad = all;
+		} else if (h->keep && (h->keep == 1 || h->net != a->net) &&
+			   d < MARGIN) {
+			bad |= 1UL | (1UL << (b->nlayer - 1));
+		}
+	}
+	size_t nsn = spokes_near(p, (const double[4]){ x, y, x, y }, r);
+
+	for (size_t si = 0; bad != all && si < nsn; si++) {
+		const struct pnr_spoke *sp = &p->sp[p->sgot[si]];
+
+		if (sp->net == a->net || (bad >> sp->layer) & 1 ||
+		    x < fmin(sp->xy[0], sp->xy[2]) - r ||
+		    x > fmax(sp->xy[0], sp->xy[2]) + r ||
+		    y < fmin(sp->xy[1], sp->xy[3]) - r ||
+		    y > fmax(sp->xy[1], sp->xy[3]) + r) {
+			continue;
+		}
+		if (pcb_seg_dist((const double[2]){ x, y }, sp->xy, sp->xy + 2,
+				 (double[2]){ 0, 0 }) -
+			    sp->r - hw <
+		    clear_of(b, sp->net, a->net) + MARGIN) {
+			bad |= 1UL << sp->layer;
+		}
+	}
+	for (size_t i = 0; bad != all && i < p->nra; i++) {
+		const struct pcb_rulearea *ra = &p->ra[i];
+		struct pcb_item t;
+
+		if (!(ra->forbid & PCB_KEEP_TRACKS) || x < ra->box[0] - a->w ||
+		    x > ra->box[2] + a->w || y < ra->box[1] - a->w ||
+		    y > ra->box[3] + a->w) {
+			continue;
+		}
+		memset(&t, 0, sizeof t);
+		t.kind = PCB_SEG;
+		t.net = a->net;
+		t.ax = t.bx = x;
+		t.ay = t.by = y;
+		t.r = hw + MARGIN;
+		for (size_t m = 0; m < a->L; m++) {
+			t.layer = (int)m;
+			if ((ra->layer < 0 || ra->layer == (int)m) &&
+			    pcb_in_area(&t, ra->xy, ra->n) &&
+			    !pcb_way_in(&p->cu, ra, &t)) {
+				bad |= 1UL << m;
+			}
+		}
+	}
+	for (size_t h = 0; !a->nohints && bad != all && h < p->nh; h++) {
+		for (size_t m = 0; m < a->L; m++) {
+			if (pnr_hint_keeps(p, h, a->net, (int)m, x, y,
+					   hw + MARGIN)) {
+				bad |= 1UL << m;
+			}
+		}
+	}
+	for (size_t m = 0; m < a->L; m++) {
+		uint8_t *v = &a->blk[(m * LC) + k];
+
+		*v = *v ? *v : ((bad >> m) & 1) ? 2 : 1;
+	}
+}
+
+// Whether a track of the search is blocked at cell k of layer m.
+static int blocked(struct lat *a, size_t m, size_t k)
+{
+	size_t LC = a->W * a->H;
+
+	if (!a->blk[(m * LC) + k]) {
+		cell_test(a, k);
+	}
+	return a->blk[(m * LC) + k] == 2;
+}
+
+// Whether a via of the search fits at cell k.
+static int via_fits(struct lat *a, size_t k)
+{
+	struct pnr *p = a->p;
+	struct pcb_item v;
+	double at[2];
+
+	if (a->via[k]) {
+		return a->via[k] == 1;
+	}
+	memset(&v, 0, sizeof v);
+	v.kind = PCB_VIA;
+	v.net = a->net;
+	v.layer = -1;
+	v.ax = v.bx = cx(a, k % a->W);
+	v.ay = v.by = cy(a, k / a->W);
+	v.r = p->b.via_dia / 2;
+	v.drill = p->b.via_drill;
+	pcb_item_box(&v);
+	a->via[k] = fits(p, &a->qy, &v, MARGIN, a->nohints, at) ? 1 : 2;
+	return a->via[k] == 1;
+}
+
+// The way pad s may be left along x (1), y (2) or both (3), for a
+// track of width w from its middle.
+static int pad_ways(const struct pcb_spot *s, double w)
+{
+	const double mid[2] = { s->x, s->y };
+
+	return pcb_exit_axes(s, w, mid);
+}
+
+// How far a track out of pad s along direction d (0, 2, 4, 6) must run
+// straight, in um: past its edge by w.
+static long out_len(const struct pcb_spot *s, int d, double w)
+{
+	double half = (d == 0 || d == 4) ? s->w / 2 : s->h / 2;
+
+	return (long)ceil(((half + w) / UM) - 0.01);
+}
+
+// The stub out of pad s along d, in um on the lattice.
+static long stub_len(const struct pcb_spot *s, int d, double w)
+{
+	return ((out_len(s, d, w) + PITCH - 1) / PITCH) * PITCH;
+}
+
+// Rounds mm to whole um.
+static long um(double v)
+{
+	return lround(v / UM);
+}
+
+// Marks the goals of the search: the rays into each target pad, the
+// cells inside its tracks and vias, and the pours of the target.
+static void goals(struct lat *a)
+{
+	struct pnr *p = a->p;
+	const struct pcb *b = &p->b;
+	size_t LC = a->W * a->H;
+
+	for (size_t i = 0; i < p->nit; i++) {
+		const struct pcb_item *t = &p->it[i];
+		long c[4];
+
+		if (t->net != a->net ||
+		    (a->single ? i != a->target :
+				 pnr_find(p, p->piece[i]) != a->target)) {
+			continue;
+		}
+		if (t->kind == PCB_PAD) {
+			struct pcb_spot s = pcb_spot_of(&p->cu, i);
+			int ways = pad_ways(&s, a->w);
+
+			for (int d = 0; d < NDIR; d += 2) {
+				long mx = um(s.x);
+				long my = um(s.y);
+				long len = out_len(&s, d, a->neck);
+				struct ray r;
+
+				if (!(ways & (d == 0 || d == 4 ? 1 : 2))) {
+					continue;
+				}
+				for (size_t m = 0; m < a->L; m++) {
+					if (t->layer >= 0 &&
+					    t->layer != (int)m) {
+						continue;
+					}
+					r.item = i;
+					r.layer = (int)m;
+					r.dir = d;
+					if (d == 0 || d == 4) {
+						long jj = lround(
+							(double)(my - a->ay) /
+							PITCH);
+
+						r.fix = a->ay + (jj * PITCH);
+						r.e = my - r.fix;
+					} else {
+						long ii = lround(
+							(double)(mx - a->ax) /
+							PITCH);
+
+						r.fix = a->ax + (ii * PITCH);
+						r.e = mx - r.fix;
+					}
+					a->ray = pcb_grow(a->ray, a->nray,
+							  sizeof *a->ray);
+					a->ray[a->nray++] = r;
+					// The cells of the ray, from its least
+					// length out to RAY.
+					long st = len + labs(r.e);
+					long o = d == 0 || d == 4 ? mx - a->ax :
+								    my - a->ay;
+					long sg = d == 0 || d == 2 ? 1 : -1;
+					// The first lattice point at st or
+					// beyond, along the ray.
+					long f = sg > 0 ? o + st : o - st;
+					long l0 =
+						sg > 0 ? (long)ceil((double)f /
+								    PITCH) :
+							 (long)floor((double)f /
+								     PITCH);
+
+					for (long t0 = 0;
+					     t0 <= (long)(RAY / UM);
+					     t0 += PITCH) {
+						long along = (l0 * PITCH) +
+							     (sg * t0);
+						long px =
+							d == 0 || d == 4 ?
+								a->ax + along :
+								r.fix;
+						long py =
+							d == 2 || d == 6 ?
+								a->ay + along :
+								r.fix;
+						long ii =
+							((px - a->ax) / PITCH) -
+							a->i0;
+						long jj =
+							((py - a->ay) / PITCH) -
+							a->j0;
+						size_t k = 0;
+
+						if (((px - a->ax) % PITCH) !=
+							    0 ||
+						    ((py - a->ay) % PITCH) !=
+							    0 ||
+						    ii < 0 || jj < 0 ||
+						    ii >= (long)a->W ||
+						    jj >= (long)a->H) {
+							continue;
+						}
+						k = (m * LC) +
+						    ((size_t)jj * a->W) +
+						    (size_t)ii;
+						if (!blocked(a, m,
+							     k - (m * LC))) {
+							a->goal[k] = 1;
+						}
+					}
+				}
+			}
+			continue;
+		}
+		// A track or via of the target: the cells inside it, not
+		// within a track's width of a pad of the net.
+		if (!cells_of(a, t->box[0], t->box[1], t->box[2], t->box[3],
+			      c)) {
+			continue;
+		}
+		for (long jj = c[1]; jj <= c[3]; jj++) {
+			for (long ii = c[0]; ii <= c[2]; ii++) {
+				double x = cx(a, (size_t)ii);
+				double y = cy(a, (size_t)jj);
+				const double pt[2] = { x, y };
+				double at[2];
+				double d = pcb_seg_dist(
+					pt, (const double[2]){ t->ax, t->ay },
+					(const double[2]){ t->bx, t->by }, at);
+				int bad = 0;
+				const double box[4] = { x - a->w - 1,
+							y - a->w - 1,
+							x + a->w + 1,
+							y + a->w + 1 };
+				size_t nq = 0;
+
+				if (d > t->r - 0.002) {
+					continue;
+				}
+				nq = query(p, &a->qy, box);
+				for (size_t k = 0; k < nq && !bad; k++) {
+					const struct pcb_item *o =
+						&p->it[a->qy.got[k]];
+
+					bad = o->kind == PCB_PAD &&
+					      o->net == a->net &&
+					      pcb_disk_gap(o, x, y, 0) <
+						      a->w + 0.01;
+				}
+				for (size_t m = 0; !bad && m < a->L; m++) {
+					size_t k = (m * LC) +
+						   ((size_t)jj * a->W) +
+						   (size_t)ii;
+
+					if ((t->layer < 0 ||
+					     t->layer == (int)m) &&
+					    !blocked(a, m, k - (m * LC))) {
+						a->goal[k] = 2;
+					}
+				}
+			}
+		}
+	}
+	// The pours of the target's net, for pour_goal.
+	for (size_t r = 0; !a->single && r < b->npour; r++) {
+		if (b->pour[r].net == a->net) {
+			a->pours =
+				pcb_grow(a->pours, a->npours, sizeof *a->pours);
+			a->pours[a->npours++] = r;
+		}
+	}
+}
+
+// Whether a via at cell k stands in a kept piece of a pour of the
+// target, its copper all on it.
+// The row j of pour i of the search, worked out if not yet.
+static const struct prow *pour_row(struct lat *a, size_t i, size_t j)
+{
+	struct pnr *p = a->p;
+	struct prow *w = NULL;
+	size_t o = a->pours[i];
+	const struct pcb_area *ar = &p->cu.pours[o];
+	const struct pg_set *s = &ar->cut;
+	long yy = 0;
+
+	if (!a->rows) {
+		a->rows = pcb_alloc((a->npours * a->H + 1) * sizeof *a->rows);
+	}
+	w = &a->rows[(i * a->H) + j];
+	if (w->done) {
+		return w;
+	}
+	w->done = 1;
+	yy = lround(cy(a, j) / PG_UNIT);
+	for (size_t r = 0; r < s->n; r++) {
+		const struct pg_ring *g = &s->r[r];
+
+		if (g->box[1] > yy || g->box[3] < yy || !ar->kept[g->piece] ||
+		    pnr_find(p, p->cu.pbase[o] + g->piece) != a->target) {
+			continue;
+		}
+		for (size_t e = 0; e < g->n; e++) {
+			const struct pg_pt *u = &g->p[e];
+			const struct pg_pt *v = &g->p[(e + 1) % g->n];
+
+			if ((u->y > yy) == (v->y > yy)) {
+				continue;
+			}
+			w->x = pcb_grow(w->x, w->n, sizeof *w->x);
+			w->x[w->n++] =
+				((double)u->x + (((double)(yy - u->y) /
+						  (double)(v->y - u->y)) *
+						 (double)(v->x - u->x))) *
+				PG_UNIT;
+		}
+	}
+	for (size_t m = 1; m < w->n; m++) {
+		for (size_t k = m; k > 0 && w->x[k - 1] > w->x[k]; k--) {
+			double t = w->x[k];
+
+			w->x[k] = w->x[k - 1];
+			w->x[k - 1] = t;
+		}
+	}
+	return w;
+}
+
+// Whether x lies in row w by at least d.
+static int in_row(const struct prow *w, double x, double d)
+{
+	for (size_t m = 0; m + 1 < w->n; m += 2) {
+		if (x >= w->x[m] + d && x <= w->x[m + 1] - d) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int pour_goal(struct lat *a, size_t k)
+{
+	struct pnr *p = a->p;
+	size_t i0 = k % a->W;
+	size_t j0 = k / a->W;
+	double x = cx(a, i0);
+	double r = p->b.via_dia / 2;
+	long dj = (long)ceil((r / UM) / PITCH);
+	int got = 0;
+
+	if (a->pour[k]) {
+		return a->pour[k] == 2;
+	}
+	for (size_t i = 0; i < a->npours && !got; i++) {
+		got = (long)j0 >= dj && (long)j0 + dj < (long)a->H &&
+		      in_row(pour_row(a, i, j0), x, r) &&
+		      in_row(pour_row(a, i, j0 - (size_t)dj), x, 0) &&
+		      in_row(pour_row(a, i, j0 + (size_t)dj), x, 0);
+	}
+	got = got && via_fits(a, k);
+	a->pour[k] = got ? 2 : 1;
+	return got;
+}
+
+// The distance from each coarse cell, CS cells a side, to the nearest
+// goal, in mm, octile; less a coarse cell's diagonal, so never more
+// than the way.
+#define CS 20
+
+static void distances(struct lat *a)
+{
+	size_t LC = a->W * a->H;
+	size_t W = (a->W / CS) + 1;
+	size_t H = (a->H / CS) + 1;
+	const float s = (float)(CS * PITCH * UM);
+	const float d = (float)(CS * PITCH * UM * M_SQRT2);
+
+	for (size_t k = 0; k < W * H; k++) {
+		a->dt[k] = 1e30f;
+	}
+	for (size_t m = 0; m < a->L; m++) {
+		for (size_t k = 0; k < LC; k++) {
+			if (a->goal[(m * LC) + k]) {
+				a->dt[((k / a->W / CS) * W) + ((k % a->W) / CS)] =
+					0;
+			}
+		}
+	}
+	for (size_t j = 0; j < H; j++) {
+		for (size_t i = 0; i < W; i++) {
+			float *v = &a->dt[(j * W) + i];
+
+			if (i > 0) {
+				*v = fminf(*v, v[-1] + s);
+			}
+			if (j > 0) {
+				*v = fminf(*v, v[-(long)W] + s);
+				if (i > 0) {
+					*v = fminf(*v, v[-(long)W - 1] + d);
+				}
+				if (i + 1 < W) {
+					*v = fminf(*v, v[-(long)W + 1] + d);
+				}
+			}
+		}
+	}
+	for (size_t j = H; j-- > 0;) {
+		for (size_t i = W; i-- > 0;) {
+			float *v = &a->dt[(j * W) + i];
+
+			if (i + 1 < W) {
+				*v = fminf(*v, v[1] + s);
+			}
+			if (j + 1 < H) {
+				*v = fminf(*v, v[W] + s);
+				if (i + 1 < W) {
+					*v = fminf(*v, v[W + 1] + d);
+				}
+				if (i > 0) {
+					*v = fminf(*v, v[W - 1] + d);
+				}
+			}
+		}
+	}
+	for (size_t k = 0; k < W * H; k++) {
+		a->dt[k] = a->dt[k] > 1e29f ? 0 : fmaxf(a->dt[k] - d, 0);
+	}
+}
+
+// The heuristic of cell k.
+static float h_of(const struct lat *a, size_t k)
+{
+	size_t W = (a->W / CS) + 1;
+
+	return a->dt[((k / a->W / CS) * W) + ((k % a->W) / CS)];
+}
+
+// ---- The search
+
+struct heap {
+	struct node {
+		float f;
+		uint32_t s;
+	} *v;
+	size_t n, cap;
+};
+
+static void push(struct heap *h, float f, size_t s)
+{
+	size_t i = h->n++;
+
+	if (h->n > h->cap) {
+		h->cap = h->cap ? 2 * h->cap : 1024;
+		h->v = realloc(h->v, h->cap * sizeof *h->v);
+		if (!h->v) {
+			pcb_die("pnr: out of memory");
+		}
+	}
+	while (i > 0 && h->v[(i - 1) / 2].f > f) {
+		h->v[i] = h->v[(i - 1) / 2];
+		i = (i - 1) / 2;
+	}
+	h->v[i].f = f;
+	h->v[i].s = (uint32_t)s;
+}
+
+static struct node pop(struct heap *h)
+{
+	struct node top = h->v[0];
+	struct node last = h->v[--h->n];
+	size_t i = 0;
+
+	for (;;) {
+		size_t c = (2 * i) + 1;
+
+		if (c >= h->n) {
+			break;
+		}
+		if (c + 1 < h->n && h->v[c + 1].f < h->v[c].f) {
+			c++;
+		}
+		if (h->v[c].f >= last.f) {
+			break;
+		}
+		h->v[i] = h->v[c];
+		i = c;
+	}
+	if (h->n) {
+		h->v[i] = last;
+	}
+	return top;
+}
+
+// A way found: its points (um) and layers, a via where the layer
+// changes; and how it ends: on a pad's middle through the ray, inside
+// copper, or on a via into a pour.
+struct way {
+	long *xy;
+	int *layer;
+	double *wd; // Of each point, the width of the run that ends there.
+	size_t n;
+	int via_end;
+};
+
+static void way_add(struct way *w, long x, long y, int l, double wd)
+{
+	if (w->n && w->xy[(2 * w->n) - 2] == x && w->xy[(2 * w->n) - 1] == y &&
+	    w->layer[w->n - 1] == l) {
+		return;
+	}
+	w->xy = pcb_grow(w->xy, (2 * w->n) + 1, sizeof *w->xy);
+	w->layer = pcb_grow(w->layer, w->n, sizeof *w->layer);
+	w->wd = pcb_grow(w->wd, w->n, sizeof *w->wd);
+	w->xy[2 * w->n] = x;
+	w->xy[(2 * w->n) + 1] = y;
+	w->wd[w->n] = wd;
+	w->layer[w->n++] = l;
+}
+
+static void way_free(struct way *w)
+{
+	free(w->xy);
+	free(w->wd);
+	free(w->layer);
+	memset(w, 0, sizeof *w);
+}
+
+static double layer_cost(const struct lat *a, size_t l)
+{
+	if (l == 0) {
+		return 1;
+	}
+	return l + 1 == a->p->b.nlayer ? BACK_COST : INNER_COST;
+}
+
+// Whether a run of the search's net and width from (ax, ay) to (bx, by)
+// on layer l keeps every rule exactly; where not into at.
+static int run_fits(struct lat *a, int l, double ax, double ay, double bx,
+		    double by, double wd, double at[2])
+{
+	struct pcb_item s;
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.net = a->net;
+	s.layer = l;
+	s.ax = ax;
+	s.ay = ay;
+	s.bx = bx;
+	s.by = by;
+	s.r = wd / 2;
+	s.track = SIZE_MAX;
+	pcb_item_box(&s);
+	return fits(a->p, &a->qy, &s, SLACK, a->nohints, at);
+}
+
+// The ray of the search whose cells hold cell k of layer l, or nray.
+static size_t ray_at(const struct lat *a, size_t k, int l)
+{
+	long x = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
+	long y = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
+
+	for (size_t i = 0; i < a->nray; i++) {
+		const struct ray *r = &a->ray[i];
+		struct pcb_spot s = pcb_spot_of(&a->p->cu, r->item);
+		long mx = um(s.x);
+		long my = um(s.y);
+
+		if (r->layer != l) {
+			continue;
+		}
+		if ((r->dir == 0 && y == r->fix && x > mx) ||
+		    (r->dir == 4 && y == r->fix && x < mx) ||
+		    (r->dir == 2 && x == r->fix && y > my) ||
+		    (r->dir == 6 && x == r->fix && y < my)) {
+			return i;
+		}
+	}
+	return a->nray;
+}
+
+// Ends the way at cell k of layer l on ray r: a run at 45 degrees onto
+// the pad's axis, if off it, and in to its middle.  Whether the runs fit.
+static int ray_end(struct lat *a, size_t k, int l, size_t r, double wd,
+		   struct way *w)
+{
+	const struct ray *y = &a->ray[r];
+	struct pcb_spot s = pcb_spot_of(&a->p->cu, y->item);
+	long mx = um(s.x);
+	long my = um(s.y);
+	long qx = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
+	long qy = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
+	long e = labs(y->e);
+	long px = qx;
+	long py = qy;
+	double at[2];
+
+	if (y->dir == 0 || y->dir == 4) {
+		py = my;
+		px = qx + (y->dir == 0 ? -e : e);
+	} else {
+		px = mx;
+		py = qy + (y->dir == 2 ? -e : e);
+	}
+	if ((double)(labs(y->dir == 0 || y->dir == 4 ? qx - mx : qy - my) - e) *
+			    UM -
+		    ((y->dir == 0 || y->dir == 4 ? s.w : s.h) / 2) <
+	    wd - 1e-9) {
+		return 0; // Straight past the pad's edge by its width.
+	}
+	if (wd < a->w - 1e-9 &&
+	    (double)(labs(y->dir == 0 || y->dir == 4 ? qx - mx : qy - my) + e) *
+				    UM -
+			    ((y->dir == 0 || y->dir == 4 ? s.w : s.h) / 2) >
+		    a->p->b.neck) {
+		return 0; // A neck no longer than rule neck.
+	}
+	if (e && !run_fits(a, l, (double)qx * UM, (double)qy * UM,
+			   (double)px * UM, (double)py * UM, wd, at)) {
+		return 0;
+	}
+	if (!run_fits(a, l, (double)px * UM, (double)py * UM, (double)mx * UM,
+		      (double)my * UM, wd, at)) {
+		return 0;
+	}
+	way_add(w, px, py, l, wd);
+	way_add(w, mx, my, l, wd);
+	return 1;
+}
+
+// The cell of point (x, y) um of the lattice, or SIZE_MAX.
+static size_t cell_at(const struct lat *a, long x, long y)
+{
+	long i = 0;
+	long j = 0;
+
+	if ((x - a->ax) % PITCH || (y - a->ay) % PITCH) {
+		return SIZE_MAX;
+	}
+	i = ((x - a->ax) / PITCH) - a->i0;
+	j = ((y - a->ay) / PITCH) - a->j0;
+	if (i < 0 || j < 0 || i >= (long)a->W || j >= (long)a->H) {
+		return SIZE_MAX;
+	}
+	return ((size_t)j * a->W) + (size_t)i;
+}
+
+// Whether layer m may hold a run at cell k: the layer hint's layer, or
+// near an end.
+static int layer_ok(const struct lat *a, size_t m, size_t k, double sx,
+		    double sy)
+{
+	if (a->layer < 0 || (int)m == a->layer) {
+		return 1;
+	}
+	return hypot(cx(a, k % a->W) - sx, cy(a, k / a->W) - sy) < NEAR_LAYER;
+}
+
+// Whether cell k lies in the corridor of the search (all do without).
+static int in_lane(const struct lat *a, size_t k)
+{
+	size_t W = (a->W / CS) + 1;
+
+	return !a->lane || a->lane[((k / a->W / CS) * W) + ((k % a->W) / CS)];
+}
+
+// Of a large window, the corridor the fine search keeps to: a way on a
+// lattice of coarse cells, CS cells a side, each free where its middle
+// is, from the source's cell (x, y um, on layer l, -1 every one) to a
+// cell holding a goal, grown by LANE coarse cells.  None (a->lane NULL)
+// if the window is small or no coarse way is found.
+static void corridor(struct lat *a, long x, long y, int l)
+{
+	size_t W = (a->W / CS) + 1;
+	size_t H = (a->H / CS) + 1;
+	size_t C = W * H;
+	size_t LC = a->W * a->H;
+	float *g = NULL;
+	uint32_t *from = NULL;
+	uint8_t *goal = NULL;
+	struct heap h = { NULL, 0, 0 };
+	size_t src = cell_at(a, x, y);
+	size_t found = SIZE_MAX;
+
+	free(a->lane);
+	a->lane = NULL;
+	if (a->nolane || a->W * a->H < CORRIDOR_MIN || src == SIZE_MAX) {
+		return;
+	}
+	g = pcb_alloc((C * a->L + 1) * sizeof *g);
+	from = pcb_alloc((C * a->L + 1) * sizeof *from);
+	goal = pcb_alloc(C + 1);
+	for (size_t m = 0; m < a->L; m++) {
+		for (size_t k = 0; k < LC; k++) {
+			if (a->goal[(m * LC) + k]) {
+				goal[((k / a->W / CS) * W) + ((k % a->W) / CS)] =
+					1;
+			}
+		}
+	}
+	for (size_t k = 0; k < C * a->L; k++) {
+		g[k] = INFINITY;
+		from[k] = UINT32_MAX;
+	}
+	src = ((src / a->W / CS) * W) + ((src % a->W) / CS);
+	for (size_t m = 0; m < a->L; m++) {
+		if (l < 0 || (int)m == l) {
+			g[(m * C) + src] = 0;
+			push(&h, a->dt[src], (m * C) + src);
+		}
+	}
+	while (h.n && found == SIZE_MAX) {
+		struct node nd = pop(&h);
+		size_t st = nd.s;
+		size_t m = st / C;
+		size_t c = st % C;
+		size_t mid = 0;
+
+		if (nd.f > g[st] + a->dt[c] + 1e-4f) {
+			continue;
+		}
+		if (goal[c]) {
+			found = st;
+			break;
+		}
+		for (int d = 0; d < NDIR; d++) {
+			long i = (long)(c % W) + DX[d];
+			long j = (long)(c / W) + DY[d];
+			size_t n = 0;
+			size_t ci = 0;
+			size_t cj = 0;
+			float cost = 0;
+
+			if (i < 0 || j < 0 || i >= (long)W || j >= (long)H) {
+				continue;
+			}
+			n = ((size_t)j * W) + (size_t)i;
+			ci = ((size_t)i * CS) + (CS / 2);
+			cj = ((size_t)j * CS) + (CS / 2);
+			ci = ci >= a->W ? a->W - 1 : ci;
+			cj = cj >= a->H ? a->H - 1 : cj;
+			if (!goal[n] && blocked(a, m, (cj * a->W) + ci)) {
+				continue;
+			}
+			cost = g[st] + (float)(((d & 1) ? M_SQRT2 : 1) * CS *
+					       PITCH * UM * layer_cost(a, m));
+			if (cost < g[(m * C) + n]) {
+				g[(m * C) + n] = cost;
+				from[(m * C) + n] = (uint32_t)st;
+				push(&h, cost + a->dt[n], (m * C) + n);
+			}
+		}
+		mid = ((((c / W) * CS) + (CS / 2) >= a->H ?
+				a->H - 1 :
+				((c / W) * CS) + (CS / 2)) *
+		       a->W) +
+		      (((c % W) * CS) + (CS / 2) >= a->W ?
+			       a->W - 1 :
+			       ((c % W) * CS) + (CS / 2));
+		for (size_t q = 0; a->L > 1 && q < a->L; q++) {
+			float cost = g[st] + (float)VIA_COST;
+
+			if (q != m && cost < g[(q * C) + c] &&
+			    via_fits(a, mid)) {
+				g[(q * C) + c] = cost;
+				from[(q * C) + c] = (uint32_t)st;
+				push(&h, cost + a->dt[c], (q * C) + c);
+			}
+		}
+	}
+	free(h.v);
+	if (found != SIZE_MAX) {
+		a->lane = pcb_alloc(C + 1);
+		for (size_t st = found; st != UINT32_MAX; st = from[st]) {
+			size_t c = st % C;
+
+			for (long j = (long)(c / W) - LANE;
+			     j <= (long)(c / W) + LANE; j++) {
+				for (long i = (long)(c % W) - LANE;
+				     i <= (long)(c % W) + LANE; i++) {
+					if (i >= 0 && j >= 0 && i < (long)W &&
+					    j < (long)H) {
+						a->lane[((size_t)j * W) +
+							(size_t)i] = 1;
+					}
+				}
+			}
+		}
+	}
+	free(g);
+	free(from);
+	free(goal);
+}
+
+// Searches the way from pad item src to the goals; whether found, into
+// w.  Each step taken counts against the budget.
+static int search(struct lat *a, size_t src, int via_out, struct way *w)
+{
+	struct pnr *p = a->p;
+	struct pcb_spot s = pcb_spot_of(&p->cu, src);
+	size_t LC = a->W * a->H;
+	struct heap h = { NULL, 0, 0 };
+	int ways = pad_ways(&s, a->w);
+	long mx = a->ax;
+	long my = a->ay;
+	size_t found = SIZE_MAX;
+	size_t fray = SIZE_MAX;
+	double fwd = a->w; // The width the way enters a pad at.
+	long limit = a->N * 4 < 30000000 ? (long)(a->N * 4) + 100000 : 30000000;
+
+	for (size_t k = 0; k < a->N; k++) {
+		a->g[k] = INFINITY;
+		a->how[k] = HOW_NONE;
+	}
+	// The stubs out of the pad.
+	for (int d = 0; d < NDIR; d += 2) {
+		long len = stub_len(&s, d, a->w);
+
+		if (!(ways & (d == 0 || d == 4 ? 1 : 2))) {
+			continue;
+		}
+		for (size_t m = 0; m < a->L; m++) {
+			int ok = s.layer < 0 || s.layer == (int)m;
+			size_t k = SIZE_MAX;
+
+			double at[2];
+			double wd = a->w;
+
+			// At the width of the net, else a neck, as wide as
+			// fits, no longer than rule neck.
+			for (int t = 0; t < NECKS && ok; t++) {
+				long l0 = t ? stub_len(&s, d, wd) : len;
+				long l1 =
+					t ? out_len(&s, d, 0) +
+							(long)(p->b.neck / UM) :
+					    len;
+
+				wd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
+				if (t) {
+					l0 = stub_len(&s, d, wd);
+				}
+				for (long ln = l0; ln <= l1; ln += PITCH) {
+					k = cell_at(a, mx + (DX[d] * ln),
+						    my + (DY[d] * ln));
+					if (k != SIZE_MAX &&
+					    !blocked(a, m, k) &&
+					    run_fits(a, (int)m, (double)mx * UM,
+						     (double)my * UM,
+						     (double)(mx +
+							      (DX[d] * ln)) *
+							     UM,
+						     (double)(my +
+							      (DY[d] * ln)) *
+							     UM,
+						     wd, at)) {
+						len = ln;
+						break;
+					}
+					k = SIZE_MAX;
+				}
+				if (k != SIZE_MAX || (t && wd <= a->neck)) {
+					break;
+				}
+			}
+			ok = ok && k != SIZE_MAX;
+			if (!ok) {
+				continue;
+			}
+			a->stubw[((size_t)d / 2 * a->L) + m] = wd;
+			k += m * LC;
+			a->g[k] = (float)((double)len * UM * layer_cost(a, m));
+			a->how[k] =
+				(uint8_t)(HOW_STUB | d | (via_out ? 16 : 0));
+			push(&h, a->g[k] + h_of(a, k % LC), k);
+		}
+	}
+	corridor(a, mx, my, s.layer);
+	while (h.n && found == SIZE_MAX) {
+		struct node nd = pop(&h);
+		size_t st = nd.s;
+		size_t m = st / LC;
+		size_t k = st % LC;
+		int how = a->how[st];
+		int dir = how < HOW_VIA			      ? how :
+			  (how & HOW_STUB) && how != HOW_NONE ? (how & 7) :
+								-1;
+		int must_via = how != HOW_NONE && (how & HOW_STUB) &&
+			       (how & 16);
+
+		if (nd.f > a->g[st] + h_of(a, k) + 1e-4f) {
+			continue;
+		}
+		if (++p->steps > p->budget || limit-- < 0) {
+			break;
+		}
+		if (!must_via && a->goal[st] == 2) {
+			found = st;
+			break;
+		}
+		if (!must_via && a->goal[st] == 1) {
+			size_t r = ray_at(a, k, (int)m);
+			int ok = 0;
+
+			for (int t = 0; r < a->nray && t < NECKS && !ok; t++) {
+				struct way tmp = { NULL, NULL, NULL, 0, 0 };
+
+				fwd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
+				ok = ray_end(a, k, (int)m, r, fwd, &tmp);
+				way_free(&tmp);
+				if (t && fwd <= a->neck) {
+					break;
+				}
+			}
+			if (ok) {
+				found = st;
+				fray = r;
+				break;
+			}
+			a->goal[st] = 0;
+		}
+		if (!must_via && pour_goal(a, k)) {
+			found = st;
+			w->via_end = 1;
+			break;
+		}
+		for (int d = 0; d < NDIR && !must_via; d++) {
+			long i = (long)(k % a->W) + DX[d];
+			long j = (long)(k / a->W) + DY[d];
+			size_t n = 0;
+			int turn = dir < 0 ? 0 : (d - dir + NDIR) % NDIR;
+			float c = 0;
+
+			turn = turn > 4 ? NDIR - turn : turn;
+			if (turn > 2 || i < 0 || j < 0 || i >= (long)a->W ||
+			    j >= (long)a->H) {
+				continue; // No turn back, nor acute.
+			}
+			n = (m * LC) + ((size_t)j * a->W) + (size_t)i;
+			if (!in_lane(a, n % LC) || blocked(a, m, n % LC) ||
+			    !layer_ok(a, m, n % LC, s.x, s.y)) {
+				continue;
+			}
+			c = a->g[st] + (float)((((d & 1) ? M_SQRT2 : 1) *
+						PITCH * UM * layer_cost(a, m)) +
+					       (turn == 1 ? BEND45 :
+						turn == 2 ? BEND90 :
+							    0));
+			if (c < a->g[n]) {
+				a->g[n] = c;
+				a->how[n] = (uint8_t)d;
+				push(&h, c + h_of(a, n % LC), n);
+			}
+		}
+		if (how != HOW_NONE && how >= HOW_VIA && how < HOW_STUB) {
+			continue; // No via after a via.
+		}
+		if (a->L > 1 && via_fits(a, k)) {
+			for (size_t l = 0; l < a->L; l++) {
+				size_t n = (l * LC) + k;
+				float c = a->g[st] + (float)VIA_COST;
+
+				if (l == m || blocked(a, l, k) ||
+				    !layer_ok(a, l, k, s.x, s.y)) {
+					continue;
+				}
+				if (c < a->g[n]) {
+					a->g[n] = c;
+					a->how[n] = (uint8_t)(HOW_VIA + m);
+					push(&h, c + h_of(a, k), n);
+				}
+			}
+		}
+	}
+	free(h.v);
+	if (found == SIZE_MAX && a->lane) {
+		// Not in the corridor: again, in the whole window.
+		free(a->lane);
+		a->lane = NULL;
+		a->nolane = 1;
+		return -1;
+	}
+	if (found == SIZE_MAX) {
+		return 0;
+	}
+	// Back from the goal to the pad.
+	{
+		size_t st = found;
+		long *px = NULL;
+		int *pl = NULL;
+		double *pw = NULL; // The width of the run on to the next.
+		size_t n = 0;
+
+		for (;;) {
+			size_t m = st / LC;
+			size_t k = st % LC;
+			int how = a->how[st];
+			long x = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
+			long y = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
+
+			px = pcb_grow(px, (2 * n) + 1, sizeof *px);
+			pl = pcb_grow(pl, n, sizeof *pl);
+			pw = pcb_grow(pw, n, sizeof *pw);
+			px[2 * n] = x;
+			px[(2 * n) + 1] = y;
+			pw[n] = (how & HOW_STUB) ?
+					a->stubw[((size_t)(how & 7) / 2 * a->L) +
+						 m] :
+					a->w;
+			pl[n++] = (int)m;
+			if (how & HOW_STUB) {
+				px = pcb_grow(px, (2 * n) + 1, sizeof *px);
+				pl = pcb_grow(pl, n, sizeof *pl);
+				pw = pcb_grow(pw, n, sizeof *pw);
+				px[2 * n] = mx;
+				px[(2 * n) + 1] = my;
+				pw[n] = 0;
+				pl[n++] = (int)m;
+				break;
+			}
+			if (how >= HOW_VIA) {
+				st = ((size_t)(how - HOW_VIA) * LC) + k;
+			} else {
+				long i = (long)(k % a->W) - DX[how];
+				long j = (long)(k / a->W) - DY[how];
+
+				st = (m * LC) + ((size_t)j * a->W) + (size_t)i;
+			}
+		}
+		// Forward, keeping only the corners.
+		for (size_t i = n; i-- > 0;) {
+			int keep = i == 0 || i + 1 == n || pl[i] != pl[i - 1] ||
+				   pl[i] != pl[i + 1] || pw[i] != pw[i - 1];
+
+			if (!keep) {
+				long ux = px[2 * i] - px[(2 * i) + 2];
+				long uy = px[(2 * i) + 1] - px[(2 * i) + 3];
+				long vx = px[(2 * i) - 2] - px[2 * i];
+				long vy = px[(2 * i) - 1] - px[(2 * i) + 1];
+
+				keep = (ux * vy) - (uy * vx) != 0;
+			}
+			if (keep) {
+				way_add(w, px[2 * i], px[(2 * i) + 1], pl[i],
+					pw[i]);
+			}
+		}
+		free(px);
+		free(pl);
+		free(pw);
+	}
+	if (fray != SIZE_MAX &&
+	    !ray_end(a, found % LC, (int)(found / LC), fray, fwd, w)) {
+		a->goal[found] = 0;
+		return -1;
+	}
+	return 1;
+}
+
+// Whether every run and via of way w keeps the rules exactly; the place
+// of the first that does not into at, its layer into *l.
+static int way_fits(struct lat *a, const struct way *w, double at[2], int *l)
+{
+	struct pnr *p = a->p;
+
+	for (size_t i = 0; i + 1 < w->n; i++) {
+		double x0 = (double)w->xy[2 * i] * UM;
+		double y0 = (double)w->xy[(2 * i) + 1] * UM;
+		double x1 = (double)w->xy[(2 * i) + 2] * UM;
+		double y1 = (double)w->xy[(2 * i) + 3] * UM;
+
+		*l = w->layer[i];
+		if (w->layer[i] != w->layer[i + 1]) {
+			struct pcb_item v;
+
+			memset(&v, 0, sizeof v);
+			v.kind = PCB_VIA;
+			v.net = a->net;
+			v.layer = -1;
+			v.ax = v.bx = x0;
+			v.ay = v.by = y0;
+			v.r = p->b.via_dia / 2;
+			v.drill = p->b.via_drill;
+			pcb_item_box(&v);
+			*l = -1;
+			if (!fits(p, &a->qy, &v, SLACK, a->nohints, at)) {
+				at[0] = x0;
+				at[1] = y0;
+				return 0;
+			}
+			at[0] = x0;
+			at[1] = y0;
+			// Two vias of the way keep rule drillgap.
+			for (size_t j = 0; j < i; j++) {
+				if (w->layer[j] != w->layer[j + 1] &&
+				    hypot(x0 - ((double)w->xy[2 * j] * UM),
+					  y0 - ((double)w->xy[(2 * j) + 1] *
+						UM)) < p->b.via_drill +
+							       p->b.drillgap +
+							       SLACK) {
+					return 0;
+				}
+			}
+			continue;
+		}
+		if (!run_fits(a, w->layer[i], x0, y0, x1, y1, w->wd[i + 1],
+			      at)) {
+			double on[2];
+
+			(void)pcb_seg_dist(at, (const double[2]){ x0, y0 },
+					   (const double[2]){ x1, y1 }, on);
+			at[0] = on[0];
+			at[1] = on[1];
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Lays way w of net n: its tracks and vias into the board and
+// its items into piece.
+static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
+{
+	struct pcb *b = &p->b;
+	size_t i = 0;
+
+	while (i + 1 < w->n) {
+		size_t j = i;
+
+		if (w->layer[i] != w->layer[i + 1]) {
+			struct pcb_via v;
+
+			memset(&v, 0, sizeof v);
+			v.net = n;
+			v.line = ++p->lines;
+			v.x = (double)w->xy[2 * i] * UM;
+			v.y = (double)w->xy[(2 * i) + 1] * UM;
+			v.dia = b->via_dia;
+			v.drill = b->via_drill;
+			b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
+			b->via[b->nvia++] = v;
+			add_item(p, pcb_via_item(b, b->nvia - 1), piece);
+			p->dr = pcb_grow(p->dr, p->ndr, sizeof *p->dr);
+			p->dr[p->ndr].x = v.x;
+			p->dr[p->ndr].y = v.y;
+			p->dr[p->ndr].d = v.drill;
+			p->dr[p->ndr++].via = (long)b->nvia - 1;
+			i++;
+			continue;
+		}
+		while (j + 1 < w->n && w->layer[j + 1] == w->layer[i] &&
+		       (j == i || w->wd[j + 1] == w->wd[i + 1])) {
+			j++;
+		}
+		if (j > i) {
+			struct pcb_track t;
+
+			memset(&t, 0, sizeof t);
+			t.net = n;
+			t.layer = w->layer[i];
+			t.line = ++p->lines;
+			t.w = w->wd[i + 1];
+			t.n = j - i + 1;
+			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
+			for (size_t k = 0; k < t.n; k++) {
+				t.xy[2 * k] = (double)w->xy[2 * (i + k)] * UM;
+				t.xy[(2 * k) + 1] =
+					(double)w->xy[(2 * (i + k)) + 1] * UM;
+			}
+			b->track_ = pcb_grow(b->track_, b->ntrack,
+					     sizeof *b->track_);
+			b->track_[b->ntrack++] = t;
+			for (size_t k = 1; k < t.n; k++) {
+				add_item(p, pcb_seg_item(b, b->ntrack - 1, k),
+					 piece);
+			}
+		}
+		i = j;
+	}
+	if (w->via_end &&
+	    !(w->n >= 2 && w->layer[w->n - 1] != w->layer[w->n - 2])) {
+		struct pcb_via v;
+
+		memset(&v, 0, sizeof v);
+		v.net = n;
+		v.line = ++p->lines;
+		v.x = (double)w->xy[(2 * w->n) - 2] * UM;
+		v.y = (double)w->xy[(2 * w->n) - 1] * UM;
+		v.dia = b->via_dia;
+		v.drill = b->via_drill;
+		b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
+		b->via[b->nvia++] = v;
+		add_item(p, pcb_via_item(b, b->nvia - 1), piece);
+		p->dr = pcb_grow(p->dr, p->ndr, sizeof *p->dr);
+		p->dr[p->ndr].x = v.x;
+		p->dr[p->ndr].y = v.y;
+		p->dr[p->ndr].d = v.drill;
+		p->dr[p->ndr++].via = (long)b->nvia - 1;
+	}
+}
+
+static void lat_free(struct lat *a)
+{
+	free(a->blk);
+	free(a->goal);
+	free(a->pour);
+	free(a->via);
+	free(a->how);
+	free(a->dt);
+	free(a->g);
+	free(a->ray);
+	free(a->stubw);
+	free(a->lane);
+	for (size_t i = 0; a->rows && i < a->npours * a->H; i++) {
+		free(a->rows[i].x);
+	}
+	free(a->rows);
+	free(a->pours);
+	free_query(&a->qy);
+}
+
+// The nearest point of the target to (x, y), into t.
+static void nearest(const struct pnr *p, size_t target, int single, int n,
+		    double x, double y, double t[2])
+{
+	double best = HUGE_VAL;
+
+	t[0] = x;
+	t[1] = y;
+	for (size_t i = 0; i < p->nit; i++) {
+		const struct pcb_item *o = &p->it[i];
+		double at[2];
+		double d = 0;
+
+		if (o->net != n ||
+		    (single ? i != target :
+			      pnr_find(p, p->piece[i]) != target)) {
+			continue;
+		}
+		d = pcb_seg_dist((const double[2]){ x, y },
+				 (const double[2]){ o->ax, o->ay },
+				 (const double[2]){ o->bx, o->by }, at);
+		if (d < best) {
+			best = d;
+			t[0] = at[0];
+			t[1] = at[1];
+		}
+	}
+}
+
+// Tries to join pad src to the target (a piece's root, or with single a
+// pad item) in windows of growing size; whether it did.
+static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
+		    size_t target, int single, int nohints, size_t piece)
+{
+	const struct pcb *b = &p->b;
+	static const double grow[] = { 2, 6, 20, 1e9 };
+	struct pcb_spot s = pcb_spot_of(&p->cu, src);
+	double t[2];
+	int via_out = 0;
+
+	for (size_t i = 0; !nohints && i < p->nh; i++) {
+		via_out |= p->h[i].kind == H_VIA && p->h[i].npin &&
+			   pin_item(p, &p->h[i].pin[0]) == src;
+	}
+	nearest(p, target, single, c->net, s.x, s.y, t);
+	for (size_t gi = 0; gi < sizeof grow / sizeof grow[0]; gi++) {
+		struct lat a;
+		double x0 = fmax(fmin(s.x, t[0]) - grow[gi], b->board[0]);
+		double y0 = fmax(fmin(s.y, t[1]) - grow[gi], b->board[1]);
+		double x1 = fmin(fmax(s.x, t[0]) + grow[gi], b->board[2]);
+		double y1 = fmin(fmax(s.y, t[1]) + grow[gi], b->board[3]);
+		int ok = 0;
+
+		memset(&a, 0, sizeof a);
+		a.p = p;
+		a.net = c->net;
+		a.layer = nohints ? -1 : c->layer;
+		a.nohints = nohints;
+		a.w = c->width;
+		a.neck = fmin(c->width, b->net[c->net].neckmin);
+		a.stubw = pcb_alloc((4 * b->nlayer + 1) * sizeof *a.stubw);
+		a.ax = um(s.x);
+		a.ay = um(s.y);
+		a.i0 = (long)floor(((x0 / UM) - (double)a.ax) / PITCH);
+		a.j0 = (long)floor(((y0 / UM) - (double)a.ay) / PITCH);
+		a.W = (size_t)((long)ceil(((x1 / UM) - (double)a.ax) / PITCH) -
+			       a.i0 + 1);
+		a.H = (size_t)((long)ceil(((y1 / UM) - (double)a.ay) / PITCH) -
+			       a.j0 + 1);
+		a.L = b->nlayer;
+		a.N = a.W * a.H * a.L;
+		a.target = target;
+		a.single = single;
+		a.blk = pcb_alloc(a.N + 1);
+		a.goal = pcb_alloc(a.N + 1);
+		a.pour = pcb_alloc((a.W * a.H) + 1);
+		a.how = pcb_alloc(a.N + 1);
+		a.via = pcb_alloc((a.W * a.H) + 1);
+		a.dt = pcb_alloc((((a.W / CS) + 2) * ((a.H / CS) + 2)) *
+				 sizeof *a.dt);
+		a.g = pcb_alloc((a.N + 1) * sizeof *a.g);
+		goals(&a);
+		distances(&a);
+		for (int k = 0; k < TRIES && !ok; k++) {
+			struct way w = { NULL, NULL, NULL, 0, 0 };
+			int r = search(&a, src, via_out, &w);
+			double at[2];
+			int l = 0;
+
+			if (r == 0) {
+				way_free(&w);
+				break;
+			}
+			if (r < 0) {
+				way_free(&w);
+				continue;
+			}
+			if (way_fits(&a, &w, at, &l)) {
+				lay(p, &w, c->net, piece);
+				ok = 1;
+			} else {
+				// Blocked where it failed, and again.
+				for (size_t m = 0; m < a.L; m++) {
+					if (l < 0 || (int)m == l) {
+						long cc[4];
+
+						if (cells_of(&a, at[0] - 0.1,
+							     at[1] - 0.1,
+							     at[0] + 0.1,
+							     at[1] + 0.1, cc)) {
+							for (long jj = cc[1];
+							     jj <= cc[3];
+							     jj++) {
+								for (long ii =
+									     cc[0];
+								     ii <=
+								     cc[2];
+								     ii++) {
+									size_t q =
+										((size_t)jj *
+										 a.W) +
+										(size_t)ii;
+
+									a.blk[(m *
+									       a.W *
+									       a.H) +
+									      q] =
+										2;
+									if (l <
+									    0) {
+										a.via[q] =
+											2;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			way_free(&w);
+		}
+		lat_free(&a);
+		if (ok) {
+			return 1;
+		}
+		if (x0 <= b->board[0] && y0 <= b->board[1] &&
+		    x1 >= b->board[2] && y1 >= b->board[3]) {
+			break;
+		}
+	}
+	return 0;
+}
+
+// The pad of piece a of net n nearest the copper of piece c, or SIZE_MAX.
+static size_t pad_near(const struct pnr *p, int n, size_t a, size_t c)
+{
+	double best = HUGE_VAL;
+	size_t got = SIZE_MAX;
+
+	for (size_t i = 0; i < p->nit; i++) {
+		if (p->it[i].net != n || p->it[i].kind != PCB_PAD ||
+		    pnr_find(p, p->piece[i]) != a) {
+			continue;
+		}
+		for (size_t j = 0; j < p->nit; j++) {
+			double d = 0;
+
+			if (p->it[j].net != n ||
+			    pnr_find(p, p->piece[j]) != c) {
+				continue;
+			}
+			d = item_dist(&p->it[i], &p->it[j]);
+			if (d < best) {
+				best = d;
+				got = i;
+			}
+		}
+	}
+	return got;
+}
+
+// Joins a decoupling capacitor's pad to its pin by a track from the
+// middle of the one to the middle of the other, no longer than its
+// most: straight, else by a run along x or y and one at 45 degrees,
+// else at a right angle; whether it did.
+static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
+{
+	const struct pcb_item *x = &p->it[c->from];
+	const struct pcb_item *y = &p->it[c->to];
+	struct pcb_spot sa = pcb_spot_of(&p->cu, c->from);
+	struct pcb_spot sc = pcb_spot_of(&p->cu, c->to);
+	long ax = um(sa.x);
+	long ay = um(sa.y);
+	long tx = um(sc.x);
+	long ty = um(sc.y);
+	long dx = tx - ax;
+	long dy = ty - ay;
+	long ux = dx < 0 ? -1 : 1;
+	long uy = dy < 0 ? -1 : 1;
+	long d = labs(dx) < labs(dy) ? labs(dx) : labs(dy);
+	// Corners of the ways tried, in turn; none for straight.
+	const long mid[5][2] = {
+		{ LONG_MIN, 0 },
+		{ tx - (ux * d), ty - (uy * d) },
+		{ ax + (ux * d), ay + (uy * d) },
+		{ tx, ay },
+		{ ax, ty },
+	};
+	int l = x->layer >= 0 ? x->layer : y->layer >= 0 ? y->layer : 0;
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+	int ok = 0;
+
+	if ((x->layer >= 0 && y->layer >= 0 && x->layer != y->layer) ||
+	    hypot((double)dx, (double)dy) * UM > c->most) {
+		return 0;
+	}
+	for (int k = 0; k < 5 && !ok; k++) {
+		struct way w = { NULL, NULL, NULL, 0, 0 };
+		double len = 0;
+
+		way_add(&w, ax, ay, l, 0);
+		if (mid[k][0] != LONG_MIN) {
+			way_add(&w, mid[k][0], mid[k][1], l, c->width);
+		}
+		way_add(&w, tx, ty, l, c->width);
+		ok = 1;
+		for (size_t i = 0; i + 1 < w.n && ok; i++) {
+			struct pcb_item t;
+			double at[2];
+
+			memset(&t, 0, sizeof t);
+			t.kind = PCB_SEG;
+			t.net = c->net;
+			t.layer = l;
+			t.ax = (double)w.xy[2 * i] * UM;
+			t.ay = (double)w.xy[(2 * i) + 1] * UM;
+			t.bx = (double)w.xy[(2 * i) + 2] * UM;
+			t.by = (double)w.xy[(2 * i) + 3] * UM;
+			t.r = c->width / 2;
+			t.track = SIZE_MAX;
+			pcb_item_box(&t);
+			len += hypot(t.bx - t.ax, t.by - t.ay);
+			ok = fits(p, &qy, &t, SLACK, 0, at);
+		}
+		ok = ok && len <= c->most && w.n >= 2;
+		if (ok) {
+			lay(p, &w, c->net, piece);
+		}
+		way_free(&w);
+	}
+	free_query(&qy);
+	return ok;
+}
+
+int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
+{
+	size_t ra = pnr_find(p, p->piece[c->from]);
+	size_t rc = c->to != SIZE_MAX ? pnr_find(p, p->piece[c->to]) :
+					pnr_find(p, c->c);
+	size_t other = SIZE_MAX;
+
+	if (ra == rc) {
+		return 1;
+	}
+	if (c->decap && decap_join(p, c, ra)) {
+		p->up[rc] = ra;
+		return 1;
+	}
+	if (c->to != SIZE_MAX) {
+		if (try_join(p, c, c->from, c->to, 1, nohints, ra) ||
+		    try_join(p, c, c->to, c->from, 1, nohints, ra)) {
+			p->up[rc] = ra;
+			return 1;
+		}
+		return 0;
+	}
+	if (try_join(p, c, c->from, rc, 0, nohints, ra)) {
+		p->up[rc] = ra;
+		return 1;
+	}
+	other = pad_near(p, c->net, rc, ra);
+	if (other != SIZE_MAX && try_join(p, c, other, ra, 0, nohints, rc)) {
+		p->up[ra] = rc;
+		return 1;
+	}
+	return 0;
+}
+
+// ---- Placing
+
+// Whether an overlap statement lets the courtyards of q and o overlap.
+static int overlap_ok(const struct pcb *b, size_t q, size_t o)
+{
+	for (size_t i = 0; i < b->noverlap; i++) {
+		const struct pcb_overlap *v = &b->overlap[i];
+
+		if ((v->a == q && v->c == o) || (v->a == o && v->c == q)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pnr_part_fits(struct pnr *p, size_t q)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_part *pt = &b->part[q];
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+	int ok = 1;
+
+	for (size_t i = 0; !pt->overedge && i < pcb_ncourt(pt); i++) {
+		struct fp_court c = pcb_court_piece(pt, i);
+		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
+		double d = c.round ? pcb_edge_dist(b, 0, s, c.v[2], NULL) :
+				     pcb_edge_dist(b, 1, c.v, 0, NULL);
+
+		if (d < 1e-6) {
+			return 0;
+		}
+	}
+	for (size_t o = 0; o < b->npart; o++) {
+		const struct pcb_part *r = &b->part[o];
+
+		if (o == q || !r->placed) {
+			continue;
+		}
+		if (r->bottom == pt->bottom && !overlap_ok(b, q, o) &&
+		    pcb_courts_meet(pt, r, 1e-6)) {
+			return 0;
+		}
+		for (int k = 0; k < 2; k++) {
+			const struct pcb_part *h = k ? pt : r;
+			const struct pcb_part *x = k ? r : pt;
+
+			for (size_t m = 0; m < h->fp->npad; m++) {
+				struct pcb_disk d;
+
+				if (pcb_keepout(b, h, m, &d) &&
+				    !x->fp->nocourt &&
+				    pcb_court_dist(x, d.x, d.y) < d.r) {
+					return 0;
+				}
+			}
+			for (size_t m = 0; m < h->fp->nnpth; m++) {
+				struct pcb_disk d;
+
+				if (pcb_npth_keepout(h, m, &d) &&
+				    !x->fp->nocourt &&
+				    pcb_court_dist(x, d.x, d.y) < d.r) {
+					return 0;
+				}
+			}
+		}
+	}
+	for (size_t k = 0; ok && k < pt->fp->npad; k++) {
+		struct pcb_item x = pcb_pad_item(b, q, k);
+		double reach = p->cu.reach + 1;
+		const double c[4] = { x.box[0] - reach, x.box[1] - reach,
+				      x.box[2] + reach, x.box[3] + reach };
+		size_t n = 0;
+		double at[2];
+
+		pcb_item_box(&x);
+		if (!pt->overedge &&
+		    (x.rect ? pcb_edge_dist(b, 1, x.box, 0, NULL) :
+			      pcb_edge_dist(b, 0,
+					    (const double[4]){ x.ax, x.ay, x.bx,
+							       x.by },
+					    x.r, NULL)) < b->edge) {
+			ok = 0;
+			break;
+		}
+		n = query(p, &qy, c);
+		for (size_t i = 0; ok && i < n; i++) {
+			const struct pcb_item *o = &p->it[qy.got[i]];
+
+			if (o->kind == PCB_PAD && o->part == q) {
+				continue;
+			}
+			if (pcb_same_layer(o, &x) &&
+			    !(o->net == x.net && x.net >= 0) &&
+			    (pcb_gap(o, &x, at) < clear_of(b, o->net, x.net) ||
+			     pcb_hole_gap(o, &x) < b->holegap)) {
+				ok = 0;
+			}
+			if (ok && o->kind == PCB_PAD) {
+				for (int side = 0; side < 2 && ok; side++) {
+					struct pcb_end e = { o->part, o->pad };
+					struct pcb_end f = { q, k };
+					double box[4];
+					struct pcb_item oa;
+					struct pcb_item ob;
+
+					if (!pcb_opening(b, e, side, box) ||
+					    !pcb_opening(b, f, side, box)) {
+						continue;
+					}
+					oa = pcb_opening_item(b, o);
+					ob = pcb_opening_item(b, &x);
+					ok = pcb_gap(&oa, &ob, at) >=
+						     b->maskweb ||
+					     (o->net == x.net && x.net >= 0);
+				}
+			}
+		}
+		if (ok && x.drill > 0) {
+			struct pcb_spot s;
+
+			pcb_spot(b, pt, k, &s);
+			for (size_t i = 0; ok && i < p->ndr; i++) {
+				ok = hypot(p->dr[i].x - s.x, p->dr[i].y - s.y) -
+					     (p->dr[i].d / 2) - (s.drill / 2) >=
+				     b->drillgap;
+			}
+		}
+	}
+	free_query(&qy);
+	return ok;
+}

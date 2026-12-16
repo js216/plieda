@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// pnr.h -- Place the unplaced parts of a board and join its open nets
+// Copyright (c) 2026 Jakob Kastelic
+
+// The run of pnr(1): the board in memory, the hints of pnrhint(5), and
+// the copper pnr lays.
+
+#ifndef PNR_H
+#define PNR_H
+
+#include "pcbcopper.h"
+#include "pcbsrc.h"
+#include <stdint.h>
+
+// The statements of the hints (pnrhint(5)).
+enum { H_NEAR, H_SKIP, H_FIRST, H_CHAIN, H_LAYER, H_WIDTH, H_VIA, H_KEEPOUT };
+
+// A pin a hint names, as found: its part, the pad (the first of the
+// pin's name), and its net (-1 for none).
+struct pnr_pin {
+	size_t part, pad;
+	int net;
+};
+
+// A hint: its kind and line, its words; and as resolved: its pins, the
+// part (near), a layer (-1 for all), numbers (near's gap, rot, way and
+// side; a width; a box), and whether it was used to keep a way shut.
+struct pnr_hint {
+	int kind, line;
+	char **w;
+	int n;
+	struct pnr_pin *pin;
+	size_t npin;
+	size_t part, thing;
+	int thing_pin, way, rot, bottom, layer;
+	double gap, width, box[4];
+};
+
+// A connection to make: of net, from piece a (its pad from) to piece c;
+// its order (first, decap, then by length), its width and layer (-1 any)
+// if a hint says, the hint line that set them, and whether the pad needs
+// a via of its own out of it.
+struct pnr_conn {
+	int net;
+	size_t a, c, from;
+	double len, width, most; // most: of a decap join, its longest.
+	int rank, layer, hintline, decap;
+	size_t to; // The target pad of a decap or a hint, else SIZE_MAX.
+};
+
+struct pnr {
+	struct pcb b;
+	const char *src, *out, *hints, *self;
+	char **lib;
+	size_t nlib;
+	char *text; // The source's bytes.
+	size_t len;
+	int lines; // Its lines, for the lines of the statements pnr adds.
+	struct pnr_hint *h;
+	size_t nh;
+	size_t *placed; // The parts pnr placed, in turn.
+	size_t nplaced;
+	size_t ntrack0, nvia0; // The board's own tracks and vias.
+	long budget; // Search steps left.
+	long steps; // Search steps taken.
+	int failed;
+	// The copper as joined at the start of a pass, and what pnr laid
+	// since: items, the piece of each (a node of cu), and a union-find
+	// over the nodes as pnr joins them.
+	struct pcb_copper cu;
+	struct pcb_item *it;
+	size_t nit;
+	size_t *piece;
+	size_t *up;
+	size_t nnode;
+	// A grid of buckets over the board, BUCKET mm, of the items in each.
+	double gx, gy;
+	size_t gw, gh;
+	size_t **bk;
+	size_t *nbk, *capbk;
+	struct pcb_drill *dr; // The drills of the board, then pnr's vias.
+	size_t ndr;
+	struct pcb_rulearea *ra;
+	size_t nra;
+	// The spokes of the thermals: segment, half width, layer, net.
+	struct pnr_spoke {
+		double xy[4], r;
+		int layer, net;
+	} *sp;
+	size_t nsp;
+	// The spokes in each bucket of the grid, a stamp of each spoke for a
+	// query, and the last stamp.
+	size_t **sbk, *nsbk;
+	uint32_t *sstamp, smark;
+	size_t *sgot, nsgot; // The spokes a query found, and room.
+	// The unplated holes (keep 0) and the keep-outs of screw holes, of
+	// an unplated hole (keep 1) or a pad's (keep 2, of the pad's net).
+	struct pnr_disk {
+		double x, y, r;
+		int keep, net;
+	} *dk;
+	size_t ndk;
+};
+
+// pnr.c
+void pnr_say(const char *fmt, ...);
+// The hint line of hint i of the keepouts, and whether it holds a
+// track of net n on layer l at the point (x, y), grown by r.
+int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
+		   double y, double r);
+
+// pnrroute.c
+// Starts the pass: the copper joined, the items, buckets and drills.
+void pnr_begin(struct pnr *p);
+void pnr_end(struct pnr *p);
+// The connections to make now, their number into *n.
+struct pnr_conn *pnr_conns(struct pnr *p, size_t *n);
+// Lays connection c; whether it did.  With nohints, keepout and layer
+// hints are not heeded.
+int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints);
+// Of a new track or via: the root of the piece of node i.
+size_t pnr_find(const struct pnr *p, size_t i);
+// Whether the courtyard, pads and holes of part q, placed, clear what
+// stands (place).
+int pnr_part_fits(struct pnr *p, size_t q);
+
+#endif
