@@ -11,7 +11,8 @@
 // record for each net of a voltage; a pin record
 // for each pin on no net, nc if an nc mark says so, and for each number
 // a pin table has nc; a group record for each group in the order of
-// layout, then board, and a rev record of the pages' Rev; a layout
+// layout, then board, a rev record of the pages' Rev and a title
+// record for each other field the title blocks agree on; a layout
 // record for each layout note, then a note record for each note and a
 // text record for each text; and a require record of the fields the
 // source requires.  Parts and pins are sorted by designator and number,
@@ -188,6 +189,45 @@ static void write_lone(const struct sch_part *q)
 	}
 }
 
+// The text of page pg's field key (the last said), NULL if none.
+static const char *page_field(const struct sch_page *pg, const char *key)
+{
+	const char *t = NULL;
+
+	for (size_t i = 0; i < pg->nfield; i++) {
+		if (!strcmp(pg->field[i].key, key)) {
+			t = pg->field[i].text;
+		}
+	}
+	return t;
+}
+
+// Writes a title record for each field of the title blocks but Rev
+// that every page has, with the same text.
+static void write_titles(const struct sch *s)
+{
+	const struct sch_page *first = s->npage ? &s->page[0] : NULL;
+
+	for (size_t i = 0; first && i < first->nfield; i++) {
+		const char *key = first->field[i].key;
+		const char *t = page_field(first, key);
+		size_t k = 1;
+
+		if (!strcmp(key, "Rev") || t != first->field[i].text) {
+			continue; // Rev's own record; a key said again later.
+		}
+		while (k < s->npage && page_field(&s->page[k], key) &&
+		       !strcmp(page_field(&s->page[k], key), t)) {
+			k++;
+		}
+		if (k == s->npage) {
+			printf("title ");
+			field_put(stdout, key);
+			printf(" %s\n", t);
+		}
+	}
+}
+
 // Writes a group record for each group of the parts on the board, in
 // the order of layout, then that of board.
 static void write_groups(const struct sch *s)
@@ -252,6 +292,7 @@ int main(int argc, char **argv)
 	if (rev) {
 		printf("rev %s\n", rev);
 	}
+	write_titles(&s);
 	faults += s.nfault > before;
 	for (size_t m = 0; m < s.nmark; m++) {
 		if (s.mark[m].kind == SCH_LAYOUT) {

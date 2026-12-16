@@ -907,6 +907,29 @@ static void netlist_class(struct pcb *b, char **w)
 	b->klass[b->nclass++] = c;
 }
 
+// Reads a title record of the netlist of the path, at line at, past its
+// first word: KEY, escaped, and TEXT to the end of the line.
+static void netlist_title(struct pcb *b, const char *path, int at,
+			  const char *rec)
+{
+	size_t n = strcspn(rec, " \t\r\n");
+	char *key = pcb_alloc(n + 1);
+	const char *text = rec + n + (rec[n] == ' ' || rec[n] == '\t');
+
+	memcpy(key, rec, n);
+	key[n] = 0;
+	if (!n || !field_unput(key)) {
+		pcb_fault(b, path, at, "a bad title record");
+		free(key);
+		return;
+	}
+	b->title = pcb_grow(b->title, (2 * b->ntitle) + 1, sizeof *b->title);
+	b->title[2 * b->ntitle] = key;
+	b->title[(2 * b->ntitle) + 1] = pcb_strdup(text);
+	b->title[(2 * b->ntitle) + 1][strcspn(text, "\r\n")] = 0;
+	b->ntitle++;
+}
+
 // Reads the netlist of the path, named at line of the source: its parts
 // and nets, the pins of each net into (*pins)[net] and those of no net
 // into (*pins)[nnet].
@@ -932,6 +955,8 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 			free(b->rev);
 			b->rev = pcb_strdup(buf + 4);
 			b->rev[strcspn(b->rev, "\r\n")] = 0;
+		} else if (!strncmp(buf, "title ", 6)) {
+			netlist_title(b, path, at + 1, buf + 6);
 		}
 		w = (char **)pcb_alloc(room * sizeof *w);
 		n = split(buf, w, (int)room, 0);
@@ -1697,38 +1722,75 @@ static void st_overlap(struct pcb *b, const struct stmt *st)
 	}
 }
 
-#define REV_REF "$Rev" // In a text, the netlist's rev.
+// The text of the netlist's title field of key, its first len bytes,
+// Rev its rev record; NULL if it has none.
+static const char *title_of(const struct pcb *b, const char *key, size_t len)
+{
+	if (len == strlen("Rev") && !strncmp(key, "Rev", len)) {
+		return b->rev;
+	}
+	for (size_t i = 0; i < b->ntitle; i++) {
+		if (strlen(b->title[2 * i]) == len &&
+		    !strncmp(b->title[2 * i], key, len)) {
+			return b->title[(2 * i) + 1];
+		}
+	}
+	return NULL;
+}
 
-// A copy of s, each $Rev the netlist's rev; with none, a fault of st.
-static char *with_rev(struct pcb *b, const struct stmt *st, const char *s)
+// The length of the key of a $KEY at s: a letter, then letters, digits
+// and _; 0 if s holds none.
+static size_t key_len(const char *s)
 {
 	size_t n = 0;
-	size_t len = strlen(REV_REF);
+
+	if (s[0] != '$' || !isalpha((unsigned char)s[1])) {
+		return 0;
+	}
+	while (isalnum((unsigned char)s[n + 1]) || s[n + 1] == '_') {
+		n++;
+	}
+	return n;
+}
+
+// A copy of s, each $KEY the netlist's title field KEY ($Rev its rev);
+// for a KEY it has not, a fault of st, the $KEY left as it is.
+static char *with_titles(struct pcb *b, const struct stmt *st, const char *s)
+{
+	size_t room = 1;
 	char *t = NULL;
 	char *e = NULL;
 
-	for (const char *a = strstr(s, REV_REF); a;
-	     a = strstr(a + len, REV_REF)) {
-		n++;
-	}
-	if (!n || !b->rev) {
-		if (n) {
+	for (const char *a = s; *a;) {
+		size_t n = key_len(a);
+		const char *v = n ? title_of(b, a + 1, n) : NULL;
+
+		if (n && !v) {
+			int rev = n == strlen("Rev") &&
+				  !strncmp(a + 1, "Rev", n);
+
 			pcb_fault(b, NULL, st->line,
-				  "text: %s, but the netlist has no rev",
-				  REV_REF);
+				  "text: $%.*s, but the netlist has no %s%.*s",
+				  (int)n, a + 1, rev ? "rev" : "title ",
+				  rev ? 0 : (int)n, a + 1);
 		}
-		return pcb_strdup(s);
+		room += v ? strlen(v) : n ? n + 1 : 1;
+		a += n ? n + 1 : 1;
 	}
-	t = pcb_alloc(strlen(s) + (n * strlen(b->rev)) + 1);
+	t = pcb_alloc(room);
 	e = t;
 	for (const char *a = s; *a;) {
-		if (!strncmp(a, REV_REF, len)) {
-			strcpy(e, b->rev);
-			e += strlen(b->rev);
-			a += len;
+		size_t n = key_len(a);
+		const char *v = n ? title_of(b, a + 1, n) : NULL;
+
+		if (v) {
+			strcpy(e, v);
+			e += strlen(v);
 		} else {
-			*e++ = *a++;
+			memcpy(e, a, n ? n + 1 : 1);
+			e += n ? n + 1 : 1;
 		}
+		a += n ? n + 1 : 1;
 	}
 	*e = 0;
 	return t;
@@ -1755,7 +1817,7 @@ static void st_text(struct pcb *b, const struct stmt *st)
 		}
 	}
 	rest(b, st, i);
-	t.text = with_rev(b, st, st->w[3]);
+	t.text = with_titles(b, st, st->w[3]);
 	b->label = pcb_grow(b->label, b->nlabel, sizeof *b->label);
 	b->label[b->nlabel++] = t;
 }
@@ -2104,6 +2166,10 @@ void pcb_free(struct pcb *b)
 	free(b->silk);
 	free(b->label);
 	free(b->rev);
+	for (size_t i = 0; i < 2 * b->ntitle; i++) {
+		free(b->title[i]);
+	}
+	free((void *)b->title);
 	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);

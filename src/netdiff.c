@@ -514,6 +514,8 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 		} else if ((!strcmp(w[0], "group") || !strcmp(w[0], "rev")) &&
 			   n >= 2) {
 			// The groups and the revision: the board's.
+		} else if (!strcmp(w[0], "title") && n >= 2) {
+			// A field of the title blocks: the board's.
 		} else {
 			fail("bad record", l->file, ln);
 		}

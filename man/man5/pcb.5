@@ -313,9 +313,10 @@ legs the track's width, would fit so.
 .SS Silkscreen
 text writes TEXT on the top silkscreen (bottom: the bottom's,
 mirrored), its middle at X Y, its capitals H high (rule silktext),
-turned R, each $Rev in it the netlist's rev, the board's revision (a
-fault of the source where the netlist has none); silk draws a line W wide (rule silkwidth) through the
-points.
+turned R; each $KEY in it, KEY a letter then letters, digits and _,
+is the netlist's title record KEY ($Rev its rev record, the board's
+revision), a fault of the source where the netlist has none.
+silk draws a line W wide (rule silkwidth) through the points.
 .IR pcbgerber (1)
 cuts the silkscreen rule silkgap clear of each mask opening and
 unplated hole;

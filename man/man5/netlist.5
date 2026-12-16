@@ -18,6 +18,7 @@ volt NAME V
 pin REF.PIN nc|\-
 group GROUP
 rev TEXT
+title KEY TEXT
 layout GROUP TEXT
 note GROUP TEXT
 text TEXT
@@ -100,6 +101,11 @@ A rev record, after them, is the board's revision, text to the end of
 the line (a board text's $Rev,
 .IR pcb (5));
 a schematic of no revision has none.
+Title records, after it, are the other fields of the title blocks of
+.IR sch (5)
+that every page has with the same TEXT, in the order of the first
+page: KEY escaped as a field's NAME, then TEXT to the end of the line
+(a board text's $KEY).
 Layout records come next: each a layout note of the schematic, a brief
 for the layout of the board, by the full path of its group (\- for
 none), text to the end of the line; after them note records, each a
@@ -117,6 +123,7 @@ net ch1.gain.amp.in- R401.1 U401.2
 group ch1.gain
 group board
 rev A
+title Date 14 Dec 2026
 layout ch1.gain the feedback resistor at the inverting input
 note ch1.gain a gain of 2, 10 MHz wide
 require mpn
