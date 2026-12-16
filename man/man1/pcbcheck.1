@@ -48,11 +48,12 @@ net (pads of a net tie's tie record excepted,
 copper of two nets nearer than their clearance (rule clearance, or a
 class's larger one), or than rule holegap from the wall of a plated
 hole of the other; any copper within rule holegap of an unplated hole;
-copper within rule edge of the outline or a cutout (but pads of a part
+copper within rule edge of the outline or a cutout, and copper past
+the outline or in a cutout, told as past the edge (but pads of a part
 overedge).
-Pads of one part are the footprint's, never checked against each
-other; but a pin of a net tie's tie record must be on a net, and not on
-another tied pin's.
+Pads of one part on two nets are checked against each other as any
+copper (but the pads of a net tie's tie record); a pin of a net tie's
+tie record must be on a net, and not on another tied pin's.
 .TP
 .B Nets
 pads of a net no copper joins to the rest of it, each piece told by
@@ -60,7 +61,27 @@ its first pad, but the piece of the most pads (pads of one pin are one
 only where the footprint's joined record says so; a piece that only a
 graze would join told at the graze, and named with it); a track or via
 joining none of its net's pads; a track end on no other copper; a
-track narrower than its net's class width, else rule trackmin.
+track narrower than its net's width but no neck, or narrower than rule
+trackmin or its net's min
+.RI ( pcb (5),
+Widths).
+.TP
+.B Shape
+a run askew; a track leaving a pad off its axis, or turning nearer the
+pad's edge than its width
+.RI ( pcb (5),
+Shape), but in the join of a decoupling capacitor to its pin, a note.
+.TP
+.B Decoupling
+a decoupling capacitor whose supply pad reaches the pin it decouples
+by more copper than rule decap or its decap statement allows, or only
+through a pour or plane, or by none
+.RI ( pcb (5),
+Decoupling); a test point under, or within rule probe of, the
+courtyard of a part of its side that is not flat; on a board with
+inner layers, a track of a rail running more than rule railtrack off
+its pours, or a rail of many or far pads with no pour; a small part of
+two pins heated unevenly.
 .TP
 .B Holes and mask
 a via or plated hole drilled under rule drill, its ring under rule
@@ -81,7 +102,9 @@ two courtyards of one side overlapping (but of two parts an overlap
 statement names); a courtyard past the edge (but
 of a part overedge); a courtyard of another part, a via, or a track on
 the top or bottom of another net, in the keep-out of a screw hole; a
-track or via in a footprint's keepout area forbidding it.
+track or via in a footprint's keepout area forbidding it (but a
+track's way in to its own pad,
+.IR pcbfp (5)).
 .TP
 .B Silkscreen
 a line narrower than rule silkwidth; a designator or text lower than
@@ -94,6 +117,16 @@ off the board (but of a part overedge), within rule silkgap of a mask
 opening or an unplated hole, under a designator or text of its side,
 or narrower than rule silkwidth, longer than twice the rule's width,
 with about how wide and how long.
+.SS Notes
+Notes are not faults: FILE:LINE: note: WORDS at X Y, of a track
+.RI ( pcb (5),
+Shape): a turn at an acute angle, an acid trap; a run under 0.05 mm
+long; a jog that a way round fits; a right angle that a cut at 45
+degrees fits; a break of shape in the join of a decoupling capacitor
+to its pin.
+Of a decoupling capacitor: farther from its pin than its own length;
+a series part (two pins, the other on neither of its nets) reached
+first along its supply's copper from the pin.
 .SS Warnings
 Warnings are not faults: FILE:LINE: warning: and a text of the
 silkscreen drawn with ?, a designator at the line of the netlist

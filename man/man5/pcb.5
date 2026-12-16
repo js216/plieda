@@ -23,6 +23,8 @@ layers N
 rule NAME VALUE
 rule via DIA DRILL
 class CLASS [width W] [clearance D]
+width NET W [min M]
+decap CAP.PIN PIN L
 part PART FOOTPRINT X Y [rot R] [bottom] [solid] [overedge]
 ref PART X Y [size H] [rot R] [top|bottom]
 ref PART off
@@ -82,15 +84,68 @@ refsize 1.0     a designator's height where it says none
 silktext 1.0    the lowest text of the silkscreen
 silkwidth 0.15  the narrowest line of the silkscreen
 silkgap 0.15    ink to a mask opening or an unplated hole
+neck 1.0        the longest neck, out of its pad
+decap 2.5       the most copper from a decoupling capacitor
+                to the pin it decouples
+probe 1.5       a test point's pad to the courtyard of a part
+                of its side that is not flat
+railtrack 10    the most track of a rail off its pours, on a
+                board with inner layers
 .fi
 .RE
 .PP
 class gives the nets the netlist puts in CLASS (as the schematic's
 .B class
-statement, or power for a supply flag) their own track width, which
-is then both their tracks' width where a track says none and the
-narrowest they may be, and their own clearance, held where it is
-larger than rule clearance (between two nets, the larger holds).
+statement, or power for a supply flag) their own track width and their
+own clearance, held where it is larger than rule clearance (between
+two nets, the larger holds).
+width gives NET its own track width W, over its class's, and with min
+M (from rule trackmin to W) the least its tracks may be.
+.SS Widths
+A track is as wide as its statement says, else its net's width: of its
+width statement, else of its class, else rule track.
+A track of a net with a width of its own or its class's is no narrower
+than that width, but where its width statement's min allows it to M,
+and but a neck.
+A neck is a track narrower than its net's width that starts or ends in
+a pad of its net, at least rule trackmin wide (M with min M), whose
+copper out of that pad is no longer than rule neck (1.0 mm): the way
+out of a pad between its neighbours, to a via or to wider copper of
+its net.
+A track of a net with neither is no narrower than rule trackmin.
+.SS Decoupling
+A decoupling capacitor is a part of the symbol capacitor and two pins,
+one on a ground (a net whose name holds GND) and one on a supply (a
+net of class power, no ground); a load on a supply is a part of three
+pins or more with a pin on a ground, or with one pin alone on the
+supply.
+It decouples the pin a decap statement names; else the pin of a load
+on its supply nearest its middle in its own group (its name less the
+last dot and what follows), else of a part there but a capacitor, else
+of a load in the group round that, and so out, else of a load
+anywhere.
+Its supply pad reaches that pin by tracks and vias, pad middle to pad
+middle, by no more than rule decap, or by L where decap CAP.PIN PIN L
+names its supply pin and that pin (a pad's name of each part's
+footprint, both on one net; the pad of PIN nearest the capacitor);
+on one piece of a pour of their net, straight across it.
+A capacitor on a pour of its net that the pin is not on is the pour's,
+reaching no pin.
+.PP
+A test point is a part of the symbol testpoint, or of one pad and a
+designator beginning TP; a probe reaches it from the side it stands
+on, where no courtyard of a part that is not flat (a test point, or
+of contact pads alone) covers its pad or comes within rule probe of
+it.
+.PP
+On a board with inner layers a rail, a net of class power, is a pour
+or plane: no track of it runs more than rule railtrack off the pours
+and planes of its net (but one to a test point), and a rail of more
+than 6 pads, or pads farther apart than rule railtrack (test points
+aside), has one.
+A small part of two pins (each pad 1 mm2 or less, no hole) with one
+pad on a net that has a plane and the other on a net that has none is
+joined at the first by no track wider than the widest at the other.
 .SS Parts
 part puts the part of the netlist named PART (its name, as
 fp.power.r) on the board with the origin of FOOTPRINT at X Y.
@@ -134,8 +189,8 @@ its middle, on the top or bottom silkscreen; ref PART off leaves it
 off.
 A text of capital height H is (5n \- 1) H/6 wide for n characters.
 .SS Copper
-track lays copper of NET on LAYER through the points, W wide (the
-net's class width, else rule track), with round ends.
+track lays copper of NET on LAYER through the points, W wide (its
+net's width, Widths), with round ends.
 Every track says its net; copper it touches of another net is a short,
 and so caught.
 Each end of a track must lie on other copper: a pad, a via, another
@@ -186,6 +241,34 @@ fillwidth, and no zonegap is cut from it.
 Planes of one net on a layer are one copper where they overlap; planes
 of two nets are kept apart by their polygons alone.
 A plane joins its net's pads, vias and tracks as a pour does.
+.SS Shape
+Each run of a track goes along x or y or at 45 degrees to them (within
+0.001 mm).
+A track leaves and enters a pad along the pad's axis: of a long pad,
+twice as long as wide or more and not round, along its length, or
+across it, through a long side, where the pad is three times as wide
+as the track or more and the track a width in from its ends; of any
+other, a round one too, along x or y.
+The run that crosses the pad's edge goes straight on past the edge by
+the track's width before it turns, unless it ends there, or on a via
+it reaches.
+Two pads of one net may be joined by a bridge, square though it leaves
+a long pad across its length: one straight run along x or y from the
+middle of one to the middle of the other, across a gap no longer than
+either pad along the run, the track no wider than either across it.
+The join of a decoupling capacitor to the pin it decouples, a track
+from the one pad to the other, may break these, as a note.
+.PP
+These are notes, not faults: a track turning at an acute angle (its
+runs meeting at under 90 degrees, but in a pad or on a via of its net),
+an acid trap; a run under 0.05 mm long, but in a pad or on a via of its
+net; a jog, a run between two others shorter than the track is wide,
+where a way round it fits (the runs either side met at one corner, or,
+parallel, joined by one straight run square as above, keeping the
+clearance, holegap, edge and the stubs); and a corner of two runs at
+right angles (80 to 100 degrees, each at least the track's width long)
+where no other copper of its net joins it, that a cut at 45 degrees,
+legs the track's width, would fit so.
 .SS Silkscreen
 text writes TEXT on the top silkscreen (bottom: the bottom's,
 mirrored), its middle at X Y, its capitals H high (rule silktext),
