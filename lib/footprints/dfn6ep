@@ -11,3 +11,4 @@ pad 7 rect 0 0 1 1.6
 silk 0.15 -1.7 0.45 -1.7 0.9
 court -1.625 -1.075 1.625 1.075
 assembly at 0 0 rot 0
+hot 7

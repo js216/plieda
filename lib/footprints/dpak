@@ -9,3 +9,4 @@ court -1.05 -1.75 5.62 9.03
 assembly at 2.285 4.0 rot 90
 # pin 1, the input, marked by a dot outside its lead end
 silk 0.5 -1.40 -1.20 -1.40 -1.20
+hot 2
