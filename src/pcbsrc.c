@@ -2073,6 +2073,14 @@ void pcb_read(struct pcb *b, const char *file)
 		if (pass == 0 && !(b->board[2] > b->board[0])) {
 			pcb_fault(b, NULL, 0, "no board statement");
 		}
+		for (size_t q = 0; pass == 1 && b->unplaced && q < b->npart;
+		     q++) {
+			struct pcb_part *p = &b->part[q];
+
+			if (!p->line && p->fpname) {
+				p->fp = footprint(b, p->fpname, b->netline);
+			}
+		}
 		if (pass == 1) {
 			give_pads(b, pins);
 			net_at_pads(b);
@@ -2080,7 +2088,7 @@ void pcb_read(struct pcb *b, const char *file)
 	}
 	net_rules(b);
 	for (size_t q = 0; q < b->npart; q++) {
-		if (!b->part[q].line) {
+		if (!b->part[q].line && !b->unplaced) {
 			pcb_fault(b, NULL, b->netline,
 				  "%s (%s): no part statement places it",
 				  b->part[q].name, pcb_ref(&b->part[q]));
