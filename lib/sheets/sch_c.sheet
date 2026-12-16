@@ -1,32 +1,73 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# sch_c.sheet -- A plain C sheet, 22 x 17 in, landscape
+# sch_c.sheet -- the C sheet, 22 x 17 in, landscape
 # Copyright (c) 2026 Jakob Kastelic
 
-# In points from the lower left corner; the title block stands in the
-# lower right corner.  The room is where vecps(1) prints a board.
+# In points from the lower left corner: the frame, zoned, and the title
+# block in the lower right corner (schsym(5)).  The room is where
+# vecps(1) prints a board.
 status untested
 paper 1584 1224
-room 36 104 1548 1188
-line 18 18 1566 18 1566 1206 18 1206 18 18
-line 1278 18 1278 90
-line 1278 90 1566 90
-line 1278 48 1566 48
-line 1380 18 1380 48
-line 1422 18 1422 48
-line 1458 18 1458 48
-line 1512 18 1512 48
-line 1530 48 1530 90
-text 3.24 0 0 1282 83 TITLE
-text 7.128 0 0 1290 64 $Title
-text 3.24 0 0 1534 83 SIZE
-text 7.128 0 1 1548 62 C
-text 3.24 0 0 1282 41 FILE
-text 4.536 0 0 1282 30 $File
-text 3.24 0 0 1384 41 PAGE
-text 4.536 0 1 1401 30 $Page
-text 3.24 0 0 1426 41 REV
-text 4.536 0 1 1440 30 $Rev
-text 3.24 0 0 1462 41 DATE
-text 4.536 0 1 1485 30 $Date
-text 3.24 0 0 1516 41 DRAWN
-text 4.536 0 1 1539 30 $Drawn
+room 32 32 1552 1192
+line 24 24 216 24 216 4 216 24 408 24 408 4 408 24 600 24 600 4 600 24 792 24 792 4 792 24 984 24 984 4 984 24 1176 24 1176 4 1176 24 1368 24 1368 4 1368 24 1560 24 1560 220 1580 220 1560 220 1560 416 1580 416 1560 416 1560 612 1580 612 1560 612 1560 808 1580 808 1560 808 1560 1004 1580 1004 1560 1004 1560 1200 1368 1200 1368 1220 1368 1200 1176 1200 1176 1220 1176 1200 984 1200 984 1220 984 1200 792 1200 792 1220 792 1200 600 1200 600 1220 600 1200 408 1200 408 1220 408 1200 216 1200 216 1220 216 1200 24 1200 24 1004 4 1004 24 1004 24 808 4 808 24 808 24 612 4 612 24 612 24 416 4 416 24 416 24 220 4 220 24 220 24 24
+text 6 0 1 120 1209 8
+text 6 0 1 120 9 8
+text 6 0 1 312 1209 7
+text 6 0 1 312 9 7
+text 6 0 1 504 1209 6
+text 6 0 1 504 9 6
+text 6 0 1 696 1209 5
+text 6 0 1 696 9 5
+text 6 0 1 888 1209 4
+text 6 0 1 888 9 4
+text 6 0 1 1080 1209 3
+text 6 0 1 1080 9 3
+text 6 0 1 1272 1209 2
+text 6 0 1 1272 9 2
+text 6 0 1 1464 1209 1
+text 6 0 1 1464 9 1
+text 6 0 1 12 122 A
+text 6 0 1 1572 122 A
+text 6 0 1 12 318 B
+text 6 0 1 1572 318 B
+text 6 0 1 12 514 C
+text 6 0 1 1572 514 C
+text 6 0 1 12 710 D
+text 6 0 1 1572 710 D
+text 6 0 1 12 906 E
+text 6 0 1 1572 906 E
+text 6 0 1 12 1102 F
+text 6 0 1 1572 1102 F
+line 1240 24 1240 136 1560 136
+line 1240 42 1560 42
+line 1240 64 1560 64
+line 1240 100 1560 100
+line 1260 42 1260 64
+line 1370 42 1370 64
+line 1525 42 1525 64
+line 1310 24 1310 42
+line 1420 24 1420 42
+logo 1245 103 1289.12 133
+text 7.776 0 1 1427.06 119 $Company
+text 4.536 0 1 1427.06 108 $Address
+many line 1240 82 1560 82
+text 3.24 0 0 1243 93 TITLE
+many text 7.776 0 1 1400 85 $Board
+many text 3.24 0 0 1243 75 SHEET TITLE
+many text 5.832 0 1 1400 67 $Title
+one text 7.776 0 1 1400 77 $Title
+text 3.24 0 0 1243 57 SIZE
+text 4.536 0 1 1250 47 C
+text 3.24 0 0 1263 57 FILENAME
+text 4.536 0 1 1315 47 $File
+text 3.24 0 0 1373 57 PART NO.
+text 4.536 0 1 1447.5 47 $Part
+text 3.24 0 0 1528 57 REV
+text 7.776 0 1 1542.5 46 $Rev
+text 3.24 0 0 1243 35 DRAWN
+text 4.536 0 1 1275 27 $Drawn
+text 3.24 0 0 1313 35 DATE
+text 4.536 0 1 1365 27 $Date
+text 3.24 0 0 1423 35 SHEET
+text 4.536 0 1 1470 27 $Page
+text 3.24 0 1 1490 27 OF
+text 4.536 0 1 1510 27 $Pages

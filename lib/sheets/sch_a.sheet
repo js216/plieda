@@ -1,32 +1,69 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# sch_a.sheet -- A plain A sheet, 11 x 8.5 in, landscape
+# sch_a.sheet -- the A sheet, 11 x 8.5 in, landscape
 # Copyright (c) 2026 Jakob Kastelic
 
-# In points from the lower left corner; the title block stands in the
-# lower right corner.  The room is where vecps(1) prints a board.
+# In points from the lower left corner: the frame, zoned, and the title
+# block in the lower right corner (schsym(5)).  The room is where
+# vecps(1) prints a board.
 status untested
 paper 792 612
-room 36 104 756 576
-line 18 18 774 18 774 594 18 594 18 18
-line 486 18 486 90
-line 486 90 774 90
-line 486 48 774 48
-line 588 18 588 48
-line 630 18 630 48
-line 666 18 666 48
-line 720 18 720 48
-line 738 48 738 90
-text 3.24 0 0 490 83 TITLE
-text 7.128 0 0 498 64 $Title
-text 3.24 0 0 742 83 SIZE
-text 7.128 0 1 756 62 A
-text 3.24 0 0 490 41 FILE
-text 4.536 0 0 490 30 $File
-text 3.24 0 0 592 41 PAGE
-text 4.536 0 1 609 30 $Page
-text 3.24 0 0 634 41 REV
-text 4.536 0 1 648 30 $Rev
-text 3.24 0 0 670 41 DATE
-text 4.536 0 1 693 30 $Date
-text 3.24 0 0 724 41 DRAWN
-text 4.536 0 1 747 30 $Drawn
+room 32 144 760 572
+line 24 24 768 24 768 588 24 588 24 24
+line 210 588 210 608
+line 396 588 396 608
+line 582 588 582 608
+line 210 24 210 4
+line 396 24 396 4
+line 582 24 582 4
+line 24 212 4 212
+line 24 400 4 400
+line 768 212 788 212
+line 768 400 788 400
+text 6 0 1 117 597 4
+text 6 0 1 117 9 4
+text 6 0 1 303 597 3
+text 6 0 1 303 9 3
+text 6 0 1 489 597 2
+text 6 0 1 489 9 2
+text 6 0 1 675 597 1
+text 6 0 1 675 9 1
+text 6 0 1 12 115 A
+text 6 0 1 780 115 A
+text 6 0 1 12 303 B
+text 6 0 1 780 303 B
+text 6 0 1 12 491 C
+text 6 0 1 780 491 C
+line 448 24 448 136 768 136
+line 448 42 768 42
+line 448 64 768 64
+line 448 100 768 100
+line 468 42 468 64
+line 578 42 578 64
+line 733 42 733 64
+line 518 24 518 42
+line 628 24 628 42
+logo 453 103 497.12 133
+text 7.776 0 1 635.06 119 $Company
+text 4.536 0 1 635.06 108 $Address
+text 3.24 0 0 451 93 TITLE
+one text 9.72 0 1 608 73 $Title
+many line 448 82 768 82
+many text 7.776 0 1 608 85 $Board
+many text 3.24 0 0 451 75 SHEET TITLE
+many text 5.832 0 1 608 67 $Title
+text 3.24 0 0 451 57 SIZE
+text 4.536 0 1 458 47 A
+text 3.24 0 0 471 57 FILENAME
+text 4.536 0 1 523 47 $File
+text 3.24 0 0 581 57 PART NO.
+text 4.536 0 1 655.5 47 $Part
+text 3.24 0 0 736 57 REV
+text 7.776 0 1 750.5 46 $Rev
+text 3.24 0 0 451 35 DRAWN
+text 4.536 0 1 483 27 $Drawn
+text 3.24 0 0 521 35 DATE
+text 4.536 0 1 573 27 $Date
+text 3.24 0 0 631 35 SHEET
+text 4.536 0 1 684 27 $Page
+text 3.24 0 1 704 27 OF
+text 4.536 0 1 724 27 $Pages

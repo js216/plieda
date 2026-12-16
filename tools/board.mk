@@ -8,7 +8,9 @@
 # The tree of PliEDA this file is in.
 PLIEDA ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 P := $(PLIEDA)/build
-L := -L $(PLIEDA)/lib
+# The board's own libraries, searched before PliEDA's.
+LIBS ?=
+L := $(foreach d,$(LIBS) $(PLIEDA)/lib,-L $(d))
 
 # The board's name: of the one schematic in the directory.
 ifeq ($(origin NAME),undefined)
@@ -37,7 +39,8 @@ FIELDS = $(filter-out Title Rev Date Drawn View File,$(shell sed -n \
 # The fab set: its files' prefix (REV is the board's revision there),
 # the sheet and pages of the board's drawing, and what goes in it.
 F ?= $(NAME)
-PCBSHEET ?= sheets/pcb_a.sheet
+PCBSHEET ?= $(firstword $(wildcard sheets/pcb_a.sheet \
+	$(addsuffix /sheets/pcb_a.sheet,$(LIBS) $(PLIEDA)/lib)))
 PCBPAGES ?= edge.vec drill.vec \
 	top.vec:Layer=F.Cu bottom.vec:Layer=B.Cu \
 	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
@@ -167,6 +170,7 @@ fabset:
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
+	    $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
 	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
 	    $(foreach k,$(FIELDS),-f "$(k)=$(call field,field $(k))") \
 	    -f View=top -f File=$(BOARD) \

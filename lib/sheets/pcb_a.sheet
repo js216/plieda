@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# pcb_a.sheet -- the A sheet of a board's drawing (vecps -b), a layer a page
+# Copyright (c) 2026 Jakob Kastelic
+
+# In points from the lower left corner: the frame, zoned, the title
+# block in the lower right corner (schsym(5)) and left of it the page's
+# layer, view, turn and scale; the scale bar at the upper right, and
+# the nets of a plane's fills beside the board.
+status untested
+paper 792 612
+room 32 148 760 572
+line 24 24 210 24 210 4 210 24 396 24 396 4 396 24 582 24 582 4 582 24 768 24 768 212 788 212 768 212 768 400 788 400 768 400 768 588 582 588 582 608 582 588 396 588 396 608 396 588 210 588 210 608 210 588 24 588 24 400 4 400 24 400 24 212 4 212 24 212 24 24
+text 6 0 1 117 597 4
+text 6 0 1 117 9 4
+text 6 0 1 303 597 3
+text 6 0 1 303 9 3
+text 6 0 1 489 597 2
+text 6 0 1 489 9 2
+text 6 0 1 675 597 1
+text 6 0 1 675 9 1
+text 6 0 1 12 115 A
+text 6 0 1 780 115 A
+text 6 0 1 12 303 B
+text 6 0 1 780 303 B
+text 6 0 1 12 491 C
+text 6 0 1 780 491 C
+line 448 24 448 136 768 136
+line 448 42 768 42
+line 448 64 768 64
+line 448 100 768 100
+line 468 42 468 64
+line 578 42 578 64
+line 733 42 733 64
+line 518 24 518 42
+line 628 24 628 42
+logo 453 103 497.12 133
+text 7.776 0 1 635.06 119 $Company
+text 4.536 0 1 635.06 108 $Address
+text 3.24 0 0 451 93 DRAWING TITLE
+text 9.72 0 1 608 73 $Title
+text 3.24 0 0 451 57 SIZE
+text 4.536 0 1 458 47 A
+text 3.24 0 0 471 57 FILENAME
+text 4.536 0 1 523 47 $File
+text 3.24 0 0 581 57 PART NO.
+text 4.536 0 1 655.5 47 $Part
+text 3.24 0 0 736 57 REV
+text 7.776 0 1 750.5 46 $Rev
+text 3.24 0 0 451 35 DRAWN
+text 4.536 0 1 483 27 $Drawn
+text 3.24 0 0 521 35 DATE
+text 4.536 0 1 573 27 $Date
+text 3.24 0 0 631 35 SHEET
+text 4.536 0 1 684 27 $Page
+text 3.24 0 1 704 27 OF
+text 4.536 0 1 724 27 $Pages
+line 384 24 384 136 448 136
+line 384 108 448 108
+line 384 80 448 80
+line 384 52 448 52
+text 3.24 0 0 387 129 LAYER
+text 4.536 0 1 416 113 $Layer
+text 3.24 0 0 387 101 SEEN FROM
+text 4.536 0 1 416 85 $View
+text 3.24 0 0 387 73 ROT / DEG
+text 4.536 0 1 416 57 $Turn
+text 3.24 0 0 387 45 SCALE
+text 4.536 0 1 416 29 $Scale
+text 7.776 0 2 176 357 $NetLeft
+text 7.776 0 2 176 262 $NetLeftLow
+text 7.776 0 0 616 390 $NetRight
+text 7.776 0 0 616 267 $NetRightLow
+text 3.24 0 2 690 576 10 MM
+text 4.536 0 2 760 576 $Bar

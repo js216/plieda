@@ -70,19 +70,22 @@ The sheets of the library, ANSI landscape, in grid units:
 .RS
 .nf
 sheet   paper     inside the frame       title block
-sch_a   110x85    2.5..107.5, 2.5..82.5  67.5..107.5, 2.5..12.5
-sch_b   170x110   2.5..167.5, 2.5..107.5 127.5..167.5, 2.5..12.5
-sch_c   220x170   2.5..217.5, 2.5..167.5 177.5..217.5, 2.5..12.5
-sch_d   340x220   2.5..337.5, 2.5..217.5 297.5..337.5, 2.5..12.5
+sch_a   110x85    3.3..106.7, 3.3..81.7  62.2..106.7, 3.3..18.9
+sch_b   170x110   3.3..166.7, 3.3..106.7 122.2..166.7, 3.3..18.9
+sch_c   220x170   3.3..216.7, 3.3..166.7 172.2..216.7, 3.3..18.9
+sch_d   340x220   3.3..336.7, 3.3..216.7 292.2..336.7, 3.3..18.9
 .fi
 .RE
 .SS Pages
 page starts a page; the statements after it, up to the next, are of
 it, and TITLE fills the title block's Title.
 sheet names the page's template (sch_a by default), and field a field
-of its title block (Rev, Date, Drawn, Part, the board's part number;
-File, Page and Pages are filled in); said before the first page,
-either is of every page that does not say its own.
+of its title block (Rev, Date, Drawn, Board, Part, the board's part
+number, Company, Address; File, Page and Pages are filled in; Logo
+names a logo of the libraries,
+.IR schsym (5));
+said before the first page, either is of every page that does not
+say its own.
 Rev is the board's revision: every page has the same.
 A field of the title block every page has with the same text is the
 board's, for its silkscreen
