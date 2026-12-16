@@ -488,7 +488,8 @@ static int joins_pad(struct item a, struct item c)
 // Checks items a and c of one net against each other: they join where
 // they touch, but a pad and a track or via that only graze it
 // (joins_pad), kept for net_pieces; a via keeps rule viagap from a
-// soldered pad.
+// soldered pad, but one with its middle in a hot pad (pcbfp(5)), which
+// is where it belongs.
 static void same_net(struct check *ck, size_t a, size_t c, double g,
 		     const double at[2])
 {
@@ -514,6 +515,9 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 	}
 	if (x->kind == VIA && y->kind == PAD &&
 	    pcb_soldered(&ck->b.part[y->part], y->pad) &&
+	    !(ck->b.part[y->part].fp->pad[y->pad].hot &&
+	      disk_gap(y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2, 0) <
+		      TOUCH) &&
 	    g < ck->b.viagap - SLACK) {
 		fault(ck, x->line, at[0], at[1],
 		      "%s is %.3f mm from the soldered %s (line %d), under "
