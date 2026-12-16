@@ -20,12 +20,19 @@
 //   nets' class clearance and rule clearance), or than rule holegap
 //   from the wall of a plated hole of the other net; copper of any net
 //   within rule holegap of an unplated hole; copper within rule edge of
-//   the outline or a cutout (but pads of a part overedge);
+//   the outline or a cutout, or past it (but pads of a part overedge);
+//   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
 //   (pads of one pin are one only where the footprint's joined record
 //   says so), told with a graze that would join it; a track or via joining none of its net's pads; a track
 //   end touching no other copper;
-//   a track narrower than its net's class width, else rule trackmin;
+//   a track narrower than its net's width but no neck (neck), or
+//   narrower than rule trackmin or its net's min;
+//   a track's shape: a run askew, a pad left off its axis or a turn
+//   short of its stub (shapes); a decoupling capacitor too far by
+//   copper from its pin (decaps); a test point without probe room
+//   (probes); a rail as a long track or without a pour (rails); a small
+//   part of two pins heated unevenly (heat);
 //   a via or plated hole drilled under rule drill, its ring under rule
 //   viaring or ring, an unplated hole under rule unplated, two drills'
 //   walls nearer than rule drillgap; a via within rule viagap of a
@@ -36,13 +43,16 @@
 //   two courtyards of one side overlapping; a courtyard, a via, or a
 //   track of an outer layer of another net, in the keep-out of a screw
 //   hole; a courtyard past the edge (but of a part overedge); a track
-//   or via in a footprint's keepout area that forbids it;
+//   or via in a footprint's keepout area that forbids it, but a track's
+//   way in to its own pad (way_in);
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
 //   board; a silk fill (pcbfp(5)) off the board, within rule silkgap
 //   of a mask opening or an unplated hole, under a designator or a
 //   text, or narrower than rule silkwidth.
+// Notes, not faults, tell what a track's shape could do better and a
+// decoupling capacitor far from its pin or behind a series part.
 // A warning, not a fault, tells a designator or a text statement with
 // a character the stroke font draws as ? (glyphs).
 // With -l it prints each net's track length and vias.  The exit status
@@ -50,6 +60,7 @@
 
 #include "pcbsrc.h"
 #include "stroke.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -60,6 +71,7 @@
 #define SLACK 1e-6 // What a rule lets go of rounding, in mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define STEP 0.05 // The step along a track that finds the pours it is on.
+#define NECK_STEP 0.005 // The step along a neck that measures it.
 enum { MSG_LEN = 2048, NAME_LEN = 600 };
 enum { PAD, SEG, VIA }; // The kinds of pieces of copper.
 
@@ -526,7 +538,8 @@ static void pair(struct check *ck, size_t a, size_t c)
 		return;
 	}
 	g = gap(x, y, at);
-	if (x->kind == PAD && y->kind == PAD && x->part == y->part) {
+	if (x->kind == PAD && y->kind == PAD && x->part == y->part &&
+	    (x->net == y->net || tied(ck, x, y))) {
 		// The footprint's own: pads of one pin join where they touch.
 		if (g <= TOUCH && x->net == y->net && x->net >= 0) {
 			join(ck, a, c);
@@ -947,6 +960,90 @@ static int end_meets(const struct check *ck, const struct item *s, double x,
 	return 0;
 }
 
+// The pad item of net n on layer l (a hole on every layer) whose copper
+// holds the point (x, y), into *at; whether there is one.
+static int pad_at(const struct check *ck, int n, int l, double x, double y,
+		  size_t *at)
+{
+	for (size_t i = 0; i < ck->nit; i++) {
+		const struct item *o = &ck->it[i];
+
+		if (o->kind == PAD && o->net == n && n >= 0 &&
+		    (o->layer < 0 || o->layer == l) && x >= o->box[0] - TOUCH &&
+		    x <= o->box[2] + TOUCH && y >= o->box[1] - TOUCH &&
+		    y <= o->box[3] + TOUCH && disk_gap(o, x, y, 0) <= TOUCH) {
+			*at = i;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The length of track t out of the copper of item o, by steps of at most
+// NECK_STEP.
+static double out_of(const struct pcb_track *t, const struct item *o)
+{
+	double len = 0;
+
+	for (size_t j = 1; j < t->n; j++) {
+		const double *a = &t->xy[(2 * j) - 2];
+		double l = hypot(a[2] - a[0], a[3] - a[1]);
+		size_t m = (size_t)(l / NECK_STEP) + 1;
+
+		for (size_t k = 0; k < m; k++) {
+			double u = ((double)k + 0.5) / (double)m;
+
+			if (disk_gap(o, a[0] + (u * (a[2] - a[0])),
+				     a[1] + (u * (a[3] - a[1])), 0) > TOUCH) {
+				len += l / (double)m;
+			}
+		}
+	}
+	return len;
+}
+
+// Tells track i, narrower than its net's width, unless it is a neck: it
+// starts or ends in a pad of its net, and its copper out of that pad is
+// no longer than rule neck (pcb(5), Widths).
+static void neck(struct check *ck, size_t i)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_track *t = &b->track_[i];
+	const struct pcb_net *n = &b->net[t->net];
+	double least = HUGE_VAL;
+	size_t from = ck->nit;
+	char nm[NAME_LEN];
+
+	for (int e = 0; e < 2; e++) {
+		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+		size_t at = 0;
+
+		if (pad_at(ck, t->net, t->layer, p[0], p[1], &at)) {
+			double l = out_of(t, &ck->it[at]);
+
+			if (l < least) {
+				least = l;
+				from = at;
+			}
+		}
+	}
+	if (from < ck->nit && least <= b->neck + NECK_STEP) {
+		return;
+	}
+	if (from < ck->nit) {
+		fault(ck, t->line, t->xy[0], t->xy[1],
+		      "a track of %s is %.3f mm wide, under its net's width "
+		      "%.3f, for %.3f mm out of %s, over rule neck %.3f",
+		      n->name, t->w, n->minwidth, least,
+		      item_name(ck, from, nm), b->neck);
+	} else {
+		fault(ck, t->line, t->xy[0], t->xy[1],
+		      "a track of %s is %.3f mm wide, under its net's width "
+		      "%.3f, and ends in no pad of its net: no neck",
+		      n->name, t->w, n->minwidth);
+	}
+}
+
 // Tells each track end that touches no other copper, and each track
 // narrower than its net's least width.
 static void tracks(struct check *ck)
@@ -972,10 +1069,12 @@ static void tracks(struct check *ck)
 			fault(ck, s->line, s->bx, s->by, "%s ends on no copper",
 			      item_name(ck, i, nm));
 		}
-		if (s->seg == 1 && t->w < n->minwidth - SLACK) {
+		if (s->seg == 1 && t->w < n->neckmin - SLACK) {
 			fault(ck, s->line, s->ax, s->ay,
 			      "%s is %.3f mm wide, under its least %.3f",
-			      item_name(ck, i, nm), t->w, n->minwidth);
+			      item_name(ck, i, nm), t->w, n->neckmin);
+		} else if (s->seg == 1 && t->w < n->minwidth - SLACK) {
+			neck(ck, s->track);
 		}
 	}
 }
@@ -1000,8 +1099,12 @@ static void holes_and_edge(struct check *ck)
 								 x->bx, x->by },
 					      x->r, at);
 
-		if (d < b->edge - SLACK &&
-		    !(x->kind == PAD && b->part[x->part].overedge)) {
+		if (x->kind == PAD && b->part[x->part].overedge) {
+			// Its part stands over the edge.
+		} else if (d < -SLACK) {
+			fault(ck, x->line, at[0], at[1],
+			      "%s runs past the edge", item_name(ck, i, nm));
+		} else if (d < b->edge - SLACK) {
 			fault(ck, x->line, at[0], at[1],
 			      "%s is %.3f mm from the edge, under rule edge "
 			      "%.3f",
@@ -1334,7 +1437,88 @@ static int in_area(const struct item *x, const double *xy, size_t n)
 	return 0;
 }
 
-// Tells each track or via in a footprint's keepout area forbidding it.
+// The part of segment s (x0 y0 x1 y1) inside box c, into t; whether
+// any is.
+static int clip_seg(const double s[4], const double c[4], double t[4])
+{
+	double lo = 0;
+	double hi = 1;
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+
+	for (int k = 0; k < 2; k++) {
+		if (fabs(d[k]) < TOUCH) {
+			if (s[k] < c[k] - TOUCH || s[k] > c[k + 2] + TOUCH) {
+				return 0;
+			}
+			continue;
+		}
+		double u0 = (c[k] - s[k]) / d[k];
+		double u1 = (c[k + 2] - s[k]) / d[k];
+
+		lo = fmax(lo, fmin(u0, u1));
+		hi = fmin(hi, fmax(u0, u1));
+	}
+	if (lo > hi) {
+		return 0;
+	}
+	t[0] = s[0] + (lo * d[0]);
+	t[1] = s[1] + (lo * d[1]);
+	t[2] = s[0] + (hi * d[0]);
+	t[3] = s[1] + (hi * d[1]);
+	return 1;
+}
+
+// Whether segment item x, a track's, is its net's way into keepout area
+// a to its own pad: the part of it within its width of the area's box
+// lies in the strip as wide as a pad of its net on its layer that the
+// box so grown holds some of, from the pad straight out of the box by
+// the side nearest the pad's middle (of sides as near, the first of
+// right, up, left, down).
+static int way_in(const struct check *ck, const struct pcb_rulearea *a,
+		  const struct item *x)
+{
+	const double r = 2 * x->r;
+	const double g[4] = { a->box[0] - r, a->box[1] - r, a->box[2] + r,
+			      a->box[3] + r };
+	const double sg[4] = { x->ax, x->ay, x->bx, x->by };
+	double t[4];
+
+	if (x->net < 0 || !clip_seg(sg, g, t)) {
+		return 0;
+	}
+	for (size_t i = 0; i < ck->nit; i++) {
+		const struct item *o = &ck->it[i];
+		double c[4];
+		double d[4];
+		int way = 0;
+
+		if (o->kind != PAD || o->net != x->net ||
+		    (o->layer >= 0 && o->layer != x->layer) ||
+		    o->box[0] > g[2] || o->box[2] < g[0] || o->box[1] > g[3] ||
+		    o->box[3] < g[1]) {
+			continue;
+		}
+		memcpy(c, o->box, sizeof c);
+		d[0] = a->box[2] - ((c[0] + c[2]) / 2);
+		d[1] = a->box[3] - ((c[1] + c[3]) / 2);
+		d[2] = ((c[0] + c[2]) / 2) - a->box[0];
+		d[3] = ((c[1] + c[3]) / 2) - a->box[1];
+		for (int k = 1; k < 4; k++) {
+			way = d[k] < d[way] ? k : way;
+		}
+		c[way < 2 ? way + 2 : way - 2] = way < 2 ? HUGE_VAL : -HUGE_VAL;
+		if (t[0] >= c[0] - TOUCH && t[0] <= c[2] + TOUCH &&
+		    t[1] >= c[1] - TOUCH && t[1] <= c[3] + TOUCH &&
+		    t[2] >= c[0] - TOUCH && t[2] <= c[2] + TOUCH &&
+		    t[3] >= c[1] - TOUCH && t[3] <= c[3] + TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells each track or via in a footprint's keepout area forbidding it,
+// but a track's way in to its own pad (way_in).
 static void keepouts(struct check *ck)
 {
 	size_t n = 0;
@@ -1353,7 +1537,8 @@ static void keepouts(struct check *ck)
 			if ((a[k].forbid & forbid) &&
 			    (a[k].layer < 0 || x->layer < 0 ||
 			     x->layer == a[k].layer) &&
-			    in_area(x, a[k].xy, a[k].n)) {
+			    in_area(x, a[k].xy, a[k].n) &&
+			    !(x->kind == SEG && way_in(ck, &a[k], x))) {
 				fault(ck, x->line, x->ax, x->ay,
 				      "%s is in the keepout of %s (%s), %s:%d",
 				      item_name(ck, i, nm), p->name, pcb_ref(p),
@@ -1823,6 +2008,1354 @@ static void silk(struct check *ck)
 	pcb_free_silk(&ss);
 }
 
+// ---- Decoupling (pcb(5), Decoupling)
+
+#define GROUND "GND" // A net whose name holds this is a ground.
+#define POWER "power" // The class of a supply net.
+#define CAPACITOR "capacitor" // The symbol of a capacitor.
+#define LOAD_PINS 3 // A part of this many pads or more is a load.
+
+// Prints a note of line at (x, y).
+static void note(const struct check *ck, int line, double x, double y,
+		 const char *fmt, ...)
+{
+	char msg[MSG_LEN];
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void)vsnprintf(msg, sizeof msg, fmt, ap);
+	va_end(ap);
+	printf("%s:%d: note: %s at %.3f %.3f\n", ck->b.file, line, msg, x, y);
+}
+
+// The distance from (x, y) to the box of pad s, 0 inside.
+static double spot_dist(const struct pcb_spot *s, double x, double y)
+{
+	return hypot(fmax(fabs(x - s->x) - (s->w / 2), 0),
+		     fmax(fabs(y - s->y) - (s->h / 2), 0));
+}
+
+// A decoupling capacitor: the part, its pad on the supply net, the pad
+// it decouples, the most copper allowed between and the line of the
+// decap statement that allows it (0 for rule decap); how far its middle
+// is from the pin's pad, and its length, pads end to end.
+struct decap {
+	size_t part, pad, pin;
+	int net, line;
+	double most, far, len;
+};
+
+static int ground(const struct pcb *b, int n)
+{
+	return n >= 0 && strstr(b->net[n].name, GROUND) != NULL;
+}
+
+// Whether net n is a supply: of class power, and no ground.
+static int supply(const struct pcb *b, int n)
+{
+	return n >= 0 && b->net[n].klass && !strcmp(b->net[n].klass, POWER) &&
+	       !ground(b, n);
+}
+
+// Whether part q is a load on supply n: of LOAD_PINS pads or more, with
+// a pad on a ground or one pin alone on n.
+static int load_on(const struct pcb *b, size_t q, int n)
+{
+	const struct pcb_part *p = &b->part[q];
+	const char *on = NULL;
+	int two = 0;
+
+	if (!p->placed || p->fp->npad < LOAD_PINS) {
+		return 0;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		int m = pcb_net_of(b, q, k);
+
+		if (ground(b, m)) {
+			return 1;
+		}
+		if (m == n) {
+			two = two ||
+			      (on && strcmp(on, p->fp->pad[k].name) != 0);
+			on = p->fp->pad[k].name;
+		}
+	}
+	return !two;
+}
+
+// Whether part p is a capacitor: its symbol capacitor, or with any, its
+// designator C and a digit.
+static int capacitor(const struct pcb_part *p, int any)
+{
+	const char *r = pcb_ref(p);
+
+	return !strcmp(p->type, CAPACITOR) ||
+	       (any && r[0] == 'C' && isdigit((unsigned char)r[1]));
+}
+
+// Whether part name nm lies in the group g of len characters.
+static int in_group(const char *nm, const char *g, size_t len)
+{
+	return len && !strncmp(nm, g, len) && nm[len] == '.';
+}
+
+// The pad on the net of dc nearest the point (x, y), of a load on it
+// with loads set, else of a part but a capacitor, in group g (len
+// characters; 0 anywhere), into dc; whether there is one.
+static int nearest_pin(const struct check *ck, struct decap *dc, double x,
+		       double y, const char *g, size_t len, int loads)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_net *nt = &b->net[dc->net];
+	int found = 0;
+
+	dc->far = HUGE_VAL;
+	for (size_t i = 0; i < nt->nend; i++) {
+		const struct pcb_end *e = &nt->end[i];
+		const struct pcb_part *p = &b->part[e->part];
+		struct pcb_spot s;
+		double d = 0;
+
+		if (e->part == dc->part || !p->placed ||
+		    (len && !in_group(p->name, g, len)) ||
+		    (loads ? !load_on(b, e->part, dc->net) : capacitor(p, 1))) {
+			continue;
+		}
+		pcb_spot(b, p, e->pad, &s);
+		d = spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = ck->padbase[e->part] + e->pad;
+			found = 1;
+		}
+	}
+	return found;
+}
+
+// The pin the capacitor of dc decouples, its middle at (x, y): of a
+// decap statement naming its supply pin, the pad of the pin it names
+// nearest; else the nearest pin of a load on its supply in its own
+// group, else of a part there but a capacitor, else of a load in the
+// group round that, and so out, else of a load anywhere.
+static int decap_pin(const struct check *ck, struct decap *dc, double x,
+		     double y)
+{
+	const struct pcb *b = &ck->b;
+	const char *n = b->part[dc->part].name;
+	const char *dot = strrchr(n, '.');
+	size_t len = dot ? (size_t)(dot - n) : 0;
+	const struct fp *cf = b->part[dc->part].fp;
+
+	dc->most = b->decap;
+	for (size_t i = 0; i < b->ndecap; i++) {
+		const struct pcb_decap *d = &b->decaps[i];
+		const struct pcb_part *p = &b->part[d->pin.part];
+
+		if (d->cap.part != dc->part ||
+		    strcmp(cf->pad[d->cap.pad].name, cf->pad[dc->pad].name) !=
+			    0) {
+			continue;
+		}
+		dc->far = HUGE_VAL;
+		for (size_t k = 0; k < p->fp->npad; k++) {
+			struct pcb_spot s;
+
+			if (strcmp(p->fp->pad[k].name,
+				   p->fp->pad[d->pin.pad].name) != 0) {
+				continue;
+			}
+			pcb_spot(b, p, k, &s);
+			if (spot_dist(&s, x, y) < dc->far) {
+				dc->far = spot_dist(&s, x, y);
+				dc->pin = ck->padbase[d->pin.part] + k;
+			}
+		}
+		dc->most = d->len;
+		dc->line = d->line;
+		return 1;
+	}
+	if (len && (nearest_pin(ck, dc, x, y, n, len, 1) ||
+		    nearest_pin(ck, dc, x, y, n, len, 0))) {
+		return 1;
+	}
+	while (len) {
+		while (len && n[--len] != '.') {
+		}
+		if (len && nearest_pin(ck, dc, x, y, n, len, 1)) {
+			return 1;
+		}
+	}
+	return nearest_pin(ck, dc, x, y, n, 0, 1);
+}
+
+// Whether placed part q is a decoupling capacitor (a capacitor, with any
+// by its designator too, of two pads, one on a ground and the other on a
+// supply, decoupling a pin of it: decap_pin), into dc.
+static int is_decap(const struct check *ck, size_t q, int any, struct decap *dc)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_part *p = &b->part[q];
+	int n0 = 0;
+	int n1 = 0;
+	struct pcb_spot s0;
+	struct pcb_spot s1;
+
+	if (!p->placed || p->fp->npad != 2 || !capacitor(p, any)) {
+		return 0;
+	}
+	memset(dc, 0, sizeof *dc);
+	n0 = pcb_net_of(b, q, 0);
+	n1 = pcb_net_of(b, q, 1);
+	if (supply(b, n0) && ground(b, n1)) {
+		dc->pad = 0;
+	} else if (ground(b, n0) && supply(b, n1)) {
+		dc->pad = 1;
+	} else {
+		return 0;
+	}
+	dc->part = q;
+	dc->net = dc->pad ? n1 : n0;
+	pcb_spot(b, p, 0, &s0);
+	pcb_spot(b, p, 1, &s1);
+	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
+		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
+	return decap_pin(ck, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
+}
+
+// The copper of a net as a graph: its track points, pads' middles and
+// vias' middles, and the runs between them.
+struct graph {
+	double *xy;
+	int *layer;
+	size_t *item; // The pad or via of each node, nit for a track point.
+	size_t n;
+	size_t (*edge)[2];
+	double *elen;
+	size_t ne;
+};
+
+static size_t node(struct graph *g, double x, double y, int l, size_t it)
+{
+	g->xy = pcb_grow(g->xy, (2 * g->n) + 1, sizeof *g->xy);
+	g->layer = pcb_grow(g->layer, g->n, sizeof *g->layer);
+	g->item = pcb_grow(g->item, g->n, sizeof *g->item);
+	g->xy[2 * g->n] = x;
+	g->xy[(2 * g->n) + 1] = y;
+	g->layer[g->n] = l;
+	g->item[g->n] = it;
+	return g->n++;
+}
+
+static void edge(struct graph *g, size_t a, size_t c)
+{
+	g->edge = pcb_grow((void *)g->edge, g->ne, sizeof *g->edge);
+	g->elen = pcb_grow(g->elen, g->ne, sizeof *g->elen);
+	g->edge[g->ne][0] = a;
+	g->edge[g->ne][1] = c;
+	g->elen[g->ne++] = hypot(g->xy[2 * a] - g->xy[2 * c],
+				 g->xy[(2 * a) + 1] - g->xy[(2 * c) + 1]);
+}
+
+static void free_graph(struct graph *g)
+{
+	free(g->xy);
+	free(g->layer);
+	free(g->item);
+	free((void *)g->edge);
+	free(g->elen);
+	memset(g, 0, sizeof *g);
+}
+
+// The parameters along segments, for the sort of the nodes on one.
+static const double *along;
+
+static int by_along(const void *lhs, const void *rhs)
+{
+	double a = along[*(const size_t *)lhs];
+	double c = along[*(const size_t *)rhs];
+
+	return (a > c) - (a < c);
+}
+
+// The graph of the copper of net n, pours aside: each segment of a
+// track runs through the nodes on it (within its half width of its
+// line, on its layer), in turn; a pad's middle joins each track point
+// in its copper, a via's each track point on it.
+static void net_graph(const struct check *ck, int n, struct graph *g)
+{
+	size_t first = 0;
+	double *t = NULL;
+	size_t *on = NULL;
+
+	memset(g, 0, sizeof *g);
+	for (size_t i = 0; i < ck->nit; i++) {
+		const struct item *x = &ck->it[i];
+
+		if (x->net == n && x->kind != SEG) {
+			(void)node(g, (x->ax + x->bx) / 2, (x->ay + x->by) / 2,
+				   x->layer, i);
+		}
+	}
+	first = g->n;
+	for (size_t i = 0; i < ck->b.ntrack; i++) {
+		const struct pcb_track *r = &ck->b.track_[i];
+
+		for (size_t j = 0; r->net == n && j < r->n; j++) {
+			(void)node(g, r->xy[2 * j], r->xy[(2 * j) + 1],
+				   r->layer, ck->nit);
+		}
+	}
+	t = pcb_alloc((g->n + 1) * sizeof *t);
+	on = pcb_alloc((g->n + 1) * sizeof *on);
+	for (size_t i = 0; i < ck->nit; i++) {
+		const struct item *x = &ck->it[i];
+		const double a[2] = { x->ax, x->ay };
+		const double c[2] = { x->bx, x->by };
+		double l2 = ((x->bx - x->ax) * (x->bx - x->ax)) +
+			    ((x->by - x->ay) * (x->by - x->ay));
+		size_t m = 0;
+
+		if (x->net != n || x->kind != SEG) {
+			continue;
+		}
+		for (size_t k = 0; k < g->n; k++) {
+			const double p[2] = { g->xy[2 * k],
+					      g->xy[(2 * k) + 1] };
+			double at[2];
+
+			if ((g->layer[k] >= 0 && g->layer[k] != x->layer) ||
+			    seg_dist(p, a, c, at) > x->r + TOUCH) {
+				continue;
+			}
+			t[k] = l2 > 0 ? (((p[0] - a[0]) * (c[0] - a[0])) +
+					 ((p[1] - a[1]) * (c[1] - a[1]))) /
+						l2 :
+					0;
+			on[m++] = k;
+		}
+		along = t;
+		qsort(on, m, sizeof *on, by_along);
+		for (size_t k = 1; k < m; k++) {
+			edge(g, on[k - 1], on[k]);
+		}
+	}
+	for (size_t k = 0; k < first; k++) {
+		const struct item *x = &ck->it[g->item[k]];
+
+		for (size_t j = first; j < g->n; j++) {
+			if ((x->layer < 0 || x->layer == g->layer[j]) &&
+			    disk_gap(x, g->xy[2 * j], g->xy[(2 * j) + 1], 0) <=
+				    TOUCH) {
+				edge(g, k, j);
+			}
+		}
+	}
+	free(t);
+	free(on);
+}
+
+// The node of item i in graph g, or g->n.
+static size_t node_of(const struct graph *g, size_t i)
+{
+	for (size_t k = 0; k < g->n; k++) {
+		if (g->item[k] == i) {
+			return k;
+		}
+	}
+	return g->n;
+}
+
+// The shortest copper of graph g from node src: to node dst, its length
+// (-1 for none); with dst g->n, to the nearest pad of another part than
+// the item of src, its node into *dst (g->n for none).
+static double shortest(const struct check *ck, const struct graph *g,
+		       size_t src, size_t *dst)
+{
+	double *d = pcb_alloc((g->n + 1) * sizeof *d);
+	char *done = pcb_alloc(g->n + 1);
+	double len = -1;
+	size_t part = ck->it[g->item[src]].part;
+	size_t goal = *dst;
+
+	for (size_t k = 0; k < g->n; k++) {
+		d[k] = HUGE_VAL;
+		done[k] = 0;
+	}
+	d[src] = 0;
+	*dst = g->n;
+	for (;;) {
+		size_t u = g->n;
+
+		for (size_t k = 0; k < g->n; k++) {
+			if (!done[k] && d[k] < HUGE_VAL &&
+			    (u == g->n || d[k] < d[u])) {
+				u = k;
+			}
+		}
+		if (u == g->n) {
+			break;
+		}
+		done[u] = 1;
+		if (goal < g->n ? u == goal :
+				  u != src && g->item[u] < ck->nit &&
+					  ck->it[g->item[u]].kind == PAD &&
+					  ck->it[g->item[u]].part != part) {
+			len = d[u];
+			*dst = u;
+			break;
+		}
+		for (size_t e = 0; e < g->ne; e++) {
+			size_t v = g->edge[e][0] == u ? g->edge[e][1] :
+				   g->edge[e][1] == u ? g->edge[e][0] :
+							g->n;
+
+			if (v < g->n && d[u] + g->elen[e] < d[v]) {
+				d[v] = d[u] + g->elen[e];
+			}
+		}
+	}
+	free(d);
+	free(done);
+	return len;
+}
+
+// The node of the union of the kept piece of a pour of net n holding the
+// middle of pad item i on its layer, or nnode for none.
+static size_t pour_piece(const struct check *ck, int n, size_t i)
+{
+	const struct item *x = &ck->it[i];
+
+	for (size_t r = 0; r < ck->b.npour; r++) {
+		const struct pcb_pour *o = &ck->b.pour[r];
+		long p = 0;
+
+		if (o->net != n || (x->layer >= 0 && x->layer != o->layer)) {
+			continue;
+		}
+		p = pg_piece_at(&ck->pours[r].cut, (x->ax + x->bx) / 2,
+				(x->ay + x->by) / 2);
+		if (p >= 0 && ck->pours[r].kept[p]) {
+			return find(ck, ck->pbase[r] + (size_t)p);
+		}
+	}
+	return ck->nnode;
+}
+
+// Whether net n has a pour.
+static int has_pour(const struct pcb *b, int n)
+{
+	for (size_t r = 0; r < b->npour; r++) {
+		if (b->pour[r].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part q is a series part on the supply of dc: of two pads, one
+// on its supply and the other on neither net of the capacitor (a bead,
+// a resistor).
+static int in_series(const struct pcb *b, const struct decap *dc, size_t q)
+{
+	int g = pcb_net_of(b, dc->part, 1 - dc->pad);
+	int n0 = 0;
+	int n1 = 0;
+
+	if (b->part[q].fp->npad != 2) {
+		return 0;
+	}
+	n0 = pcb_net_of(b, q, 0);
+	n1 = pcb_net_of(b, q, 1);
+	return (n0 == dc->net && n1 != g && n1 != dc->net) ||
+	       (n1 == dc->net && n0 != g && n0 != dc->net);
+}
+
+// Tells each decoupling capacitor (is_decap) whose supply pad reaches
+// the pin it decouples by more copper than allowed, pad middle to pad
+// middle, or only through a pour (but a capacitor on a pour of its net
+// the pin is not on, the pour's; and of one pour piece, straight across
+// it); notes one farther from its pin than its length, or whose copper
+// from the pin reaches a series part first.
+static void decaps(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char n1[NAME_LEN];
+	char n2[NAME_LEN];
+
+	for (size_t q = 0; q < b->npart; q++) {
+		struct decap dc;
+		struct graph g;
+		size_t cap = 0;
+		size_t src = 0;
+		size_t dst = 0;
+		size_t ca = 0;
+		double len = -1;
+		const struct item *x = NULL;
+		const struct item *y = NULL;
+
+		if (!is_decap(ck, q, 0, &dc)) {
+			continue;
+		}
+		cap = ck->padbase[q] + dc.pad;
+		x = &ck->it[cap];
+		y = &ck->it[dc.pin];
+		net_graph(ck, dc.net, &g);
+		src = node_of(&g, cap);
+		dst = node_of(&g, dc.pin);
+		if (src < g.n && dst < g.n) {
+			len = shortest(ck, &g, src, &dst);
+		}
+		ca = pour_piece(ck, dc.net, cap);
+		if (ca < ck->nnode && ca != pour_piece(ck, dc.net, dc.pin)) {
+			free_graph(&g);
+			continue;
+		}
+		if (ca < ck->nnode) {
+			double s =
+				hypot(((x->ax + x->bx) - (y->ax + y->bx)) / 2,
+				      ((x->ay + x->by) - (y->ay + y->by)) / 2);
+
+			len = len < 0 ? s : fmin(len, s);
+		}
+		(void)item_name(ck, cap, n1);
+		(void)item_name(ck, dc.pin, n2);
+		if (len < 0 || len > dc.most + SLACK) {
+			char over[NAME_LEN];
+
+			if (dc.line) {
+				(void)snprintf(over, sizeof over,
+					       "line %d (decap) %.2f", dc.line,
+					       dc.most);
+			} else {
+				(void)snprintf(over, sizeof over,
+					       "rule decap %.2f", dc.most);
+			}
+			if (len >= 0) {
+				fault(ck, x->line, x->ax, x->ay,
+				      "%s decouples %s by %.2f mm of copper, "
+				      "over %s",
+				      n1, n2, len, over);
+			} else {
+				fault(ck, x->line, x->ax, x->ay,
+				      "%s decouples %s, but %s", n1, n2,
+				      has_pour(b, dc.net) ?
+					      "reaches it only through a pour" :
+					      "no track joins them");
+			}
+			free_graph(&g);
+			continue;
+		}
+		if (dc.far > dc.len) {
+			note(ck, x->line, x->ax, x->ay,
+			     "%s decouples %s from %.1f mm away", n1, n2,
+			     dc.far);
+		}
+		dst = g.n;
+		src = node_of(&g, dc.pin);
+		if (src < g.n && shortest(ck, &g, src, &dst) >= 0 &&
+		    ck->it[g.item[dst]].part != q &&
+		    in_series(b, &dc, ck->it[g.item[dst]].part)) {
+			char n3[NAME_LEN];
+
+			note(ck, x->line, x->ax, x->ay,
+			     "%s decouples %s, but %s comes before it", n1, n2,
+			     item_name(ck, g.item[dst], n3));
+		}
+		free_graph(&g);
+	}
+}
+
+// ---- The shape of tracks (pcb(5), Shape)
+
+// A run this near along an axis or 45 degrees lies so, in mm.
+#define SQUARE 1e-3
+#define SHORT_RUN 0.05 // A run shorter than this is short, in mm.
+#define SIDE_ENTRY 3.0 // A pad this many tracks wide may be entered across.
+#define RIGHT_COS 0.1737 // Runs meeting at 80 to 100 degrees: a right angle.
+
+// Whether the run (dx, dy) goes along x or y or at 45 degrees to them.
+static int square_run(double dx, double dy)
+{
+	double x = fabs(dx);
+	double y = fabs(dy);
+
+	return x < SQUARE || y < SQUARE || fabs(x - y) < SQUARE;
+}
+
+static double degrees(double dx, double dy)
+{
+	return atan2(dy, dx) * 180 / 3.14159265358979323846;
+}
+
+// The spot of pad item i.
+static struct pcb_spot spot_of(const struct check *ck, size_t i)
+{
+	const struct item *t = &ck->it[i];
+	struct pcb_spot s;
+
+	pcb_spot(&ck->b, &ck->b.part[t->part], t->pad, &s);
+	return s;
+}
+
+// The ways a track of width w may leave pad s from its point p: 1 along
+// x, 2 along y, 3 either.  A long pad, twice as long as wide or more (not
+// round), is left along its length, or across where it is SIDE_ENTRY
+// times w wide or more and p a width w in from its ends; another either
+// way.
+static int exit_axes(const struct pcb_spot *s, double w, const double p[2])
+{
+	int alx = s->w > s->h;
+	double len = fmax(s->w, s->h);
+	double off = fabs(alx ? p[0] - s->x : p[1] - s->y);
+
+	if (s->shape == PAD_CIRCLE || len < 2 * fmin(s->w, s->h)) {
+		return 3;
+	}
+	if (fmin(s->w, s->h) >= (SIDE_ENTRY * w) - SQUARE &&
+	    off <= (len / 2) - w + SQUARE) {
+		return 3;
+	}
+	return alx ? 1 : 2;
+}
+
+// Whether a via of net n stands with its copper over (x, y).
+static int via_over(const struct check *ck, int n, double x, double y)
+{
+	for (size_t i = 0; i < ck->b.nvia; i++) {
+		const struct pcb_via *v = &ck->b.via[i];
+
+		if (v->net == n &&
+		    hypot(v->x - x, v->y - y) <= (v->dia / 2) + TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track t is a bridge: one straight run along x or y from the
+// middle of a pad of its net to the middle of another, across a gap no
+// longer than either pad along the run, the track no wider than either
+// across it, square though it leaves a long pad across its length.
+static int bridge(const struct check *ck, const struct pcb_track *t)
+{
+	const double *p = t->xy;
+	const double *q = &t->xy[(2 * t->n) - 2];
+	int alx = fabs(q[1] - p[1]) < SQUARE;
+	size_t at[2];
+	struct pcb_spot s[2];
+	double across = 0;
+
+	if ((!alx && fabs(q[0] - p[0]) >= SQUARE) ||
+	    !pad_at(ck, t->net, t->layer, p[0], p[1], &at[0]) ||
+	    !pad_at(ck, t->net, t->layer, q[0], q[1], &at[1]) ||
+	    at[0] == at[1]) {
+		return 0;
+	}
+	for (size_t k = 1; k + 1 < t->n; k++) {
+		if (fabs(alx ? t->xy[(2 * k) + 1] - p[1] :
+			       t->xy[2 * k] - p[0]) >= SQUARE) {
+			return 0;
+		}
+	}
+	s[0] = spot_of(ck, at[0]);
+	s[1] = spot_of(ck, at[1]);
+	if (hypot(p[0] - s[0].x, p[1] - s[0].y) >= SQUARE ||
+	    hypot(q[0] - s[1].x, q[1] - s[1].y) >= SQUARE) {
+		return 0;
+	}
+	across = fabs(alx ? q[0] - p[0] : q[1] - p[1]) -
+		 ((alx ? s[0].w + s[1].w : s[0].h + s[1].h) / 2);
+	return across > SQUARE &&
+	       across <= fmin(alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h) +
+				 SQUARE &&
+	       t->w <= fmin(alx ? s[0].h : s[0].w, alx ? s[1].h : s[1].w) +
+			       SQUARE;
+}
+
+// Tells msg of a track of line at point p: a fault, but a note of the
+// join of a decoupling capacitor to its pin.
+static void shape_told(struct check *ck, int line, int dj, const double p[2],
+		       const char *msg)
+{
+	if (dj) {
+		note(ck, line, p[0], p[1],
+		     "%s: the join of a decoupling capacitor to its pin", msg);
+	} else {
+		fault(ck, line, p[0], p[1], "%s", msg);
+	}
+}
+
+// The joins of decoupling capacitors to their pins: the pad items, two
+// a join, into *j; returns how many.
+static size_t decap_joins(const struct check *ck, size_t (**j)[2])
+{
+	size_t n = 0;
+
+	*j = NULL;
+	for (size_t q = 0; q < ck->b.npart; q++) {
+		struct decap dc;
+
+		if (is_decap(ck, q, 1, &dc)) {
+			*j = pcb_grow((void *)*j, n, sizeof **j);
+			(*j)[n][0] = ck->padbase[q] + dc.pad;
+			(*j)[n++][1] = dc.pin;
+		}
+	}
+	return n;
+}
+
+// Whether track t joins the two pads of one of the n joins j.
+static int is_join(const struct check *ck, const struct pcb_track *t,
+		   size_t (*j)[2], size_t n)
+{
+	const double *q = &t->xy[(2 * t->n) - 2];
+	size_t a = 0;
+	size_t c = 0;
+
+	if (!pad_at(ck, t->net, t->layer, t->xy[0], t->xy[1], &a) ||
+	    !pad_at(ck, t->net, t->layer, q[0], q[1], &c)) {
+		return 0;
+	}
+	for (size_t k = 0; k < n; k++) {
+		if ((j[k][0] == a && j[k][1] == c) ||
+		    (j[k][0] == c && j[k][1] == a)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells end e (0 its first point, 1 its last) of track i if it leaves
+// the pad of its net it ends in off the pad's axis, or turns nearer the
+// pad's edge than its width; the index of the run that crosses the
+// pad's edge into *cross (0 for none).  Returns whether it told it.
+static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+	size_t n = t->n;
+	const double *far = e ? t->xy : &t->xy[(2 * n) - 2];
+	const double *in = e ? &t->xy[(2 * n) - 2] : t->xy;
+	const double *out = NULL;
+	size_t at = 0;
+	struct pcb_spot s;
+	double past = 0;
+	char nm[NAME_LEN];
+	char msg[MSG_LEN];
+
+	*cross = 0;
+	if (!pad_at(ck, t->net, t->layer, in[0], in[1], &at)) {
+		return 0;
+	}
+	s = spot_of(ck, at);
+	for (size_t k = 1; k < n && !out; k++) {
+		size_t m = e ? n - 1 - k : k;
+		const double *q = &t->xy[2 * m];
+
+		past = disk_gap(&ck->it[at], q[0], q[1], 0);
+		if (past > SQUARE) {
+			out = q;
+			*cross = e ? m + 1 : m;
+		} else {
+			in = q;
+		}
+	}
+	if (!out) {
+		return 0;
+	}
+	int axes = exit_axes(&s, t->w, in);
+	double dx = out[0] - in[0];
+	double dy = out[1] - in[1];
+
+	(void)item_name(ck, at, nm);
+	if (!((axes & 1) && fabs(dy) < SQUARE) &&
+	    !((axes & 2) && fabs(dx) < SQUARE)) {
+		(void)snprintf(msg, sizeof msg,
+			       "a track of %s leaves %s at %.1f degrees, off "
+			       "its axis",
+			       ck->b.net[t->net].name, nm, degrees(dx, dy));
+		shape_told(ck, t->line, dj, in, msg);
+		return 1;
+	}
+	if (past >= t->w - SQUARE || out == far ||
+	    (via_over(ck, t->net, far[0], far[1]) &&
+	     hypot(far[0] - out[0], far[1] - out[1]) <=
+		     (ck->b.via_dia / 2) + SQUARE)) {
+		return 0;
+	}
+	(void)snprintf(msg, sizeof msg,
+		       "a track of %s turns %.3f mm past the edge of %s, under "
+		       "%.3f (the track's width)",
+		       ck->b.net[t->net].name, past, nm, t->w);
+	shape_told(ck, t->line, dj, out, msg);
+	return 1;
+}
+
+// Whether point (x, y) of track i lies in a pad or on a via of its net.
+static int in_pad_or_via(const struct check *ck, const struct pcb_track *t,
+			 double x, double y)
+{
+	size_t at = 0;
+
+	return pad_at(ck, t->net, t->layer, x, y, &at) ||
+	       via_over(ck, t->net, x, y);
+}
+
+// Whether other copper of the net of track i joins it at (x, y): a pad,
+// a via, another track, or a pour of its net on its layer.
+static int joined_there(const struct check *ck, size_t i, double x, double y)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+
+	if (in_pad_or_via(ck, t, x, y)) {
+		return 1;
+	}
+	for (size_t k = 0; k < ck->nit; k++) {
+		const struct item *o = &ck->it[k];
+
+		if (o->kind == SEG && o->track != i && o->net == t->net &&
+		    o->layer == t->layer && disk_gap(o, x, y, 0) <= TOUCH) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < ck->b.npour; k++) {
+		long p = ck->b.pour[k].layer == t->layer &&
+					 ck->b.pour[k].net == t->net ?
+				 pg_piece_at(&ck->pours[k].cut, x, y) :
+				 -1;
+
+		if (p >= 0 && ck->pours[k].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
+// the clearance and rule holegap from copper of other nets and rule
+// edge from the edge.
+static int run_fits(const struct check *ck, size_t i, double ax, double ay,
+		    double bx, double by)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_track *t = &b->track_[i];
+	struct item c;
+	double at[2];
+
+	memset(&c, 0, sizeof c);
+	c.kind = SEG;
+	c.net = t->net;
+	c.layer = t->layer;
+	c.track = i;
+	c.r = t->w / 2;
+	c.ax = ax;
+	c.ay = ay;
+	c.bx = bx;
+	c.by = by;
+	if (pcb_edge_dist(b, 0, (const double[4]){ ax, ay, bx, by }, c.r, at) <
+	    b->edge - SLACK) {
+		return 0;
+	}
+	for (size_t j = 0; j < ck->nit; j++) {
+		const struct item *o = &ck->it[j];
+		double d = 0;
+
+		if (o->net == t->net || !same_layer(o, &c)) {
+			continue;
+		}
+		d = fmax(o->net >= 0 ? b->net[o->net].clearance : b->clearance,
+			 b->net[t->net].clearance);
+		if (gap(o, &c, at) < d - SLACK ||
+		    hole_gap(o, &c) < b->holegap - SLACK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether point (x, y) leaves each pad track i ends in a stub of its
+// width: no nearer its edge.
+static int keeps_stubs(const struct check *ck, size_t i, double x, double y)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+
+	for (int e = 0; e < 2; e++) {
+		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+		size_t pd = 0;
+
+		if (pad_at(ck, t->net, t->layer, p[0], p[1], &pd) &&
+		    disk_gap(&ck->it[pd], x, y, 0) < t->w - SQUARE) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the corner at point k of track i, of runs at right angles,
+// can be cut at 45 degrees, legs the track's width: the cut fits
+// (run_fits) and keeps the stubs.
+static int cut_fits(const struct check *ck, size_t i, size_t k)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+	const double *a = &t->xy[(2 * k) - 2];
+	double la = hypot(a[2] - a[0], a[3] - a[1]);
+	double lc = hypot(a[4] - a[2], a[5] - a[3]);
+	double p[4];
+
+	if (la < t->w - SQUARE || lc < t->w - SQUARE) {
+		return 0;
+	}
+	p[0] = a[2] - (t->w * (a[2] - a[0]) / la);
+	p[1] = a[3] - (t->w * (a[3] - a[1]) / la);
+	p[2] = a[2] + (t->w * (a[4] - a[2]) / lc);
+	p[3] = a[3] + (t->w * (a[5] - a[3]) / lc);
+	return keeps_stubs(ck, i, p[0], p[1]) &&
+	       keeps_stubs(ck, i, p[2], p[3]) &&
+	       run_fits(ck, i, p[0], p[1], p[2], p[3]);
+}
+
+// Whether the jog, run j of track i (from point j - 1 to j, with a run
+// before and after it), has a way round that fits: the runs either side
+// met at one corner, forward on both, its turns no sharper; else, the
+// runs either side parallel, one straight run along x or y or at 45
+// degrees from the start of the run before to the end of the run after;
+// keeping the stubs, the new runs fitting (run_fits).
+static int jog_fits(const struct check *ck, size_t i, size_t j)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+	const double *p = &t->xy[(2 * j) - 4]; // Points j - 2 to j + 1.
+	const double u[2] = { p[2] - p[0], p[3] - p[1] };
+	const double v[2] = { p[6] - p[4], p[7] - p[5] };
+	double den = (u[0] * v[1]) - (u[1] * v[0]);
+
+	if (fabs(den) > SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1])) {
+		// Where the line of the run before meets that of the run after.
+		double s =
+			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
+		double r =
+			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
+		const double m[2] = { p[0] + (s * u[0]), p[1] + (s * u[1]) };
+
+		return s > 0 && r < 1 && (u[0] * v[0]) + (u[1] * v[1]) >= 0 &&
+		       keeps_stubs(ck, i, m[0], m[1]) &&
+		       run_fits(ck, i, p[0], p[1], m[0], m[1]) &&
+		       run_fits(ck, i, m[0], m[1], p[6], p[7]);
+	}
+	return square_run(p[6] - p[0], p[7] - p[1]) &&
+	       run_fits(ck, i, p[0], p[1], p[6], p[7]);
+}
+
+// Tells the shape of each track (pcb(5), Shape): a run askew, a track
+// leaving a pad off its axis or turning short of its stub (faults); a
+// turn at an acute angle, a short run, a jog, and a right angle a cut at
+// 45 degrees would fit (notes).
+static void shapes(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	size_t(*jn)[2] = NULL;
+	size_t njn = decap_joins(ck, &jn);
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const char *net = b->net[t->net].name;
+		size_t cross[2] = { 0, 0 };
+		int bad[2] = { 0, 0 };
+		int dj = is_join(ck, t, jn, njn);
+
+		if (bridge(ck, t)) {
+			continue;
+		}
+		for (int e = 0; e < 2; e++) {
+			bad[e] = exit_square(ck, i, e, dj, &cross[e]);
+		}
+		for (size_t j = 1; j < t->n; j++) {
+			const double *a = &t->xy[(2 * j) - 2];
+			double dx = a[2] - a[0];
+			double dy = a[3] - a[1];
+			double len = hypot(dx, dy);
+			int inside = in_pad_or_via(ck, t, a[0], a[1]) &&
+				     in_pad_or_via(ck, t, a[2], a[3]);
+
+			if (!square_run(dx, dy) && !(bad[0] && cross[0] == j) &&
+			    !(bad[1] && cross[1] == j)) {
+				char msg[MSG_LEN];
+
+				(void)snprintf(msg, sizeof msg,
+					       "a track of %s runs askew, at "
+					       "%.1f degrees",
+					       net, degrees(dx, dy));
+				shape_told(ck, t->line, dj, a, msg);
+			}
+			if (len < SHORT_RUN - SLACK && !inside) {
+				note(ck, t->line, a[0], a[1],
+				     "a track of %s has a run %.3f mm long",
+				     net, len);
+			} else if (len < t->w - SLACK && !inside && j > 1 &&
+				   j + 1 < t->n && jog_fits(ck, i, j)) {
+				note(ck, t->line, a[0], a[1],
+				     "a track of %s jogs, a run %.3f mm long "
+				     "under its width %.3f, where a way round "
+				     "it fits",
+				     net, len, t->w);
+			}
+		}
+		for (size_t k = 1; k + 1 < t->n; k++) {
+			const double *a = &t->xy[(2 * k) - 2];
+			double ux = a[2] - a[0];
+			double uy = a[3] - a[1];
+			double vx = a[4] - a[2];
+			double vy = a[5] - a[3];
+			double lu = hypot(ux, uy);
+			double lv = hypot(vx, vy);
+			double dot =
+				lu > 0 && lv > 0 ?
+					((ux * vx) + (uy * vy)) / (lu * lv) :
+					1;
+
+			if (in_pad_or_via(ck, t, a[2], a[3])) {
+				continue;
+			}
+			if (dot < -SQUARE) {
+				note(ck, t->line, a[2], a[3],
+				     "a track of %s turns at an acute angle, "
+				     "its runs meeting at %.1f degrees: an "
+				     "acid trap",
+				     net,
+				     180 - (acos(fmax(dot, -1)) * 180 /
+					    3.14159265358979323846));
+			} else if (fabs(dot) <= RIGHT_COS &&
+				   !joined_there(ck, i, a[2], a[3]) &&
+				   cut_fits(ck, i, k)) {
+				note(ck, t->line, a[2], a[3],
+				     "a track of %s turns at a right angle "
+				     "where a cut at 45 degrees fits",
+				     net);
+			}
+		}
+	}
+	free((void *)jn);
+}
+
+// ---- Test points, rails and the heat of soldering
+
+#define TESTPOINT "testpoint" // The symbol of a test point,
+#define TP_REF "TP" // and the designators of test points begin so.
+#define RAIL_PADS 6 // A rail of more pads has a pour.
+#define SMALL_PAD 1.0 // A pad of a small part is no larger, in mm2.
+
+// Whether part p is a test point: of the symbol testpoint, or of one
+// pad and a designator beginning TP.
+static int testpoint(const struct pcb_part *p)
+{
+	return !strcmp(p->type, TESTPOINT) ||
+	       (p->fp->npad == 1 &&
+		!strncmp(pcb_ref(p), TP_REF, strlen(TP_REF)));
+}
+
+// Whether part p is flat, no obstacle to a probe: a test point, or of
+// contact pads alone (no paste, no hole: a fiducial).
+static int flat(const struct pcb_part *p)
+{
+	if (testpoint(p)) {
+		return 1;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		if (!p->fp->pad[k].nopaste || p->fp->pad[k].hole) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Tells test point q, probed from its own side, if its pad lies under
+// the courtyard of part o of that side, or nearer it than rule probe.
+static void probe_room(struct check *ck, size_t q, size_t o)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_part *p = &b->part[q];
+	const struct pcb_part *op = &b->part[o];
+	char nm[NAME_LEN];
+
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		const struct item *x = &ck->it[ck->padbase[q] + k];
+		const double mid[2] = { (x->ax + x->bx) / 2,
+					(x->ay + x->by) / 2 };
+		double g = HUGE_VAL;
+		int under = 0;
+
+		for (size_t i = 0; i < pcb_ncourt(op); i++) {
+			struct fp_court a = pcb_court_piece(op, i);
+			struct item y;
+			double at[2];
+
+			memset(&y, 0, sizeof y);
+			y.rect = !a.round;
+			y.ax = a.v[0];
+			y.ay = a.v[1];
+			y.bx = a.round ? a.v[0] : a.v[2];
+			y.by = a.round ? a.v[1] : a.v[3];
+			y.r = a.round ? a.v[2] : 0;
+			memcpy(y.box, a.v, sizeof y.box);
+			g = fmin(g, gap(x, &y, at));
+			under = under ||
+				(a.round ? hypot(mid[0] - a.v[0],
+						 mid[1] - a.v[1]) < a.v[2] :
+					   mid[0] > a.v[0] && mid[0] < a.v[2] &&
+						   mid[1] > a.v[1] &&
+						   mid[1] < a.v[3]);
+		}
+		(void)item_name(ck, ck->padbase[q] + k, nm);
+		if (under) {
+			fault(ck, p->line, mid[0], mid[1],
+			      "test point %s lies under the courtyard of %s "
+			      "(%s): no probe reaches it",
+			      nm, op->name, pcb_ref(op));
+			return;
+		}
+		if (g < b->probe - SLACK) {
+			fault(ck, p->line, mid[0], mid[1],
+			      "the courtyard of %s (%s) comes %.2f mm from test "
+			      "point %s, under rule probe %.2f",
+			      op->name, pcb_ref(op), g, nm, b->probe);
+			return;
+		}
+	}
+}
+
+// Tells each test point, probed from the side it stands on, with a part
+// of that side not flat over it or nearer than rule probe.
+static void probes(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		if (!p->placed || !testpoint(p)) {
+			continue;
+		}
+		for (size_t o = 0; o < b->npart; o++) {
+			const struct pcb_part *op = &b->part[o];
+
+			if (o != q && op->placed && op->bottom == p->bottom &&
+			    !op->fp->nocourt && !flat(op)) {
+				probe_room(ck, q, o);
+			}
+		}
+	}
+}
+
+// Whether the point (x, y) of a track of net n on layer l lies on a
+// kept piece of a pour of its net there.
+static int on_pour(const struct check *ck, int n, int l, double x, double y)
+{
+	for (size_t r = 0; r < ck->b.npour; r++) {
+		long p = ck->b.pour[r].net == n && ck->b.pour[r].layer == l ?
+				 pg_piece_at(&ck->pours[r].cut, x, y) :
+				 -1;
+
+		if (p >= 0 && ck->pours[r].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track t touches a pad of a test point at an end.
+static int to_testpoint(const struct check *ck, const struct pcb_track *t)
+{
+	for (int e = 0; e < 2; e++) {
+		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+		size_t at = 0;
+
+		if (pad_at(ck, t->net, t->layer, p[0], p[1], &at) &&
+		    testpoint(&ck->b.part[ck->it[at].part])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// On a board with inner layers, tells each track of a rail (a net of
+// class power) longer than rule railtrack off the pours of its net (but
+// one to a test point), and each rail with no pour of more than
+// RAIL_PADS pads, or pads farther apart than rule railtrack (test points
+// aside), told for no track.
+static void rails(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char *told = NULL;
+
+	if (b->nlayer <= 2) {
+		return;
+	}
+	told = pcb_alloc(b->nnet + 1);
+	memset(told, 0, b->nnet + 1);
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const struct pcb_net *n = &b->net[t->net];
+		double len = 0;
+
+		if (!n->klass || strcmp(n->klass, POWER) != 0 ||
+		    to_testpoint(ck, t)) {
+			continue;
+		}
+		for (size_t j = 1; j < t->n; j++) {
+			const double *a = &t->xy[(2 * j) - 2];
+			double l = hypot(a[2] - a[0], a[3] - a[1]);
+			size_t m = (size_t)(l / STEP) + 1;
+
+			for (size_t k = 0; k < m; k++) {
+				double u = ((double)k + 0.5) / (double)m;
+
+				if (!on_pour(ck, t->net, t->layer,
+					     a[0] + (u * (a[2] - a[0])),
+					     a[1] + (u * (a[3] - a[1])))) {
+					len += l / (double)m;
+				}
+			}
+		}
+		if (len > b->railtrack + SLACK) {
+			told[t->net] = 1;
+			fault(ck, t->line, t->xy[0], t->xy[1],
+			      "a track of %s, a rail, runs %.1f mm off its "
+			      "pours, over rule railtrack %.1f: on a board "
+			      "with inner layers a rail is a pour",
+			      n->name, len, b->railtrack);
+		}
+	}
+	for (size_t k = 0; k < b->nnet; k++) {
+		const struct pcb_net *n = &b->net[k];
+		size_t pads = 0;
+		double span = 0;
+		double at[2] = { 0, 0 };
+
+		if (told[k] || !n->klass || strcmp(n->klass, POWER) != 0 ||
+		    has_pour(b, (int)k)) {
+			continue;
+		}
+		for (size_t i = 0; i < n->nend; i++) {
+			const struct pcb_part *p = &b->part[n->end[i].part];
+			struct pcb_spot s;
+
+			if (!p->placed || testpoint(p)) {
+				continue;
+			}
+			pcb_spot(b, p, n->end[i].pad, &s);
+			pads++;
+			for (size_t j = 0; j < i; j++) {
+				const struct pcb_part *o =
+					&b->part[n->end[j].part];
+				struct pcb_spot r;
+
+				if (!o->placed || testpoint(o)) {
+					continue;
+				}
+				pcb_spot(b, o, n->end[j].pad, &r);
+				if (hypot(s.x - r.x, s.y - r.y) > span) {
+					span = hypot(s.x - r.x, s.y - r.y);
+					at[0] = s.x;
+					at[1] = s.y;
+				}
+			}
+		}
+		if (pads > RAIL_PADS || span > b->railtrack + SLACK) {
+			fault(ck, b->netline, at[0], at[1],
+			      "net %s, a rail of %zu pads %.1f mm apart, has no "
+			      "pour: on a board with inner layers a rail is a "
+			      "pour",
+			      n->name, pads, span);
+		}
+	}
+	free(told);
+}
+
+// Whether part p is a small part of two pins: two pads, no net tie, no
+// hole, each no larger than SMALL_PAD.
+static int small_two_pin(const struct pcb_part *p)
+{
+	if (p->fp->npad != 2 || p->fp->ntie) {
+		return 0;
+	}
+	for (size_t k = 0; k < 2; k++) {
+		const struct fp_pad *d = &p->fp->pad[k];
+
+		if (d->hole || d->w * d->h > SMALL_PAD + SLACK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// The widest track of its net joining pad item i, 0 for none.
+static double widest_join(const struct check *ck, size_t i)
+{
+	const struct item *x = &ck->it[i];
+	double w = 0;
+
+	for (size_t k = 0; k < ck->nit; k++) {
+		const struct item *t = &ck->it[k];
+		double at[2];
+
+		if (t->kind == SEG && t->net == x->net && same_layer(t, x) &&
+		    gap(t, x, at) <= TOUCH) {
+			w = fmax(w, 2 * t->r);
+		}
+	}
+	return w;
+}
+
+// Whether net n has a plane.
+static int has_plane(const struct pcb *b, int n)
+{
+	for (size_t r = 0; r < b->npour; r++) {
+		if (b->pour[r].net == n && b->pour[r].plane != PCB_POUR) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells a small part of two pins heated unevenly: one pad on a net with
+// a plane, the other on a net with none, the one joined by a track wider
+// than any joining the other, so the plane draws its heat.
+static void heat(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		if (!p->placed || !small_two_pin(p)) {
+			continue;
+		}
+		for (size_t k = 0; k < 2; k++) {
+			int n = pcb_net_of(b, q, k);
+			int o = pcb_net_of(b, q, 1 - k);
+			size_t a = ck->padbase[q] + k;
+			size_t c = ck->padbase[q] + 1 - k;
+			double wa = 0;
+			double wc = 0;
+			char n1[NAME_LEN];
+			char n2[NAME_LEN];
+
+			if (n < 0 || o < 0 || !has_plane(b, n) ||
+			    has_plane(b, o)) {
+				continue;
+			}
+			wa = widest_join(ck, a);
+			wc = widest_join(ck, c);
+			if (wc > 0 && wa > wc + SLACK) {
+				fault(ck, p->line, ck->it[a].ax, ck->it[a].ay,
+				      "heated unevenly: %s joins its net, which "
+				      "has a plane, by a track %.3f mm wide, %s "
+				      "by one %.3f mm wide at most",
+				      item_name(ck, a, n1), wa,
+				      item_name(ck, c, n2), wc);
+			}
+		}
+	}
+}
+
 // Prints each net's track length and vias.
 static void lengths(const struct check *ck)
 {
@@ -1884,6 +3417,11 @@ int main(int argc, char **argv)
 	mask(&ck);
 	parts(&ck);
 	keepouts(&ck);
+	shapes(&ck);
+	decaps(&ck);
+	probes(&ck);
+	rails(&ck);
+	heat(&ck);
 	silk(&ck);
 	if (lens) {
 		lengths(&ck);
