@@ -46,7 +46,6 @@
 #define LINT_BODY 3.6 // Room between bodies, in points,
 #define LINT_TEXT 1.5 // and round a text,
 #define LINT_EDGE 0.01 // and how far a wire runs in a body to cross it.
-#define LINT_NC_NUM 0.5 // A pin number's room from an nc mark, at strokes.
 #define LINT_PEN 0.075 // Half the pen of the stroke font, of its size.
 #define LINT_STEPS 16 // Pieces of a circle, measured.
 #define LINE_LEN 4096
@@ -535,9 +534,10 @@ static void put_text(const struct text *t)
 // The number of a pin pointing way, its end at x v, its lead l long,
 // into t: above a lead across, centred on it, right of one up or down,
 // the middle of its height on it; NUM_ALONG in from the end, or less,
-// to keep NUM_CLEAR from the body.  Of a pin with an nc mark (nc set),
-// in from the end far enough to keep NUM_CLEAR from the mark too, or,
-// on a lead too short for both, midway between the mark and the body.
+// to keep NUM_CLEAR from the body.  Of a pin with an nc mark on it or
+// in the way (nc set), in from the end far enough that its strokes
+// keep NUM_CLEAR from the column of the mark too, or, on a lead too
+// short for both, midway between the mark and the body.
 static void number_text(int way, double x, double v, double l, int nc,
 			const char *num, struct text *t)
 {
@@ -547,7 +547,8 @@ static void number_text(int way, double x, double v, double l, int nc,
 	double d = l > 0 ? fmin(NUM_ALONG, far) : NUM_ALONG;
 
 	if (nc) {
-		double near = NC_HALF + NUM_CLEAR + half;
+		double near =
+			NC_HALF + NUM_CLEAR + half + (LINT_PEN * NUM_TEXT);
 
 		d = l <= 0 || near <= far ? fmax(d, near) : (NC_HALF + l) / 2;
 	}
@@ -594,6 +595,9 @@ static void name_text(int way, double x, double v, const double b[4],
 			      b[1] + NAME_IN;
 }
 
+static void text_box(const struct text *t, double b[4]);
+static int nc_near(const struct sch *s, size_t k, const struct text *t);
+
 // The number of pin p of pl, its body box b, into t, if the symbol
 // draws the pins' numbers, and its name into n, if it draws names; 0
 // for a pin not on the unit of pl.
@@ -614,6 +618,10 @@ static int pin_texts(const struct sch *s, const struct sch_place *pl, size_t p,
 	x *= G;
 	v *= G;
 	number_text(way, x, v, lead_len(way, x, v, b), nc, y->pin[p].num, t);
+	if (!nc && nc_near(s, pl->page, t)) {
+		number_text(way, x, v, lead_len(way, x, v, b), 1, y->pin[p].num,
+			    t);
+	}
 	name_text(way, x, v, b, y->pin[p].name, n);
 	return 1;
 }
@@ -1491,6 +1499,28 @@ static double box_apart(const double a[4], const double b[4])
 	return hypot(g[0], g[1]);
 }
 
+// Whether an nc mark of page k comes nearer than NUM_CLEAR to the box
+// of the text t.
+static int nc_near(const struct sch *s, size_t k, const struct text *t)
+{
+	double b[4];
+
+	text_box(t, b);
+	for (size_t i = 0; i < s->nmark; i++) {
+		const struct sch_mark *m = &s->mark[i];
+		const double c[4] = { (m->x * G) - NC_HALF,
+				      (m->y * G) - NC_HALF,
+				      (m->x * G) + NC_HALF,
+				      (m->y * G) + NC_HALF };
+
+		if (m->kind == SCH_NC && m->page == k &&
+		    box_apart(b, c) < NUM_CLEAR) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // How far the point x y is from the segment s.
 static double point_seg(double x, double y, const double *s)
 {
@@ -1778,7 +1808,7 @@ static void lint_page(const struct sch *s, size_t k)
 					    (bd->kind == LINT_BODY_NC &&
 							     t->kind ==
 								     LINT_NUM ?
-						     LINT_NC_NUM :
+						     NUM_CLEAR :
 						     LINT_TEXT)) {
 					lint_warn(s, t, bd, d);
 				}
