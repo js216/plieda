@@ -1,9 +1,10 @@
 .\" SPDX-License-Identifier: GPL-3.0-only
-.\" schnet.1 -- Manual page of schnet
+.\" schnet.1 -- Manual page of schnet, schgroups, netdiff
 .\" Copyright (c) 2026 Jakob Kastelic
 .TH SCHNET 1
 .SH NAME
-schnet \- write the netlist of a schematic
+schnet, schgroups, netdiff \- write the netlist and the groups of a
+schematic, compare two netlists
 .SH SYNOPSIS
 .B schnet
 [
@@ -11,7 +12,29 @@ schnet \- write the netlist of a schematic
 .I lib
 ] ...
 .I sheet.sch
+.br
+.B schgroups
+[
+.B \-L
+.I lib
+] ...
+[
+.B \-l
+.I group
+|
+.B \-r
+]
+.I sheet.sch
+.br
+.B netdiff
+.I a.nl b.nl
 .SH DESCRIPTION
+Schnet and schgroups read a schematic source,
+.IR sch (5);
+netdiff reads the netlists,
+.IR netlist (5),
+that schnet writes.
+.SS schnet
 .I Schnet
 reads every page of a schematic source,
 .IR sch (5),
@@ -27,13 +50,75 @@ Pages of different Rev, or some of none, are a fault.
 A net named by a flag is global; the net of a ground, chassis or
 supply flag is of class power.
 The output is sorted, so always the same.
+.SS schgroups
+.I Schgroups
+reads a schematic source,
+.IR sch (5),
+and prints its groups, a name a line, in the order a board is laid out:
+the deepest first, one depth in source order, then
+.BR board .
+A group is a prefix of the dotted name of a part, past its first word
+and short of the part's own (fixture.power.input.j: fixture.power and
+fixture.power.input).
+Groups with no part on the board (board no) are left out.
+Every group is printed: an order in which to lay out the board
+.RI ( pcb (5))
+by hand, a group at a time.
+With
+.BR \-l ,
+it prints instead the layout notes of the group of that name (of
+.BR board ,
+those of group \-), a text a line, in source order.
+With
+.BR \-r ,
+it prints instead the board's revision, the text of its pages'
+Rev field (they agree, or the schematic is at fault); a schematic with none is a
+fault.
+On a fault it prints nothing.
+The netlist of schnet holds the same: its group, rev and layout
+records.
+.SS netdiff
+.I Netdiff
+matches the parts of two netlists,
+.IR netlist (5),
+by type, value, fields and board key, and by connection, and
+prints each part and net pin that differs; no output means the circuits
+are the same.
+Parts pair by connection, so that the most nets agree; parts the
+connections cannot tell apart pair by designator where it is on both
+sides.
+Net names and classes do not count, but a global net
+matches only its namesake, and a one-pin net is no connection.
+Values compare as numbers with units: 499R, 499, 499ohm and 499\(*W
+agree, as do 1.00K and 1k, 0.1uF, 0.1\(mcF, 0.1U and 100n; swap pins may trade.
+Pins on no net make no difference.
 .SH EXAMPLES
 .nf
 schnet sheet.sch > sheet.nl && netdiff sheet.nl before.nl
 .fi
+.PP
+.nf
+schgroups outputs.sch
+schgroups \-l outputs.ch1.gain outputs.sch
+pcbgerber \-n ch1\-rev$(schgroups \-r ch1.sch) \-o fab ch1.pcb
+.fi
+.PP
+netdiff ours.nl theirs.nl
+.br
+part only in ours.nl: R12 resistor value 499
+.br
+net fb / N7: pin only in theirs.nl: R3.2
 .SH SEE ALSO
-sch(5), netlist(5), netdiff(1), schcheck(1), schdraw(1)
+sch(5), netlist(5), schcheck(1), schdraw(1), pcb(5), diff(1)
 .SH DIAGNOSTICS
+.IR schnet :
 FILE:LINE: and the fault, one a line; the netlist leaves out what a
 fault touches.
 Exit status 1 on any fault.
+.PP
+.IR schgroups :
+FILE:LINE: and the fault of the schematic, one a line.
+Exit status 1 on any fault.
+.PP
+.IR netdiff :
+Exit status 1 if the netlists differ, 2 on a fault in a file.
