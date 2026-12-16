@@ -1,7 +1,7 @@
 # PliEDA
 
-PliEDA draws schematics and lays out printed circuit boards from short text
-descriptions.
+PliEDA draws schematics and checks and builds printed circuit boards from
+short text descriptions.
 
 ### Programs
 
