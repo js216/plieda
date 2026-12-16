@@ -6,8 +6,9 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the component placement list as CSV (RFC 4180), a row for
-// each part on the board but those not fitted (dnp) or of a footprint
-// of cpl no, in the order of the
+// each part on the board but those not fitted (dnp), of a footprint
+// of cpl no, or whose chosen mpn (the first tested, else the first) has
+// no jlcpcb, not assembled by JLCPCB, in the order of the
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
 // seen from the top), Layer (Top or Bottom) and Rotation (of the body's
 // zero, in degrees counterclockwise, in (-180, 180]), as KiCad's
@@ -45,6 +46,15 @@ static double body_rot(const struct pcb_part *q, const struct fp *f)
 	return r == 0 ? 0 : r; // No -0.
 }
 
+// Whether q is placed: on the board, fitted, of a footprint not cpl no,
+// and of no mpns or a chosen one of a jlcpcb.
+static int placed(const struct pcb_part *q)
+{
+	return q->fp && !q->dnp && !q->fp->nocpl &&
+	       (!q->nmpn ||
+		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_JLCPCB] != NULL);
+}
+
 // Tells each footprint of a fitted part on the board without an
 // assembly record, once, and each such part with no place; returns
 // their number.
@@ -56,7 +66,7 @@ static int faults(const struct pcb *b)
 		const struct pcb_part *p = &b->part[q];
 		size_t o = 0;
 
-		if (!p->fp || p->dnp || p->fp->nocpl) {
+		if (!placed(p)) {
 			continue;
 		}
 		if (!p->placed) {
@@ -64,7 +74,8 @@ static int faults(const struct pcb *b)
 				      b->file, p->name, pcb_ref(p));
 			n++;
 		}
-		while (o < q && (b->part[o].fp != p->fp || b->part[o].dnp)) {
+		while (o < q &&
+		       (b->part[o].fp != p->fp || !placed(&b->part[o]))) {
 			o++;
 		}
 		if (o == q && !p->fp->has_asm) {
@@ -124,7 +135,7 @@ int main(int argc, char **argv)
 	failed = faults(&b) > 0 || b.failed;
 	part = (const struct pcb_part **)xcalloc(b.npart + 1, sizeof *part);
 	for (size_t q = 0; q < b.npart; q++) {
-		if (b.part[q].fp && !b.part[q].dnp && !b.part[q].fp->nocpl) {
+		if (placed(&b.part[q])) {
 			part[n++] = &b.part[q];
 		}
 	}

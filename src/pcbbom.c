@@ -6,17 +6,20 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the bill of materials as CSV (RFC 4180): a row for each set of parts
-// of one value, footprint and fields, the parts of the bill of
+// of one symbol, value, footprint and fields, the parts of the bill of
 // materials alone (board no) among them, but none the schematic leaves
 // off it (bom no).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
-// designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity, and
-// then one for each name of a field of any part, headed by the name, in
-// the order the netlist first gives them; a part without the field leaves
-// it empty.  The rows are in the order of their first parts in the
-// netlist, and the designators of a row too; the rows of the parts not
-// fitted (dnp) come last, their Quantity DNP.  No field is interpreted.
+// designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity,
+// MPN and JLCPCB Part # (the name and jlcpcb of the chosen mpn, the
+// first tested, else the first), then one for each name of a field of
+// any part, headed by the name, in the order the netlist first gives
+// them, a part without the field leaving it empty, and six for each
+// mpn, by rank: its name and subfields.  The rows are in the order of
+// their first parts in the netlist, and the designators of a row too;
+// the rows of the parts not fitted (dnp) come last, their Quantity DNP.
+// No field is interpreted; the mpns of a row are its first part's.
 // The last column, Status, is tested, or untested and what of the
 // row's parts is (their symbols, pin tables, footprints).
 
@@ -36,6 +39,7 @@ struct bom {
 	size_t npart;
 	const char **name;
 	size_t nname;
+	size_t nmpn; // The most mpns of a part.
 	size_t *row;
 };
 
@@ -60,12 +64,13 @@ static const char *footprint_of(const struct pcb_part *q)
 	return q->fp ? q->fp->name : "";
 }
 
-// Whether p and q go in one row: of one value, footprint and fields,
-// both fitted or neither.
+// Whether p and q go in one row: of one symbol, value, footprint and
+// fields, both fitted or neither.
 static int same_row(const struct bom *m, const struct pcb_part *p,
 		    const struct pcb_part *q)
 {
-	if (p->dnp != q->dnp || strcmp(value_of(p), value_of(q)) != 0 ||
+	if (p->dnp != q->dnp || strcmp(p->type, q->type) != 0 ||
+	    strcmp(value_of(p), value_of(q)) != 0 ||
 	    strcmp(footprint_of(p), footprint_of(q)) != 0) {
 		return 0;
 	}
@@ -110,6 +115,9 @@ static void gather(const struct pcb *b, struct bom *m)
 	for (size_t i = 0; i < m->npart; i++) {
 		const struct pcb_part *q = m->part[i];
 
+		if (q->nmpn > m->nmpn) {
+			m->nmpn = q->nmpn;
+		}
 		for (size_t f = 0; f < q->nfield; f++) {
 			const char *name = q->field[2 * f];
 			size_t k = 0;
@@ -215,9 +223,30 @@ static void write_row(const struct bom *m, size_t r)
 	} else {
 		printf(",%zu", n);
 	}
+	(void)putchar(',');
+	if (q->nmpn) {
+		const struct mpn *c = &q->mpn[mpn_chosen(q->mpn, q->nmpn)];
+
+		csv_put(stdout, c->v[MPN_NAME]);
+		(void)putchar(',');
+		csv_put(stdout, c->v[MPN_JLCPCB] ? c->v[MPN_JLCPCB] : "");
+	} else {
+		(void)putchar(',');
+	}
 	for (size_t k = 0; k < m->nname; k++) {
 		(void)putchar(',');
 		csv_put(stdout, field_of(q, m->name[k]));
+	}
+	for (size_t i = 0; i < m->nmpn; i++) {
+		for (int k = 0; k < MPN_KEYS; k++) {
+			const char *v = i < q->nmpn ? q->mpn[i].v[k] : NULL;
+
+			if (!v && k == MPN_STATUS && i < q->nmpn) {
+				v = "untested";
+			}
+			(void)putchar(',');
+			csv_put(stdout, v ? v : "");
+		}
 	}
 	row_untested(m, r, what, sizeof what);
 	(void)snprintf(status, sizeof status, "%s%s",
@@ -229,10 +258,17 @@ static void write_row(const struct bom *m, size_t r)
 
 static void write_bom(const struct bom *m)
 {
-	(void)fputs("Designator,Comment,Footprint,Quantity", stdout);
+	(void)fputs("Designator,Comment,Footprint,Quantity,MPN,JLCPCB Part #",
+		    stdout);
 	for (size_t k = 0; k < m->nname; k++) {
 		(void)putchar(',');
 		csv_put(stdout, m->name[k]);
+	}
+	for (size_t i = 0; i < m->nmpn; i++) {
+		printf(",MPN %zu", i + 1);
+		for (int k = 1; k < MPN_KEYS; k++) {
+			printf(",MPN %zu %s", i + 1, mpn_key[k]);
+		}
 	}
 	(void)fputs(",Status", stdout);
 	end_line();
@@ -251,7 +287,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbbom [-L LIB]... board.pcb > bom.csv";
 	struct pcb b;
-	struct bom m = { NULL, 0, NULL, 0, NULL };
+	struct bom m = { NULL, 0, NULL, 0, 0, NULL };
 	int i = 1;
 	int failed = 0;
 

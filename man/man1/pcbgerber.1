@@ -90,17 +90,36 @@ capacitor or an inductor, a number and
 a capital P, N, U or M or nothing as the number, its SI prefix and F or
 H, 10U as 10\(*mF, 1.2U of L as 1.2\(*mH, \(*m U+03BC in UTF-8; any
 other as written),
-Footprint, Quantity, then one for each field name
-of any part, headed by the name, in the order the netlist first gives
-it, empty where a part lacks the field, and last Status:
+Footprint, Quantity, MPN and JLCPCB Part # (the name and the jlcpcb
+of the row's chosen mpn,
+.IR sch (5),
+the first tested, else the first; JLCPCB Part # empty if it has no
+jlcpcb: the row is not assembled by JLCPCB), then one for each field
+name of any part, headed by the name, in the order the netlist first
+gives it, empty where a part lacks the field, then six for each mpn,
+by preference, as many as the most of a part: MPN
+.IR n ,
+MPN
+.I n
+maker, MPN
+.I n
+jlcpcb, MPN
+.I n
+datasheet, MPN
+.I n
+errata and MPN
+.I n
+status (untested if it says none), empty where a part has fewer; and
+last Status:
 .B tested
 or
 .B untested
 and what of the row's parts is, each once (symbol:NAME, table:MAKER/PART,
 footprint:NAME, a comma between;
 .IR schsym (5)).
-A row holds the parts of one value, footprint and fields; rows are in
-netlist order; parts not fitted (dnp) are in rows of their own, last,
+A row holds the parts of one symbol (or pin table), value, footprint
+and fields, and the mpns of its first part (schcheck(1) faults parts of
+one row of other mpns); rows are in netlist order; parts not fitted (dnp) are in rows of their own, last,
 with Quantity DNP.
 No field is interpreted.
 .SS pcbcpl
@@ -112,9 +131,10 @@ Mid Y (the centre of the body of
 assembly record, in mm, as seen from the top), Layer (Top or Bottom) and
 Rotation (degrees counterclockwise, in (\-180, 180]), as KiCad's
 position file gives them.
-Parts of board no, not fitted (dnp) or of a footprint of cpl no are
-left out.
-A footprint on the board without an assembly record, or a fault of the
+Parts of board no, not fitted (dnp), of a footprint of cpl no, or
+whose chosen mpn has no jlcpcb (not assembled by JLCPCB; a part of no
+mpn is placed) are left out.
+A footprint of a part placed without an assembly record, or a fault of the
 source (a part with no place among them), is named on stderr; nothing
 is written, and the exit status is 1.
 .SH EXAMPLES
@@ -128,10 +148,15 @@ pcbgerber \-n "" \-o fab ch1.pcb
 pcbbom ps.pcb > bom.csv
 .fi
 .PP
+(each record one line, broken here):
+.PP
 .nf
-Designator,Comment,Footprint,Quantity,mpn,rating,Status
-"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,,tested
-C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,50V,untested footprint:c0603
+Designator,Comment,Footprint,Quantity,MPN,JLCPCB Part #,rating,MPN 1,
+MPN 1 maker,MPN 1 jlcpcb,MPN 1 datasheet,MPN 1 errata,MPN 1 status,Status
+"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,,,RC0603FR-0710KL,YAGEO,,,,
+tested,tested
+C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,C1591,50V,CL10B104KB8NNNC,
+SAMSUNG,C1591,,,untested,untested footprint:c0603
 .fi
 .PP
 .nf
