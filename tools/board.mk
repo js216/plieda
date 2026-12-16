@@ -49,7 +49,7 @@ MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
 $(P)/%: ;
 
-all: out/$(NAME).pdf out/$(NAME).nl out/check $(if $(BOARD),fab/.done)
+all: out/$(NAME).pdf out/$(NAME).nl out/check $(if $(BOARD),out/fab.done)
 
 vec: out/$(NAME).vec
 ps: out/$(NAME).ps
@@ -116,8 +116,8 @@ pcbview: layers
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
 # schematic change, and only when the board's check passes; it is built
 # aside in out/fab and swapped in whole.
-fab: fab/.done
-fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
+fab: out/fab.done
+out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
 		$(wildcard $(DATASHEETS)) $(PLIEDA)/tools/datasheets.sh \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(DSCHECK)
