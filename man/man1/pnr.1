@@ -1,0 +1,177 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" pnr.1 -- Manual page of pnr
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PNR 1
+.SH NAME
+pnr \- place the unplaced parts of a board and join its open nets
+.SH SYNOPSIS
+.B pnr
+[
+.B \-h
+.I hints
+] [
+.B \-o
+.I out.pcb
+] [
+.B \-L
+.I lib
+] ...
+.I board.pcb
+.SH DESCRIPTION
+.I Pnr
+reads a board source
+.RI ( pcb (5)),
+its netlist and footprints, and the hints of
+.IR pnrhint (5)
+from
+.I hints
+(default: the source's name with .pnr for .pcb, beside it; a missing
+default file is no hints).
+It places each part of the netlist that no part statement places, and
+joins the pieces of each net that its copper does not join, then
+writes the source with its own lines after the last line, and judges
+the result with
+.IR pcbcheck (1).
+.SS What it writes
+.I Pnr
+writes the bytes of
+.I board.pcb
+unchanged, then part, track and via statements of
+.IR pcb (5),
+one a line, and nothing else: no comment, no other statement, no
+change to a line before them (but a newline after the last, if it
+has none; a last line that goes on with a backslash is a fault).
+A line written once is the board's like any other; to place or join
+anew, delete lines and run
+.I pnr
+again.
+A board with every part placed and every net joined gets no lines.
+.PP
+Coordinates are written to 0.001 mm, and what is written is what is
+judged.
+A track says
+.B width
+only where it differs from the width its net would get without.
+.SS What counts as joined
+Two pads are joined as
+.IR pcbcheck (1)
+joins them: by copper that touches on a layer, through vias and plated
+holes, by a pour as filled, and inside a part by its footprint's joined
+record; but a track or via joins a pad only where their overlap holds a
+disk half as wide as the narrower of the two.
+Copper that joins none of its net's pads joins nothing.
+Pads so joined get no copper between them.
+.SS The copper it lays
+What
+.I pnr
+lays keeps every rule of
+.IR pcb (5)
+and
+.IR pcbfp (5),
+and these:
+.IP \(bu 2
+Each run goes along x or y or at 45 degrees.
+.IP \(bu 2
+A track starts and ends at a pad's center, or on a track or via of its
+net, never on a pour alone.
+It leaves a pad along the pad's axis: of a pad twice as long as wide or
+more, along its length, or across a long side where the pad is three
+times as wide as the track or more and the track a width clear of its
+ends; of any other pad, along x or y.
+It runs straight past the pad's edge by its width before it bends.
+.IP \(bu 2
+Two pads of one net facing each other along x or y may be joined by one
+straight run, center to center, where the gap is no longer than either
+pad along the run and the track no wider than either pad across it; so
+may a decoupling capacitor's pad and the pin it stands at, their
+centers in line.
+.IP \(bu 2
+A via stands straight out of its pad along the pad's axis, else
+straight out along x or y another way.
+.IP \(bu 2
+No net gets more copper than joins its pieces once: no track runs
+beside or on copper of its net, parallel and nearer than the narrower
+width, for longer than that width; no copper of a net comes nearer
+other copper of that net than rule clearance without touching it, nor
+encloses a hole of no copper.
+.IP \(bu 2
+No run doubles back on its line; none is shorter than 0.05 mm; no
+two runs meet at an acute angle; a track has the fewest runs that keep
+these rules, and a corner of two runs at right angles is cut at 45
+degrees where it fits.
+.IP \(bu 2
+No track is narrower than its net's class width, else rule track.
+.IP \(bu 2
+No copper leaves a pad that a pour joins by spokes joined by fewer
+than rule spokes, where it was joined by as many before; none leaves a
+pad, via or track that a pour joined no longer joined.
+.SS The parts it places
+A part is placed on the top unless a hint says bottom, turned 0, 90,
+180 or 270, its courtyard clear of every other on its side, clear of
+the edge (but of a part overedge,
+.IR pcb (5)),
+of screw keep-outs, holes and keepout areas, and its designator,
+placed by rule, clear of other ink.
+A part already placed is never moved.
+.SS Options
+.TP
+.BI \-h " hints"
+reads the hints from this file; it must exist.
+.TP
+.BI \-o " out.pcb"
+writes the result there instead of over
+.IR board.pcb ;
+it must be in the same directory, where the source's names are found.
+.TP
+.BI \-L " lib"
+looks for footprints in
+.IR lib /footprints
+too, after the source's own, and passes the same to
+.IR pcbcheck (1).
+.SH EXAMPLES
+.nf
+pnr reg5.pcb
+pnr \-h reg5.try.pnr \-o reg5.try.pcb reg5.pcb
+sed '/^track +5V /d' reg5.pcb > t.pcb && pnr t.pcb
+.fi
+.SH DIAGNOSTICS
+Faults of the source are told as
+.IR pcb (5)
+tells them; faults of the hints as HINTS:LINE: and the fault.
+A connection or part
+.I pnr
+could not make is a line
+.PP
+.RS
+.nf
+pnr: NET: PART.PIN to PART.PIN: no way
+pnr: PART: no place
+.fi
+.RE
+.PP
+each with what stood in the way; a hint that kept the way shut is
+named by its line.
+.I Pnr
+runs
+.IR pcbcheck (1)
+on the board before and after it writes its lines, and prints each
+fault of the result as
+.IR pcbcheck (1)
+does, a fault the board already had marked (before pnr).
+A board whose
+.IR pcbcheck (1)
+faults before are other than unplaced parts and nets in pieces is not
+worked on.
+.PP
+On any fault, or a connection or part not made,
+.I board.pcb
+(or
+.IR out.pcb )
+is left as it was and the result is written to its name with .fail
+before .pcb instead.
+Exit status 0 when the result was written and
+.IR pcbcheck (1)
+passes it, 1 otherwise.
+The same input gives the same output.
+.SH SEE ALSO
+pnrhint(5), pcb(5), pcbfp(5), pcbcheck(1), pcbview(1)

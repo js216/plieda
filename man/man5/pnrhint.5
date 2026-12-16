@@ -1,0 +1,98 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" pnrhint.5 -- Manual page of the hints of pnr
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PNRHINT 5
+.SH NAME
+pnrhint \- hints of pnr: what it places where and joins how
+.SH DESCRIPTION
+The hint file tells
+.IR pnr (1)
+the footprints of the parts it places and how to place and join; the
+board source
+.RI ( pcb (5))
+holds none of it, and no other program reads it.
+One statement a line, words separated by blanks; # starts a comment.
+.PP
+.RS
+.nf
+footprint KEY FP
+near PART THING [WAY] [GAP] [rot R] [bottom]
+skip PIN...
+first PIN PIN
+chain PIN PIN PIN...
+layer LAYER PIN PIN
+width PIN PIN W
+via PIN [WAY]
+keepout LAYER|all X0 Y0 X1 Y1 [PIN...]
+.fi
+.RE
+.PP
+A part is named by its name in the netlist (fp.power.r); a pin
+PART.PIN by the symbol's pin name or number (fp.power.r.2).
+A net is named by any pin on it: the hints name no net.
+LAYER is top, in1, ..., bottom; WAY right, up, left or down; lengths
+mm; R 0, 90, 180 or 270.
+.SS Statements
+.TP
+.B footprint
+gives FP, a footprint of
+.IR pcbfp (5),
+to each part KEY names that
+.IR pnr (1)
+places: the part, every part of the group KEY, every part whose field
+mpn is KEY, or every part with no mpn whose type is KEY; of the
+statements naming a part, its name holds first, then its group (the
+deeper the first), its mpn, its type; of two as close, the later.
+A part to place that no statement names is a fault.
+.TP
+.B near
+places PART as near THING (a part, its courtyard; or a pin, its pad) as
+it fits, on side WAY of it if said, GAP (0) off, turned R, on the
+bottom if said.
+Of a capacitor and a pin, it names the pin the capacitor decouples.
+.TP
+.B skip
+leaves the nets of the pins as they are.
+.TP
+.B first
+makes the connection of the two pins, of one net, before the others,
+in the order of the lines.
+.TP
+.B chain
+joins the pins of one net in that order, each to the next.
+.TP
+.B layer
+runs the connection of the two pins on LAYER, a pad off it joined by a
+via.
+.TP
+.B width
+lays the connection of the two pins W wide, no narrower than the
+board's width for its net.
+.TP
+.B via
+gives the pad of PIN a via of its own, out of the pad that way if said.
+.TP
+.B keepout
+keeps tracks and vias
+.IR pnr (1)
+lays out of the box on LAYER (all: every layer), but those of the
+nets of the pins.
+.PP
+A pin or part not of the netlist, a net named twice in conflict (two
+chains, or a first and a chain, of one net disagreeing), a statement
+naming pins of two nets where one is meant, or malformed words is a
+fault.
+A statement about a part already placed, or a net already joined, does
+nothing.
+.SH EXAMPLES
+.nf
+footprint capacitor c0603
+footprint reg5.reg.u dpak
+near reg5.in.c reg5.reg.u.1 left 0.5
+skip reg5.mount.h1.1
+first reg5.reg.u.3 reg5.out.c.1
+layer bottom reg5.led.r.2 reg5.led.d.1
+width reg5.in.j.1 reg5.reg.u.1 0.8
+.fi
+.SH SEE ALSO
+pnr(1), pcb(5), pcbfp(5), netlist(5)
