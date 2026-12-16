@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# sypd_1.sym -- A phase detector: a mixer's circle and cross in a box,
+# the two RF inputs left and right, the DC output and ground down
+# Copyright (c) 2026 Jakob Kastelic
+
+status untested
+prefix U
+pin RF1 -4 0 l in number 1
+pin RF2 4 0 r in number 2
+pin DC 0 -4 d out number 3
+pin GND_4 -2 -4 d pwrin number 4
+box -3 -3 3 3
+side above
+numbers
+width 0.75
+loop -21.6 -21.6 21.6 -21.6 21.6 21.6 -21.6 21.6
+width 0.5
+line -28.8 0 -21.6 0
+line 28.8 0 21.6 0
+line 0 -28.8 0 -21.6
+line -14.4 -28.8 -14.4 -21.6
+line -21.6 0 -9 0
+line 21.6 0 9 0
+line 0 -21.6 0 -9
+circle 0 0 9
+line -6.36 -6.36 6.36 6.36
+line -6.36 6.36 6.36 -6.36

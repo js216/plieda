@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# lm337_sot223.sym -- An adjustable negative regulator, SOT-223: input
+# left, output right, adjust up
+# Copyright (c) 2026 Jakob Kastelic
+
+status untested
+prefix U
+pin adj 0 3 u in number 1
+pin in -3 0 l pwrin number 2
+pin out 3 0 r pwrout number 3
+box -2 -1 2 2
+side above
+numbers
+names
+width 0.75
+loop -14.4 -7.2 14.4 -7.2 14.4 14.4 -14.4 14.4
+width 0.5
+line -21.6 0 -14.4 0
+line 21.6 0 14.4 0
+line 0 21.6 0 14.4

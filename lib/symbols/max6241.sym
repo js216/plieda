@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# max6241.sym -- A voltage reference with noise reduction and trim, SO-8:
+# input up, ground down, output and trim right, noise reduction left
+# Copyright (c) 2026 Jakob Kastelic
+
+status untested
+prefix U
+pin in 0 3 u pwrin number 2
+pin nr -4 -2 l passive number 3
+pin gnd 0 -4 d pwrin number 4
+pin trim 4 -2 r passive number 5
+pin out 4 1 r pwrout number 6
+box -3 -3 3 2
+side right
+numbers
+names
+width 0.75
+loop -21.6 -21.6 21.6 -21.6 21.6 14.4 -21.6 14.4
+width 0.5
+line 0 21.6 0 14.4
+line -28.8 -14.4 -21.6 -14.4
+line 0 -28.8 0 -21.6
+line 28.8 -14.4 21.6 -14.4
+line 28.8 7.2 21.6 7.2

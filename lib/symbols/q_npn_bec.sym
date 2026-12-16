@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# q_npn_bec.sym -- An NPN transistor, pads base, emitter, collector:
+# base left, collector up, emitter down, the arrow out of the emitter
+# Copyright (c) 2026 Jakob Kastelic
+
+# A circle of 8.6 pt radius round the base bar, 1.5 pt thick and 10 pt
+# long; collector and emitter slant from it to the pins' column.
+status untested
+prefix Q
+pin b -2 0 l in number 1
+pin e 1 -2 d passive number 2
+pin c 1 2 u passive number 3
+box -1 -1.3 1.6 1.3
+side right
+numbers
+circle 2.2 0 8.6
+line -14.4 0 -1.5 0
+line -1.5 2.5 7.2 6.5 7.2 14.4
+line -1.5 -2.5 7.2 -6.5 7.2 -14.4
+fill 6 -5.95 1.51 -5.64 2.85 -2.74
+width 1.5
+line -1.5 -5 -1.5 5

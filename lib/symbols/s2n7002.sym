@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# s2n7002.sym -- An N-channel enhancement MOSFET, pads gate, source,
+# drain: gate left, drain up, source down, the body tied to the source
+# Copyright (c) 2026 Jakob Kastelic
+
+# The channel three strokes 3 pt long, 1.5 pt apart, 3 pt right of the
+# gate; the arrow on the body lead points into the channel.  A circle of
+# 8.6 pt radius round it.
+status untested
+prefix Q
+pin g -2 0 l in number 1
+pin s 1 -2 d passive number 2
+pin d 1 2 u passive number 3
+box -1 -1.3 1.6 1.3
+side right
+numbers
+circle 2.2 0 8.6
+line -14.4 0 -3 0
+line -3 -4.5 -3 4.5
+line 0 4.5 7.2 4.5 7.2 14.4
+line 0 -4.5 7.2 -4.5 7.2 -14.4
+line 0 0 7.2 0 7.2 -4.5
+fill 0.6 0 3.6 1.6 3.6 -1.6
+width 1
+line 0 3 0 6
+line 0 -1.5 0 1.5
+line 0 -6 0 -3
