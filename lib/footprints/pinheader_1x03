@@ -1,0 +1,9 @@
+# pinheader_1x03 -- A header of 3 pins in a row, 2.54 mm apart, through
+# hole: pin 1 at the origin, the row going down
+status untested
+hole 1 0 0 1.7 1
+hole 2 0 -2.54 1.7 1
+hole 3 0 -5.08 1.7 1
+court -1.8 -6.85 1.8 1.8
+silk 0.15 -1.33 -1.27 -1.33 -6.41 1.33 -6.41 1.33 -1.27 -1.33 -1.27
+silk 0.15 0 1.33 -1.33 1.33 -1.33 0
