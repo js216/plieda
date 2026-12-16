@@ -81,12 +81,12 @@ struct sch_sym {
 	int offboard; // Whether it is of the bill of materials alone.
 };
 
-// A part: its designator, its full name, its value, fields (name and
-// value pairs), the names of the fields it shows, whether it is not
+// A part: its designator, its full name, its value, its footprint
+// (NULL for none), fields (name and value pairs), the names of the fields it shows, whether it is not
 // fitted or off the bill of materials, its line, the net of each pin
 // (SIZE_MAX for none), and the line of each pin's nc mark (0 for none).
 struct sch_part {
-	char *ref, *name, *value;
+	char *ref, *name, *value, *footprint;
 	const struct sch_sym *sym;
 	char **field;
 	size_t nfield;

@@ -1046,7 +1046,7 @@ static void st_page(struct reader *rd)
 
 // The options of a part statement, read from its words past X Y.
 struct part_opts {
-	const char *value, *unit;
+	const char *value, *footprint, *unit;
 	int rot, mirror, dnp, nobom, side, has_ref, has_val, ref_just, val_just,
 		own;
 	double ref[2], val[2];
@@ -1096,6 +1096,9 @@ static int part_options(struct reader *rd, struct part_opts *o,
 			o->rot = (int)r;
 		} else if (!strcmp(w, "value")) {
 			o->value = a;
+			o->own++;
+		} else if (!strcmp(w, "footprint")) {
+			o->footprint = a;
 			o->own++;
 		} else if (!strcmp(w, "unit")) {
 			o->unit = a;
@@ -1273,6 +1276,7 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 	q->ref = xstrdup(ref);
 	q->name = xstrdup(name);
 	q->value = o->value ? xstrdup(o->value) : NULL;
+	q->footprint = o->footprint ? xstrdup(o->footprint) : NULL;
 	q->sym = y;
 	q->dnp = o->dnp;
 	q->nobom = o->nobom;
@@ -1291,8 +1295,8 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 static void st_part(struct reader *rd)
 {
 	struct sch *s = rd->s;
-	struct part_opts o = { NULL, NULL, 0, 0, 0, 0,	      -1,
-			       0,    0,	   0, 0, 0, { 0, 0 }, { 0, 0 } };
+	struct part_opts o = { NULL, NULL, NULL, 0, 0, 0,	 0,	  -1,
+			       0,    0,	   0,	 0, 0, { 0, 0 }, { 0, 0 } };
 	struct sch_part q;
 	struct sch_place pl;
 	size_t j = SIZE_MAX;
@@ -2247,6 +2251,7 @@ void sch_free(struct sch *s)
 		free(q->ref);
 		free(q->name);
 		free(q->value);
+		free(q->footprint);
 		free(q->net);
 		free(q->nc);
 	}

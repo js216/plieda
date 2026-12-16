@@ -112,6 +112,10 @@ static void write_part(const struct sch_part *q)
 		printf("=");
 		field_put(stdout, q->field[(2 * i) + 1]);
 	}
+	if (q->footprint) {
+		printf(" footprint ");
+		field_put(stdout, q->footprint);
+	}
 	if (q->dnp) {
 		printf(" dnp yes");
 	}
