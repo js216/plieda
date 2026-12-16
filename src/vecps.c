@@ -1027,15 +1027,15 @@ static void usage(void)
 		"usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... "
 		"[-n] FILE[=R,G,B[,line]]... > out.ps\n"
 		"       vecps -b [-t | -u] [-w X0 Y0 X1 Y1] [-s SHEET] "
-		"[-f NAME=VALUE]... "
+		"[-L LIB]... [-f NAME=VALUE]... "
 		"FILE[=R,G,B[,line]][:NAME=VALUE]... > out.ps\n");
 	exit(2);
 }
 
 // The options: the window and whether it is given, the names of -n,
 // whether a region is rendered, the parts of -p, whether a board's
-// layers are drawn a page each, the sheet template and fields of a
-// board's pages, and the first file.
+// layers are drawn a page each, the sheet template, libraries and
+// fields of a board's pages, and the first file.
 struct opts {
 	double win[4];
 	int have, names, region, board;
@@ -1043,12 +1043,14 @@ struct opts {
 	char **want;
 	size_t nwant;
 	const char *sheet;
+	char **lib;
+	size_t nlib;
 	char **field;
 	size_t nfield;
 	int a0;
 };
 
-// Adds the argument to the list of n, for -p or -f.
+// Adds the argument to the list of n, for -p, -L or -f.
 static void add_arg(char ***list, size_t *n, char *arg)
 {
 	char **more = (char **)realloc((void *)*list, (*n + 1) * sizeof **list);
@@ -1089,6 +1091,8 @@ static void read_opts(int argc, char **argv, struct opts *o)
 			o->turn = argv[i][1] == 't' ? 1 : -1;
 		} else if (!strcmp(argv[i], "-s") && i + 1 < argc) {
 			o->sheet = argv[++i];
+		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
+			add_arg(&o->lib, &o->nlib, argv[++i]);
 		} else if (!strcmp(argv[i], "-f") && i + 1 < argc &&
 			   strchr(argv[i + 1], '=')) {
 			add_arg(&o->field, &o->nfield, argv[++i]);
@@ -1097,7 +1101,7 @@ static void read_opts(int argc, char **argv, struct opts *o)
 		}
 	}
 	if (i == argc || (o->board && (o->region || o->names)) ||
-	    (!o->board && (o->sheet || o->turn))) {
+	    (!o->board && (o->sheet || o->turn || o->nlib))) {
 		usage();
 	}
 	o->a0 = i;
@@ -1386,8 +1390,8 @@ struct board_page {
 	int turned;
 };
 
-// Reads the sheet template: its paper, room, and line, poly and text
-// records.
+// Reads the sheet template: its paper, room, and line, poly, text and
+// logo records.
 static void read_sheet(const char *path, struct board_page *bp)
 {
 	FILE *f = fopen(path, "r");
@@ -1413,7 +1417,7 @@ static void read_sheet(const char *path, struct board_page *bp)
 			continue;
 		}
 		if (starts(buf, "line ") || starts(buf, "poly ") ||
-		    starts(buf, "text ")) {
+		    starts(buf, "text ") || starts(buf, "logo ")) {
 			add_arg(&bp->rec, &bp->nrec, xstrdup(buf));
 		}
 		if (starts(buf, "text ")) {
@@ -1507,6 +1511,64 @@ static void put_bar(double size, double a, int align, struct pt at,
 	       at.x, at.y, a, BAR_LW, -bar * align / 2, size, -size, bar, size);
 }
 
+// Draws a line or poly record of a sheet or its logo.
+static void sheet_shape(const char *rec)
+{
+	if (starts(rec, "line ")) {
+		printf("%.2f setlinewidth newpath", SHEET_LW);
+		put_points(rec + strlen("line "));
+		printf(" stroke\n");
+	} else if (starts(rec, "poly ")) {
+		sheet_poly(rec + strlen("poly"));
+	}
+}
+
+// Draws the logo the field Logo names, from sheets/ of the first -L
+// library that has it, into the slot of the logo record rec; nothing if
+// the field is empty.
+static void put_logo(const struct opts *o, const char *fields, const char *rec)
+{
+	char own[NAME_LEN];
+	const char *v = page_field(fields, o, "Logo", "", own, sizeof own);
+	const char *r = rec;
+	double slot[4];
+	char **lr = NULL;
+	size_t n = 0;
+	size_t i = 0;
+
+	if (!*v) {
+		return;
+	}
+	if (scan(&r, "logo %lf %lf %lf %lf", &slot[0], &slot[1], &slot[2],
+		 &slot[3]) != 4 ||
+	    !(slot[2] > slot[0]) || !(slot[3] > slot[1])) {
+		fail(o->sheet, "a logo record is logo X0 Y0 X1 Y1");
+	}
+	for (; i < o->nlib; i++) {
+		char path[PATH_LEN];
+		FILE *f = NULL;
+
+		if (snprintf(path, sizeof path, "%s/sheets/%s.logo", o->lib[i],
+			     v) >= (int)sizeof path) {
+			fail(v, "logo name too long");
+		}
+		f = fopen(path, "r");
+		if (f) {
+			(void)fclose(f);
+			lr = logo_place(path, slot, &n);
+			break;
+		}
+	}
+	if (i == o->nlib) {
+		fail(v, "no such logo in the libraries");
+	}
+	for (i = 0; i < n; i++) {
+		sheet_shape(lr[i]);
+		free(lr[i]);
+	}
+	free((void *)lr);
+}
+
 // What a page of a board's fills its template with: its number and the
 // fields of its file.
 struct page_fill {
@@ -1534,12 +1596,10 @@ static void put_sheet(const struct board_page *bp, const struct opts *o,
 		int align = 0;
 		int at = 0;
 
-		if (starts(rec, "line ")) {
-			printf("%.2f setlinewidth newpath", SHEET_LW);
-			put_points(rec + strlen("line "));
-			printf(" stroke\n");
-		} else if (starts(rec, "poly ")) {
-			sheet_poly(rec + strlen("poly"));
+		if (starts(rec, "line ") || starts(rec, "poly ")) {
+			sheet_shape(rec);
+		} else if (starts(rec, "logo ")) {
+			put_logo(o, pf->sf->fields, rec);
 		} else if (scan(&r, "text %lf %lf %d %lf %lf %n", &v[0], &v[1],
 				&align, &v[2], &v[3], &at) == TEXT_FIELDS &&
 			   at > 0) {

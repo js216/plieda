@@ -36,6 +36,9 @@ vecps \- draw vector files as pages of PostScript
 .B \-s
 .I sheet
 ] [
+.B \-L
+.I lib
+] ... [
 .B \-f
 .IR name = value
 ] ...
@@ -115,7 +118,11 @@ draws each page on the sheet template
 .I sheet
 .RI ( schsym (5)):
 its paper and room, its lines, polys (their holes open to the paper)
-and texts.
+and texts, and in its logo slot the logo the field Logo names,
+.IB sheets / NAME .logo
+of the first
+.B \-L
+library that has it, a fault if none has.
 A text that is
 .BI $ name
 is the value of the field: the page's own, given after its file, each
@@ -149,7 +156,7 @@ vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec | ps2pdf - ch1.pdf
 vecps -p outputs.ch1 top.vec=.8,.2,.2 topsilk.vec |
 	gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r150 \e
 	-sOutputFile=ch1.png -
-cd vec && vecps -b -s $LIB/sheets/sch_a.sheet -f Title=ch1 -f Rev=A \e
+cd vec && vecps -b -s $LIB/sheets/pcb_a.sheet -f Title=ch1 -f Rev=A \e
 	edge.vec drill.vec topsilk.vec toppaste.vec topmask.vec top.vec \e
 	bottom.vec bottommask.vec bottompaste.vec bottomsilk.vec |
 	ps2pdf - ch1-board.pdf

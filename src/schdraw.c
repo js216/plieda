@@ -114,9 +114,9 @@ static void read_sheet(const struct sch *s, const char *name, struct sheet *sh)
 			continue;
 		}
 		if (strncmp(k, "line ", 5) && strncmp(k, "poly ", 5) &&
-		    strncmp(k, "text ", 5)) {
+		    strncmp(k, "text ", 5) && strncmp(k, "logo ", 5)) {
 			die("%s:%d: a sheet holds no %.*s record: room, paper, "
-			    "line, poly and text",
+			    "line, poly, text and logo",
 			    path, no, (int)strcspn(k, " \t"), k);
 		}
 		sh->rec = xrealloc((void *)sh->rec,
@@ -198,8 +198,74 @@ static void glyph_warn(const struct sch *s, int line, const char *what,
 	}
 }
 
+// Writes a line or poly record r of a sheet or its logo; each ring of
+// a poly after a hole as clear.
+static void write_shape(const char *r)
+{
+	if (!strncmp(r, "poly ", 5) && strstr(r, " hole ")) {
+		const char *h = strstr(r, " hole ");
+
+		printf("%.*s\n", (int)(h - r), r);
+		while (h) {
+			const char *n = strstr(h + 1, " hole ");
+			int len = n ? (int)(n - h) - 6 : (int)strlen(h) - 6;
+
+			printf("clear\npoly %.*s\ndark\n", len, h + 6);
+			h = n;
+		}
+	} else if (!strncmp(r, "line ", 5)) {
+		printf("line %.2f %s\n", LW, r + 5);
+	} else {
+		printf("%s\n", r);
+	}
+}
+
+// Writes the logo of page k, its field Logo, into the slot of the logo
+// record r of the sheet; nothing if the field is empty.  Dies if no
+// library has it.
+static void write_logo(const struct sch *s, size_t k, const char *r)
+{
+	int line = 0;
+	const char *v = field(s, k, "Logo", &line);
+	const char *p = r;
+	double slot[4];
+	char file[LINE_LEN];
+	char *path = NULL;
+	char **rec = NULL;
+	size_t n = 0;
+
+	if (!v || !*v) {
+		return;
+	}
+	if (scan(&p, "logo %lf %lf %lf %lf", &slot[0], &slot[1], &slot[2],
+		 &slot[3]) != 4 ||
+	    !(slot[2] > slot[0]) || !(slot[3] > slot[1])) {
+		die("%s: sheet %s: a logo record is logo X0 Y0 X1 Y1", s->file,
+		    s->page[k].sheet);
+	}
+	xsnprintf(file, "%s.logo", v);
+	path = sch_lib_file(s, "sheets", file);
+	if (!path) {
+		die("%s:%d: no logo %s", s->file, line, v);
+	}
+	rec = logo_place(path, slot, &n);
+	if (line) {
+		printf("source %s:%d\n", s->file, line);
+	}
+	for (size_t i = 0; i < n; i++) {
+		write_shape(rec[i]);
+		free(rec[i]);
+	}
+	if (line) {
+		printf("source\n");
+	}
+	free((void *)rec);
+	free(path);
+}
+
 // Writes the sheet's records for page k: a text of a field filled in,
-// or left out if the field is empty; one or many as there are pages.
+// or left out if the field is empty, and the logo; one or many as there
+// are pages.
 static void write_sheet(const struct sch *s, size_t k, const struct sheet *sh)
 {
 	for (size_t i = 0; i < sh->nrec; i++) {
@@ -239,22 +305,10 @@ static void write_sheet(const struct sch *s, size_t k, const struct sheet *sh)
 					printf("source\n");
 				}
 			}
-		} else if (!strncmp(r, "poly ", 5) && strstr(r, " hole ")) {
-			const char *h = strstr(r, " hole ");
-
-			printf("%.*s\n", (int)(h - r), r);
-			while (h) {
-				const char *n = strstr(h + 1, " hole ");
-				int len = n ? (int)(n - h) - 6 :
-					      (int)strlen(h) - 6;
-
-				printf("clear\npoly %.*s\ndark\n", len, h + 6);
-				h = n;
-			}
-		} else if (!strncmp(r, "line ", 5)) {
-			printf("line %.2f %s\n", LW, r + 5);
+		} else if (!strncmp(r, "logo ", 5)) {
+			write_logo(s, k, r);
 		} else {
-			printf("%s\n", r);
+			write_shape(r);
 		}
 	}
 }

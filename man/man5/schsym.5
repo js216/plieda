@@ -5,7 +5,7 @@
 .SH NAME
 schsym \- symbols, pin tables and sheets of schematics
 .SH DESCRIPTION
-The library holds three kinds of file.
+The library holds three kinds of file, and logos.
 They are looked up in the project first (symbols and sheets next to
 the source), then in the libraries of the program.
 .SS Shapes
@@ -156,6 +156,7 @@ room X0 Y0 X1 Y1
 line X Y X Y ...
 poly X Y X Y ... [hole X Y X Y ...]...
 text S A J X Y TEXT
+logo X0 Y0 X1 Y1
 .fi
 .RE
 .PP
@@ -166,14 +167,31 @@ before it.
 Each ring has three points or more, and at most 60000.
 Texts are
 .IR vec (5)
-text records; a $ starts a field (Title, Rev, Date, Drawn, Page, File,
-and Pages, the number of pages).
+text records; a $ starts a field: any field of the schematic, as
+Title, Board, Rev, Date, Drawn, Part, Company and Address, or Page,
+File and Pages (the number of pages), filled in.
+logo is the slot of the logo the field Logo names, drawn the largest
+that fits the box and centred in it; with no Logo field the slot is
+empty.
 room is where vecps(1) prints a board.
-A line, poly or text record may begin with the word one, drawn only
+A line, poly, text or logo record may begin with the word one, drawn only
 when the schematic has one page, or many, drawn only when it has more;
 on paper or room the word is a fault.
+.PP
+The sheets of the library, sch_a to sch_d
+.RI ( sch (5))
+and pcb_a
+.RI ( vecps (1)),
+are framed and zoned, their title block in the lower right corner: a
+tile of the logo slot, $Company and $Address above; then $Title (on a
+schematic of more than one page $Board, and under it $Title, the
+page's); size, $File, $Part and $Rev; $Drawn, $Date, $Page of $Pages.
+.SS Logos
+.IB sheets / NAME .logo
+is a logo, a sheet's line and poly records and its status record, in
+points; the box round its points fills a logo slot.
 .SS Status
-A status record says whether the symbol, pin table or sheet is proven
+A status record says whether the symbol, pin table, sheet or logo is proven
 on a board built and working
 .RB ( tested )
 or not

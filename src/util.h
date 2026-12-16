@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// util.h -- Errors, memory, arrays, words and whole-file reading
+// util.h -- Errors, memory, arrays, words, whole-file reading, logos
 // Copyright (c) 2026 Jakob Kastelic
 
 #ifndef UTIL_H
@@ -132,5 +132,12 @@ int mpn_tested(const struct mpn *m);
 size_t mpn_chosen(const struct mpn *m, size_t n);
 // Frees the texts of the n mpns m, and m.
 void mpn_free(struct mpn *m, size_t n);
+
+// The line and poly records of the logo file at path (schsym(5)), its
+// drawing the largest that fits the slot x0 y0 x1 y1 of a sheet and
+// centred in it, in the points of the sheet: new strings, *n of them.
+// Dies if it cannot read the file, on a record of another kind, and on
+// a logo of no width and no height.
+char **logo_place(const char *path, const double slot[4], size_t *n);
 
 #endif
