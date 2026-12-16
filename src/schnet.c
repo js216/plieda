@@ -224,7 +224,7 @@ static void write_titles(const struct sch *s)
 		const char *t = page_field(first, key);
 		size_t k = 1;
 
-		if (!strcmp(key, "Rev") || t != first->field[i].text) {
+		if (!t || !strcmp(key, "Rev") || t != first->field[i].text) {
 			continue; // Rev's own record; a key said again later.
 		}
 		while (k < s->npage && page_field(&s->page[k], key) &&

@@ -1,7 +1,7 @@
-PROGS := schdraw schnet schcheck schgroups netdiff pcbcheck pcbgerber \
+PROGS := schdraw schnet schcheck schgroups netdiff pcbcheck pnr pcbgerber \
 	pcbvec pcbbom pcbcpl gbrvec vecps schview pcbview
 
-LIB := util stroke schsrc pgon pcbsrc pcbshape pcbplot vgview vecgl
+LIB := util stroke schsrc pgon pcbsrc pcbshape pcbcopper pcbplot vgview vecgl
 
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
@@ -18,6 +18,9 @@ LDFLAGS := -Wl,--as-needed
 build/schview build/pcbview: LDLIBS += -lXinerama
 
 all: $(addprefix build/,$(PROGS))
+
+# pnr is two files of its own.
+build/pnr: build/pnrroute.o
 
 # The version the outputs name: of the tree built, -dirty with changes
 # not committed.  Rewritten only when it changes.

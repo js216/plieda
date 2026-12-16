@@ -130,8 +130,6 @@ struct mpn {
 
 // The index of the word w among mpn_key, or -1.
 int mpn_word(const char *w);
-// Whether the mpn m is tested: its status says so.
-int mpn_tested(const struct mpn *m);
 // The index of the chosen of the n mpns m, by preference: the first
 // tested, else the first; 0 for none.
 size_t mpn_chosen(const struct mpn *m, size_t n);

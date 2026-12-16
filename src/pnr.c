@@ -1,0 +1,1592 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// pnr.c -- Place the unplaced parts of a board and join its open nets
+// Copyright (c) 2026 Jakob Kastelic
+
+// Usage: pnr [-h hints] [-o out.pcb] [-L lib]... board.pcb
+//
+// Reads the board source (pcb(5)) with the parts no part statement
+// places left unplaced, and the hints (pnrhint(5)); runs pcbcheck on the
+// source, and stops on a fault it cannot mend; places each unplaced part
+// greedily (near its hint's thing, else its nets' placed pads); joins
+// the pieces of each net by a tree of connections, each searched on a
+// lattice and tested exactly (pnrroute.c); writes the source's bytes
+// and then its part, via and track lines to a file beside it, runs
+// pcbcheck on that, and renames it over the source (or -o) if it passes,
+// else to the name with .fail before .pcb.  All or nothing: a part not
+// placed or a connection not made fails the run too.
+
+#include "pnr.h"
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define BUDGET 20000000000L // Search steps of a run, at most.
+#define ROUNDS 3 // Runs of the routing, the failed first in the next.
+#define PASSES 8 // Passes of a round: the copper joined anew, and again.
+#define RIPS 2 // Rip-ups round a pad that failed, at most.
+#define RIP_NEAR 1.5 // How far round it the first rips, mm; the next twice.
+#define PLACE_STEP 0.05 // The lattice of the places of a part, mm.
+#define PLACE_MORE 0.5 // Rings searched past the first that fits, mm.
+#define PLACE_FAR 30.0 // The farthest a part is placed from its anchor, mm.
+#define INK 0.005 // Inked strokes this far into each other overlap.
+
+static void pnr_say(const char *fmt, ...)
+{
+	va_list ap;
+
+	(void)fflush(stdout);
+	(void)fputs("pnr: ", stderr);
+	va_start(ap, fmt);
+	(void)vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	(void)fputc('\n', stderr);
+}
+
+// ---- The hints
+
+static const char *const HINT_WORDS[] = {
+	"near", "skip", "first", "chain", "layer", "width", "via", "keepout"
+};
+
+static void hint_fault(struct pnr *p, int line, const char *fmt, ...)
+{
+	va_list ap;
+
+	(void)fflush(stdout);
+	(void)fprintf(stderr, "%s:%d: ", p->hints, line);
+	va_start(ap, fmt);
+	(void)vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	(void)fputc('\n', stderr);
+	p->failed = 1;
+}
+
+// Reads the hint file: its statements, words and lines, not yet
+// resolved.  A missing default file is no hints.
+static void read_hints(struct pnr *p, int given)
+{
+	FILE *f = fopen(p->hints, "r");
+	char buf[4096];
+	int line = 0;
+
+	if (!f) {
+		if (given) {
+			pcb_die("pnr: %s: cannot read", p->hints);
+		}
+		return;
+	}
+	while (fgets(buf, sizeof buf, f)) {
+		char *c = strchr(buf, '#');
+		char *tok = NULL;
+		char *save = NULL;
+		struct pnr_hint h;
+		size_t k = 0;
+
+		line++;
+		if (c) {
+			*c = 0;
+		}
+		memset(&h, 0, sizeof h);
+		h.line = line;
+		h.layer = -1;
+		for (tok = strtok_r(buf, " \t\r\n", &save); tok;
+		     tok = strtok_r(NULL, " \t\r\n", &save)) {
+			h.w = (char **)pcb_grow((void *)h.w, (size_t)h.n,
+						sizeof *h.w);
+			h.w[h.n++] = pcb_strdup(tok);
+		}
+		if (!h.n) {
+			continue;
+		}
+		while (k < sizeof HINT_WORDS / sizeof HINT_WORDS[0] &&
+		       strcmp(HINT_WORDS[k], h.w[0]) != 0) {
+			k++;
+		}
+		if (k == sizeof HINT_WORDS / sizeof HINT_WORDS[0]) {
+			hint_fault(p, line, "no statement %s (pnrhint(5))",
+				   h.w[0]);
+		}
+		h.kind = (int)k;
+		p->h = pcb_grow(p->h, p->nh, sizeof *p->h);
+		p->h[p->nh++] = h;
+	}
+	(void)fclose(f);
+}
+
+static long part_named(const struct pcb *b, const char *name)
+{
+	for (size_t q = 0; q < b->npart; q++) {
+		if (!strcmp(b->part[q].name, name)) {
+			return (long)q;
+		}
+	}
+	return -1;
+}
+
+// Resolves pin word w of hint h; whether it is a pin of the netlist.
+static int pin_word(struct pnr *p, struct pnr_hint *h, const char *w,
+		    struct pnr_pin *k)
+{
+	const char *dot = strrchr(w, '.');
+	char *name = pcb_strdup(w);
+	long q = -1;
+
+	if (dot) {
+		name[dot - w] = 0;
+		q = part_named(&p->b, name);
+	}
+	free(name);
+	for (size_t i = 0;
+	     q >= 0 && p->b.part[q].fp && i < p->b.part[q].fp->npad; i++) {
+		if (!strcmp(p->b.part[q].fp->pad[i].name, dot + 1)) {
+			k->part = (size_t)q;
+			k->pad = i;
+			k->net = pcb_net_of(&p->b, (size_t)q, i);
+			return 1;
+		}
+	}
+	hint_fault(p, h->line, "%s: no pin %s of the netlist", h->w[0], w);
+	return 0;
+}
+
+static int add_pin(struct pnr *p, struct pnr_hint *h, const char *w)
+{
+	struct pnr_pin k;
+
+	if (!pin_word(p, h, w, &k)) {
+		return 0;
+	}
+	h->pin = pcb_grow(h->pin, h->npin, sizeof *h->pin);
+	h->pin[h->npin++] = k;
+	return 1;
+}
+
+static int way_word(const char *w)
+{
+	static const char *const ways[] = { "right", "up", "left", "down" };
+
+	for (int i = 0; i < 4; i++) {
+		if (!strcmp(w, ways[i])) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static int layer_word(const struct pcb *b, const char *w)
+{
+	for (size_t l = 0; l < b->nlayer; l++) {
+		if (!strcmp(pcb_layer_name(b, (int)l), w)) {
+			return (int)l;
+		}
+	}
+	return -1;
+}
+
+static int num_word(const char *w, double *v)
+{
+	char *end = NULL;
+
+	*v = strtod(w, &end);
+	return end != w && !*end && isfinite(*v);
+}
+
+// Whether the pins of h are all of one net.
+static int one_net(struct pnr *p, struct pnr_hint *h)
+{
+	for (size_t i = 1; i < h->npin; i++) {
+		if (h->pin[i].net != h->pin[0].net) {
+			hint_fault(p, h->line, "%s: pins of two nets", h->w[0]);
+			return 0;
+		}
+	}
+	if (h->npin && h->pin[0].net < 0) {
+		hint_fault(p, h->line, "%s: a pin of no net", h->w[0]);
+		return 0;
+	}
+	return 1;
+}
+
+// Resolves the hints against the board read.
+static void resolve(struct pnr *p)
+{
+	for (size_t i = 0; i < p->nh; i++) {
+		struct pnr_hint *h = &p->h[i];
+		int bad = 0;
+
+		switch (h->kind) {
+		case H_NEAR: {
+			long q = h->n >= 3 ? part_named(&p->b, h->w[1]) : -1;
+			long t = h->n >= 3 ? part_named(&p->b, h->w[2]) : -1;
+			int k = 3;
+
+			h->way = -1;
+			if (q < 0) {
+				hint_fault(p, h->line, "near: no part %s",
+					   h->n >= 2 ? h->w[1] : "");
+				break;
+			}
+			h->part = (size_t)q;
+			if (t >= 0) {
+				h->thing = (size_t)t;
+			} else {
+				struct pnr_pin pin;
+
+				if (!pin_word(p, h, h->w[2], &pin)) {
+					break;
+				}
+				h->thing_pin = 1;
+				h->pin = pcb_grow(h->pin, h->npin,
+						  sizeof *h->pin);
+				h->pin[h->npin++] = pin;
+			}
+			h->rot = -1;
+			while (k < h->n && !bad) {
+				double v = 0;
+
+				if (way_word(h->w[k]) >= 0) {
+					h->way = way_word(h->w[k++]);
+				} else if (!strcmp(h->w[k], "bottom")) {
+					h->bottom = 1;
+					k++;
+				} else if (!strcmp(h->w[k], "rot") &&
+					   k + 1 < h->n &&
+					   num_word(h->w[k + 1], &v) &&
+					   (v == 0 || v == 90 || v == 180 ||
+					    v == 270)) {
+					h->rot = (int)v;
+					k += 2;
+				} else if (num_word(h->w[k], &v) && v >= 0) {
+					h->gap = v;
+					k++;
+				} else {
+					bad = 1;
+				}
+			}
+			break;
+		}
+		case H_SKIP:
+			bad = h->n < 2;
+			for (int k = 1; k < h->n && !bad; k++) {
+				bad = !add_pin(p, h, h->w[k]);
+			}
+			break;
+		case H_FIRST:
+		case H_CHAIN:
+			bad = h->kind == H_FIRST ? h->n != 3 : h->n < 3;
+			for (int k = 1; k < h->n && !bad; k++) {
+				bad = !add_pin(p, h, h->w[k]);
+			}
+			bad = bad || !one_net(p, h);
+			break;
+		case H_LAYER:
+			bad = h->n != 4 ||
+			      (h->layer = layer_word(&p->b, h->w[1])) < 0 ||
+			      !add_pin(p, h, h->w[2]) ||
+			      !add_pin(p, h, h->w[3]) || !one_net(p, h);
+			break;
+		case H_WIDTH:
+			bad = h->n != 4 || !add_pin(p, h, h->w[1]) ||
+			      !add_pin(p, h, h->w[2]) || !one_net(p, h) ||
+			      !num_word(h->w[3], &h->width) || !(h->width > 0);
+			break;
+		case H_VIA:
+			bad = h->n < 2 || h->n > 3 || !add_pin(p, h, h->w[1]) ||
+			      (h->n == 3 && (h->way = way_word(h->w[2])) < 0);
+			break;
+		case H_KEEPOUT:
+			bad = h->n < 6;
+			if (!bad && strcmp(h->w[1], "all") != 0) {
+				bad = (h->layer = layer_word(&p->b, h->w[1])) <
+				      0;
+			}
+			for (int k = 0; k < 4 && !bad; k++) {
+				bad = !num_word(h->w[2 + k], &h->box[k]);
+			}
+			if (!bad) {
+				double t;
+
+				if (h->box[0] > h->box[2]) {
+					t = h->box[0];
+					h->box[0] = h->box[2];
+					h->box[2] = t;
+				}
+				if (h->box[1] > h->box[3]) {
+					t = h->box[1];
+					h->box[1] = h->box[3];
+					h->box[3] = t;
+				}
+			}
+			for (int k = 6; k < h->n && !bad; k++) {
+				bad = !add_pin(p, h, h->w[k]);
+			}
+			break;
+		default:
+			break;
+		}
+		if (bad) {
+			hint_fault(p, h->line, "%s: malformed (pnrhint(5))",
+				   h->w[0]);
+		}
+	}
+	// Two chains, or a first and a chain, of one net.
+	for (size_t i = 0; i < p->nh; i++) {
+		for (size_t j = 0; j < i; j++) {
+			const struct pnr_hint *a = &p->h[i];
+			const struct pnr_hint *c = &p->h[j];
+
+			if (a->kind == H_CHAIN && c->npin && a->npin &&
+			    (c->kind == H_CHAIN || c->kind == H_FIRST) &&
+			    a->pin[0].net == c->pin[0].net) {
+				hint_fault(
+					p, a->line,
+					"chain: its net is named at line %d too",
+					c->line);
+			}
+		}
+	}
+}
+
+int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
+		   double y, double r)
+{
+	const struct pnr_hint *h = &p->h[i];
+
+	if (h->kind != H_KEEPOUT ||
+	    (h->layer >= 0 && l >= 0 && h->layer != l) || x < h->box[0] - r ||
+	    x > h->box[2] + r || y < h->box[1] - r || y > h->box[3] + r) {
+		return 0;
+	}
+	for (size_t k = 0; k < h->npin; k++) {
+		if (h->pin[k].net == n) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// ---- pcbcheck
+
+// Runs pcbcheck -k on file, its lines into *out (their number
+// returned), stdout and stderr; whether it passed into *ok.
+static size_t check(const struct pnr *p, const char *file, char ***out, int *ok)
+{
+	int fd[2];
+	pid_t pid = 0;
+	char **argv = NULL;
+	size_t n = 0;
+	char *path = NULL;
+	const char *slash = strrchr(p->self, '/');
+	FILE *in = NULL;
+	char *buf = NULL;
+	size_t cap = 0;
+	int st = 0;
+
+	if (slash) {
+		size_t len = (size_t)(slash - p->self) + sizeof "/pcbcheck";
+
+		path = pcb_alloc(len);
+		(void)snprintf(path, len, "%.*s/pcbcheck",
+			       (int)(slash - p->self), p->self);
+		if (access(path, X_OK) != 0) {
+			free(path);
+			path = NULL;
+		}
+	}
+	argv = (char **)pcb_alloc((2 * p->nlib + 4) * sizeof *argv);
+	argv[n++] = path ? path : pcb_strdup("pcbcheck");
+	argv[n++] = pcb_strdup("-k");
+	for (size_t i = 0; i < p->nlib; i++) {
+		argv[n++] = pcb_strdup("-L");
+		argv[n++] = pcb_strdup(p->lib[i]);
+	}
+	argv[n++] = pcb_strdup(file);
+	argv[n] = NULL;
+	if (pipe(fd) != 0) {
+		pcb_die("pnr: pipe: %s", strerror(errno));
+	}
+	(void)fflush(stdout);
+	(void)fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		pcb_die("pnr: fork: %s", strerror(errno));
+	}
+	if (pid == 0) {
+		(void)dup2(fd[1], 1);
+		(void)dup2(fd[1], 2);
+		(void)close(fd[0]);
+		(void)close(fd[1]);
+		(void)execvp(argv[0], argv);
+		(void)fprintf(stderr, "source pnr: cannot run %s\n", argv[0]);
+		_exit(127);
+	}
+	(void)close(fd[1]);
+	in = fdopen(fd[0], "r");
+	*out = NULL;
+	n = 0;
+	while (in && getline(&buf, &cap, in) >= 0) {
+		size_t m = strlen(buf);
+
+		while (m && (buf[m - 1] == '\n' || buf[m - 1] == '\r')) {
+			buf[--m] = 0;
+		}
+		*out = (char **)pcb_grow((void *)*out, n, sizeof **out);
+		(*out)[n++] = pcb_strdup(buf);
+	}
+	free(buf);
+	if (in) {
+		(void)fclose(in);
+	}
+	(void)waitpid(pid, &st, 0);
+	*ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	for (size_t i = 0; argv[i]; i++) {
+		free(argv[i]);
+	}
+	free((void *)argv);
+	return n;
+}
+
+// Whether line is a fault (not a note, a warning or a length).
+static int is_fault(const char *line)
+{
+	return strncmp(line, "note ", 5) != 0 &&
+	       strncmp(line, "warning ", 8) != 0 &&
+	       strncmp(line, "length ", 7) != 0;
+}
+
+// A fault line less its kind and file name: from its line number.
+static const char *after_file(const char *line, const char *file)
+{
+	const char *s = strchr(line, ' ');
+	size_t n = strlen(file);
+
+	s = s ? s + 1 : line;
+	if (!strncmp(s, file, n) && s[n] == ':') {
+		return s + n;
+	}
+	return s;
+}
+
+static void free_lines(char **l, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(l[i]);
+	}
+	free((void *)l);
+}
+
+// ---- Placing
+
+// The point of the courtyard's middle of placed part q.
+static void court_mid(const struct pcb_part *q, double m[2])
+{
+	double c[4];
+
+	pcb_court(q, c);
+	m[0] = (c[0] + c[2]) / 2;
+	m[1] = (c[1] + c[3]) / 2;
+}
+
+// The cost of part q where it stands: over its pads, the distance to
+// the nearest placed pad of their net on another part, and from the
+// thing of its near hint h.
+static double place_cost(const struct pnr *p, size_t q,
+			 const struct pnr_hint *h)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_part *pt = &b->part[q];
+	double cost = 0;
+
+	for (size_t k = 0; k < pt->fp->npad; k++) {
+		int n = pcb_net_of(b, q, k);
+		struct pcb_spot s;
+		double best = HUGE_VAL;
+
+		if (n < 0) {
+			continue;
+		}
+		pcb_spot(b, pt, k, &s);
+		for (size_t j = 0; j < b->net[n].nend; j++) {
+			const struct pcb_end *e = &b->net[n].end[j];
+			struct pcb_spot o;
+
+			if (e->part == q || !b->part[e->part].placed) {
+				continue;
+			}
+			pcb_spot(b, &b->part[e->part], e->pad, &o);
+			best = fmin(best, hypot(o.x - s.x, o.y - s.y));
+		}
+		cost += best < HUGE_VAL ? best : 0;
+	}
+	if (h && h->thing_pin) {
+		struct pcb_spot o;
+		double best = HUGE_VAL;
+
+		pcb_spot(b, &b->part[h->pin[0].part], h->pin[0].pad, &o);
+		for (size_t k = 0; k < pt->fp->npad; k++) {
+			struct pcb_spot s;
+
+			pcb_spot(b, pt, k, &s);
+			best = fmin(best,
+				    hypot(o.x - s.x, o.y - s.y) +
+					    (pcb_net_of(b, q, k) ==
+							     h->pin[0].net ?
+						     0 :
+						     1000));
+		}
+		cost += best;
+	} else if (h) {
+		double m[2];
+		double t[2];
+
+		court_mid(pt, m);
+		court_mid(&b->part[h->thing], t);
+		cost += hypot(m[0] - t[0], m[1] - t[1]);
+	}
+	return cost;
+}
+
+// Whether the designator of placed part q, by rule, clears the other
+// ink of its side, the mask openings there, and the edge.
+static int ref_fits(struct pnr *p, size_t q)
+{
+	const struct pcb *b = &p->b;
+	struct pcb_strokes ss = pcb_silk(b);
+	double box[4];
+	int ok = 1;
+
+	if (!pcb_ref_box(&ss, q, box)) {
+		pcb_free_silk(&ss);
+		return 1;
+	}
+	ok = box[0] >= b->board[0] && box[1] >= b->board[1] &&
+	     box[2] <= b->board[2] && box[3] <= b->board[3];
+	for (size_t i = 0; ok && i < ss.n; i++) {
+		const struct pcb_stroke *s = &ss.s[i];
+		const double a[2] = { s->x0, s->y0 };
+		const double c[2] = { s->x1, s->y1 };
+		double at[2];
+
+		if ((s->part == q && s->ref) ||
+		    s->bottom != b->part[q].bottom) {
+			continue;
+		}
+		ok = pcb_seg_box(a, c, box, at) >= (s->w / 2) + INK;
+	}
+	for (size_t o = 0; ok && o < b->npart; o++) {
+		const struct pcb_part *pt = &b->part[o];
+
+		for (size_t k = 0; pt->placed && ok && k < pt->fp->npad; k++) {
+			struct pcb_end e = { o, k };
+			double m[4];
+
+			if (!pcb_opening(b, e, b->part[q].bottom, m)) {
+				continue;
+			}
+			ok = m[2] + b->silkgap <= box[0] ||
+			     m[0] - b->silkgap >= box[2] ||
+			     m[3] + b->silkgap <= box[1] ||
+			     m[1] - b->silkgap >= box[3];
+		}
+	}
+	pcb_free_silk(&ss);
+	return ok;
+}
+
+// The pins part q shares with placed parts.
+static size_t shared(const struct pcb *b, size_t q)
+{
+	size_t n = 0;
+
+	for (size_t k = 0; b->part[q].fp && k < b->part[q].fp->npad; k++) {
+		int t = pcb_net_of(b, q, k);
+
+		for (size_t j = 0; t >= 0 && j < b->net[t].nend; j++) {
+			n += b->part[b->net[t].end[j].part].placed != 0;
+		}
+	}
+	return n;
+}
+
+// The near hint of part q, or NULL.
+static const struct pnr_hint *near_of(const struct pnr *p, size_t q)
+{
+	for (size_t i = 0; i < p->nh; i++) {
+		if (p->h[i].kind == H_NEAR && p->h[i].part == q &&
+		    p->h[i].n >= 3) {
+			return &p->h[i];
+		}
+	}
+	return NULL;
+}
+
+// The anchor of part q: its hint's thing, else the middle of the placed
+// pads of its nets, else the board's.
+static void anchor(const struct pnr *p, size_t q, const struct pnr_hint *h,
+		   double a[2])
+{
+	const struct pcb *b = &p->b;
+	size_t n = 0;
+
+	a[0] = (b->board[0] + b->board[2]) / 2;
+	a[1] = (b->board[1] + b->board[3]) / 2;
+	if (h && h->thing_pin) {
+		struct pcb_spot s;
+
+		pcb_spot(b, &b->part[h->pin[0].part], h->pin[0].pad, &s);
+		a[0] = s.x;
+		a[1] = s.y;
+		return;
+	}
+	if (h) {
+		court_mid(&b->part[h->thing], a);
+		return;
+	}
+	for (size_t k = 0; k < b->part[q].fp->npad; k++) {
+		int t = pcb_net_of(b, q, k);
+
+		for (size_t j = 0; t >= 0 && j < b->net[t].nend; j++) {
+			const struct pcb_end *e = &b->net[t].end[j];
+			struct pcb_spot s;
+
+			if (e->part == q || !b->part[e->part].placed) {
+				continue;
+			}
+			pcb_spot(b, &b->part[e->part], e->pad, &s);
+			a[0] = n ? a[0] + s.x : s.x;
+			a[1] = n ? a[1] + s.y : s.y;
+			n++;
+		}
+	}
+	if (n) {
+		a[0] /= (double)n;
+		a[1] /= (double)n;
+	}
+}
+
+// Whether point (x, y) is on side way of the thing of hint h, gap off.
+static int on_way(const struct pnr *p, const struct pnr_hint *h, double x,
+		  double y)
+{
+	double c[4];
+
+	if (!h || h->way < 0) {
+		return 1;
+	}
+	if (h->thing_pin) {
+		struct pcb_spot s;
+
+		pcb_spot(&p->b, &p->b.part[h->pin[0].part], h->pin[0].pad, &s);
+		c[0] = s.x - (s.w / 2);
+		c[1] = s.y - (s.h / 2);
+		c[2] = s.x + (s.w / 2);
+		c[3] = s.y + (s.h / 2);
+	} else {
+		pcb_court(&p->b.part[h->thing], c);
+	}
+	switch (h->way) {
+	case 0:
+		return x >= c[2] + h->gap;
+	case 1:
+		return y >= c[3] + h->gap;
+	case 2:
+		return x <= c[0] - h->gap;
+	default:
+		return y <= c[1] - h->gap;
+	}
+}
+
+// Places part q: the legal spot of least cost in the rings out from its
+// anchor, searched to PLACE_MORE past the first ring that holds one.
+static int place_one(struct pnr *p, size_t q)
+{
+	struct pcb *b = &p->b;
+	struct pcb_part *pt = &b->part[q];
+	const struct pnr_hint *h = near_of(p, q);
+	double a[2];
+	double best = HUGE_VAL;
+	double bx = 0;
+	double by = 0;
+	int brot = 0;
+	long found = -1;
+	long rings = (long)(PLACE_FAR / PLACE_STEP);
+
+	anchor(p, q, h, a);
+	a[0] = round(a[0] / PLACE_STEP) * PLACE_STEP;
+	a[1] = round(a[1] / PLACE_STEP) * PLACE_STEP;
+	pt->bottom = h ? h->bottom : 0;
+	pt->placed = 1;
+	pt->line = ++p->lines;
+	for (long r = 0; r <= rings; r++) {
+		if (found >= 0 &&
+		    (double)(r - found) * PLACE_STEP > PLACE_MORE) {
+			break;
+		}
+		for (long k = 0; k < (r ? 8 * r : 1); k++) {
+			long side = r ? k / (2 * r) : 0;
+			long t = r ? (k % (2 * r)) - r : 0;
+			long i = side == 0 ? r :
+				 side == 1 ? -t :
+				 side == 2 ? -r :
+					     t;
+			long j = side == 0 ? t :
+				 side == 1 ? r :
+				 side == 2 ? -t :
+					     -r;
+			double x = a[0] + ((double)i * PLACE_STEP);
+			double y = a[1] + ((double)j * PLACE_STEP);
+
+			for (int rot = 0; rot < 360; rot += 90) {
+				double c = 0;
+				double m[2];
+
+				if (h && h->rot >= 0 && rot != h->rot) {
+					continue;
+				}
+				pt->x = round(x / 0.001) * 0.001;
+				pt->y = round(y / 0.001) * 0.001;
+				pt->rot = rot;
+				court_mid(pt, m);
+				if (!on_way(p, h, m[0], m[1]) ||
+				    !pnr_part_fits(p, q)) {
+					continue;
+				}
+				c = place_cost(p, q, h);
+				if (c < best - 1e-9 && ref_fits(p, q)) {
+					best = c;
+					bx = pt->x;
+					by = pt->y;
+					brot = rot;
+					found = found < 0 ? r : found;
+				}
+			}
+		}
+	}
+	if (found < 0) {
+		pt->placed = 0;
+		pt->line = 0;
+		return 0;
+	}
+	pt->x = bx;
+	pt->y = by;
+	pt->rot = brot;
+	return 1;
+}
+
+static int by_place(const struct pnr *p, size_t a, size_t c)
+{
+	const struct pnr_hint *ha = near_of(p, a);
+	const struct pnr_hint *hc = near_of(p, c);
+	size_t sa = 0;
+	size_t sc = 0;
+
+	if ((ha != NULL) != (hc != NULL)) {
+		return ha ? -1 : 1;
+	}
+	if (ha) {
+		return ha->line - hc->line;
+	}
+	sa = shared(&p->b, a);
+	sc = shared(&p->b, c);
+	if (sa != sc) {
+		return sa > sc ? -1 : 1;
+	}
+	return (p->b.part[a].seq > p->b.part[c].seq) -
+	       (p->b.part[a].seq < p->b.part[c].seq);
+}
+
+// Places each part to place, in turn: those near a thing first, in hint
+// order; then by pins shared with placed parts; then netlist order.
+static void place(struct pnr *p)
+{
+	struct pcb *b = &p->b;
+
+	for (;;) {
+		size_t q = b->npart;
+
+		for (size_t i = 0; i < b->npart; i++) {
+			if (b->part[i].placed || !b->part[i].fp ||
+			    b->part[i].line < 0) {
+				continue;
+			}
+			if (q == b->npart || by_place(p, i, q) < 0) {
+				q = i;
+			}
+		}
+		if (q == b->npart) {
+			break;
+		}
+		pnr_begin(p);
+		if (place_one(p, q)) {
+			p->placed = pcb_grow(p->placed, p->nplaced,
+					     sizeof *p->placed);
+			p->placed[p->nplaced++] = q;
+		} else {
+			pnr_say("%s: no place", b->part[q].name);
+			b->part[q].line = -1; // Tried.
+			p->failed = 1;
+		}
+	}
+	for (size_t i = 0; i < b->npart; i++) {
+		if (b->part[i].line < 0) {
+			b->part[i].line = 0;
+		}
+	}
+}
+
+// ---- Routing
+
+// Takes back pnr's copper: the board's own tracks and vias alone.
+static void unroute(struct pnr *p)
+{
+	struct pcb *b = &p->b;
+
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		free(b->track_[i].xy);
+	}
+	b->ntrack = p->ntrack0;
+	b->nvia = p->nvia0;
+}
+
+// The pad of the piece connection c is to join nearest its pad, or
+// SIZE_MAX.
+static size_t target_pad(const struct pnr *p, const struct pnr_conn *c)
+{
+	double best = HUGE_VAL;
+	size_t to = c->to;
+
+	for (size_t k = 0; c->to == SIZE_MAX && k < p->nit; k++) {
+		double at[2];
+		double d = 0;
+
+		if (p->it[k].kind != PCB_PAD || p->it[k].net != c->net ||
+		    pnr_find(p, p->piece[k]) != pnr_find(p, c->c)) {
+			continue;
+		}
+		d = pcb_gap(&p->it[k], &p->it[c->from], at);
+		if (d < best) {
+			best = d;
+			to = k;
+		}
+	}
+	return to;
+}
+
+// Takes away the tracks and vias pnr laid that come within r of the
+// line from (x, y) to (u, v); whether any.
+static int rip(struct pnr *p, double x, double y, double u, double v, double r)
+{
+	struct pcb *b = &p->b;
+	size_t n = p->ntrack0;
+	size_t m = p->nvia0;
+	int any = 0;
+
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		struct pcb_track *t = &b->track_[i];
+		int near = 0;
+
+		for (size_t k = 0; k + 1 < t->n && !near; k++) {
+			double at[2];
+
+			near = pcb_seg_seg((const double[2]){ x, y },
+					   (const double[2]){ u, v },
+					   &t->xy[2 * k], &t->xy[(2 * k) + 2],
+					   at) < r + (t->w / 2);
+		}
+		if (near) {
+			free(t->xy);
+			any = 1;
+		} else {
+			b->track_[n++] = *t;
+		}
+	}
+	b->ntrack = n;
+	for (size_t i = p->nvia0; i < b->nvia; i++) {
+		double at[2];
+
+		if (pcb_seg_dist((const double[2]){ b->via[i].x, b->via[i].y },
+				 (const double[2]){ x, y },
+				 (const double[2]){ u, v },
+				 at) < r + (b->via[i].dia / 2)) {
+			any = 1;
+		} else {
+			b->via[m++] = b->via[i];
+		}
+	}
+	b->nvia = m;
+	return any;
+}
+
+// A pin of item i, for a message: PART.PIN.
+static void pin_name(const struct pnr *p, size_t i, char *buf, size_t n)
+{
+	const struct pcb_item *t = &p->it[i];
+	const struct pcb_part *q = &p->b.part[t->part];
+
+	(void)snprintf(buf, n, "%s.%s", q->name, q->fp->pad[t->pad].name);
+}
+
+// What stands in the way of net n from pad item a to item c, into buf:
+// of the copper of other nets the straight line between them comes
+// within clearance of, the nearest a; "" for none.
+static void blocker(const struct pnr *p, size_t a, size_t c, int n, char *buf,
+		    size_t len)
+{
+	const struct pcb_item *x = &p->it[a];
+	const struct pcb_item *y = &p->it[c];
+	struct pcb_item l;
+	double best = HUGE_VAL;
+	size_t got = SIZE_MAX;
+	double at[2];
+
+	memset(&l, 0, sizeof l);
+	l.ax = (x->ax + x->bx) / 2;
+	l.ay = (x->ay + x->by) / 2;
+	l.bx = (y->ax + y->bx) / 2;
+	l.by = (y->ay + y->by) / 2;
+	l.r = p->b.net[n].width / 2;
+	pcb_item_box(&l);
+	buf[0] = 0;
+	for (size_t i = 0; i < p->nit; i++) {
+		const struct pcb_item *o = &p->it[i];
+		double d = 0;
+
+		if (o->net == n || pcb_gap(o, &l, at) >= p->b.clearance) {
+			continue;
+		}
+		d = hypot(at[0] - l.ax, at[1] - l.ay);
+		if (d < best) {
+			best = d;
+			got = i;
+		}
+	}
+	if (got == SIZE_MAX) {
+		return;
+	}
+	if (p->it[got].kind == PCB_PAD) {
+		char pin[512];
+
+		pin_name(p, got, pin, sizeof pin);
+		(void)snprintf(buf, len, ", past pad %s", pin);
+	} else {
+		(void)snprintf(buf, len, ", past a %s of %s at %.3f %.3f",
+			       p->it[got].kind == PCB_VIA ? "via" : "track",
+			       p->it[got].net >= 0 ?
+				       p->b.net[p->it[got].net].name :
+				       "no net",
+			       p->it[got].ax, p->it[got].ay);
+	}
+}
+
+// Whether connection c is one of the failed (net, from).
+static int was_failed(const size_t (*f)[2], size_t nf, const struct pnr_conn *c)
+{
+	for (size_t i = 0; i < nf; i++) {
+		if (f[i][0] == (size_t)c->net && f[i][1] == c->from) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Routes the board: rounds of passes, each joining the copper anew and
+// making the connections; the connections that failed go first in the
+// next round, from the board's own copper again.  Whether every net is
+// joined.
+static int route(struct pnr *p)
+{
+	size_t(*failed)[2] = NULL;
+	size_t nfailed = 0;
+	size_t(*rips)[3] = NULL; // Of a connection (net, from), its rips.
+	size_t nrip = 0;
+	int done = 0;
+
+	for (int round = 0; round < ROUNDS && !done; round++) {
+		size_t(*now)[3] = NULL; // net, from, the pad it was to join
+		size_t nnow = 0;
+
+		if (round) {
+			unroute(p);
+		}
+		for (int pass = 0; pass < PASSES; pass++) {
+			size_t nc = 0;
+			struct pnr_conn *cs = NULL;
+			size_t made = 0;
+
+			pnr_begin(p);
+			cs = pnr_conns(p, &nc);
+			if (!nc) {
+				free(cs);
+				done = 1;
+				break;
+			}
+			for (size_t i = 0; i < nc; i++) {
+				cs[i].rank -=
+					was_failed((const size_t(*)[2])failed,
+						   nfailed, &cs[i]) ?
+						10 :
+						0;
+			}
+			for (size_t i = 1; i < nc; i++) {
+				for (size_t k = i;
+				     k > 0 && cs[k - 1].rank > cs[k].rank;
+				     k--) {
+					struct pnr_conn t = cs[k];
+
+					cs[k] = cs[k - 1];
+					cs[k - 1] = t;
+				}
+			}
+			free((void *)now);
+			now = NULL;
+			nnow = 0;
+			for (size_t i = 0; i < nc; i++) {
+				int ok = pnr_route(p, &cs[i], 0);
+
+				if (ok) {
+					made++;
+					continue;
+				}
+				now = pcb_grow((void *)now, nnow, sizeof *now);
+				now[nnow][0] = (size_t)cs[i].net;
+				now[nnow][2] = target_pad(p, &cs[i]);
+				now[nnow++][1] = cs[i].from;
+			}
+			free(cs);
+			// Rip up what pnr laid round each pad that failed,
+			// for it to go first in the next pass.
+			for (size_t i = 0; i < nnow; i++) {
+				const struct pcb_item *x = &p->it[now[i][1]];
+				const struct pcb_item *y =
+					&p->it[now[i][2] != SIZE_MAX ?
+						       now[i][2] :
+						       now[i][1]];
+				size_t k = 0;
+
+				while (k < nrip && !(rips[k][0] == now[i][0] &&
+						     rips[k][1] == now[i][1])) {
+					k++;
+				}
+				if (k == nrip) {
+					rips = pcb_grow((void *)rips, nrip,
+							sizeof *rips);
+					rips[nrip][0] = now[i][0];
+					rips[nrip][1] = now[i][1];
+					rips[nrip++][2] = 0;
+				}
+				if (rips[k][2]++ < RIPS &&
+				    rip(p, (x->ax + x->bx) / 2,
+					(x->ay + x->by) / 2,
+					(y->ax + y->bx) / 2,
+					(y->ay + y->by) / 2,
+					RIP_NEAR * (double)rips[k][2])) {
+					made++;
+				}
+				if (!was_failed((const size_t(*)[2])failed,
+						nfailed,
+						&(struct pnr_conn){
+							.net = (int)now[i][0],
+							.from = now[i][1] })) {
+					failed = pcb_grow((void *)failed,
+							  nfailed,
+							  sizeof *failed);
+					failed[nfailed][0] = now[i][0];
+					failed[nfailed++][1] = now[i][1];
+				}
+			}
+			if (!made) {
+				break;
+			}
+		}
+		for (size_t i = 0; i < nnow; i++) {
+			if (!was_failed(
+				    (const size_t(*)[2])failed, nfailed,
+				    &(struct pnr_conn){ .net = (int)now[i][0],
+							.from = now[i][1] })) {
+				failed = pcb_grow((void *)failed, nfailed,
+						  sizeof *failed);
+				failed[nfailed][0] = now[i][0];
+				failed[nfailed++][1] = now[i][1];
+			}
+		}
+		free((void *)now);
+	}
+	free((void *)failed);
+	free((void *)rips);
+	if (!done) {
+		// Tell what is left, each with a hint that keeps it shut.
+		size_t nc = 0;
+		struct pnr_conn *cs = NULL;
+
+		pnr_begin(p);
+		cs = pnr_conns(p, &nc);
+		done = 1;
+		for (size_t i = 0; i < nc; i++) {
+			char a[512];
+			char c[512];
+			size_t to = cs[i].to;
+			int hinted = 0;
+
+			if (pnr_route(p, &cs[i], 0)) {
+				continue;
+			}
+			done = 0;
+			if (to == SIZE_MAX) {
+				double best = HUGE_VAL;
+
+				for (size_t k = 0; k < p->nit; k++) {
+					double at[2];
+					double d = 0;
+
+					if (p->it[k].kind != PCB_PAD ||
+					    p->it[k].net != cs[i].net ||
+					    pnr_find(p, p->piece[k]) !=
+						    pnr_find(p, cs[i].c)) {
+						continue;
+					}
+					d = pcb_gap(&p->it[k],
+						    &p->it[cs[i].from], at);
+					if (d < best) {
+						best = d;
+						to = k;
+					}
+				}
+			}
+			pin_name(p, cs[i].from, a, sizeof a);
+			if (to != SIZE_MAX) {
+				pin_name(p, to, c, sizeof c);
+			} else {
+				(void)snprintf(c, sizeof c, "its copper");
+			}
+			for (size_t k = 0; k < p->nh; k++) {
+				hinted |= p->h[k].kind == H_KEEPOUT ||
+					  p->h[k].kind == H_LAYER ||
+					  p->h[k].kind == H_VIA;
+			}
+			if (hinted) {
+				unsigned long saved =
+					(unsigned long)p->b.ntrack;
+
+				if (pnr_route(p, &cs[i], 1)) {
+					for (size_t k = 0; k < p->nh; k++) {
+						const struct pnr_hint *h =
+							&p->h[k];
+
+						if (h->kind == H_KEEPOUT ||
+						    (h->kind == H_LAYER &&
+						     h->line ==
+							     cs[i].hintline) ||
+						    (h->kind == H_VIA &&
+						     h->npin &&
+						     h->pin[0].net ==
+							     cs[i].net)) {
+							pnr_say("%s:%d: %s keeps the only "
+								"way of %s to %s shut",
+								p->hints,
+								h->line,
+								h->w[0], a, c);
+						}
+					}
+					(void)saved;
+					continue;
+				}
+			}
+			{
+				char why[1024];
+
+				why[0] = 0;
+				if (to != SIZE_MAX) {
+					blocker(p, cs[i].from, to, cs[i].net,
+						why, sizeof why);
+				}
+				pnr_say("%s: %s to %s: no way%s",
+					p->b.net[cs[i].net].name, a, c, why);
+			}
+		}
+		free(cs);
+	}
+	return done;
+}
+
+// ---- Writing
+
+// Writes v in mm, to 0.001, without trailing zeros.
+static void put_num(FILE *f, double v)
+{
+	char buf[64];
+	size_t n = 0;
+
+	(void)snprintf(buf, sizeof buf, "%.3f", fabs(v) < 5e-4 ? 0.0 : v);
+	n = strlen(buf);
+	while (n && buf[n - 1] == '0') {
+		buf[--n] = 0;
+	}
+	if (n && buf[n - 1] == '.') {
+		buf[--n] = 0;
+	}
+	(void)fprintf(f, " %s", buf);
+}
+
+// Writes a word, quoted if it holds a blank, a quote or #.
+static void put_word(FILE *f, const char *w)
+{
+	if (!*w || strpbrk(w, " \t\"#")) {
+		(void)fputs(" \"", f);
+		for (; *w; w++) {
+			if (*w == '"') {
+				(void)fputc('"', f);
+			}
+			(void)fputc(*w, f);
+		}
+		(void)fputc('"', f);
+	} else {
+		(void)fprintf(f, " %s", w);
+	}
+}
+
+static const struct pcb *sorting_board;
+
+static int by_net_name(const void *lhs, const void *rhs)
+{
+	const int *a = lhs;
+	const int *c = rhs;
+	int k = strcmp(sorting_board->net[a[0]].name,
+		       sorting_board->net[c[0]].name);
+
+	return k ? k : (a[1] > c[1]) - (a[1] < c[1]);
+}
+
+// Writes the result into f: the source's bytes, a newline if it ends
+// without, then the part lines, then per net by name its vias and
+// tracks.
+static int write_result(const struct pnr *p, FILE *f)
+{
+	const struct pcb *b = &p->b;
+	size_t nt = b->ntrack - p->ntrack0;
+	size_t nv = b->nvia - p->nvia0;
+	int(*o)[2] = NULL;
+	size_t no = 0;
+
+	(void)fwrite(p->text, 1, p->len, f);
+	if (!p->nplaced && !nt && !nv) {
+		return !ferror(f);
+	}
+	if (p->len && p->text[p->len - 1] != '\n') {
+		(void)fputc('\n', f);
+	}
+	for (size_t i = 0; i < p->nplaced; i++) {
+		const struct pcb_part *q = &b->part[p->placed[i]];
+
+		(void)fputs("part", f);
+		put_word(f, q->name);
+		put_word(f, q->fp->name);
+		put_num(f, q->x);
+		put_num(f, q->y);
+		if (q->rot) {
+			(void)fprintf(f, " rot %d", q->rot);
+		}
+		if (q->bottom) {
+			(void)fputs(" bottom", f);
+		}
+		(void)fputc('\n', f);
+	}
+	o = pcb_alloc((nt + nv + 1) * sizeof *o);
+	for (size_t i = 0; i < nv; i++) {
+		o[no][0] = b->via[p->nvia0 + i].net;
+		o[no++][1] = (int)i;
+	}
+	for (size_t i = 0; i < nt; i++) {
+		o[no][0] = b->track_[p->ntrack0 + i].net;
+		o[no++][1] = (int)(nv + i);
+	}
+	sorting_board = b;
+	qsort(o, no, sizeof *o, by_net_name);
+	for (size_t i = 0; i < no; i++) {
+		if (o[i][1] < (int)nv) {
+			const struct pcb_via *v =
+				&b->via[p->nvia0 + (size_t)o[i][1]];
+
+			(void)fputs("via", f);
+			put_word(f, b->net[v->net].name);
+			put_num(f, v->x);
+			put_num(f, v->y);
+			(void)fputc('\n', f);
+		} else {
+			const struct pcb_track *t =
+				&b->track_[p->ntrack0 + (size_t)o[i][1] - nv];
+
+			(void)fputs("track", f);
+			put_word(f, b->net[t->net].name);
+			(void)fprintf(f, " %s", pcb_layer_name(b, t->layer));
+			for (size_t k = 0; k < t->n; k++) {
+				put_num(f, t->xy[2 * k]);
+				put_num(f, t->xy[(2 * k) + 1]);
+			}
+			if (fabs(t->w - b->net[t->net].width) > 5e-4) {
+				(void)fputs(" width", f);
+				put_num(f, t->w);
+			}
+			(void)fputc('\n', f);
+		}
+	}
+	free((void *)o);
+	return !ferror(f);
+}
+
+// Reads the source's bytes.
+static void read_text(struct pnr *p)
+{
+	FILE *f = fopen(p->src, "rb");
+	size_t cap = 0;
+
+	if (!f) {
+		pcb_die("pnr: %s: cannot read", p->src);
+	}
+	for (;;) {
+		size_t got = 0;
+
+		cap = cap ? 2 * cap : 65536;
+		p->text = realloc(p->text, cap + 1);
+		if (!p->text) {
+			pcb_die("pnr: out of memory");
+		}
+		got = fread(p->text + p->len, 1, cap - p->len, f);
+		p->len += got;
+		if (p->len < cap) {
+			break;
+		}
+	}
+	(void)fclose(f);
+	p->lines = 0;
+	for (size_t i = 0; i < p->len; i++) {
+		p->lines += p->text[i] == '\n';
+	}
+	p->lines += p->len && p->text[p->len - 1] != '\n';
+}
+
+// Whether the last line of the source goes on with a backslash.
+static int ends_open(const struct pnr *p)
+{
+	size_t n = p->len;
+
+	while (n && (p->text[n - 1] == '\n' || p->text[n - 1] == '\r')) {
+		n--;
+	}
+	return n && p->text[n - 1] == '\\';
+}
+
+// name with .fail before its .pcb (or after it).
+static char *fail_name(const char *name)
+{
+	size_t n = strlen(name);
+	char *s = pcb_alloc(n + 8);
+
+	if (n > 4 && !strcmp(name + n - 4, ".pcb")) {
+		(void)snprintf(s, n + 8, "%.*s.fail.pcb", (int)(n - 4), name);
+	} else {
+		(void)snprintf(s, n + 8, "%s.fail", name);
+	}
+	return s;
+}
+
+// The directory of path, with its slash, or "".
+static char *dir_of(const char *path)
+{
+	const char *s = strrchr(path, '/');
+	size_t n = s ? (size_t)(s - path) + 1 : 0;
+	char *d = pcb_alloc(n + 1);
+
+	memcpy(d, path, n);
+	d[n] = 0;
+	return d;
+}
+
+// Prints the faults of the result, those the source had marked (before
+// pnr), with name for the temporary file's; returns how many.
+static size_t tell(char **l, size_t n, const char *tmp, const char *name,
+		   char **before, size_t nb, const char *src)
+{
+	size_t faults = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		const char *rest = after_file(l[i], tmp);
+		int old = 0;
+
+		if (!is_fault(l[i])) {
+			continue;
+		}
+		faults++;
+		for (size_t k = 0; k < nb && !old; k++) {
+			old = is_fault(before[k]) &&
+			      !strcmp(after_file(before[k], src), rest);
+		}
+		printf("%s%s%s\n", name, rest, old ? " (before pnr)" : "");
+	}
+	return faults;
+}
+
+int main(int argc, char **argv)
+{
+	static const char usage[] =
+		"usage: pnr [-h hints] [-o out.pcb] [-L lib]... board.pcb";
+	struct pnr p;
+	int given = 0;
+	int i = 1;
+	char **before = NULL;
+	size_t nb = 0;
+	int ok = 0;
+	char *dir = NULL;
+	char *tmp = NULL;
+	char *fail = NULL;
+	FILE *f = NULL;
+	char **after = NULL;
+	size_t na = 0;
+	size_t nt = 0;
+
+	memset(&p, 0, sizeof p);
+	p.self = argv[0];
+	p.budget = BUDGET;
+	for (; i < argc && argv[i][0] == '-'; i++) {
+		if (!strcmp(argv[i], "-h") && i + 1 < argc) {
+			p.hints = argv[++i];
+			given = 1;
+		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
+			p.out = argv[++i];
+		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
+			p.lib = (char **)pcb_grow((void *)p.lib, p.nlib,
+						  sizeof *p.lib);
+			p.lib[p.nlib++] = argv[++i];
+			pcb_add_lib(&p.b, argv[i]);
+		} else {
+			pcb_die("%s", usage);
+		}
+	}
+	if (i != argc - 1) {
+		pcb_die("%s", usage);
+	}
+	p.src = argv[i];
+	p.out = p.out ? p.out : p.src;
+	dir = dir_of(p.src);
+	{
+		char *od = dir_of(p.out);
+
+		if (strcmp(od, dir) != 0) {
+			pcb_die("pnr: %s: not in the directory of %s", p.out,
+				p.src);
+		}
+		free(od);
+	}
+	if (!p.hints) {
+		size_t n = strlen(p.src);
+		char *h = pcb_alloc(n + 5);
+
+		if (n > 4 && !strcmp(p.src + n - 4, ".pcb")) {
+			(void)snprintf(h, n + 5, "%.*s.pnr", (int)(n - 4),
+				       p.src);
+		} else {
+			(void)snprintf(h, n + 5, "%s.pnr", p.src);
+		}
+		p.hints = h;
+	}
+	read_text(&p);
+	if (ends_open(&p)) {
+		pcb_die("%s:%d: the last line goes on with a backslash", p.src,
+			p.lines);
+	}
+	read_hints(&p, given);
+	p.b.unplaced = 1;
+	pcb_read(&p.b, p.src);
+	if (p.b.failed) {
+		return EXIT_FAILURE;
+	}
+	resolve(&p);
+	for (size_t q = 0; q < p.b.npart; q++) {
+		if (!p.b.part[q].placed && !p.b.part[q].fp) {
+			pnr_say("%s (%s): no footprint to place it with",
+				p.b.part[q].name, pcb_ref(&p.b.part[q]));
+			p.failed = 1;
+		}
+	}
+	if (p.failed) {
+		return EXIT_FAILURE;
+	}
+	// The check before: faults pnr cannot mend stop it.
+	nb = check(&p, p.src, &before, &ok);
+	{
+		int stop = 0;
+
+		for (size_t k = 0; k < nb; k++) {
+			const char *l = before[k];
+
+			if (!is_fault(l) || !strncmp(l, "unplaced ", 9) ||
+			    !strncmp(l, "pieces ", 7) ||
+			    !strncmp(l, "decap ", 6)) {
+				continue;
+			}
+			printf("%s\n", strchr(l, ' ') ? strchr(l, ' ') + 1 : l);
+			stop = 1;
+		}
+		if (stop) {
+			pnr_say("%s: faults pnr cannot mend; nothing done",
+				p.src);
+			return EXIT_FAILURE;
+		}
+	}
+	p.ntrack0 = p.b.ntrack;
+	p.nvia0 = p.b.nvia;
+	place(&p);
+	if (!route(&p)) {
+		p.failed = 1;
+	}
+	nt = p.b.ntrack - p.ntrack0;
+	// Write beside the source, check, and rename.
+	{
+		size_t n = strlen(dir) + 16;
+		int fd = -1;
+
+		tmp = pcb_alloc(n);
+		(void)snprintf(tmp, n, "%s.pnrXXXXXX", dir);
+		fd = mkstemp(tmp);
+		if (fd < 0 || !(f = fdopen(fd, "w"))) {
+			pcb_die("pnr: %s: cannot write", tmp);
+		}
+		if (!write_result(&p, f) || fclose(f) != 0) {
+			(void)unlink(tmp);
+			pcb_die("pnr: %s: cannot write", tmp);
+		}
+	}
+	na = check(&p, tmp, &after, &ok);
+	fail = fail_name(p.out);
+	if (!ok || p.failed) {
+		size_t k = tell(after, na, tmp, fail, before, nb, p.src);
+
+		if (rename(tmp, fail) != 0) {
+			(void)unlink(tmp);
+			pcb_die("pnr: %s: cannot write", fail);
+		}
+		pnr_say("%zu fault%s; %s left as it was, the result in %s", k,
+			k == 1 ? "" : "s", p.out, fail);
+		return EXIT_FAILURE;
+	}
+	if (rename(tmp, p.out) != 0) {
+		(void)unlink(tmp);
+		pcb_die("pnr: %s: cannot write", p.out);
+	}
+	pnr_say("%zu part%s placed, %zu track%s and %zu via%s laid, %ld steps",
+		p.nplaced, p.nplaced == 1 ? "" : "s", nt, nt == 1 ? "" : "s",
+		p.b.nvia - p.nvia0, p.b.nvia - p.nvia0 == 1 ? "" : "s",
+		p.steps);
+	free_lines(before, nb);
+	free_lines(after, na);
+	pnr_end(&p);
+	free(tmp);
+	free(fail);
+	free(dir);
+	return EXIT_SUCCESS;
+}

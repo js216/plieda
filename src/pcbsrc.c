@@ -77,23 +77,42 @@ void pcb_warn(const char *fmt, ...)
 }
 
 // Tells a fault of file (NULL: the source) at line (0 for none) on
-// stderr, FILE:LINE: and the words; marks b failed.
-static void pcb_fault(struct pcb *b, const char *file, int line,
-		      const char *fmt, ...)
+// stderr, FILE:LINE: and the words, with kinds after its kind; marks b
+// failed.
+static void pcb_vfault(struct pcb *b, const char *kind, const char *file,
+		       int line, const char *fmt, va_list ap)
 {
-	va_list ap;
-
 	b->failed = 1;
 	(void)fflush(stdout);
+	if (b->kinds) {
+		(void)fprintf(stderr, "%s ", kind);
+	}
 	if (line) {
 		(void)fprintf(stderr, "%s:%d: ", file ? file : b->file, line);
 	} else {
 		(void)fprintf(stderr, "%s: ", file ? file : b->file);
 	}
-	va_start(ap, fmt);
 	(void)vfprintf(stderr, fmt, ap);
-	va_end(ap);
 	(void)fputc('\n', stderr);
+}
+
+static void pcb_fault(struct pcb *b, const char *file, int line,
+		      const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	pcb_vfault(b, "source", file, line, fmt, ap);
+	va_end(ap);
+}
+
+static void pcb_unplaced(struct pcb *b, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	pcb_vfault(b, "unplaced", NULL, b->netline, fmt, ap);
+	va_end(ap);
 }
 
 // Splits s into words at blanks, in place, into w (room for max), up to
@@ -2078,6 +2097,14 @@ void pcb_read(struct pcb *b, const char *file)
 		if (pass == 0 && !(b->board[2] > b->board[0])) {
 			pcb_fault(b, NULL, 0, "no board statement");
 		}
+		for (size_t q = 0; pass == 1 && b->unplaced && q < b->npart;
+		     q++) {
+			struct pcb_part *p = &b->part[q];
+
+			if (!p->line && p->fpname) {
+				p->fp = footprint(b, p->fpname, b->netline);
+			}
+		}
 		if (pass == 1) {
 			give_pads(b, pins);
 			net_at_pads(b);
@@ -2085,10 +2112,9 @@ void pcb_read(struct pcb *b, const char *file)
 	}
 	net_rules(b);
 	for (size_t q = 0; q < b->npart; q++) {
-		if (!b->part[q].line) {
-			pcb_fault(b, NULL, b->netline,
-				  "%s (%s): no part statement places it",
-				  b->part[q].name, pcb_ref(&b->part[q]));
+		if (!b->part[q].line && !b->unplaced) {
+			pcb_unplaced(b, "%s (%s): no part statement places it",
+				     b->part[q].name, pcb_ref(&b->part[q]));
 		}
 	}
 	for (size_t i = 0; i < n; i++) {

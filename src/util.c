@@ -402,7 +402,8 @@ int mpn_word(const char *w)
 	return -1;
 }
 
-int mpn_tested(const struct mpn *m)
+// Whether the mpn m is tested: its status says so.
+static int mpn_tested(const struct mpn *m)
 {
 	return m->v[MPN_STATUS] && !strcmp(m->v[MPN_STATUS], "tested");
 }

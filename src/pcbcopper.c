@@ -1,0 +1,1113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// pcbcopper.c -- The copper of a board: its pieces, distances and joins
+// Copyright (c) 2026 Jakob Kastelic
+
+#include "pcbcopper.h"
+#include <ctype.h>
+#include <math.h>
+#include <string.h>
+
+#define STEP 0.05 // The step along a track that finds the pours it is on.
+#define CAPACITOR "capacitor" // The symbol of a capacitor.
+#define LOAD_PINS 3 // A part of this many pads or more is a load.
+
+// ---- Distances
+
+double pcb_seg_dist(const double p[2], const double a[2], const double b[2],
+		    double at[2])
+{
+	double dx = b[0] - a[0];
+	double dy = b[1] - a[1];
+	double l = (dx * dx) + (dy * dy);
+	double t = l > 0 ? (((p[0] - a[0]) * dx) + ((p[1] - a[1]) * dy)) / l :
+			   0;
+
+	t = fmin(fmax(t, 0), 1);
+	at[0] = a[0] + (t * dx);
+	at[1] = a[1] + (t * dy);
+	return hypot(p[0] - at[0], p[1] - at[1]);
+}
+
+// Whether segments a-b and c-d cross.
+static int seg_cross(const double a[2], const double b[2], const double c[2],
+		     const double d[2])
+{
+	double d1 = ((b[0] - a[0]) * (c[1] - a[1])) -
+		    ((b[1] - a[1]) * (c[0] - a[0]));
+	double d2 = ((b[0] - a[0]) * (d[1] - a[1])) -
+		    ((b[1] - a[1]) * (d[0] - a[0]));
+	double d3 = ((d[0] - c[0]) * (a[1] - c[1])) -
+		    ((d[1] - c[1]) * (a[0] - c[0]));
+	double d4 = ((d[0] - c[0]) * (b[1] - c[1])) -
+		    ((d[1] - c[1]) * (b[0] - c[0]));
+
+	return d1 * d2 < 0 && d3 * d4 < 0;
+}
+
+double pcb_seg_seg(const double a[2], const double b[2], const double c[2],
+		   const double d[2], double at[2])
+{
+	const double *p[4] = { a, b, c, d };
+	double best = HUGE_VAL;
+
+	if (seg_cross(a, b, c, d)) {
+		double q[2];
+
+		(void)pcb_seg_dist(a, c, d, q);
+		at[0] = q[0];
+		at[1] = q[1];
+		return 0;
+	}
+	for (int i = 0; i < 4; i++) {
+		double q[2];
+		double e = i < 2 ? pcb_seg_dist(p[i], c, d, q) :
+				   pcb_seg_dist(p[i], a, b, q);
+
+		if (e < best) {
+			best = e;
+			at[0] = (p[i][0] + q[0]) / 2;
+			at[1] = (p[i][1] + q[1]) / 2;
+		}
+	}
+	return best;
+}
+
+double pcb_seg_box(const double a[2], const double b[2], const double c[4],
+		   double at[2])
+{
+	const double k[8] = { c[0], c[1], c[2], c[1], c[2], c[3], c[0], c[3] };
+	double best = HUGE_VAL;
+
+	for (int i = 0; i < 2; i++) {
+		const double *p = i ? b : a;
+
+		if (p[0] >= c[0] && p[0] <= c[2] && p[1] >= c[1] &&
+		    p[1] <= c[3]) {
+			at[0] = p[0];
+			at[1] = p[1];
+			return 0;
+		}
+	}
+	for (int i = 0; i < 4; i++) {
+		double q[2];
+		double e = pcb_seg_seg(a, b, &k[2 * i], &k[(2 * ((i + 1) % 4))],
+				       q);
+
+		if (e < best) {
+			best = e;
+			at[0] = q[0];
+			at[1] = q[1];
+		}
+	}
+	return best;
+}
+
+double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
+{
+	const double a0[2] = { a->ax, a->ay };
+	const double a1[2] = { a->bx, a->by };
+	const double c0[2] = { c->ax, c->ay };
+	const double c1[2] = { c->bx, c->by };
+
+	if (a->rect && c->rect) {
+		const double *p = a->box;
+		const double *q = c->box;
+		double dx = fmax(0, fmax(q[0] - p[2], p[0] - q[2]));
+		double dy = fmax(0, fmax(q[1] - p[3], p[1] - q[3]));
+
+		at[0] = (fmax(p[0], q[0]) + fmin(p[2], q[2])) / 2;
+		at[1] = (fmax(p[1], q[1]) + fmin(p[3], q[3])) / 2;
+		return hypot(dx, dy);
+	}
+	if (a->rect || c->rect) {
+		const struct pcb_item *r = a->rect ? a : c;
+		const struct pcb_item *s = a->rect ? c : a;
+		const double s0[2] = { s->ax, s->ay };
+		const double s1[2] = { s->bx, s->by };
+
+		return fmax(pcb_seg_box(s0, s1, r->box, at) - s->r, 0);
+	}
+	return fmax(pcb_seg_seg(a0, a1, c0, c1, at) - a->r - c->r, 0);
+}
+
+double pcb_hole_gap(const struct pcb_item *a, const struct pcb_item *c)
+{
+	double g = HUGE_VAL;
+	double at[2];
+
+	for (int k = 0; k < 2; k++) {
+		const struct pcb_item *h = k ? c : a;
+		struct pcb_item d = *h;
+
+		if (!(h->drill > 0)) {
+			continue;
+		}
+		d.rect = 0;
+		d.ax = d.bx = (h->ax + h->bx) / 2;
+		d.ay = d.by = (h->ay + h->by) / 2;
+		d.r = h->drill / 2;
+		g = fmin(g, pcb_gap(&d, k ? a : c, at));
+	}
+	return g;
+}
+
+double pcb_disk_gap(const struct pcb_item *c, double x, double y, double r)
+{
+	struct pcb_item d;
+	double at[2];
+
+	memset(&d, 0, sizeof d);
+	d.ax = d.bx = x;
+	d.ay = d.by = y;
+	d.r = r;
+	return pcb_gap(&d, c, at);
+}
+
+int pcb_same_layer(const struct pcb_item *a, const struct pcb_item *c)
+{
+	return a->layer < 0 || c->layer < 0 || a->layer == c->layer;
+}
+
+int pcb_in_poly(const double *xy, size_t n, double x, double y)
+{
+	int in = 0;
+
+	for (size_t i = 0, j = n - 1; i < n; j = i++) {
+		const double *a = &xy[2 * i];
+		const double *c = &xy[2 * j];
+
+		if ((a[1] > y) != (c[1] > y) &&
+		    x < ((c[0] - a[0]) * (y - a[1]) / (c[1] - a[1])) + a[0]) {
+			in = !in;
+		}
+	}
+	return in;
+}
+
+// ---- The pieces of copper and what joins
+
+void pcb_item_box(struct pcb_item *t)
+{
+	if (t->rect) {
+		t->box[0] = t->ax;
+		t->box[1] = t->ay;
+		t->box[2] = t->bx;
+		t->box[3] = t->by;
+	} else {
+		t->box[0] = fmin(t->ax, t->bx) - t->r;
+		t->box[1] = fmin(t->ay, t->by) - t->r;
+		t->box[2] = fmax(t->ax, t->bx) + t->r;
+		t->box[3] = fmax(t->ay, t->by) + t->r;
+	}
+}
+
+// Adds item t, its box set from its shape.
+static void pcb_cu_add(struct pcb_copper *cu, struct pcb_item t)
+{
+	pcb_item_box(&t);
+	cu->it = pcb_grow(cu->it, cu->nit, sizeof *cu->it);
+	cu->it[cu->nit++] = t;
+}
+
+struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k)
+{
+	const struct pcb_part *p = &b->part[q];
+	struct pcb_item t;
+	struct pcb_spot s;
+	double xy[4];
+
+	memset(&t, 0, sizeof t);
+	pcb_spot(b, p, k, &s);
+	t.kind = PCB_PAD;
+	t.net = pcb_net_of(b, q, k);
+	t.layer = s.layer;
+	t.line = p->line;
+	t.part = q;
+	t.pad = k;
+	t.drill = s.layer < 0 ? s.drill : 0;
+	if (pcb_spot_oval(&s, xy, &t.r)) {
+		t.ax = xy[0];
+		t.ay = xy[1];
+		t.bx = xy[2];
+		t.by = xy[3];
+	} else {
+		t.rect = 1;
+		t.ax = s.x - (s.w / 2);
+		t.ay = s.y - (s.h / 2);
+		t.bx = s.x + (s.w / 2);
+		t.by = s.y + (s.h / 2);
+	}
+	return t;
+}
+
+struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j)
+{
+	const struct pcb_track *t = &b->track_[i];
+	struct pcb_item s;
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.net = t->net;
+	s.layer = t->layer;
+	s.line = t->line;
+	s.ax = t->xy[(2 * j) - 2];
+	s.ay = t->xy[(2 * j) - 1];
+	s.bx = t->xy[2 * j];
+	s.by = t->xy[(2 * j) + 1];
+	s.r = t->w / 2;
+	s.track = i;
+	s.seg = j;
+	return s;
+}
+
+struct pcb_item pcb_via_item(const struct pcb *b, size_t i)
+{
+	const struct pcb_via *v = &b->via[i];
+	struct pcb_item s;
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_VIA;
+	s.net = v->net;
+	s.layer = -1;
+	s.line = v->line;
+	s.ax = s.bx = v->x;
+	s.ay = s.by = v->y;
+	s.r = v->dia / 2;
+	s.drill = v->drill;
+	s.via = i;
+	return s;
+}
+
+void pcb_gather(struct pcb_copper *cu, const struct pcb *b)
+{
+	memset(cu, 0, sizeof *cu);
+	cu->b = b;
+	cu->padbase = pcb_alloc((b->npart + 1) * sizeof *cu->padbase);
+	for (size_t q = 0; q < b->npart; q++) {
+		cu->padbase[q] = cu->nit;
+		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
+		     k++) {
+			pcb_cu_add(cu, pcb_pad_item(b, q, k));
+		}
+	}
+	cu->padbase[b->npart] = cu->nit;
+	for (size_t i = 0; i < b->ntrack; i++) {
+		for (size_t j = 1; j < b->track_[i].n; j++) {
+			pcb_cu_add(cu, pcb_seg_item(b, i, j));
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		pcb_cu_add(cu, pcb_via_item(b, i));
+	}
+	cu->reach = fmax(fmax(b->clearance, b->holegap), b->viagap);
+	for (size_t n = 0; n < b->nnet; n++) {
+		cu->reach = fmax(cu->reach, b->net[n].clearance);
+	}
+}
+
+size_t pcb_find(const struct pcb_copper *cu, size_t i)
+{
+	while (cu->up[i] != i) {
+		cu->up[i] = cu->up[cu->up[i]];
+		i = cu->up[i];
+	}
+	return i;
+}
+
+static void pcb_join(const struct pcb_copper *cu, size_t a, size_t c)
+{
+	a = pcb_find(cu, a);
+	c = pcb_find(cu, c);
+	if (a != c) {
+		cu->up[a] = c;
+	}
+}
+
+int pcb_tied(const struct pcb *b, const struct pcb_item *a,
+	     const struct pcb_item *c)
+{
+	const struct fp *f = b->part[a->part].fp;
+
+	return a->kind == PCB_PAD && c->kind == PCB_PAD && a->part == c->part &&
+	       f->pad[a->pad].tie && f->pad[a->pad].tie == f->pad[c->pad].tie;
+}
+
+// Whether copper c, a segment of a track or a via, joins pad a: they
+// overlap, and soundly, not by a graze or a nick of a corner: their
+// overlap holds a disk half as wide as the narrower of the two (the
+// pad's narrow side, the track's width, the via's diameter).
+static int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
+{
+	double side = a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 2 * a.r;
+	double in = fmin(side, 2 * c.r) / 4;
+	double at[2];
+
+	if (a.rect) {
+		a.box[0] += in;
+		a.box[1] += in;
+		a.box[2] -= in;
+		a.box[3] -= in;
+	} else {
+		a.r -= in;
+	}
+	c.r -= in;
+	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
+}
+
+int pcb_pair(struct pcb_copper *cu, size_t a, size_t c, double *g, double at[2])
+{
+	const struct pcb_item *x = &cu->it[a];
+	const struct pcb_item *y = &cu->it[c];
+
+	if (!pcb_same_layer(x, y) ||
+	    (x->kind == PCB_SEG && y->kind == PCB_SEG &&
+	     x->track == y->track)) {
+		if (x->kind == PCB_SEG && y->kind == PCB_SEG &&
+		    x->track == y->track) {
+			pcb_join(cu, a, c);
+		}
+		return PCB_APART;
+	}
+	*g = pcb_gap(x, y, at);
+	if (x->kind == PCB_PAD && y->kind == PCB_PAD && x->part == y->part &&
+	    (x->net == y->net || pcb_tied(cu->b, x, y))) {
+		// The footprint's own: pads of one pin join where they touch.
+		if (*g <= PCB_TOUCH && x->net == y->net && x->net >= 0) {
+			pcb_join(cu, a, c);
+		}
+		return PCB_APART;
+	}
+	if (x->net == y->net && x->net >= 0) {
+		if (*g <= PCB_TOUCH &&
+		    (x->kind == PCB_PAD) != (y->kind == PCB_PAD) &&
+		    !(x->kind == PCB_PAD ? pcb_joins_pad(*x, *y) :
+					   pcb_joins_pad(*y, *x))) {
+			cu->graze = pcb_grow((void *)cu->graze, cu->ngraze,
+					     sizeof *cu->graze);
+			cu->graze[cu->ngraze][0] = x->kind == PCB_PAD ? a : c;
+			cu->graze[cu->ngraze++][1] = x->kind == PCB_PAD ? c : a;
+		} else if (*g <= PCB_TOUCH) {
+			pcb_join(cu, a, c);
+		}
+		return PCB_SAME;
+	}
+	return pcb_tied(cu->b, x, y) ? PCB_APART : PCB_OTHER;
+}
+
+// The items, for the sort by their boxes' left sides.
+static const struct pcb_item *sorting;
+
+static int by_left(const void *lhs, const void *rhs)
+{
+	const struct pcb_item *a = &sorting[*(const size_t *)lhs];
+	const struct pcb_item *c = &sorting[*(const size_t *)rhs];
+
+	return (a->box[0] > c->box[0]) - (a->box[0] < c->box[0]);
+}
+
+// Sorted by their boxes' left sides, each against those after it that
+// start before its box, grown by reach, ends.
+void pcb_pairs(struct pcb_copper *cu,
+	       void (*f)(struct pcb_copper *cu, size_t a, size_t c, void *ctx),
+	       void *ctx)
+{
+	size_t *o = pcb_alloc((cu->nit + 1) * sizeof *o);
+
+	for (size_t i = 0; i < cu->nit; i++) {
+		o[i] = i;
+	}
+	sorting = cu->it;
+	qsort(o, cu->nit, sizeof *o, by_left);
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *x = &cu->it[o[i]];
+
+		for (size_t j = i + 1; j < cu->nit; j++) {
+			const struct pcb_item *y = &cu->it[o[j]];
+
+			if (y->box[0] > x->box[2] + cu->reach) {
+				break;
+			}
+			if (y->box[1] <= x->box[3] + cu->reach &&
+			    x->box[1] <= y->box[3] + cu->reach) {
+				f(cu, o[i] < o[j] ? o[i] : o[j],
+				  o[i] < o[j] ? o[j] : o[i], ctx);
+			}
+		}
+	}
+	free(o);
+}
+
+void pcb_joined_pins(const struct pcb_copper *cu)
+{
+	const struct pcb *b = cu->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < p->fp->npad; k++) {
+			for (size_t m = k + 1;
+			     p->fp->pad[k].joined && m < p->fp->npad; m++) {
+				if (!strcmp(p->fp->pad[k].name,
+					    p->fp->pad[m].name)) {
+					pcb_join(cu, cu->padbase[q] + k,
+						 cu->padbase[q] + m);
+				}
+			}
+		}
+	}
+}
+
+size_t pcb_piece_end(const struct pg_set *s, size_t i)
+{
+	size_t e = i + 1;
+
+	while (e < s->n && s->r[e].hole) {
+		e++;
+	}
+	return e;
+}
+
+// Joins each kept piece of pour i to each kept piece of pour j that it
+// overlaps.
+static void join_overlaps(const struct pcb_copper *cu, size_t i, size_t j)
+{
+	const struct pg_set *u = &cu->pours[i].cut;
+	const struct pg_set *v = &cu->pours[j].cut;
+
+	for (size_t a = 0; a < u->n; a = pcb_piece_end(u, a)) {
+		struct pg_set pa = { &u->r[a], pcb_piece_end(u, a) - a, 1 };
+		const int64_t *ba = u->r[a].box;
+
+		if (!cu->pours[i].kept[u->r[a].piece]) {
+			continue;
+		}
+		for (size_t c = 0; c < v->n; c = pcb_piece_end(v, c)) {
+			struct pg_set pc = { &v->r[c], pcb_piece_end(v, c) - c,
+					     1 };
+			const int64_t *bc = v->r[c].box;
+			struct pg_set both;
+
+			if (!cu->pours[j].kept[v->r[c].piece] ||
+			    ba[0] >= bc[2] || bc[0] >= ba[2] ||
+			    ba[1] >= bc[3] || bc[1] >= ba[3]) {
+				continue;
+			}
+			both = pg_op(&pa, &pc, PG_COMMON);
+			if (both.n) {
+				pcb_join(cu, cu->pbase[i] + u->r[a].piece,
+					 cu->pbase[j] + v->r[c].piece);
+			}
+			pg_free(&both);
+		}
+	}
+}
+
+void pcb_cu_pours(struct pcb_copper *cu)
+{
+	const struct pcb *b = cu->b;
+	size_t n = cu->nit;
+
+	cu->pours = pcb_pours(b);
+	cu->pbase = pcb_alloc((b->npour + 1) * sizeof *cu->pbase);
+	for (size_t i = 0; i < b->npour; i++) {
+		cu->pbase[i] = n;
+		n += cu->pours[i].cut.npiece;
+	}
+	cu->pbase[b->npour] = n;
+	cu->nnode = n;
+	cu->up = pcb_alloc((n + 1) * sizeof *cu->up);
+	for (size_t i = 0; i < n; i++) {
+		cu->up[i] = i;
+	}
+	for (size_t i = 0; i < b->npour; i++) {
+		for (size_t j = 0; j < i; j++) {
+			if (b->pour[j].net == b->pour[i].net &&
+			    b->pour[j].layer == b->pour[i].layer) {
+				join_overlaps(cu, j, i);
+			}
+		}
+	}
+}
+
+void pcb_join_pour(const struct pcb_copper *cu, size_t i)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_pour *r = &b->pour[i];
+	const struct pcb_area *a = &cu->pours[i];
+	const struct pcb_net *t = &b->net[r->net];
+	char *on = pcb_alloc(a->cut.npiece + 1);
+
+	for (size_t j = 0; j < t->nend; j++) {
+		const struct pcb_end *e = &t->end[j];
+
+		if (!b->part[e->part].placed) {
+			continue;
+		}
+		memset(on, 0, a->cut.npiece + 1);
+		pcb_pad_pieces(b, &a->cut, r->layer, *e, on);
+		for (size_t p = 0; p < a->cut.npiece; p++) {
+			if (on[p] && a->kept[p]) {
+				pcb_join(cu, cu->padbase[e->part] + e->pad,
+					 cu->pbase[i] + p);
+			}
+		}
+	}
+	free(on);
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *x = &cu->it[k];
+		double len = hypot(x->bx - x->ax, x->by - x->ay);
+		size_t steps = x->kind == PCB_SEG ? (size_t)(len / STEP) + 1 :
+						    0;
+
+		if (x->net != r->net || x->kind == PCB_PAD ||
+		    (x->kind == PCB_SEG && x->layer != r->layer)) {
+			continue;
+		}
+		for (size_t s = 0; s <= steps; s++) {
+			double f = steps ? (double)s / (double)steps : 0;
+			long p = pg_piece_at(&a->cut,
+					     x->ax + (f * (x->bx - x->ax)),
+					     x->ay + (f * (x->by - x->ay)));
+
+			if (p >= 0 && a->kept[p]) {
+				pcb_join(cu, k, cu->pbase[i] + (size_t)p);
+			}
+		}
+	}
+}
+
+static void join_only(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
+{
+	double g = 0;
+	double at[2];
+
+	(void)ctx;
+	(void)pcb_pair(cu, a, c, &g, at);
+}
+
+void pcb_connect(struct pcb_copper *cu, const struct pcb *b)
+{
+	pcb_gather(cu, b);
+	pcb_cu_pours(cu);
+	for (size_t k = 0; k < b->npour; k++) {
+		pcb_join_pour(cu, k);
+	}
+	pcb_pairs(cu, join_only, NULL);
+	pcb_joined_pins(cu);
+}
+
+void pcb_cu_free(struct pcb_copper *cu)
+{
+	free(cu->it);
+	free(cu->padbase);
+	free(cu->up);
+	free((void *)cu->graze);
+	free(cu->pbase);
+	if (cu->pours) {
+		pcb_free_pours(cu->b, cu->pours);
+	}
+	memset(cu, 0, sizeof *cu);
+}
+
+int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
+		  double x, double y)
+{
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *o = &cu->it[i];
+
+		if ((o->kind == PCB_SEG && o->track == s->track) ||
+		    !pcb_same_layer(o, s) || x < o->box[0] - PCB_TOUCH ||
+		    x > o->box[2] + PCB_TOUCH || y < o->box[1] - PCB_TOUCH ||
+		    y > o->box[3] + PCB_TOUCH) {
+			continue;
+		}
+		if (pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	for (size_t i = 0; i < cu->b->npour; i++) {
+		long p = cu->b->pour[i].layer == s->layer ?
+				 pg_piece_at(&cu->pours[i].cut, x, y) :
+				 -1;
+
+		if (p >= 0 && cu->pours[i].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
+	       size_t *at)
+{
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *o = &cu->it[i];
+
+		if (o->kind == PCB_PAD && o->net == n && n >= 0 &&
+		    (o->layer < 0 || o->layer == l) &&
+		    x >= o->box[0] - PCB_TOUCH && x <= o->box[2] + PCB_TOUCH &&
+		    y >= o->box[1] - PCB_TOUCH && y <= o->box[3] + PCB_TOUCH &&
+		    pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
+			*at = i;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_via_over(const struct pcb *b, int n, double x, double y)
+{
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+
+		if (v->net == n &&
+		    hypot(v->x - x, v->y - y) <= (v->dia / 2) + PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// ---- Keepout areas and mask
+
+int pcb_in_area(const struct pcb_item *x, const double *xy, size_t n)
+{
+	const double a[2] = { x->ax, x->ay };
+	const double c[2] = { x->bx, x->by };
+
+	if (pcb_in_poly(xy, n, x->ax, x->ay) ||
+	    pcb_in_poly(xy, n, x->bx, x->by)) {
+		return 1;
+	}
+	for (size_t i = 0; i < n; i++) {
+		double at[2];
+
+		if (pcb_seg_seg(a, c, &xy[2 * i], &xy[2 * ((i + 1) % n)], at) <
+		    x->r) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The part of segment s (x0 y0 x1 y1) inside box c, into t; whether
+// any is.
+static int clip_seg(const double s[4], const double c[4], double t[4])
+{
+	double lo = 0;
+	double hi = 1;
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+
+	for (int k = 0; k < 2; k++) {
+		if (fabs(d[k]) < PCB_TOUCH) {
+			if (s[k] < c[k] - PCB_TOUCH ||
+			    s[k] > c[k + 2] + PCB_TOUCH) {
+				return 0;
+			}
+			continue;
+		}
+		double u0 = (c[k] - s[k]) / d[k];
+		double u1 = (c[k + 2] - s[k]) / d[k];
+
+		lo = fmax(lo, fmin(u0, u1));
+		hi = fmin(hi, fmax(u0, u1));
+	}
+	if (lo > hi) {
+		return 0;
+	}
+	t[0] = s[0] + (lo * d[0]);
+	t[1] = s[1] + (lo * d[1]);
+	t[2] = s[0] + (hi * d[0]);
+	t[3] = s[1] + (hi * d[1]);
+	return 1;
+}
+
+int pcb_way_in(const struct pcb_copper *cu, const struct pcb_rulearea *a,
+	       const struct pcb_item *x)
+{
+	const double r = 2 * x->r;
+	const double g[4] = { a->box[0] - r, a->box[1] - r, a->box[2] + r,
+			      a->box[3] + r };
+	const double sg[4] = { x->ax, x->ay, x->bx, x->by };
+	double t[4];
+
+	if (x->net < 0 || !clip_seg(sg, g, t)) {
+		return 0;
+	}
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *o = &cu->it[i];
+		double c[4];
+		double d[4];
+		int way = 0;
+
+		if (o->kind != PCB_PAD || o->net != x->net ||
+		    (o->layer >= 0 && o->layer != x->layer) ||
+		    o->box[0] > g[2] || o->box[2] < g[0] || o->box[1] > g[3] ||
+		    o->box[3] < g[1]) {
+			continue;
+		}
+		memcpy(c, o->box, sizeof c);
+		d[0] = a->box[2] - ((c[0] + c[2]) / 2);
+		d[1] = a->box[3] - ((c[1] + c[3]) / 2);
+		d[2] = ((c[0] + c[2]) / 2) - a->box[0];
+		d[3] = ((c[1] + c[3]) / 2) - a->box[1];
+		for (int k = 1; k < 4; k++) {
+			way = d[k] < d[way] ? k : way;
+		}
+		c[way < 2 ? way + 2 : way - 2] = way < 2 ? HUGE_VAL : -HUGE_VAL;
+		if (t[0] >= c[0] - PCB_TOUCH && t[0] <= c[2] + PCB_TOUCH &&
+		    t[1] >= c[1] - PCB_TOUCH && t[1] <= c[3] + PCB_TOUCH &&
+		    t[2] >= c[0] - PCB_TOUCH && t[2] <= c[2] + PCB_TOUCH &&
+		    t[3] >= c[1] - PCB_TOUCH && t[3] <= c[3] + PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+struct pcb_item pcb_opening_item(const struct pcb *b, const struct pcb_item *x)
+{
+	struct pcb_item o = *x;
+	double m = b->part[x->part].fp->pad[x->pad].mask;
+
+	if (o.rect) {
+		o.ax -= m;
+		o.ay -= m;
+		o.bx += m;
+		o.by += m;
+		o.box[0] = o.ax;
+		o.box[1] = o.ay;
+		o.box[2] = o.bx;
+		o.box[3] = o.by;
+	} else {
+		o.r += m;
+		for (int i = 0; i < 4; i++) {
+			o.box[i] += i < 2 ? -m : m;
+		}
+	}
+	return o;
+}
+
+// ---- Decoupling
+
+// The distance from (x, y) to the box of pad s, 0 inside.
+static double spot_dist(const struct pcb_spot *s, double x, double y)
+{
+	return hypot(fmax(fabs(x - s->x) - (s->w / 2), 0),
+		     fmax(fabs(y - s->y) - (s->h / 2), 0));
+}
+
+static int pcb_ground(const struct pcb *b, int n)
+{
+	return n >= 0 && strstr(b->net[n].name, PCB_GROUND) != NULL;
+}
+
+int pcb_power_net(const struct pcb_net *n)
+{
+	size_t k = strlen(PCB_POWER);
+
+	return n->klass && !strncmp(n->klass, PCB_POWER, k) &&
+	       (!n->klass[k] || n->klass[k] == '.');
+}
+
+// Whether net n is a supply: of class power, and no ground.
+static int pcb_supply(const struct pcb *b, int n)
+{
+	return n >= 0 && pcb_power_net(&b->net[n]) && !pcb_ground(b, n);
+}
+
+// Whether part q is a load on supply n: of LOAD_PINS pads or more, with
+// a pad on a ground or one pin alone on n.
+static int load_on(const struct pcb *b, size_t q, int n)
+{
+	const struct pcb_part *p = &b->part[q];
+	const char *on = NULL;
+	int two = 0;
+
+	if (!p->placed || p->fp->npad < LOAD_PINS) {
+		return 0;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		int m = pcb_net_of(b, q, k);
+
+		if (pcb_ground(b, m)) {
+			return 1;
+		}
+		if (m == n) {
+			two = two ||
+			      (on && strcmp(on, p->fp->pad[k].name) != 0);
+			on = p->fp->pad[k].name;
+		}
+	}
+	return !two;
+}
+
+// Whether part p is a capacitor: its symbol capacitor, or with any, its
+// designator C and a digit.
+static int pcb_capacitor(const struct pcb_part *p, int any)
+{
+	const char *r = pcb_ref(p);
+
+	return !strcmp(p->type, CAPACITOR) ||
+	       (any && r[0] == 'C' && isdigit((unsigned char)r[1]));
+}
+
+// Whether part name nm lies in the group g of len characters.
+static int in_group(const char *nm, const char *g, size_t len)
+{
+	return len && !strncmp(nm, g, len) && nm[len] == '.';
+}
+
+// The pad on the net of dc nearest the point (x, y), of a load on it
+// with loads set, else of a part but a capacitor, in group g (len
+// characters; 0 anywhere), into dc; whether there is one.
+static int nearest_pin(const struct pcb_copper *cu, struct pcb_decoupling *dc,
+		       double x, double y, const char *g, size_t len, int loads)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_net *nt = &b->net[dc->net];
+	int found = 0;
+
+	dc->far = HUGE_VAL;
+	for (size_t i = 0; i < nt->nend; i++) {
+		const struct pcb_end *e = &nt->end[i];
+		const struct pcb_part *p = &b->part[e->part];
+		struct pcb_spot s;
+		double d = 0;
+
+		if (e->part == dc->part || !p->placed ||
+		    (len && !in_group(p->name, g, len)) ||
+		    (loads ? !load_on(b, e->part, dc->net) :
+			     pcb_capacitor(p, 1))) {
+			continue;
+		}
+		pcb_spot(b, p, e->pad, &s);
+		d = spot_dist(&s, x, y);
+		if (d < dc->far) {
+			dc->far = d;
+			dc->pin = cu->padbase[e->part] + e->pad;
+			found = 1;
+		}
+	}
+	return found;
+}
+
+// The pin the capacitor of dc decouples, its middle at (x, y): of a
+// decap statement naming its supply pin, the pad of the pin it names
+// nearest; else the nearest pin of a load on its supply in its own
+// group, else of a part there but a capacitor, else of a load in the
+// group round that, and so out, else of a load anywhere.
+static int decap_pin(const struct pcb_copper *cu, struct pcb_decoupling *dc,
+		     double x, double y)
+{
+	const struct pcb *b = cu->b;
+	const char *n = b->part[dc->part].name;
+	const char *dot = strrchr(n, '.');
+	size_t len = dot ? (size_t)(dot - n) : 0;
+	const struct fp *cf = b->part[dc->part].fp;
+
+	dc->most = b->decap;
+	for (size_t i = 0; i < b->ndecap; i++) {
+		const struct pcb_decap *d = &b->decaps[i];
+		const struct pcb_part *p = &b->part[d->pin.part];
+
+		if (d->cap.part != dc->part ||
+		    strcmp(cf->pad[d->cap.pad].name, cf->pad[dc->pad].name) !=
+			    0) {
+			continue;
+		}
+		dc->far = HUGE_VAL;
+		for (size_t k = 0; k < p->fp->npad; k++) {
+			struct pcb_spot s;
+
+			if (strcmp(p->fp->pad[k].name,
+				   p->fp->pad[d->pin.pad].name) != 0) {
+				continue;
+			}
+			pcb_spot(b, p, k, &s);
+			if (spot_dist(&s, x, y) < dc->far) {
+				dc->far = spot_dist(&s, x, y);
+				dc->pin = cu->padbase[d->pin.part] + k;
+			}
+		}
+		dc->most = d->len;
+		dc->line = d->line;
+		return 1;
+	}
+	if (len && (nearest_pin(cu, dc, x, y, n, len, 1) ||
+		    nearest_pin(cu, dc, x, y, n, len, 0))) {
+		return 1;
+	}
+	while (len) {
+		while (len && n[--len] != '.') {
+		}
+		if (len && nearest_pin(cu, dc, x, y, n, len, 1)) {
+			return 1;
+		}
+	}
+	return nearest_pin(cu, dc, x, y, n, 0, 1);
+}
+
+int pcb_is_decap(const struct pcb_copper *cu, size_t q, int any,
+		 struct pcb_decoupling *dc)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_part *p = &b->part[q];
+	int n0 = 0;
+	int n1 = 0;
+	struct pcb_spot s0;
+	struct pcb_spot s1;
+
+	if (!p->placed || p->fp->npad != 2 || !pcb_capacitor(p, any)) {
+		return 0;
+	}
+	memset(dc, 0, sizeof *dc);
+	n0 = pcb_net_of(b, q, 0);
+	n1 = pcb_net_of(b, q, 1);
+	if (pcb_supply(b, n0) && pcb_ground(b, n1)) {
+		dc->pad = 0;
+	} else if (pcb_ground(b, n0) && pcb_supply(b, n1)) {
+		dc->pad = 1;
+	} else {
+		return 0;
+	}
+	dc->part = q;
+	dc->net = dc->pad ? n1 : n0;
+	pcb_spot(b, p, 0, &s0);
+	pcb_spot(b, p, 1, &s1);
+	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
+		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
+	return decap_pin(cu, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
+}
+
+// ---- The shape of tracks
+
+int pcb_square_run(double dx, double dy)
+{
+	double x = fabs(dx);
+	double y = fabs(dy);
+
+	return x < PCB_SQUARE || y < PCB_SQUARE || fabs(x - y) < PCB_SQUARE;
+}
+
+struct pcb_spot pcb_spot_of(const struct pcb_copper *cu, size_t i)
+{
+	const struct pcb_item *t = &cu->it[i];
+	struct pcb_spot s;
+
+	pcb_spot(cu->b, &cu->b->part[t->part], t->pad, &s);
+	return s;
+}
+
+// A long pad, twice as long as wide or more (not round), is left along
+// its length, or across, through a long side, where that side is
+// PCB_SIDE_ENTRY times w long or more and p a width w in from its ends;
+// another either way.
+int pcb_exit_axes(const struct pcb_spot *s, double w, const double p[2])
+{
+	int alx = s->w > s->h;
+	double len = fmax(s->w, s->h);
+	double off = fabs(alx ? p[0] - s->x : p[1] - s->y);
+
+	if (s->shape == PAD_CIRCLE || len < 2 * fmin(s->w, s->h)) {
+		return 3;
+	}
+	if (len >= (PCB_SIDE_ENTRY * w) - PCB_SQUARE &&
+	    off <= (len / 2) - w + PCB_SQUARE) {
+		return 3;
+	}
+	return alx ? 1 : 2;
+}
+
+int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t)
+{
+	const double *p = t->xy;
+	const double *q = &t->xy[(2 * t->n) - 2];
+	int alx = fabs(q[1] - p[1]) < PCB_SQUARE;
+	size_t at[2];
+	struct pcb_spot s[2];
+	double across = 0;
+
+	if ((!alx && fabs(q[0] - p[0]) >= PCB_SQUARE) ||
+	    !pcb_pad_at(cu, t->net, t->layer, p[0], p[1], &at[0]) ||
+	    !pcb_pad_at(cu, t->net, t->layer, q[0], q[1], &at[1]) ||
+	    at[0] == at[1]) {
+		return 0;
+	}
+	for (size_t k = 1; k + 1 < t->n; k++) {
+		if (fabs(alx ? t->xy[(2 * k) + 1] - p[1] :
+			       t->xy[2 * k] - p[0]) >= PCB_SQUARE) {
+			return 0;
+		}
+	}
+	s[0] = pcb_spot_of(cu, at[0]);
+	s[1] = pcb_spot_of(cu, at[1]);
+	if (hypot(p[0] - s[0].x, p[1] - s[0].y) >= PCB_SQUARE ||
+	    hypot(q[0] - s[1].x, q[1] - s[1].y) >= PCB_SQUARE) {
+		return 0;
+	}
+	across = fabs(alx ? q[0] - p[0] : q[1] - p[1]) -
+		 ((alx ? s[0].w + s[1].w : s[0].h + s[1].h) / 2);
+	return across > PCB_SQUARE &&
+	       across <= fmin(alx ? s[0].w : s[0].h, alx ? s[1].w : s[1].h) +
+				 PCB_SQUARE &&
+	       t->w <= fmin(alx ? s[0].h : s[0].w, alx ? s[1].h : s[1].w) +
+			       PCB_SQUARE;
+}
+
+int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
+	     size_t *pad, size_t *cross, double at[2], double d[2])
+{
+	size_t n = t->n;
+	const double *far = e ? t->xy : &t->xy[(2 * n) - 2];
+	const double *in = e ? &t->xy[(2 * n) - 2] : t->xy;
+	const double *out = NULL;
+	struct pcb_spot s;
+	double past = 0;
+	int axes = 0;
+	double dx = 0;
+	double dy = 0;
+
+	*cross = 0;
+	if (!pcb_pad_at(cu, t->net, t->layer, in[0], in[1], pad)) {
+		return PCB_EXIT_OK;
+	}
+	s = pcb_spot_of(cu, *pad);
+	for (size_t k = 1; k < n && !out; k++) {
+		size_t m = e ? n - 1 - k : k;
+		const double *q = &t->xy[2 * m];
+
+		past = pcb_disk_gap(&cu->it[*pad], q[0], q[1], 0);
+		if (past > PCB_SQUARE) {
+			out = q;
+			*cross = e ? m + 1 : m;
+		} else {
+			in = q;
+		}
+	}
+	if (!out) {
+		return PCB_EXIT_OK;
+	}
+	axes = pcb_exit_axes(&s, t->w, in);
+	dx = out[0] - in[0];
+	dy = out[1] - in[1];
+	if (!((axes & 1) && fabs(dy) < PCB_SQUARE) &&
+	    !((axes & 2) && fabs(dx) < PCB_SQUARE)) {
+		at[0] = in[0];
+		at[1] = in[1];
+		d[0] = dx;
+		d[1] = dy;
+		return PCB_EXIT_AXIS;
+	}
+	if (past >= t->w - PCB_SQUARE || out == far ||
+	    (pcb_via_over(cu->b, t->net, far[0], far[1]) &&
+	     hypot(far[0] - out[0], far[1] - out[1]) <=
+		     (cu->b->via_dia / 2) + PCB_SQUARE)) {
+		return PCB_EXIT_OK;
+	}
+	at[0] = out[0];
+	at[1] = out[1];
+	d[0] = past;
+	d[1] = 0;
+	return PCB_EXIT_SHORT;
+}

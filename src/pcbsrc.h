@@ -277,6 +277,13 @@ struct pcb {
 	int *netat;
 	size_t *netbase;
 	int failed; // Set by pcb_fault.
+	// Set before pcb_read: each fault begins with its kind, source or
+	// unplaced (a part no part statement places).
+	int kinds;
+	// Set before pcb_read: with unplaced, a part no part statement
+	// places is no fault; it is left unplaced, its footprint (that the
+	// netlist names) read and its pads given their nets.
+	int unplaced;
 };
 
 void *pcb_alloc(size_t n);
