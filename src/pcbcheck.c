@@ -1032,11 +1032,29 @@ static void drills(struct check *ck)
 	free(d);
 }
 
-// The gap between box a and box c.
-static double box_gap(const double a[4], const double c[4])
+// The mask opening of pad item x, of its shape (pcb_opening): the pad
+// grown by its mask on each side, a box or a round one.
+static struct item opening(const struct check *ck, const struct item *x)
 {
-	return hypot(fmax(0, fmax(c[0] - a[2], a[0] - c[2])),
-		     fmax(0, fmax(c[1] - a[3], a[1] - c[3])));
+	struct item o = *x;
+	double m = ck->b.part[x->part].fp->pad[x->pad].mask;
+
+	if (o.rect) {
+		o.ax -= m;
+		o.ay -= m;
+		o.bx += m;
+		o.by += m;
+		o.box[0] = o.ax;
+		o.box[1] = o.ay;
+		o.box[2] = o.bx;
+		o.box[3] = o.by;
+	} else {
+		o.r += m;
+		for (int i = 0; i < 4; i++) {
+			o.box[i] += i < 2 ? -m : m;
+		}
+	}
+	return o;
 }
 
 // Tells mask openings nearer each other than rule maskweb (but of the
@@ -1051,30 +1069,25 @@ static void mask(struct check *ck)
 		for (size_t i = 0; i < ck->nit; i++) {
 			const struct item *x = &ck->it[i];
 			struct pcb_end e = { x->part, x->pad };
+			struct item ox;
 			double o[4];
 
 			if (x->kind != PAD || !pcb_opening(b, e, side, o)) {
 				continue;
 			}
+			ox = opening(ck, x);
 			for (size_t j = i + 1; j < ck->nit; j++) {
 				const struct item *y = &ck->it[j];
 				struct pcb_end f = { y->part, y->pad };
 				double p[4];
+				double at[2];
 				double g = 0;
 
 				if (y->kind == VIA && y->net == x->net) {
 					continue; // Rule viagap's.
 				}
 				if (y->kind == VIA) {
-					g = fmax(
-						0,
-						hypot(fmax(0,
-							   fmax(o[0] - y->ax,
-								y->ax - o[2])),
-						      fmax(0,
-							   fmax(o[1] - y->ay,
-								y->ay - o[3]))) -
-							y->r);
+					g = gap(&ox, y, at);
 				} else if (y->kind != PAD ||
 					   !pcb_opening(b, f, side, p) ||
 					   (y->part == x->part &&
@@ -1086,7 +1099,9 @@ static void mask(struct check *ck)
 							    .name))) {
 					continue;
 				} else {
-					g = box_gap(o, p);
+					struct item oy = opening(ck, y);
+
+					g = gap(&ox, &oy, at);
 				}
 				if (g < b->maskweb - SLACK &&
 				    !(x->net == y->net && x->net >= 0 &&
