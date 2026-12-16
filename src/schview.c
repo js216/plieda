@@ -30,8 +30,9 @@
 // of the title block) out of parts and nets selects it alone, yellow,
 // and prints "text FILE:LINE TEXT".  A click with Ctrl takes what a
 // click there selects (a part, a net, a text) in or out of the
-// selection, the rest kept, and a box takes the parts, the texts and
-// the nets of the wires it holds; a selection of more than one prints
+// selection, the rest kept, and a box takes the parts it holds, or with
+// none the nets of the wires it holds, or with none the texts; a
+// selection of more than one prints
 // "select", "add NAME" of each part, then the lines of each net and
 // text, a net's "net NAME" as "add net NAME" (vecgl.h).  A note is a khaki box with an N, a layout note one with an L; the pointer
 // over it opens it: its text shows, wrapped, at the upper left, and its
@@ -1341,13 +1342,15 @@ static int wire_in(const struct wire *wr, const double b[4], int cross)
 	return wr->n > 1 && !cross;
 }
 
-// A box b on the page shown: the texts of the source and the nets of
-// the wires in it (a window: wholly inside; a crossing: touching) into
-// the selection, or with flip each in or out, a net once.
+// A box b on the page shown, of no part: the nets of the wires in it
+// (a window: wholly inside; a crossing: touching), or with none the
+// texts of the source in it, into the selection, or with flip each in
+// or out, a net once.
 static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 {
 	struct schv *sv = vg->user;
 	unsigned char *seen = calloc(vg->nnets + 1, 1);
+	int wires = 0;
 
 	if (!seen) {
 		fail("out of memory", 0);
@@ -1361,10 +1364,11 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 			continue;
 		}
 		seen[wr->net] = 1;
+		wires = 1;
 		net_put(sv, wr->net, (long)i, -1, flip);
 	}
 	free(seen);
-	for (size_t i = 0; i < sv->nitems; i++) {
+	for (size_t i = 0; !wires && i < sv->nitems; i++) {
 		if (sv->items[i].page == sv->now &&
 		    vg_box_in(sv->items[i].b, b, cross)) {
 			text_put(sv, i, flip);

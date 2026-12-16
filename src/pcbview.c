@@ -27,9 +27,10 @@
 // or a line of a footprint's) selects it alone, brightened, and prints
 // "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  A click
 // with Ctrl takes what a click there selects in or out of the
-// selection, the rest kept, and a box takes the tracks, vias, silk
-// items of the board's statements and zones (in a window) it holds with
-// the parts; a selection of more than one prints "select", "add NAME"
+// selection, the rest kept, and a box takes the parts it holds, or
+// with none the items of one kind it holds, the first there of tracks,
+// vias, zones (in a window) and silk items of the board's statements;
+// a selection of more than one prints "select", "add NAME"
 // of each part, then each other item as a click on it prints it, a
 // net's "net NAME" as "add net NAME" (vecgl.h).  Where parts
 // of both sides of the board are, a click or a box takes the side's seen, or
@@ -2933,23 +2934,23 @@ static void found(struct pcbv *pv, int kind, size_t l, size_t k, int flip,
 	}
 }
 
-// The tracks, vias, zones (in a window alone) and silk items (of the
-// board's statements; a footprint's go with its part) of layer l in box
-// b into the selection,
-// or with flip each in or out; whether any is there.  With take 0, none
-// is taken: whether any is there.
-static int layer_box(struct pcbv *pv, size_t l, const double b[4], int cross,
-		     int flip, int take)
+// The items of kind kind (a track, a via, a zone in a window alone, a
+// silk item of the board's statements; a footprint's go with its part)
+// of layer l in box b into the selection, or with flip each in or out;
+// whether any is there.  With take 0, none is taken: whether any is
+// there.
+static int layer_box(struct pcbv *pv, size_t l, int kind, const double b[4],
+		     int cross, int flip, int take)
 {
 	const struct names *nm = pv->ls[l].names;
 	int any = 0;
 
-	for (size_t k = 0; nm && k < nm->ntracks; k++) {
+	for (size_t k = 0; nm && kind == ITEM_TRACK && k < nm->ntracks; k++) {
 		if (track_in(&nm->tracks[k], b, cross)) {
 			found(pv, ITEM_TRACK, l, k, flip, take, &any);
 		}
 	}
-	for (size_t k = 0; nm && k < nm->nvias; k++) {
+	for (size_t k = 0; nm && kind == ITEM_VIA && k < nm->nvias; k++) {
 		const struct via *v = &nm->vias[k];
 		const double c[2] = { v->x, v->y };
 
@@ -2959,12 +2960,13 @@ static int layer_box(struct pcbv *pv, size_t l, const double b[4], int cross,
 	}
 	// A zone wholly inside a window; a crossing would take a plane
 	// wherever it is dragged.
-	for (size_t k = 0; nm && !cross && k < nm->nzones; k++) {
+	for (size_t k = 0; nm && kind == ITEM_ZONE && !cross && k < nm->nzones;
+	     k++) {
 		if (vg_box_in(nm->zones[k].b, b, 0)) {
 			found(pv, ITEM_ZONE, l, k, flip, take, &any);
 		}
 	}
-	for (size_t k = 0; k < pv->ls[l].nitems; k++) {
+	for (size_t k = 0; kind == ITEM_SILK && k < pv->ls[l].nitems; k++) {
 		const struct silk_item *it = &pv->ls[l].items[k];
 
 		if (it->part < 0 && strokes_in(it->seg, it->n, b, cross)) {
@@ -2974,24 +2976,42 @@ static int layer_box(struct pcbv *pv, size_t l, const double b[4], int cross,
 	return any;
 }
 
-// A box b: the tracks, vias, zones and silk items in it (a window:
-// wholly inside; a crossing: touching, but a zone) on the layers shown
-// into the
+// The items of kind kind in box b on the layers shown into the
 // selection, or with flip each in or out: of the side up (side_up) if
-// any is there, else of all.
-static void box_items(struct vg *vg, const double b[4], int cross, int flip)
+// any is there, else of all; whether any is there.
+static int box_kind(struct pcbv *pv, int kind, const double b[4], int cross,
+		    int flip)
 {
-	struct pcbv *pv = vg->user;
 	int up = side_up(pv);
 	int any = 0;
+	int all = 0;
 
 	for (size_t l = 0; !any && l < pv->nls; l++) {
 		any = pv->ls[l].shown && pv->ls[l].side == up &&
-		      layer_box(pv, l, b, cross, flip, 0);
+		      layer_box(pv, l, kind, b, cross, flip, 0);
 	}
 	for (size_t l = 0; l < pv->nls; l++) {
-		if (pv->ls[l].shown && (!any || pv->ls[l].side == up)) {
-			(void)layer_box(pv, l, b, cross, flip, 1);
+		if (pv->ls[l].shown && (!any || pv->ls[l].side == up) &&
+		    layer_box(pv, l, kind, b, cross, flip, 1)) {
+			all = 1;
+		}
+	}
+	return all;
+}
+
+// A box b of no part (a window: wholly inside; a crossing: touching):
+// the items in it of the first kind there of tracks, vias, zones (in a
+// window alone) and silk items, into the selection, or with flip each
+// in or out (box_kind).
+static void box_items(struct vg *vg, const double b[4], int cross, int flip)
+{
+	static const int kinds[] = { ITEM_TRACK, ITEM_VIA, ITEM_ZONE,
+				     ITEM_SILK };
+	struct pcbv *pv = vg->user;
+
+	for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+		if (box_kind(pv, kinds[i], b, cross, flip)) {
+			return;
 		}
 	}
 }

@@ -10,7 +10,8 @@
 // is what schview and pcbview share: the window, the view, the mouse,
 // the common keys and commands, the selection (by a click, or by a box
 // of a left drag: to the right a window, the parts wholly inside, to the
-// left a crossing, the parts it meets; labels aside; Ctrl toggles), the
+// left a crossing, the parts it meets; labels aside; Ctrl toggles; with
+// no part there, the viewer's items of one kind), the
 // stdin of cross-probing, and the notes the user leaves (o) in a file.
 // The selection holds parts, and items of the viewer's own (a track, a
 // text), as many of each as wanted.
@@ -113,8 +114,10 @@ struct vg_viewer {
 	// selection (vg_item_add, vg_item_drop), the rest kept; 0 for the
 	// part there in or out, if a click there would select the part.
 	int (*toggle)(struct vg *vg, int x, int y);
-	// A box b of a drag (cross: a crossing) takes the viewer's own items
-	// it holds into the selection, or with flip in or out of it.
+	// A box b of a drag (cross: a crossing) that holds no part takes
+	// the viewer's own items of one kind it holds, the first kind of
+	// the viewer's order there, into the selection, or with flip in or
+	// out of it.
 	void (*box)(struct vg *vg, const double b[4], int cross, int flip);
 	// Says item it as a click on it says it (vg_say); in a selection of
 	// more than it, vg_report_net says its net "add net NAME".

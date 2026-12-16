@@ -3235,9 +3235,10 @@ static int box_parts(struct vg *vg, const double b[4], int cross, int first,
 	return any;
 }
 
-// A left drag let go at (px, py): the parts and the viewer's items its
-// box selects are selected, added to those selected with Shift, or
-// with Ctrl each taken in or out.
+// A left drag let go at (px, py): the parts its box selects, or with
+// none the viewer's items of one kind it holds (box), are selected,
+// added to those selected with Shift, or with Ctrl each taken in or
+// out.
 static void select_box(struct vg *vg, int px, int py)
 {
 	struct vg_point a = vg_point_at(vg, vg->ax, vg->ay);
@@ -3245,6 +3246,7 @@ static void select_box(struct vg *vg, int px, int py)
 	double b[4] = { fmin(a.x, c.x), fmin(a.y, c.y), fmax(a.x, c.x),
 			fmax(a.y, c.y) };
 	unsigned char *in = calloc(vg->nparts + 1, 1);
+	int any = 0;
 
 	if (!in) {
 		(void)fprintf(stderr, "%s: out of memory\n", vg->viewer->name);
@@ -3262,10 +3264,11 @@ static void select_box(struct vg *vg, int px, int py)
 		if (in[p]) {
 			choose(vg, (int)p,
 			       !vg->flip_sel || !vg_selected(vg, (int)p));
+			any = 1;
 		}
 	}
 	free(in);
-	if (vg->viewer->box) {
+	if (!any && vg->viewer->box) {
 		vg->viewer->box(vg, b, crossing(vg, px), vg->flip_sel);
 	}
 	report(vg);
