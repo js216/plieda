@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# c_polarized.sym -- A polarized capacitor: two plates, a plus sign by
+# the positive one, pin 1 at the top
+# Copyright (c) 2026 Jakob Kastelic
+
+# The plates of capacitor.sym on leads of 1.5 grid units, the positive
+# plate 1 pt thick, the plus 3 pt across, up and left of it.
+status untested
+prefix C
+pin 1 0 1.5 u passive
+pin 2 0 -1.5 d passive
+box -0.75 -1 0.65 1
+side right
+line 0 10.8 0 2
+line 0 -1.5 0 -10.8
+line -4.3 -1.5 4.3 -1.5
+line -5.6 6 -2.6 6
+line -4.1 7.5 -4.1 4.5
+width 1
+line -4.3 2 4.3 2

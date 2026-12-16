@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# jumper_2_open.sym -- A jumper, open: two round pads with a gap between
+# them, A on the left, B on the right
+# Copyright (c) 2026 Jakob Kastelic
+
+# Each pad a ring of 1.8 pt radius, 4.5 pt off the middle: 5.4 pt apart.
+status untested
+prefix JP
+pin A -2 0 l passive number 1
+pin B 2 0 r passive number 2
+box -1 -0.5 1 0.5
+side above
+line -14.4 0 -6.3 0
+line 14.4 0 6.3 0
+circle -4.5 0 1.8
+circle 4.5 0 1.8

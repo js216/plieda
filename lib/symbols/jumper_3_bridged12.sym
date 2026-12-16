@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# jumper_3_bridged12.sym -- A three-pad jumper, A and the middle pad C
+# joined by a bridge, B apart: A left, C down, B right
+# Copyright (c) 2026 Jakob Kastelic
+
+# The pads rings of 1.6 pt radius, 7 pt apart; the bridge an arch from
+# the top of A to the top of C, 2.6 pt above them.
+status untested
+prefix JP
+pin A -2 0 l passive number 1
+pin C 0 -1.5 d passive number 2
+pin B 2 0 r passive number 3
+box -1.5 -0.7 1.5 0.7
+side above
+numbers
+line -14.4 0 -8.6 0
+line 14.4 0 8.6 0
+line 0 -10.8 0 -1.6
+circle -7 0 1.6
+circle 0 0 1.6
+circle 7 0 1.6
+line -7 1.6 -6.3 3.1 -5.2 3.9 -3.5 4.2 -1.8 3.9 -0.7 3.1 0 1.6

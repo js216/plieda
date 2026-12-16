@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# housing_pad.sym -- A metal housing or block bonded to a net by a pad:
+# its outline, the pad a square in its lower left corner, the lead down
+# Copyright (c) 2026 Jakob Kastelic
+
+status untested
+prefix Z
+pin PAD -2 -2 d in number 1
+box -3 -1 1.5 1
+side right
+width 0.75
+loop -21.6 -7.2 10.8 -7.2 10.8 7.2 -21.6 7.2
+width 0.5
+loop -16.6 -7.2 -11.8 -7.2 -11.8 -2.4 -16.6 -2.4
+line -14.4 -14.4 -14.4 -7.2
