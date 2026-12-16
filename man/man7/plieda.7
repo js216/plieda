@@ -87,6 +87,50 @@ name.pcb \-> pcbvec \-> layer files \-> pcbview; PostScript, PDF
 .IR plieda-project (7)
 runs it all, with
 .BR make .
+.SH RECIPES
+Ghostscript is spelled
+.B /usr/bin/gs
+below: in the user's shells
+.B gs
+is a git alias.
+.PP
+A drawing to PNG at 100 dots an inch: a schematic, one PNG a page
+(page-1.png, page-2.png, ...), on a page of its own paper; then a
+board's layers, run where pcbvec wrote them, on a landscape letter
+page.
+.PP
+.nf
+vecps name.vec | /usr/bin/gs \-q \-dSAFER \-dBATCH \-dNOPAUSE \e
+	\-sDEVICE=png16m \-r100 \-sOutputFile=page\-%d.png \-
+vecps edge.vec top.vec=.8,.2,.2 topsilk.vec | /usr/bin/gs \-q \e
+	\-dSAFER \-dBATCH \-dNOPAUSE \-sDEVICE=png16m \-r100 \e
+	\-sOutputFile=board.png \-
+.fi
+.PP
+A window of it: add
+.B \-w
+.I x0 y0 x1 y1
+to vecps, in the file's own units (points of a schematic, millimetres
+of a board), and the window is scaled to fit a landscape letter page,
+1100 by 850 pixels at 100 dots an inch.
+.PP
+.nf
+vecps \-w 300 200 600 400 name.vec | /usr/bin/gs \-q \-dSAFER \e
+	\-dBATCH \-dNOPAUSE \-sDEVICE=png16m \-r100 \e
+	\-sOutputFile=crop.png \-
+.fi
+.PP
+Two drawings compared: render both the same way (same window, colours
+and resolution), then
+.PP
+.nf
+compare \-metric AE a.png b.png diff.png
+.fi
+.PP
+prints on stderr the number of pixels that differ, 0 for the same
+drawing, and exits 0 if none differ, 1 if some do, 2 on an error.
+.I diff.png
+is a.png faded, with every differing pixel in red.
 .SH DIAGNOSTICS
 Faults of a source are lines
 .IB FILE : LINE ":"
