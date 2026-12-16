@@ -120,9 +120,10 @@ vecps \-w 300 200 600 400 name.vec | /usr/bin/gs \-q \-dSAFER \e
 	\-sOutputFile=crop.png \-
 .fi
 .PP
-Each part's datasheet in the board's datasheets/, by its Datasheet
-field, for a board whose Makefile does not include tools/board.mk (it
-faults by the netlist's line, and notes a PDF no part names;
+Each mpn's datasheet and errata in the board's datasheets/,
+.IR sch (5),
+for a board whose Makefile does not include tools/board.mk (it
+faults by the netlist's line, and notes a PDF no mpn names;
 PLIEDA is the tree of PliEDA):
 .PP
 .nf
