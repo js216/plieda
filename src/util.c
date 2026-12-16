@@ -407,146 +407,144 @@ void mpn_free(struct mpn *m, size_t n)
 		}
 	}
 	free(m);
+}
 
-	// Whether s starts with the word hole.
-	static int hole_word(const char *s)
-	{
-		return !strncmp(s, "hole", 4) &&
-		       (!s[4] || s[4] == ' ' || s[4] == '\t');
+// Whether s starts with the word hole.
+static int hole_word(const char *s)
+{
+	return !strncmp(s, "hole", 4) && (!s[4] || s[4] == ' ' || s[4] == '\t');
+}
+
+// Reads the coordinates of record r of a logo, after its word, growing
+// box by them; returns their number, or -1 if a ring has an odd number
+// of them or fewer than two points, or a word is no number.
+static int logo_points(const char *r, double box[4])
+{
+	const char *s = r + 5;
+	int k = 0;
+	int ring = 0;
+
+	for (;;) {
+		char *end = NULL;
+		double v = 0;
+
+		s += strspn(s, " \t");
+		if (!*s) {
+			break;
+		}
+		if (*r == 'p' && hole_word(s)) {
+			if (ring % 2 || ring < 4) {
+				return -1;
+			}
+			ring = 0;
+			s += 4;
+			continue;
+		}
+		v = strtod(s, &end);
+		if (end == s || !isfinite(v)) {
+			return -1;
+		}
+		box[k % 2] = fmin(box[k % 2], v);
+		box[(k % 2) + 2] = fmax(box[(k % 2) + 2], v);
+		k++;
+		ring++;
+		s = end;
 	}
+	return ring % 2 || ring < 4 ? -1 : k;
+}
 
-	// Reads the coordinates of record r of a logo, after its word, growing
-	// box by them; returns their number, or -1 if a ring has an odd number
-	// of them or fewer than two points, or a word is no number.
-	static int logo_points(const char *r, double box[4])
-	{
-		const char *s = r + 5;
-		int k = 0;
-		int ring = 0;
+char **logo_place(const char *path, const double slot[4], size_t *n)
+{
+	FILE *f = fopen(path, "r");
+	char *buf = NULL;
+	size_t cap = 0;
+	size_t rcap = 0;
+	char **rec = NULL;
+	int no = 0;
+	double box[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+	double sw = slot[2] - slot[0];
+	double sh = slot[3] - slot[1];
+	double k = HUGE_VAL;
+	double o[2];
 
+	*n = 0;
+	if (!f) {
+		die("%s: cannot read", path);
+	}
+	while (get_line(&buf, &cap, f) >= 0) {
+		char *r = buf + strspn(buf, " \t");
+
+		no++;
+		r[strcspn(r, "\r\n")] = 0;
+		if (!*r || *r == '#' || !strcmp(r, "status tested") ||
+		    !strcmp(r, "status untested")) {
+			continue;
+		}
+		if (strncmp(r, "line ", 5) && strncmp(r, "poly ", 5)) {
+			die("%s:%d: a logo holds no %.*s record: line and poly",
+			    path, no, (int)strcspn(r, " \t"), r);
+		}
+		if (logo_points(r, box) < 0) {
+			die("%s:%d: a ring of fewer than two points, or of an "
+			    "odd number of coordinates",
+			    path, no);
+		}
+		PUSH(rec, *n, rcap, xstrdup(r));
+	}
+	free(buf);
+	(void)fclose(f);
+	if (box[2] > box[0]) {
+		k = sw / (box[2] - box[0]);
+	}
+	if (box[3] > box[1]) {
+		k = fmin(k, sh / (box[3] - box[1]));
+	}
+	if (!*n || !isfinite(k)) {
+		die("%s: a logo of no width and no height", path);
+	}
+	o[0] = slot[0] + ((sw - (k * (box[2] - box[0]))) / 2) - (k * box[0]);
+	o[1] = slot[1] + ((sh - (k * (box[3] - box[1]))) / 2) - (k * box[1]);
+	for (size_t i = 0; i < *n; i++) {
+		const char *s = rec[i] + 5;
+		size_t size = 64;
+		size_t at = 4;
+		char *t = xmalloc(size);
+		int c = 0;
+
+		memcpy(t, rec[i], 4);
 		for (;;) {
+			char w[64];
 			char *end = NULL;
-			double v = 0;
+			int len = 0;
 
 			s += strspn(s, " \t");
 			if (!*s) {
 				break;
 			}
-			if (*r == 'p' && hole_word(s)) {
-				if (ring % 2 || ring < 4) {
-					return -1;
-				}
-				ring = 0;
+			if (hole_word(s)) {
+				len = snprintf(w, sizeof w, " hole");
 				s += 4;
-				continue;
+				c = 0;
+			} else {
+				double v = strtod(s, &end);
+
+				s = end;
+				len = snprintf(w, sizeof w, " %.3f",
+					       o[c % 2] + (k * v));
+				c++;
 			}
-			v = strtod(s, &end);
-			if (end == s || !isfinite(v)) {
-				return -1;
+			if (len < 0 || (size_t)len >= sizeof w) {
+				die("%s: a coordinate too large", path);
 			}
-			box[k % 2] = fmin(box[k % 2], v);
-			box[(k % 2) + 2] = fmax(box[(k % 2) + 2], v);
-			k++;
-			ring++;
-			s = end;
+			if (at + (size_t)len + 1 > size) {
+				size = (2 * size) + (size_t)len;
+				t = xrealloc(t, size);
+			}
+			memcpy(t + at, w, (size_t)len + 1);
+			at += (size_t)len;
 		}
-		return ring % 2 || ring < 4 ? -1 : k;
+		free(rec[i]);
+		rec[i] = t;
 	}
-
-	char **logo_place(const char *path, const double slot[4], size_t *n)
-	{
-		FILE *f = fopen(path, "r");
-		char *buf = NULL;
-		size_t cap = 0;
-		size_t rcap = 0;
-		char **rec = NULL;
-		int no = 0;
-		double box[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
-		double sw = slot[2] - slot[0];
-		double sh = slot[3] - slot[1];
-		double k = HUGE_VAL;
-		double o[2];
-
-		*n = 0;
-		if (!f) {
-			die("%s: cannot read", path);
-		}
-		while (get_line(&buf, &cap, f) >= 0) {
-			char *r = buf + strspn(buf, " \t");
-
-			no++;
-			r[strcspn(r, "\r\n")] = 0;
-			if (!*r || *r == '#' || !strcmp(r, "status tested") ||
-			    !strcmp(r, "status untested")) {
-				continue;
-			}
-			if (strncmp(r, "line ", 5) && strncmp(r, "poly ", 5)) {
-				die("%s:%d: a logo holds no %.*s record: line and poly",
-				    path, no, (int)strcspn(r, " \t"), r);
-			}
-			if (logo_points(r, box) < 0) {
-				die("%s:%d: a ring of fewer than two points, or of an "
-				    "odd number of coordinates",
-				    path, no);
-			}
-			PUSH(rec, *n, rcap, xstrdup(r));
-		}
-		free(buf);
-		(void)fclose(f);
-		if (box[2] > box[0]) {
-			k = sw / (box[2] - box[0]);
-		}
-		if (box[3] > box[1]) {
-			k = fmin(k, sh / (box[3] - box[1]));
-		}
-		if (!*n || !isfinite(k)) {
-			die("%s: a logo of no width and no height", path);
-		}
-		o[0] = slot[0] + ((sw - (k * (box[2] - box[0]))) / 2) -
-		       (k * box[0]);
-		o[1] = slot[1] + ((sh - (k * (box[3] - box[1]))) / 2) -
-		       (k * box[1]);
-		for (size_t i = 0; i < *n; i++) {
-			const char *s = rec[i] + 5;
-			size_t size = 64;
-			size_t at = 4;
-			char *t = xmalloc(size);
-			int c = 0;
-
-			memcpy(t, rec[i], 4);
-			for (;;) {
-				char w[64];
-				char *end = NULL;
-				int len = 0;
-
-				s += strspn(s, " \t");
-				if (!*s) {
-					break;
-				}
-				if (hole_word(s)) {
-					len = snprintf(w, sizeof w, " hole");
-					s += 4;
-					c = 0;
-				} else {
-					double v = strtod(s, &end);
-
-					s = end;
-					len = snprintf(w, sizeof w, " %.3f",
-						       o[c % 2] + (k * v));
-					c++;
-				}
-				if (len < 0 || (size_t)len >= sizeof w) {
-					die("%s: a coordinate too large", path);
-				}
-				if (at + (size_t)len + 1 > size) {
-					size = (2 * size) + (size_t)len;
-					t = xrealloc(t, size);
-				}
-				memcpy(t + at, w, (size_t)len + 1);
-				at += (size_t)len;
-			}
-			free(rec[i]);
-			rec[i] = t;
-		}
-		return rec;
-	}
+	return rec;
+}
