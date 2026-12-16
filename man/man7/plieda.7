@@ -9,8 +9,9 @@ programs, the files and the way between them
 .SH DESCRIPTION
 PliEDA draws a schematic and makes a board's fab files from text
 sources.
-Nothing is placed or routed by the programs: each source says where
-each thing stands, and the programs draw, list and check it.
+Each source says where each thing stands, and the programs draw, list
+and check it; pnr places the parts a board leaves unplaced and routes
+its open nets, adding to the board source.
 .SH PROGRAMS
 .TS
 l l l.
@@ -21,6 +22,7 @@ schgroups	print its groups, layout notes, revision	schnet(1)
 schcheck	check a netlist	schcheck(1)
 netdiff	compare two netlists	schnet(1)
 pcbcheck	check a board against netlist and rules	pcbcheck(1)
+pnr	place unplaced parts, route open nets	pnr(1)
 pcbgerber	write Gerber and drill files	pcbgerber(1)
 pcbbom	write the bill of materials	pcbgerber(1)
 pcbcpl	write the placement list	pcbgerber(1)
@@ -66,6 +68,11 @@ which names its netlist; the footprints its schematic names in
 beside it, then in the libraries,
 .IR pcbfp (5).
 .TP
+.IB name .pnr
+the hints of
+.BR pnr ,
+.IR pnrhint (5).
+.TP
 .IB file .notes\fR,\fP " " \fIfile\fP.sel
 the notes and the selection of a viewer showing
 .IR file ,
@@ -79,6 +86,7 @@ the standard targets of a board's Makefile,
 name.sch \-> schdraw \-> name.vec \-> schview; PostScript, PDF
 name.sch \-> schnet \-> name.nl \-> schcheck; its rev record is
 	the revision for the fab's files
+name.pcb + name.nl + name.pnr \-> pnr \-> name.pcb, placed and routed
 name.pcb + name.nl \-> pcbcheck
 name.pcb \-> pcbgerber, pcbbom, pcbcpl \-> the fab's files
 name.pcb \-> pcbvec \-> layer files \-> pcbview; PostScript, PDF
@@ -169,4 +177,5 @@ own.
 .SH SEE ALSO
 schdraw(1), schview(1), schnet(1), schcheck(1), pcbcheck(1),
 pcbgerber(1), pcbvec(1), pcbview(1), sch(5), schsym(5), netlist(5),
-pcb(5), pcbfp(5), plieda-view(7), plieda-project(7)
+pcb(5), pcbfp(5), pnr(1), pnrhint(5), plieda-view(7),
+plieda-project(7)
