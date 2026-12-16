@@ -5,7 +5,8 @@
 #
 # usage: sh datasheets.sh NETLIST [DIR]
 # A fault for each part whose Datasheet field names no file in DIR
-# (default datasheets), and a note for each PDF in DIR no part names.
+# (default datasheets), but none for no datasheet, and a note for each
+# PDF in DIR no part names.
 nl=${1:?usage: sh datasheets.sh NETLIST [DIR]}
 dir=${2:-datasheets}
 [ -r "$nl" ] || { echo "$nl: cannot read the netlist" >&2; exit 1; }
@@ -39,7 +40,7 @@ $1 == "part" {
 s=0
 tab=$(printf '\t')
 while IFS=$tab read -r line ref file; do
-	[ -n "$file" ] || continue
+	[ -n "$file" ] && [ "$file" != none ] || continue
 	if [ ! -f "$dir/$file" ]; then
 		echo "$nl:$line: part $ref names datasheet $dir/$file," \
 			"which is not there"
