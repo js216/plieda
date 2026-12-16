@@ -129,6 +129,13 @@ PLIEDA is the tree of PliEDA):
 sh $PLIEDA/tools/datasheets.sh out/name.nl datasheets
 .fi
 .PP
+The notes of the viewers still open, for such a board (nothing printed
+when none is):
+.PP
+.nf
+for f in $(find . \-name '*.notes'); do schview \-l \-n "$f"; done
+.fi
+.PP
 Two drawings compared: render both the same way (same window, colours
 and resolution), then
 .PP

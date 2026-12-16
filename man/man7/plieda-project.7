@@ -58,13 +58,24 @@ from
 .TP
 .B check
 .IR schcheck (1)
-of the netlist, every run, and
+of the netlist and
+.BR notes ,
+every run, and
 .BR datasheets ,
 when the netlist or the files in
 .B DATASHEETS
 change;
 .I out/check
-touched when both pass.
+touched when all pass.
+.TP
+.B notes
+a fault for each note of a viewer's notes file
+.RI ( *.notes ,
+anywhere under the directory but
+.IR fab/ )
+still open, as
+.B schview \-l
+lists it, by its file.
 .TP
 .B datasheets
 a fault, by the netlist's line, for each file a part's Datasheet
@@ -119,6 +130,7 @@ outline and the holes.
 .IR fab/ ,
 remade when the board, its footprints, the netlist or the schematic
 drawing change, and only when
+.BR notes ,
 .B datasheets
 and
 .B pcbcheck
@@ -167,7 +179,8 @@ as it was.
 .TP
 .B clean
 removes
-.IR out/ .
+.IR out/ ,
+but the notes files in it.
 .SH VARIABLES
 Each is the default unless the Makefile sets it before the include.
 .TP

@@ -84,8 +84,18 @@ out/datasheets.done: out/$(NAME).nl $(wildcard $(DATASHEETS)/.) \
 		$(PLIEDA)/tools/datasheets.sh
 	$(DSCHECK) && touch $@
 
+# Each note made in a viewer (o) and not yet deleted: a fault, by its
+# file, so no check passes while one is open.
+NOTECHECK = s=0; for f in $$(find . -name '*.notes' -not -path './fab/*'); do \
+	o=$$($(P)/schview -l -n "$$f") || exit 2; \
+	[ -z "$$o" ] || { printf '%s\n' "$$o" | sed "s|^|$$f: open |"; s=1; }; \
+	done; exit $$s
+
+notes: FORCE
+	$(NOTECHECK)
+
 out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
-	$(P)/schcheck out/$(NAME).nl && touch $@
+	$(P)/schcheck out/$(NAME).nl && ($(NOTECHECK)) && touch $@
 
 view: out/$(NAME).vec
 	$(P)/schview out/$(NAME).vec
@@ -127,6 +137,7 @@ fab: out/fab.done
 out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
 		out/datasheets.done \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
+	$(NOTECHECK)
 	$(PCBCHECK)
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev
@@ -153,10 +164,12 @@ fabset:
 	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
 	rm -rf fab && mv out/fab fab
 
+# The viewers' notes stay: they are open work, not output.
 clean:
-	rm -rf out
+	find out ! -type d ! -name '*.notes' -delete 2>/dev/null; \
+	find out -type d -empty -delete 2>/dev/null; true
 
 FORCE:
 
-.PHONY: all vec ps pdf netlist check datasheets view pcbcheck gerbers bom cpl layers \
+.PHONY: all vec ps pdf netlist check datasheets notes view pcbcheck gerbers bom cpl layers \
 	pcbview fab fabset clean FORCE
