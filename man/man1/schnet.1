@@ -20,8 +20,10 @@ and writes its flat netlist,
 a part record per part with designator, type, values, numbers and
 name (outputs.ch1.gain.rf), a net record per net with pins, a pin
 record for each pin on no net (nc if an nc mark says so, else \-) and
-each package pin a pin table has nc (nc), a layout record per layout
-note, by its group, and the require record.
+each package pin a pin table has nc (nc), a group record per group in
+the order of layout, then board, a rev record of the pages' Rev field,
+a layout record per layout note, by its group, and the require record.
+Pages of different Rev, or some of none, are a fault.
 A net named by a flag is global; the net of a ground, chassis or
 supply flag is of class power.
 The output is sorted, so always the same.

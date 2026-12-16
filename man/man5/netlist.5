@@ -13,6 +13,8 @@ a record a line; # starts a comment.
 part REF TYPE [KEY VALUE]...
 net NAME [global] [class CLASS] REF.PIN...
 pin REF.PIN nc|\-
+group GROUP
+rev TEXT
 layout GROUP TEXT
 require NAME...
 .fi
@@ -55,6 +57,15 @@ from
 Parts come first; a pin is on one net at most; pin records, after the
 nets, list pins on no net, nc if on purpose, \- if not, and the package
 pins a pin table leaves on no pin of the shape, nc.
+Group records, after the pins, list the groups of the parts on the
+board (a group is a prefix of a part's name past its first word and
+short of the part's own) in the order a board is laid out, a group at
+a time: the deepest first, those of one depth in the order of the
+schematic, then
+.BR board ,
+of the board as a whole.
+A rev record, after them, is the board's revision, text to the end of
+the line; a schematic of no revision has none.
 Layout records come last: each a layout note of the schematic, a brief
 for the layout of the board, by the full path of its group (\- for
 none), text to the end of the line.
@@ -66,6 +77,9 @@ part R401 resistor value 249R field mpn=RC0603FR-07249RL swap 1,2 name ch1.gain.
 part U401 ti/lmh6609 value LMH6609 types 2:in,3:in,6:out,4:pwrin,7:pwrin name ch1.gain.amp
 net GND global class power R401.2
 net ch1.gain.amp.in- R401.1 U401.2
+group ch1.gain
+group board
+rev A
 layout ch1.gain the feedback resistor at the inverting input
 require mpn
 .fi

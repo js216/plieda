@@ -8,10 +8,11 @@
 // a part record for each part, by its designator, and a net record for
 // each net with pins, by their numbers, with its class; a pin record
 // for each pin on no net, nc if an nc mark says so, and for each number
-// a pin table has nc; a layout record for each layout note; and a
-// require record of the fields the source requires.  Parts and pins are
-// sorted by designator and number, nets by name, so the output of a
-// source is always the same.
+// a pin table has nc; a group record for each group in the order of
+// layout, then board, and a rev record of the pages' Rev; a layout
+// record for each layout note; and a require record of the fields the
+// source requires.  Parts and pins are sorted by designator and number,
+// nets by name, so the output of a source is always the same.
 
 #include "schsrc.h"
 #include "util.h"
@@ -169,6 +170,21 @@ static void write_lone(const struct sch_part *q)
 	}
 }
 
+// Writes a group record for each group of the parts on the board, in
+// the order of layout, then that of board.
+static void write_groups(const struct sch *s)
+{
+	size_t n = 0;
+	char **g = sch_groups(s, &n);
+
+	for (size_t k = 0; k < n; k++) {
+		printf("group %s\n", g[k]);
+		free(g[k]);
+	}
+	printf("group board\n");
+	free((void *)g);
+}
+
 int main(int argc, char **argv)
 {
 	struct sch s;
@@ -177,6 +193,8 @@ int main(int argc, char **argv)
 	size_t *part = xmalloc((s.npart + 1) * sizeof *part);
 	size_t *net = xmalloc((s.nnet + 1) * sizeof *net);
 	const char *slash = strrchr(argv[i], '/');
+	size_t before = s.nfault;
+	const char *rev = NULL;
 
 	src = &s;
 	for (size_t j = 0; j < s.npart; j++) {
@@ -197,6 +215,12 @@ int main(int argc, char **argv)
 	for (size_t j = 0; j < s.npart; j++) {
 		write_lone(&s.part[part[j]]);
 	}
+	write_groups(&s);
+	rev = sch_rev(&s);
+	if (rev) {
+		printf("rev %s\n", rev);
+	}
+	faults += s.nfault > before;
 	for (size_t m = 0; m < s.nmark; m++) {
 		if (s.mark[m].kind == SCH_LAYOUT) {
 			printf("layout %s %s\n",

@@ -42,6 +42,10 @@ it prints instead the board's revision, the text of its pages'
 Rev field (they agree, or the schematic is at fault); a schematic with none is a
 fault.
 On a fault it prints nothing.
+The netlist of
+.IR schnet (1)
+holds the same: its group, rev and layout records,
+.IR netlist (5).
 .SH EXAMPLES
 .nf
 schgroups outputs.sch
@@ -49,7 +53,7 @@ schgroups \-l outputs.ch1.gain outputs.sch
 pcbgerber \-n ch1\-rev$(schgroups \-r ch1.sch) \-o fab ch1.pcb
 .fi
 .SH SEE ALSO
-sch(5), pcb(5)
+schnet(1), netlist(5), sch(5), pcb(5)
 .SH DIAGNOSTICS
 FILE:LINE: and the fault of the schematic, one a line.
 Exit status 1 on any fault.

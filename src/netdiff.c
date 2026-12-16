@@ -497,6 +497,9 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 			// A layout note: the board's, no difference here.
 		} else if (!strcmp(w[0], "require")) {
 			// The fields required: schcheck's.
+		} else if ((!strcmp(w[0], "group") || !strcmp(w[0], "rev")) &&
+			   n >= 2) {
+			// The groups and the revision: the board's.
 		} else {
 			fail("bad record", l->file, ln);
 		}
