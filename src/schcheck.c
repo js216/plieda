@@ -1460,7 +1460,7 @@ static void check_texts(const struct check *ck)
 
 int main(int argc, char **argv)
 {
-	struct check ck = { .file = "stdin", .capderate = 1, .rpower = 0.5 };
+	struct check ck = { .file = "stdin", .capderate = 1, .rpower = 0.25 };
 
 	if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
 		(void)fprintf(stderr, "usage: schcheck [FILE.nl]\n");
