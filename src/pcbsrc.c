@@ -880,6 +880,20 @@ static void netlist_net(struct pcb *b, char **w, int n, struct pins **pins)
 	b->net[b->nnet++] = t;
 }
 
+// Reads a class record, class CLASS width W, into a class more of no
+// line.
+static void netlist_class(struct pcb *b, char **w)
+{
+	struct pcb_class c = { NULL, 0, 0, 0 };
+
+	if (!number(w[3], &c.width) || !(c.width > 0)) {
+		return;
+	}
+	c.name = pcb_strdup(w[1]);
+	b->klass = pcb_grow(b->klass, b->nclass, sizeof *b->klass);
+	b->klass[b->nclass++] = c;
+}
+
 // Reads the netlist of the path, named at line of the source: its parts
 // and nets, the pins of each net into (*pins)[net] and those of no net
 // into (*pins)[nnet].
@@ -906,6 +920,9 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 			netlist_part(b, path, at, w, n);
 		} else if (n >= 2 && !strcmp(w[0], "net")) {
 			netlist_net(b, w, n, pins);
+		} else if (n == 4 && !strcmp(w[0], "class") &&
+			   !strcmp(w[2], "width")) {
+			netlist_class(b, w);
 		} else if (n == 3 && !strcmp(w[0], "pin")) {
 			add_pin(b, &lone, w[1]);
 		}
@@ -1259,30 +1276,42 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 	bad(b, st, "rule NAME VALUE of pcb(5), nor rule via DIA DRILL");
 }
 
+// class CLASS clearance D: of a class of the netlist, if it has it.
 static void st_class(struct pcb *b, const struct stmt *st)
 {
-	struct pcb_class c = { NULL, 0, 0, st->line };
+	struct pcb_class *c = NULL;
+	double d = 0;
 	int i = 2;
 
-	if (st->n < 4) {
-		bad(b, st, "class CLASS [width W] [clearance D]");
+	if (st->n >= 4 && !strcmp(st->w[2], "width")) {
+		pcb_fault(b, NULL, st->line,
+			  "class %s: a class's width is the schematic's, "
+			  "class CLASS width W of sch(5)",
+			  st->w[1]);
+		return;
+	}
+	if (st->n != 4 || !option(b, st, &i, "clearance", 1, &d)) {
+		bad(b, st, "class CLASS clearance D");
 		return;
 	}
 	for (size_t k = 0; k < b->nclass; k++) {
 		if (!strcmp(b->klass[k].name, st->w[1])) {
-			pcb_fault(b, NULL, st->line,
-				  "class %s: said at line %d", st->w[1],
-				  b->klass[k].line);
-			return;
+			c = &b->klass[k];
 		}
 	}
-	while (option(b, st, &i, "width", 1, &c.width) ||
-	       option(b, st, &i, "clearance", 1, &c.clearance)) {
+	if (c && c->line) {
+		pcb_fault(b, NULL, st->line, "class %s: said at line %d",
+			  st->w[1], c->line);
+		return;
 	}
-	rest(b, st, i);
-	c.name = pcb_strdup(st->w[1]);
-	b->klass = pcb_grow(b->klass, b->nclass, sizeof *b->klass);
-	b->klass[b->nclass++] = c;
+	if (!c) {
+		b->klass = pcb_grow(b->klass, b->nclass, sizeof *b->klass);
+		c = &b->klass[b->nclass++];
+		c->name = pcb_strdup(st->w[1]);
+		c->width = 0;
+	}
+	c->clearance = d;
+	c->line = st->line;
 }
 
 static void st_part(struct pcb *b, const struct stmt *st)
@@ -1385,34 +1414,12 @@ static int net_word(struct pcb *b, const struct stmt *st, const char *w)
 	return (int)n;
 }
 
+// width NET W, said no more: a fault naming the schematic.
 static void st_width(struct pcb *b, const struct stmt *st)
 {
-	int n = st->n >= 3 ? net_word(b, st, st->w[1]) : -1;
-	double v[2] = { 0, 0 };
-	int i = 3;
-
-	if (st->n < 3 || !number(st->w[2], v) || !(v[0] > 0)) {
-		bad(b, st, "width NET W [min M]");
-		return;
-	}
-	if (option(b, st, &i, "min", 1, &v[1]) &&
-	    (v[1] < b->trackmin || v[1] > v[0])) {
-		pcb_fault(b, NULL, st->line,
-			  "width: min M from rule trackmin to W");
-		v[1] = 0;
-	}
-	rest(b, st, i);
-	if (n < 0) {
-		return;
-	}
-	if (b->net[n].widthline) {
-		pcb_fault(b, NULL, st->line, "width %s: said at line %d",
-			  st->w[1], b->net[n].widthline);
-		return;
-	}
-	b->net[n].widthline = st->line;
-	b->net[n].ownwidth = v[0];
-	b->net[n].ownmin = v[1];
+	pcb_fault(b, NULL, st->line,
+		  "width: a track's width is its class's, class CLASS width "
+		  "W of sch(5)");
 }
 
 // The pad of the pin word w, PART.PIN: the first of the part's pads
@@ -1700,7 +1707,8 @@ static void st_silk(struct pcb *b, const struct stmt *st)
 
 // The statements, by their first words, and the passes they are read
 // in: the board and its rules before the nets take them, the parts
-// before what names them.  The netlist is read in the first pass.
+// before what names them.  The netlist is read in the first pass, and
+// a class statement after it, of a class it may have.
 struct kind {
 	const char *name;
 	int pass;
@@ -1710,7 +1718,7 @@ struct kind {
 static const struct kind kinds[] = {
 	{ "netlist", 0, NULL },	    { "board", 0, st_board },
 	{ "cutout", 0, st_cutout }, { "layers", 0, st_layers },
-	{ "rule", 0, st_rule },	    { "class", 0, st_class },
+	{ "rule", 0, st_rule },	    { "class", 1, st_class },
 	{ "part", 1, st_part },	    { "ref", 2, st_ref },
 	{ "track", 2, st_track },   { "via", 2, st_via },
 	{ "pour", 2, st_pour },	    { "overlap", 2, st_overlap },
@@ -1732,14 +1740,9 @@ static void net_rules(struct pcb *b)
 				c = &b->klass[i];
 			}
 		}
-		t->width = t->ownwidth > 0   ? t->ownwidth :
-			   c && c->width > 0 ? c->width :
-					       b->track;
-		t->neckmin = t->ownmin > 0 ? t->ownmin : b->trackmin;
-		t->minwidth = t->ownmin > 0 ? t->ownmin :
-			      t->ownwidth > 0 || (c && c->width > 0) ?
-					      t->width :
-					      b->trackmin;
+		t->width = c && c->width > 0 ? c->width : b->track;
+		t->neckmin = b->trackmin;
+		t->minwidth = c && c->width > 0 ? c->width : b->trackmin;
 		t->clearance = fmax(b->clearance, c ? c->clearance : 0);
 	}
 	for (size_t i = 0; i < b->ntrack; i++) {

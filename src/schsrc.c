@@ -929,8 +929,34 @@ static void add_field(struct sch_field **f, size_t *n, struct reader *rd)
 	(*f)[(*n)++].line = rd->l.no;
 }
 
+// The width W of class CLASS width W [NET...]; returns the index of
+// its first NET, or 0 and a fault.
+static size_t class_width(struct reader *rd)
+{
+	struct sch *s = rd->s;
+	const char *c = rd->l.w[1];
+	double w = 0;
+
+	if (rd->l.n < 4 || !number(rd->l.w[3], &w) || !(w > 0)) {
+		bad(rd, "class CLASS [width W] NET..., W above 0");
+		return 0;
+	}
+	for (size_t k = 0; k < s->nwidth; k++) {
+		if (!strcmp(s->width[k].klass, c)) {
+			bad(rd, "class %s: width said at line %d", c,
+			    s->width[k].line);
+			return 0;
+		}
+	}
+	s->width = more(s->width, s->nwidth, sizeof *s->width);
+	s->width[s->nwidth].klass = xstrdup(c);
+	s->width[s->nwidth].width = w;
+	s->width[s->nwidth++].line = rd->l.no;
+	return 4;
+}
+
 // page TITLE, sheet TEMPLATE, field KEY TEXT, show NAME...,
-// require NAME..., class CLASS NET...
+// require NAME..., class CLASS [width W] NET...
 static void st_page(struct reader *rd)
 {
 	struct sch *s = rd->s;
@@ -962,7 +988,9 @@ static void st_page(struct reader *rd)
 	} else if (!strcmp(k, "require")) {
 		add_words(rd, &s->require, &s->nrequire);
 	} else {
-		for (size_t i = 2; i < rd->l.n; i++) {
+		size_t i = strcmp(rd->l.w[2], "width") ? 2 : class_width(rd);
+
+		for (; i && i < rd->l.n; i++) {
 			rd->cls = more(rd->cls, rd->ncls, sizeof *rd->cls);
 			rd->cls[rd->ncls].klass = xstrdup(rd->l.w[1]);
 			rd->cls[rd->ncls].net = xstrdup(rd->l.w[i]);
@@ -1747,6 +1775,19 @@ static void classes(struct sch *s, const struct klass *c, size_t n)
 			t->klass = xstrdup(c[i].klass);
 		}
 	}
+	for (size_t k = 0; k < s->nwidth; k++) {
+		const char *w = s->width[k].klass;
+		int any = 0;
+
+		for (size_t t = 0; !any && t < s->nnet; t++) {
+			any = s->net[t].klass && !strcmp(s->net[t].klass, w);
+		}
+		if (!any) {
+			sch_fault(s, s->width[k].line, SIZE_MAX, 0, 0,
+				  "class %s: no net is of it",
+				  s->width[k].klass);
+		}
+	}
 }
 
 // Joins the pins into nets, and gives each pin, wire, label and flag
@@ -2168,6 +2209,10 @@ void sch_free(struct sch *s)
 	free_list(s->root, s->nroot);
 	free_list(s->show, s->nshow);
 	free_list(s->require, s->nrequire);
+	for (size_t k = 0; k < s->nwidth; k++) {
+		free(s->width[k].klass);
+	}
+	free(s->width);
 	free(s->page);
 	free(s->part);
 	free(s->place);

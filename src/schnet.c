@@ -5,8 +5,9 @@
 // Usage: schnet [-L LIB]... sheet.sch > sheet.nl
 //
 // Reads the source (sch(5)) and writes its flat netlist (netlist(5)):
-// a part record for each part, by its designator, and a net record for
-// each net with pins, by their numbers, with its class; a pin record
+// a part record for each part, by its designator, a class record for
+// each class of a width, and a net record for each net with pins, by
+// their numbers, with its class; a pin record
 // for each pin on no net, nc if an nc mark says so, and for each number
 // a pin table has nc; a group record for each group in the order of
 // layout, then board, and a rev record of the pages' Rev; a layout
@@ -219,6 +220,10 @@ int main(int argc, char **argv)
 	printf("# netlist of %s, from schnet\n", slash ? slash + 1 : argv[i]);
 	for (size_t j = 0; j < s.npart; j++) {
 		write_part(&s.part[part[j]]);
+	}
+	for (size_t k = 0; k < s.nwidth; k++) {
+		printf("class %s width %g\n", s.width[k].klass,
+		       s.width[k].width);
 	}
 	for (size_t t = 0; t < s.nnet; t++) {
 		write_net(&s.net[net[t]]);

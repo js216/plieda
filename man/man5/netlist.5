@@ -11,6 +11,7 @@ a record a line; # starts a comment.
 .RS
 .nf
 part REF TYPE [KEY VALUE]...
+class CLASS width W
 net NAME [global] [class CLASS] REF.PIN...
 pin REF.PIN nc|\-
 group GROUP
@@ -63,7 +64,12 @@ from
 .IR sch (5)
 (power for flags) and is mapped to geometry by
 .IR pcb (5).
-Parts come first; a pin is on one net at most; pin records, after the
+A class record gives a class the width W of its tracks, in mm, as
+.IR sch (5)
+says it
+.RI ( pcb (5),
+Widths).
+Parts come first, then the class records; a pin is on one net at most; pin records, after the
 nets, list pins on no net, nc if on purpose, \- if not, and the package
 pins a pin table leaves on no pin of the shape, nc.
 Group records, after the pins, list the groups of the parts on the
@@ -84,6 +90,7 @@ every part but those dnp yes or bom no must have, not empty.
 .nf
 part R401 resistor value 249R field mpn=RC0603FR-07249RL swap 1,2 name ch1.gain.rg
 part U401 ti/lmh6609 value LMH6609 types 2:in,3:in,6:out,4:pwrin,7:pwrin untested table:ti/lmh6609 name ch1.gain.amp
+class power width 0.5
 net GND global class power R401.2
 net ch1.gain.amp.in- R401.1 U401.2
 group ch1.gain

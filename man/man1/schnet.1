@@ -41,7 +41,8 @@ reads every page of a schematic source,
 and writes its flat netlist,
 .IR netlist (5):
 a part record per part with designator, type, values, numbers and
-name (outputs.ch1.gain.rf), a net record per net with pins, a pin
+name (outputs.ch1.gain.rf), a class record per class of a width, a
+net record per net with pins, a pin
 record for each pin on no net (nc if an nc mark says so, else \-) and
 each package pin a pin table has nc (nc), a group record per group in
 the order of layout, then board, a rev record of the pages' Rev field,
@@ -87,7 +88,7 @@ are the same.
 Parts pair by connection, so that the most nets agree; parts the
 connections cannot tell apart pair by designator where it is on both
 sides.
-Net names and classes do not count, but a global net
+Net names, classes and their widths do not count, but a global net
 matches only its namesake, and a one-pin net is no connection.
 Values compare as numbers with units: 499R, 499, 499ohm and 499\(*W
 agree, as do 1.00K and 1k, 0.1uF, 0.1\(mcF, 0.1U and 100n; swap pins may trade.

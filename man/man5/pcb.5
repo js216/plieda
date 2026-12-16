@@ -22,8 +22,7 @@ cutout X0 Y0 X1 Y1 [round R]
 layers N
 rule NAME VALUE
 rule via DIA DRILL
-class CLASS [width W] [clearance D]
-width NET W [min M]
+class CLASS clearance D
 decap CAP.PIN PIN L
 part PART FOOTPRINT X Y [rot R] [bottom] [solid] [overedge]
 ref PART X Y [size H] [rot R] [top|bottom]
@@ -96,23 +95,22 @@ railtrack 10    the most track of a rail off its pours, on a
 .PP
 class gives the nets the netlist puts in CLASS (as the schematic's
 .B class
-statement, or power for a supply flag) their own track width and their
-own clearance, held where it is larger than rule clearance (between
-two nets, the larger holds).
-width gives NET its own track width W, over its class's, and with min
-M (from rule trackmin to W) the least its tracks may be.
+statement, or power for a supply flag) their own clearance, held where
+it is larger than rule clearance (between two nets, the larger holds).
+A class's width is the schematic's
+.RI ( sch (5)),
+not the board's: a class statement with a width is a fault, as is a
+width statement.
 .SS Widths
 A track is as wide as its statement says, else its net's width: of its
-width statement, else of its class, else rule track.
-A track of a net with a width of its own or its class's is no narrower
-than that width, but where its width statement's min allows it to M,
-and but a neck.
+class, as the netlist gives it, else rule track.
+A track of a net of a class of a width is no narrower than that width,
+but a neck.
 A neck is a track narrower than its net's width that starts or ends in
-a pad of its net, at least rule trackmin wide (M with min M), whose
-copper out of that pad is no longer than rule neck (1.0 mm): the way
-out of a pad between its neighbours, to a via or to wider copper of
-its net.
-A track of a net with neither is no narrower than rule trackmin.
+a pad of its net, at least rule trackmin wide, whose copper out of
+that pad is no longer than rule neck (1.0 mm): the way out of a pad
+between its neighbours, to a via or to wider copper of its net.
+A track of a net of no width is no narrower than rule trackmin.
 .SS Decoupling
 A decoupling capacitor is a part of the symbol capacitor and two pins,
 one on a ground (a net whose name holds GND) and one on a supply (a
@@ -300,7 +298,6 @@ up; hole_440 a 5.72 mm land with a 6.4 mm keep-out.
 .nf
 netlist reg5.nl
 board 0 0 30 22
-class power width 0.5
 
 part reg5.in.j hdr2 4.5 9 rot 90
 part reg5.in.c c0603 8.5 3
@@ -331,7 +328,8 @@ text 13 20 "5V REG A" size 1.2
 silk 9.5 18.8 16.5 18.8
 .fi
 .PP
-VIN and +5V are of class power in the netlist, so 0.5 mm wide; the
+VIN and +5V are of class power in the netlist, of width 0.5 there
+(the schematic's class power width 0.5), so 0.5 mm wide; the
 second VIN track starts on the first at 8.5 6.
 The ground pads of the capacitors, the LED and the headers join the
 top pour by spokes, the tab and the screw holes whole; the vias stitch

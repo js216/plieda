@@ -145,20 +145,16 @@ struct pcb_disk {
 
 // A net of the netlist: its name, class (NULL for none), the usual
 // width of its tracks, the least a track of it may be but a neck
-// (pcb(5), Widths), the least of a neck, its clearance and its pads;
-// the width and least its width statement says (0 for none) and the
-// statement's line.
+// (pcb(5), Widths), the least of a neck, its clearance and its pads.
 struct pcb_net {
 	char *name, *klass;
 	double width, minwidth, neckmin, clearance;
-	double ownwidth, ownmin;
-	int widthline;
 	struct pcb_end *end;
 	size_t nend;
 };
 
-// A class of nets (class CLASS ...): its width and clearance, 0 if not
-// said.
+// A class of nets: its width, of the netlist, and clearance, of the
+// class statement at line (0 for none); 0 if not said.
 struct pcb_class {
 	char *name;
 	double width, clearance;

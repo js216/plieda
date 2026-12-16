@@ -9,7 +9,7 @@
 // no, a part of the bill of materials alone, dnp and bom no), and by how
 // they are connected; designators play a part only among parts the
 // connections cannot tell apart, the names of nets none, but a global net matches only the global net of its name, and the
-// class of a net plays no part.  Then
+// class of a net and the width of a class play no part.  Then
 // prints each part and each pin of a net that differs, one per line; no
 // output means the circuits are the same.  A net of one pin, unless it
 // is global, is no connection.
@@ -496,6 +496,8 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 			// A pin on no net: schcheck's, no difference here.
 		} else if (!strcmp(w[0], "layout") && n >= 2) {
 			// A layout note: the board's, no difference here.
+		} else if (!strcmp(w[0], "class") && n == 4) {
+			// A class's width: the board's.
 		} else if (!strcmp(w[0], "require")) {
 			// The fields required: schcheck's.
 		} else if ((!strcmp(w[0], "group") || !strcmp(w[0], "rev")) &&

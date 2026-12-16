@@ -153,6 +153,13 @@ struct sch_net {
 	size_t nend;
 };
 
+// A class's track width, by its class statement's line.
+struct sch_width {
+	char *klass;
+	double width;
+	int line;
+};
+
 struct sch_table;
 
 // A fault, at x y of a page in grid units, or of none (SIZE_MAX).
@@ -180,6 +187,8 @@ struct sch {
 	size_t nnet;
 	char **show, **require;
 	size_t nshow, nrequire;
+	struct sch_width *width; // The classes' widths, in source order.
+	size_t nwidth;
 	struct sch_fault *fault;
 	size_t nfault;
 	struct sch_sym **sym;
