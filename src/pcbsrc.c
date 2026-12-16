@@ -3290,7 +3290,7 @@ struct place {
 };
 
 static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom,
-		       const char **of);
+		       const char **of, int *deg);
 static int silk_words(const struct pcb_stmt *st, int *npt, const char **of,
 		      int *bottom);
 
@@ -3300,7 +3300,8 @@ static int text_ok(const struct pcb_stmt *st)
 	struct place at;
 	int bottom = 0;
 	const char *of = NULL;
-	char *t = free_text(st, &at, &bottom, &of);
+	int deg = 0;
+	char *t = free_text(st, &at, &bottom, &of, &deg);
 
 	free(t);
 	return t != NULL;
@@ -8424,9 +8425,10 @@ static void read_frames(struct pcb *b)
 		const char *of = NULL;
 		struct place at;
 		int bottom = 0;
+		int deg = 0;
 
 		if (!strcmp(st->w[0], "text")) {
-			free(free_text(st, &at, &bottom, &of));
+			free(free_text(st, &at, &bottom, &of, &deg));
 		} else if (!strcmp(st->w[0], "silk")) {
 			(void)silk_words(st, NULL, &of, NULL);
 		}
@@ -9685,17 +9687,19 @@ static struct pcb_text ref_text(const char *text, const struct place *at,
 	return t;
 }
 
-// The words of a text statement: text TEXT at X Y [size H] [of PART]
-// [bottom]; its place goes to at (X Y as said, in PART's frame with of),
-// its side to bottom, the word PART to of (NULL without), and its text
-// to the caller to free.  Returns NULL if they are not so.
+// The words of a text statement: text TEXT at X Y [rot R] [size H]
+// [of PART] [bottom]; its place goes to at (X Y as said, in PART's frame
+// with of, unturned), its side to bottom, the word PART to of (NULL
+// without), R to *deg (0 without), and its text to the caller to free.
+// Returns NULL if they are not so.
 static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom,
-		       const char **of)
+		       const char **of, int *deg)
 {
 	int k = st->n - 1;
 	int a = 0;
 	double v[3];
 	char *t = NULL;
+	char *e = NULL;
 
 	*bottom = k >= 0 && !strcmp(st->w[k], "bottom");
 	k -= *bottom;
@@ -9710,6 +9714,16 @@ static char *free_text(const struct pcb_stmt *st, struct place *at, int *bottom,
 			return NULL;
 		}
 		at->size = v[2];
+		k -= 2;
+	}
+	*deg = 0;
+	if (k >= 1 && !strcmp(st->w[k - 1], "rot")) {
+		long r = strtol(st->w[k], &e, DECIMAL);
+
+		if (*e || r < 0 || r >= TURN || r % QUARTER) {
+			return NULL;
+		}
+		*deg = (int)r;
 		k -= 2;
 	}
 	a = k - 2;
@@ -9952,6 +9966,49 @@ static void fp_strokes(struct silk *sk, size_t q)
 	}
 }
 
+// Point p turned n quarter turns counterclockwise about (cx, cy).
+static void quarters(double p[2], double cx, double cy, int n)
+{
+	for (int i = 0; i < ((n % 4) + 4) % 4; i++) {
+		double dx = p[0] - cx;
+
+		p[0] = cx - (p[1] - cy);
+		p[1] = cy + dx;
+	}
+}
+
+// Turns the strokes of a text from stroke from on, written unturned in
+// its place at, its baseline at y: by deg degrees about the baseline's
+// left end of at (X Y), counterclockwise as its side is seen (on the
+// bottom from below, so clockwise here).  Turned 180 or 270, its box
+// turns, but the text in it is turned about the box's middle again to
+// read left to right or upward, as a designator does.
+static void turn_text(struct strokes *ss, size_t from, const struct place *at,
+		      double y, int deg, int bottom)
+{
+	int n = (bottom ? -deg : deg) / QUARTER;
+	int up = deg >= TURN / 2;
+	double c[2] = { at->x + (at->w / 2), at->y + (at->h / 2) };
+
+	quarters(c, at->x, y, n);
+	for (size_t k = from; k < ss->n; k++) {
+		struct pcb_stroke *st = &ss->s[k];
+		double a[2] = { st->x0, st->y0 };
+		double e[2] = { st->x1, st->y1 };
+
+		quarters(a, at->x, y, n);
+		quarters(e, at->x, y, n);
+		if (up) {
+			quarters(a, c[0], c[1], 2);
+			quarters(e, c[0], c[1], 2);
+		}
+		st->x0 = a[0];
+		st->y0 = a[1];
+		st->x1 = e[0];
+		st->y1 = e[1];
+	}
+}
+
 // The strokes of the text statements of the source, of no part.
 static void free_texts(struct silk *sk)
 {
@@ -9960,6 +10017,7 @@ static void free_texts(struct silk *sk)
 	for (size_t i = 0; i < b->nstmt; i++) {
 		struct place ta;
 		int bottom = 0;
+		int deg = 0;
 		char *t = NULL;
 
 		const char *of = NULL;
@@ -9968,7 +10026,7 @@ static void free_texts(struct silk *sk)
 		if (strcmp(b->stmt[i].w[0], "text") != 0) {
 			continue;
 		}
-		t = free_text(&b->stmt[i], &ta, &bottom, &of);
+		t = free_text(&b->stmt[i], &ta, &bottom, &of, &deg);
 		q = of ? part_named(b, of) : -1;
 		if (t && of && (q < 0 || !b->part[q].placed)) {
 			free(t);
@@ -9982,13 +10040,22 @@ static void free_texts(struct silk *sk)
 
 			ta.x = c.x;
 			ta.y = c.y - dn;
+			deg += b->part[q].rot;
 		}
 		if (t) {
 			struct pcb_stroke pen = { 0, 0,	    0,
 						  0, 0,	    b->npart + i,
 						  1, bottom };
+			size_t from = sk->out.n;
 
 			text_strokes(&sk->out, &pen, t, &ta);
+			if (deg % TURN) {
+				double dn = stroke_descends(t) ? ta.size / 3 :
+								 0;
+
+				turn_text(&sk->out, from, &ta, ta.y + dn,
+					  deg % TURN, bottom);
+			}
 			free(t);
 		}
 	}

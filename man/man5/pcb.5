@@ -90,7 +90,7 @@ ref PART|GROUP SIDE [ALIGN] [rot 90] [size H] [top|bottom]
 ref PART|GROUP [top|bottom]
 ref PART|GROUP off
 ref PART at DX DY [rot R] [size H] of PART [top|bottom]
-text TEXT at X Y [size H] [of PART] [bottom]
+text TEXT at X Y [rot R] [size H] [of PART] [bottom]
 silk W X Y X Y... [of PART] [bottom]
 note TEXT                            for the readers
 .fi
@@ -609,7 +609,11 @@ says: what it runs into is a fault naming it.
 Only at puts one inside its part's own silkscreen lines.
 .B text
 writes on the top (or bottom) silkscreen, baseline from X Y, H tall
-(1.0), reading left to right.
+(1.0), reading left to right;
+rot R turns its box R about X Y, counterclockwise as its side is
+seen (the bottom from below), the text in it reading left to right
+or upward as a designator's does: rot 90 reads upward, its box left
+of X; rot 180 and 270 turn the box, but not the text over.
 Both use the stroke font of
 .IR vec (5),
 stroked 0.15 of their height (0.15 mm at 1.0).
@@ -617,7 +621,8 @@ stroked 0.15 of their height (0.15 mm at 1.0).
 draws on the top (or bottom) silkscreen a line W wide through the
 points, two or more, as a footprint's silk record does.
 With of PART, the points of a text or silk statement are in PART's
-frame: from its origin, turned and mirrored with it as its pads are;
+frame: from its origin, turned and mirrored with it as its pads are,
+and a text turns R more than PART;
 with PART not placed it is not drawn, and naming no part is a fault.
 Lines of silk statements may cross each other, but no other
 silkscreen.

@@ -993,7 +993,8 @@ struct pcb_strokes {
 // The silkscreen of the board, in the stroke font (stroke.h): the lines
 // of each placed part's footprint (mirrored and turned as its pads
 // are, pcb_spot), its designator, and the text of each
-// text statement (its baseline's left end at X Y, its capitals H high).
+// text statement (its baseline's left end at X Y, its capitals H high,
+// its box turned R about X Y, reading left to right or upward).
 // A designator of a ref statement (the part's, else its narrowest
 // group's) stands where it says.  Any other takes
 // the first place with room: from full size down to 0.5 mm; at each size
