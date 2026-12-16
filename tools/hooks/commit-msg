@@ -1,0 +1,95 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# commit-msg -- the rules of a library part's status record
+# Copyright (c) 2026 Jakob Kastelic
+#
+# As git's commit-msg hook (make hooks) it checks the commit being
+# made; with --history (make check), every commit of HEAD's history
+# that changed a status line.  The rules are schsym(5)'s: a part file
+# is added untested; untested to tested needs a trailer Tested-on:
+# ENTITY[/PROJECT]/BOARD, tested to untested a Defect-on: alike; and a
+# commit that changes a status changes that one file and nothing else.
+
+# The libraries' directory, from the top of the repository.
+LIB=lib/
+
+EMPTY=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "${tmp:?}"' EXIT
+
+# status REV PATH: PATH's status at REV (empty REV: the index)
+status() {
+	git show "$1:$2" 2>/dev/null | sed -n 's/^status //p' | head -n 1
+}
+
+# board KEY MSGFILE: the message has KEY trailers, all of them naming
+# a board as ENTITY[/PROJECT]/BOARD
+board() {
+	git stripspace --strip-comments <"$2" | git interpret-trailers --parse |
+		sed -n "s/^$1: *//p" >"$tmp/val"
+	[ -s "$tmp/val" ] && ! grep -Evq \
+		'^[^/[:space:]]+(/[^/[:space:]]+){1,2}$' "$tmp/val"
+}
+
+# check OLD NEW WHAT MSGFILE: the change from OLD to NEW (empty: the
+# index), named WHAT, keeps the rules; says each one broken
+check() {
+	if [ -n "$2" ]; then
+		git diff --name-status -M "$1" "$2"
+	else
+		git diff --cached --name-status -M "$1"
+	fi >"$tmp/diff" || return 1
+	files=$(wc -l <"$tmp/diff")
+	fail=0
+	while IFS='	' read -r st a b; do
+		case $st in R*) ;; *) b=$a ;; esac
+		case $st in D*) continue ;; esac
+		case $b in
+		"${LIB}"symbols/* | "${LIB}"footprints/* | "${LIB}"sheets/*) ;;
+		*) continue ;;
+		esac
+		old=$(status "$1" "$a")
+		new=$(status "$2" "$b")
+		if [ "$st" = A ]; then
+			[ "$new" = tested ] || continue
+			echo "$3: $b added as tested"
+			fail=1
+			continue
+		elif [ "$new" = tested ] && [ "$old" != tested ]; then
+			key=Tested-on
+		elif [ "$old" = tested ] && [ "$new" != tested ]; then
+			key=Defect-on
+		else
+			continue
+		fi
+		if ! board $key "$4"; then
+			echo "$3: $b to $new without a valid trailer" \
+				"$key: ENTITY[/PROJECT]/BOARD"
+			fail=1
+		fi
+		if [ "$files" -ne 1 ]; then
+			echo "$3: $b to $new with $files files changed, not 1"
+			fail=1
+		fi
+	done <"$tmp/diff"
+	return $fail
+}
+
+if [ "$1" != --history ]; then
+	# A merge brings commits the history check sees one by one.
+	git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+	head=$(git rev-parse -q --verify HEAD) || head=$EMPTY
+	check "$head" "" "commit-msg" "$1" && exit 0
+	echo "commit-msg: refused (schsym(5), The libraries)"
+	exit 1
+fi
+
+bad=0
+git log --no-merges --format='%H %h' -G'^status ' -- "${LIB}symbols" \
+	"${LIB}footprints" "${LIB}sheets" >"$tmp/log" || exit 1
+while read -r c h; do
+	p=$(git rev-parse -q --verify "$c^") || p=$EMPTY
+	git log -1 --format=%B "$c" >"$tmp/msg"
+	check "$p" "$c" "$h" "$tmp/msg" || bad=1
+done <"$tmp/log"
+exit $bad
