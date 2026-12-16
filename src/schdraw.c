@@ -848,7 +848,7 @@ static void text_box(const struct text *t, double b[4])
 {
 	double w = stroke_width(t->s, t->size);
 	double a0 = -(double)t->just * w / 2;
-	double lo = stroke_descends(t->s) ? t->size / 3 : 0;
+	double lo = stroke_descent(t->s, t->size);
 	double pen = LINT_PEN * t->size;
 
 	if (t->angle == 90) {
@@ -917,8 +917,18 @@ static int net_through(const struct sch *s, const struct sch_mark *m,
 	return 0;
 }
 
+// The room between the strokes of a label named name and its wire: as
+// much as there is between them and a wire a unit of the grid over.
+static double label_gap(const char *name)
+{
+	return (G - FLAG_TEXT - (2 * LINT_PEN * FLAG_TEXT) -
+		stroke_descent(name, FLAG_TEXT)) /
+	       2;
+}
+
 // The text of the label or flag m into t: a label's from its point the
-// way it is turned, a flag's out past its body the way its pin's wire
+// way it is turned, its lowest stroke label_gap above (left of) its
+// wire, a flag's out past its body the way its pin's wire
 // comes in, FLAG_GAP off it, the gap under one above below its descent;
 // of a global or port turned to point up or down, along its wire,
 // reading upward, or where a wire of its net would run through it,
@@ -932,11 +942,13 @@ static int flag_text(const struct sch *s, const struct sch_mark *m,
 	t->size = FLAG_TEXT;
 	if (m->kind == SCH_LABEL) {
 		int up = m->rot == 90 || m->rot == 270;
+		double off = label_gap(m->name) + (LINT_PEN * FLAG_TEXT) +
+			     stroke_descent(m->name, FLAG_TEXT);
 
 		t->angle = up ? 90 : 0;
 		t->just = m->rot == 180 || m->rot == 270 ? 2 : 0;
-		t->x = (m->x * G) + (up || m->rot == 180 ? -1 : 1);
-		t->y = (m->y * G) + (m->rot == 270 ? -1 : 1);
+		t->x = (m->x * G) + (up ? -off : m->rot == 180 ? -1 : 1);
+		t->y = (m->y * G) + (up ? (m->rot == 270 ? -1 : 1) : off);
 	} else {
 		struct sch_place pl;
 		double b[4];
@@ -1108,7 +1120,7 @@ static void write_faults(const struct sch *s, size_t k)
 // records, each by the line of the first of two things that clash and
 // naming both: two bodies nearer than LINT_BODY, a text nearer than
 // LINT_TEXT to the strokes of a body, to a text of another thing or to
-// a wire, two texts side by side on one line nearer than a space, and
+// a wire (a label nearer than label_gap to a wire), two texts side by side on one line nearer than a space, and
 // a wire through a body; and a text with a character the font draws as
 // ? (glyph_warn), by its line, once a character.
 
@@ -1659,13 +1671,12 @@ static int wire_own(const struct sch *s, const struct lint *t, const double *sg)
 }
 
 // How near the wire wi comes to the text t: 0 where it crosses its box,
-// else at the strokes; a wire of the net a label or flag names, only
-// where it touches the strokes (it runs under its name).
+// else at the strokes; a wire of the net a flag names, only where it
+// touches the strokes (it runs under its name).
 static double wire_text(const struct sch *s, const struct sch_wire *wi,
 			const struct lint *t)
 {
-	int own = (t->kind == LINT_FLAG || t->kind == LINT_LABEL) &&
-		  s->mark[t->mark].net == wi->net;
+	int own = t->kind == LINT_FLAG && s->mark[t->mark].net == wi->net;
 	double d = HUGE_VAL;
 
 	for (size_t j = 0; j + 1 < wi->n; j++) {
@@ -1694,7 +1705,7 @@ static double wire_text(const struct sch *s, const struct sch_wire *wi,
 }
 
 // Warns of the texts of page k that a wire crosses or runs nearer
-// than LINT_TEXT to, at the middle of the text.
+// than LINT_TEXT to (a label, label_gap), at the middle of the text.
 static void lint_text_wires(const struct sch *s, size_t k,
 			    const struct lints *ts)
 {
@@ -1709,7 +1720,9 @@ static void lint_text_wires(const struct sch *s, size_t k,
 			char nt[LINE_LEN];
 			char how[LINE_LEN];
 
-			if (d >= LINT_TEXT) {
+			if (d >= (t->kind == LINT_LABEL ? label_gap(t->s) :
+							  LINT_TEXT) -
+					 NEAR) {
 				continue;
 			}
 			lint_name(s, t, nt, sizeof nt);

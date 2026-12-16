@@ -42,6 +42,9 @@ size_t stroke_back(const char *s, size_t i);
 double stroke_width(const char *s, double h);
 // Whether a text has a character that reaches under the baseline.
 int stroke_descends(const char *s);
+// How far under the baseline the strokes of a text of capital height h
+// reach, the pen not counted: 0 if not at all.
+double stroke_descent(const char *s, double h);
 // The strokes of a text of capital height h, from its baseline's left
 // end at the origin, as segments x0 y0 x1 y1 into *seg (freed by the
 // caller); returns their number.  A character the font has not, or of
