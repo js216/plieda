@@ -235,6 +235,7 @@ struct pcb {
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe, railtrack;
+	double fidedge;
 	struct pcb_decap *decaps; // The decap statements.
 	size_t ndecap;
 	struct pcb_class *klass;

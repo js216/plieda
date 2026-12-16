@@ -44,7 +44,8 @@
 //   track of an outer layer of another net, in the keep-out of a screw
 //   hole; a courtyard past the edge (but of a part overedge); a track
 //   or via in a footprint's keepout area that forbids it, but a track's
-//   way in to its own pad (way_in);
+//   way in to its own pad (way_in); a fiducial's pad nearer the edge
+//   than rule fidedge (fiducials);
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
@@ -3363,6 +3364,39 @@ static void heat(struct check *ck)
 	}
 }
 
+#define FIDUCIAL "fiducial" // The symbol of a fiducial.
+
+// Tells each pad of a fiducial whose middle is nearer the edge, the
+// outline or a cutout, than rule fidedge.
+static void fiducials(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		if (!p->placed || strcmp(p->type, FIDUCIAL) != 0) {
+			continue;
+		}
+		for (size_t k = 0; k < p->fp->npad; k++) {
+			struct pcb_spot s;
+			double at[2];
+			double d;
+
+			pcb_spot(b, p, k, &s);
+			d = pcb_edge_dist(
+				b, 0, (const double[4]){ s.x, s.y, s.x, s.y },
+				0, at);
+			if (d < b->fidedge - SLACK) {
+				fault(ck, p->line, s.x, s.y,
+				      "fiducial %s (%s) is %.2f mm from the "
+				      "edge, under rule fidedge %.2f",
+				      p->name, pcb_ref(p), d, b->fidedge);
+			}
+		}
+	}
+}
+
 // Prints each net's track length and vias.
 static void lengths(const struct check *ck)
 {
@@ -3500,6 +3534,7 @@ int main(int argc, char **argv)
 	probes(&ck);
 	rails(&ck);
 	heat(&ck);
+	fiducials(&ck);
 	silk(&ck);
 	untested(&ck);
 	if (lens) {

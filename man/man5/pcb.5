@@ -90,6 +90,8 @@ probe 1.5       a test point's pad to the courtyard of a part
                 of its side that is not flat
 railtrack 10    the most track of a rail off its pours, on a
                 board with inner layers
+fidedge 5       a fiducial's pad middle to the outline and the
+                cutouts
 .fi
 .RE
 .PP
@@ -176,6 +178,8 @@ pads and its silkscreen stand over the outline or a cutout (a
 connector overhanging the edge).
 overlap lets the courtyards of the two parts overlap (a capacitor
 under an inductor's body).
+A fiducial, a part of the symbol fiducial, has the middle of each of
+its pads at least rule fidedge from the outline and the cutouts.
 .PP
 A pad is on the net the netlist gives its pin: a pin REF.N is every pad
 of the footprint named N.
