@@ -104,7 +104,7 @@ static const char *const help[] = {
 	"click a via     select it alone, print its net",
 	"click silk      select a silk item alone, print its source",
 	"Shift click cu  select the net of a pad, track, via or zone",
-	"click a zone    select it, print its net (tracks, parts first)",
+	"click a zone    select it, print its net (filled; tracks, parts first)",
 	"space           fit all",
 	"F5              read the files again",
 	"Esc             deselect parts, tracks, zones; hide this help",
@@ -2193,10 +2193,15 @@ static int in_via(const struct names *nm, double x, double y)
 
 // The zone under a point of the board, on the copper shown from the
 // layer on top down (the highest rank), and its layer into *layer; -1
-// for none, or for a pad or a via above it or there.
+// for none, or for a pad or a via above it or there, or with the zones
+// drawn as outlines (z): what is not drawn is not picked.
 static int zone_under(struct pcbv *pv, double x, double y, size_t *layer)
 {
 	size_t above = (pv->ranks + 1) * pv->nls; // A layer's place, unique.
+
+	if (pv->outline) {
+		return -1;
+	}
 
 	for (;;) {
 		long top = -1;
@@ -2960,7 +2965,8 @@ static int layer_box(struct pcbv *pv, size_t l, int kind, const double b[4],
 	}
 	// A zone wholly inside a window; a crossing would take a plane
 	// wherever it is dragged.
-	for (size_t k = 0; nm && kind == ITEM_ZONE && !cross && k < nm->nzones;
+	for (size_t k = 0; nm && kind == ITEM_ZONE && !cross && !pv->outline &&
+			   k < nm->nzones;
 	     k++) {
 		if (vg_box_in(nm->zones[k].b, b, 0)) {
 			found(pv, ITEM_ZONE, l, k, flip, take, &any);
