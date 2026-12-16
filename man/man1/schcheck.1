@@ -16,7 +16,8 @@ reads a netlist,
 from the file or stdin, and tells on a line each pin on no net not
 marked nc or typed nc, each net of one pin, each part with all pins on
 one net, each net of two classes, and each part, but one dnp yes or
-bom no, without a field its require record names, or with it empty.
+bom no, without a field its require record names, or with it empty;
+and what the sections below tell.
 .PP
 Of a part with a pin table of pins (its key table) it tells each pin
 of the table that no pin of its units draws, each number two pins
@@ -46,6 +47,58 @@ A net with a pwrin pin and no pwrout pin, or with an in pin and no
 out, pwrout, passive, tri or bidir pin, is a fault, but a net of class
 power or power.NAME (a supply or ground flag's), which is driven as by a power output
 and meets no pin.
+.SS Supplies
+A capacitor (a part whose designator's letters are C) with a pin on a
+net of a voltage (volt,
+.IR sch (5))
+has across it the greatest difference of the voltages of the nets of
+its pins, and if a pin is on a net of no voltage or on no net, the
+greatest of theirs in size.
+If that is above 0 V, it is a fault if it is rule capderate
+.RI ( sch (5);
+1 by default) of its field rating or more, the rating a number, a
+blank or none, and V with a prefix or none (50 V); a warning if it has
+no rating in volts, but one dnp yes or bom no.
+.PP
+A net named by a pin (NAME.PIN, of a part with a pin on it) that
+reaches a pwrin pin is a warning, once a net.
+.SS Names
+Two nets named by labels or flags (not by a pin) are a warning if one
+name is the other with one edit: two neighbouring characters swapped,
+not both digits; a character not a digit left out; a letter in the
+other case; or \- for _.
+A digit for another, a digit left out, or any other character for
+another makes a name of a family (D9, D10; IN+, IN\-; RX, TX), and is
+no warning.
+.SS Values and texts
+The value of a part whose designator's letters are R, C or L, if it
+starts with a digit, is a warning unless its first word is a number,
+at least 1 and below 1000 (below 1 only of the least multiplier, 1000
+or more only of the greatest; or 0), and right after it
+.PP
+.RS
+.nf
+R    R, K, M or G (IEC 60062)
+C    p, n, \(*m, m or none, then F
+L    p, n, \(*m, m or none, then H
+.fi
+.RE
+.PP
+the letter standing for the point or after the number (4K7, 4.7K),
+then nothing or no letter nor digit (4.7\(*mF\-T35).
+.PP
+A unit is one of V, A, W, Hz, F, H, \(*W, s and m, after one of the
+prefixes p, n, \(*m, m, k, M and G or none, or one of dB, dBm and
+\(deC.
+A number (digits, then a point and digits; not right after a letter,
+a digit, _ or a point) then a unit, ending before a character that is
+no letter, digit nor _, is a warning in any value if a blank stands
+between them, and in a text, note or layout note
+.RI ( netlist (5))
+if none does, but in a word (between blanks, less marks round it) that
+is the name of a net.
+In both, it is a warning if the unit is written with u for \(*m, or,
+of two letters or more, with a letter in the other case (100 KHZ).
 .SH EXAMPLES
 .nf
 schnet sheet.sch | schcheck
@@ -70,6 +123,14 @@ sheet.nl: net N: power input U401.4, and no power output or class power
 sheet.nl: U401: pin V+ (7) of pin table ti/lmh6609 is on no unit
 sheet.nl: U401: pin 4 is drawn twice, as V- and GND
 sheet.nl: U401: pin NC (5) is no pin of pin table ti/lmh6609
+sheet.nl: C401 has 15 V across it, not below capderate 0.5 of its rating, 25 V
+sheet.nl: warning: C402 has 5 V across it, and no rating in volts
+sheet.nl: warning: net ch1.amp.c.1 is named by a pin, and reaches power input U401.7
+sheet.nl: warning: nets DCKLP and DCLKP are one edit apart
+sheet.nl: warning: C403 value 0.01uF: write 10nF
+sheet.nl: warning: R402 value 4k7: write 4K7
+sheet.nl: warning: R403 value 4.7k\(*W: write 4.7K
+sheet.nl:31: warning: note ch1: 10MHz: write 10 MHz, a blank between number and unit
 sheet.nl:9: note: untested table ti/lmh6609: U401 U402
 .fi
 .RE

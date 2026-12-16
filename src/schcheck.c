@@ -27,6 +27,8 @@
 // The exit status is 1 on a fault, 2 if the file cannot be read.
 
 #include "util.h"
+#include <ctype.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,6 +76,16 @@ struct part {
 	// the line of its record.
 	char *type, *pins, *table, *untested;
 	int line;
+	// Its value, its field rating, unescaped, and its key name (NULL
+	// for none).
+	char *value, *rating, *name;
+};
+
+// A text of the netlist: what it is (text, note GROUP, layout GROUP),
+// the text, and the line of its record.
+struct text {
+	char *what, *text;
+	int line;
 };
 
 // A pin of a part: its part's designator, its number, its net (NULL for
@@ -101,6 +113,15 @@ struct check {
 	const char *file;
 	int line;
 	int faults;
+	// The volt records, a net's name and its voltage each, and the
+	// texts.
+	char **volt_net;
+	double *volt;
+	size_t nvolt;
+	struct text *texts;
+	size_t ntexts;
+	// Rule capderate, sch(5).
+	double capderate;
 };
 
 // Splits a line into words at blanks, up to a #.
@@ -201,12 +222,28 @@ static void read_part(struct check *ck, char **w, size_t n)
 		} else if ((!strcmp(k, "dnp") && !strcmp(v, "yes")) ||
 			   (!strcmp(k, "bom") && !strcmp(v, "no"))) {
 			q->listed = 0;
+		} else if (!strcmp(k, "value")) {
+			free(q->value);
+			q->value = xstrdup(v);
+			(void)field_unput(q->value);
+		} else if (!strcmp(k, "name")) {
+			free(q->name);
+			q->name = xstrdup(v);
 		} else if (!strcmp(k, "field") && eq && eq[1]) {
 			f = xstrdup(v);
+			if (!strncmp(v, "rating=", strlen("rating="))) {
+				free(q->rating);
+				q->rating = xstrdup(eq + 1);
+				(void)field_unput(q->rating);
+			}
 		} else if (!strcmp(k, "mpn") || !strcmp(k, "rating")) {
 			// Of an older netlist, a field.
 			f = xmalloc(strlen(k) + strlen(v) + 2);
 			(void)sprintf(f, "%s=%s", k, v);
+			if (k[0] == 'r') {
+				free(q->rating);
+				q->rating = xstrdup(v);
+			}
 		}
 		if (f) {
 			q->fields = (char **)xrealloc(
@@ -292,6 +329,31 @@ static void read_net(struct check *ck, char **w, size_t n)
 	}
 }
 
+// Takes the text, note or layout record of line raw, split into w[0]
+// .. w[n-1]: what it is, and its text, to the end of the line.
+static void read_text(struct check *ck, const char *raw, char **w, size_t n)
+{
+	struct text *t = NULL;
+	const char *p = raw + strspn(raw, " \t");
+	size_t skip = w[0][0] == 't' ? 1 : 2;
+	size_t len = 0;
+
+	for (size_t i = 0; i < skip; i++) {
+		p += strcspn(p, " \t\r\n");
+		p += strspn(p, " \t");
+	}
+	len = strcspn(p, "\r\n");
+	ck->texts = xrealloc(ck->texts, (ck->ntexts + 1) * sizeof *ck->texts);
+	t = &ck->texts[ck->ntexts++];
+	t->what = xmalloc(strlen(w[0]) + (n >= 2 ? strlen(w[1]) : 0) + 2);
+	(void)sprintf(t->what, "%s%s%s", w[0], skip == 2 ? " " : "",
+		      skip == 2 ? w[1] : "");
+	t->text = xmalloc(len + 1);
+	memcpy(t->text, p, len);
+	t->text[len] = 0;
+	t->line = ck->line;
+}
+
 // Reads the netlist: its nets and their pins, and the pins on none.
 static void read_netlist(struct check *ck, FILE *in)
 {
@@ -299,10 +361,26 @@ static void read_netlist(struct check *ck, FILE *in)
 	char **w = (char **)xmalloc(WORDS * sizeof *w);
 
 	while (fgets(buf, LINE, in)) {
+		char *raw = xstrdup(buf);
 		size_t n = split(buf, w);
 
 		ck->line++;
-		if (n >= 3 && !strcmp(w[0], "part")) {
+		if (n >= 1 && (!strcmp(w[0], "text") ||
+			       (n >= 2 && (!strcmp(w[0], "note") ||
+					   !strcmp(w[0], "layout"))))) {
+			read_text(ck, raw, w, n);
+		} else if (n == 3 && !strcmp(w[0], "volt")) {
+			ck->volt_net = (char **)xrealloc(
+				(void *)ck->volt_net,
+				(ck->nvolt + 1) * sizeof *ck->volt_net);
+			ck->volt = xrealloc(ck->volt,
+					    (ck->nvolt + 1) * sizeof *ck->volt);
+			ck->volt_net[ck->nvolt] = xstrdup(w[1]);
+			ck->volt[ck->nvolt++] = strtod(w[2], NULL);
+		} else if (n == 3 && !strcmp(w[0], "rule") &&
+			   !strcmp(w[1], "capderate")) {
+			ck->capderate = strtod(w[2], NULL);
+		} else if (n >= 3 && !strcmp(w[0], "part")) {
 			read_part(ck, w, n);
 		} else if (n >= 1 && !strcmp(w[0], "require")) {
 			read_require(ck, w, n);
@@ -323,6 +401,7 @@ static void read_netlist(struct check *ck, FILE *in)
 				add_pin(ck, w[1]);
 			}
 		}
+		free(raw);
 	}
 	free(buf);
 	free((void *)w);
@@ -648,9 +727,568 @@ static void note_untested(const struct check *ck)
 	free((void *)item);
 }
 
+// UTF-8: micro, Greek and as its own sign; omega, Greek and as the ohm
+// sign; the degree sign.
+#define MU "\xce\xbc"
+#define MICRO "\xc2\xb5"
+#define OHM "\xce\xa9"
+#define OHM_SIGN "\xe2\x84\xa6"
+#define DEGREE "\xc2\xb0"
+
+// The prefixes of SI (micro in both its signs) by their powers of ten,
+// and the units told in texts and values, whether each takes a prefix.
+static const struct {
+	const char *sym;
+	int power;
+} prefixes[] = { { "p", -12 }, { "n", -9 }, { MU, -6 }, { MICRO, -6 },
+		 { "m", -3 },  { "k", 3 },  { "M", 6 }, { "G", 9 } };
+static const struct {
+	const char *sym;
+	int prefixed;
+} units[] = { { "V", 1 },	{ "A", 1 }, { "W", 1 },	  { "Hz", 1 },
+	      { "F", 1 },	{ "H", 1 }, { OHM, 1 },	  { OHM_SIGN, 1 },
+	      { "s", 1 },	{ "m", 1 }, { "dBm", 0 }, { "dB", 0 },
+	      { DEGREE "C", 0 } };
+
+// Whether the n bytes at a are b, its letters in either case if fold.
+static int same(const char *a, size_t n, const char *b, int fold)
+{
+	if (strlen(b) != n) {
+		return 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		unsigned char x = (unsigned char)a[i];
+		unsigned char y = (unsigned char)b[i];
+
+		if (x != y &&
+		    (!fold || x >= 0x80 || tolower(x) != tolower(y))) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the n bytes at w are a unit, with a prefix or none: as
+// written (fold 0), its unit in either case (1), or its prefix too (2);
+// the unit as it is written right into out, of OUT_LEN bytes.
+enum { OUT_LEN = 64 };
+static int is_unit(const char *w, size_t n, int fold, char *out)
+{
+	for (size_t u = 0; u < sizeof units / sizeof *units; u++) {
+		const char *sym = units[u].sym;
+		size_t len = strlen(sym);
+
+		if (same(w, n, sym, fold > 0)) {
+			(void)snprintf(out, OUT_LEN, "%s", sym);
+			return 1;
+		}
+		for (size_t k = 0; units[u].prefixed && len < n &&
+				   k < sizeof prefixes / sizeof *prefixes;
+		     k++) {
+			const char *p = prefixes[k].sym;
+
+			if (same(w, n - len, p, fold > 1) &&
+			    same(w + n - len, len, sym, fold > 0)) {
+				(void)snprintf(out, OUT_LEN, "%s%s", p, sym);
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether c may stand in a word: a letter, a digit, _, or a byte of a
+// letter of UTF-8.
+static int word_byte(char c)
+{
+	return isalnum((unsigned char)c) || c == '_' ||
+	       (unsigned char)c >= 0x80;
+}
+
+// The length of the number at s: digits, then a point and digits.
+static size_t number_len(const char *s)
+{
+	size_t n = strspn(s, "0123456789");
+
+	if (n && s[n] == '.' && isdigit((unsigned char)s[n + 1])) {
+		n += 1 + strspn(s + n + 1, "0123456789");
+	}
+	return n;
+}
+
+// Whether the blank-separated word of s round s + at, less the marks
+// round it, is the name of a net.
+static int in_net_name(const struct check *ck, const char *s, size_t at)
+{
+	size_t a = at;
+	size_t b = at;
+
+	while (a > 0 && s[a - 1] != ' ' && s[a - 1] != '\t') {
+		a--;
+	}
+	b += strcspn(s + b, " \t");
+	while (a < b && strchr("(\"'", s[a])) {
+		a++;
+	}
+	while (b > a && strchr(",.;:)\"'", s[b - 1])) {
+		b--;
+	}
+	for (size_t t = 0; t < ck->nnets; t++) {
+		if (same(s + a, b - a, ck->nets[t], 0)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells each number and unit of s that is not as SI writes it: in a
+// text (blank set), a blank between them; in a value, none; the unit's
+// letters in their case; micro as the Greek letter.  what says whose s
+// is, at line (0 for none).
+static void check_units(const struct check *ck, const char *s, int blank,
+			const char *what, int line)
+{
+	for (size_t i = 0; s[i]; i++) {
+		size_t num = 0;
+		size_t gap = 0;
+		size_t end = 0;
+		char unit[OUT_LEN + 2];
+		char latin[OUT_LEN];
+		const char *why = NULL;
+
+		if (!isdigit((unsigned char)s[i]) ||
+		    (i > 0 && (word_byte(s[i - 1]) || s[i - 1] == '.'))) {
+			continue;
+		}
+		num = number_len(s + i);
+		gap = strspn(s + i + num, " ");
+		end = i + num + gap;
+		while (s[end] && word_byte(s[end]) &&
+		       !isdigit((unsigned char)s[end]) && s[end] != '_') {
+			end++;
+		}
+		if (end == i + num + gap || word_byte(s[end])) {
+			i += num - 1;
+			continue;
+		}
+		if (is_unit(s + i + num + gap, end - i - num - gap, 0, unit)) {
+			if (blank && !gap) {
+				why = "a blank between number and unit";
+			}
+			if (!blank && gap) {
+				why = "no blank in a value";
+			}
+		} else if (s[i + num + gap] == 'u' &&
+			   is_unit(s + i + num + gap + 1,
+				   end - i - num - gap - 1, 0, latin)) {
+			(void)snprintf(unit, sizeof unit, MU "%s", latin);
+			why = "micro as the Greek letter";
+		} else if (end - i - num - gap >= 2 &&
+			   (is_unit(s + i + num + gap, end - i - num - gap, 1,
+				    unit) ||
+			    is_unit(s + i + num + gap, end - i - num - gap, 2,
+				    unit))) {
+			why = "the unit in its case";
+		}
+		if (why && !(blank && in_net_name(ck, s, i))) {
+			char msg[MSG_LEN];
+
+			xsnprintf(msg,
+				  "warning: %.400s: %.*s: write %.*s%s%s, %s",
+				  what, (int)(end - i), s + i, (int)num, s + i,
+				  blank ? " " : "", unit, why);
+			if (line) {
+				printf("%s:%d: %s\n", ck->file, line, msg);
+			} else {
+				printf("%s: %s\n", ck->file, msg);
+			}
+		}
+		i = end - 1;
+	}
+}
+
+// The values of resistors, capacitors and inductors (parts whose
+// designators' letters are R, C, L): the unit of each (none, for a
+// resistor), and its multipliers, the least first; IEC 60062's letters
+// R K M G for a resistor, SI's prefixes for the others.
+struct kind {
+	const char *letters, *unit;
+	const char *mult[6];
+	int power[6];
+};
+static const struct kind kinds[] = {
+	{ "R", "", { "R", "K", "M", "G", NULL }, { 0, 3, 6, 9 } },
+	{ "C", "F", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 } },
+	{ "L", "H", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 } },
+};
+
+// Of a value's multiplier and unit, the n bytes at w, written otherwise
+// (another case, Latin u for micro, no unit, ohms), its power of ten
+// into *power; 0 if it is none of these.
+static int loose_mult(const struct kind *k, const char *w, size_t n, int *power)
+{
+	static const struct {
+		const char *sym;
+		int power;
+	} loose[] = { { "", 0 },      { "r", 0 },     { OHM, 0 },
+		      { "k", 3 },     { "k" OHM, 3 }, { "K" OHM, 3 },
+		      { "M" OHM, 6 }, { "g", 9 } };
+	size_t u = strlen(k->unit);
+
+	if (!u) {
+		for (size_t i = 0; i < sizeof loose / sizeof *loose; i++) {
+			if (same(w, n, loose[i].sym, 0)) {
+				*power = loose[i].power;
+				return 1;
+			}
+		}
+		return 0;
+	}
+	if (n >= u && same(w + n - u, u, k->unit, 1)) {
+		n -= u; // The unit, in either case.
+	}
+	if (!n) {
+		return 0; // A number alone, or of the unit alone: of no power.
+	}
+	for (size_t i = 0; i < sizeof prefixes / sizeof *prefixes; i++) {
+		if ((same(w, n, prefixes[i].sym, 1) && prefixes[i].power < 0) ||
+		    same(w, n, prefixes[i].sym, 0)) {
+			*power = prefixes[i].power;
+			return 1;
+		}
+	}
+	if (same(w, n, "u", 1)) {
+		*power = -6;
+		return 1;
+	}
+	return 0;
+}
+
+// Tells the value of part q if it is a resistor's, a capacitor's or an
+// inductor's and starts with a digit, but its first word is not of the
+// one form: a number, at least 1 and below 1000 (less only of the least
+// multiplier, more only of the greatest, or 0), then its multiplier and
+// unit as kinds has them, or with the letter for the point (IEC 60062,
+// 4K7); then nothing, or a mark.  Its other words are checked as
+// check_units does.
+static void check_value(const struct check *ck, const struct part *q)
+{
+	const char *v = q->value;
+	const struct kind *k = NULL;
+	size_t letters = strcspn(q->ref, "0123456789");
+	size_t num = 0;
+	size_t end = 0;
+	size_t tail = 0;
+	double x = 0;
+	int power = 0;
+	int ok = 0;
+	char what[MSG_LEN];
+
+	if (!v) {
+		return;
+	}
+	xsnprintf(what, "%.400s value %.1000s", q->ref, v);
+	for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+		if (same(q->ref, letters, kinds[i].letters, 0)) {
+			k = &kinds[i];
+		}
+	}
+	if (!k || !isdigit((unsigned char)v[0])) {
+		check_units(ck, v, 0, what, 0);
+		return;
+	}
+	num = number_len(v);
+	end = num;
+	while (v[end] && word_byte(v[end]) && !isdigit((unsigned char)v[end])) {
+		end++;
+	}
+	tail = strspn(v + end, "0123456789");
+	if (word_byte(v[end + tail]) || (tail && memchr(v, '.', num))) {
+		ok = -1; // Not a number and a unit: no telling what it is.
+	} else {
+		char buf[MSG_LEN];
+
+		xsnprintf(buf, "%.*s%s%.*s", (int)num, v, tail ? "." : "",
+			  (int)tail, v + end);
+		x = strtod(buf, NULL);
+	}
+	for (size_t m = 0; !ok && k->mult[m]; m++) {
+		size_t len = strlen(k->mult[m]) + strlen(k->unit);
+		char sym[OUT_LEN];
+
+		char sign[OUT_LEN];
+
+		(void)snprintf(sym, sizeof sym, "%s%s", k->mult[m], k->unit);
+		(void)snprintf(sign, sizeof sign, "%s%s",
+			       strcmp(k->mult[m], MU) ? k->mult[m] : MICRO,
+			       k->unit);
+		if (len && (same(v + num, end - num, sym, 0) ||
+			    same(v + num, end - num, sign, 0))) {
+			power = k->power[m];
+			ok = x == 0 || ((x >= 1 || m == 0) &&
+					(x < 1000 || !k->mult[m + 1]));
+			ok = ok ? 1 : 2;
+		}
+	}
+	if (!ok && loose_mult(k, v + num, end - num, &power)) {
+		ok = 2;
+	}
+	if (ok == 1) {
+		check_units(ck, v + end + tail, 0, what, 0);
+		return;
+	}
+	if (ok == 2) {
+		char msg[MSG_LEN];
+		size_t m = 0;
+
+		x *= pow(10, power - k->power[0]);
+		while (k->mult[m + 1] && x >= 1000) {
+			x /= 1000;
+			m++;
+		}
+		if (k->power[m] == power && tail) {
+			xsnprintf(msg, "warning: %.1000s: write %.*s%s%s%.*s",
+				  what, (int)num, v, k->mult[m], k->unit,
+				  (int)tail, v + end);
+		} else if (k->power[m] == power) {
+			xsnprintf(msg, "warning: %.1000s: write %.*s%s%s", what,
+				  (int)num, v, k->mult[m], k->unit);
+		} else {
+			xsnprintf(msg, "warning: %.1000s: write %.6g%s%s", what,
+				  x, k->mult[m], k->unit);
+		}
+		printf("%s: %s\n", ck->file, msg);
+	} else {
+		char msg[MSG_LEN];
+
+		xsnprintf(msg, "warning: %.1000s: write a number, then %s",
+			  what,
+			  k->unit[0] ? "an SI prefix and the unit" :
+				       "R, K, M or G");
+		printf("%s: %s\n", ck->file, msg);
+	}
+	check_units(ck, v + end + tail, 0, what, 0);
+}
+
+// Marks in pinned each net named by a pin, NAME.PIN, NAME the name of
+// a part with a pin on it.
+static void auto_named(const struct check *ck, char *pinned)
+{
+	memset(pinned, 0, ck->nnets + 1);
+	for (size_t i = 0; i < ck->npins; i++) {
+		const struct pin *p = &ck->pins[i];
+		const char *name = p->net;
+
+		for (size_t j = 0; name && j < ck->nparts; j++) {
+			const struct part *q = &ck->parts[j];
+			size_t len = q->name ? strlen(q->name) : 0;
+
+			if (len && !strcmp(q->ref, p->ref) &&
+			    !strncmp(name, q->name, len) && name[len] == '.' &&
+			    !strchr(name + len + 1, '.')) {
+				pinned[p->at] = 1;
+			}
+		}
+	}
+}
+
+// Whether names a and b are one edit apart, an edit of those a typo
+// makes and a family of names does not: two neighbouring characters
+// swapped, not both digits; a character not a digit left out; or a
+// letter in the other case, or - for _.
+static int one_edit(const char *a, const char *b)
+{
+	size_t la = strlen(a);
+	size_t lb = strlen(b);
+	size_t i = 0;
+
+	if (la < lb) {
+		const char *t = a;
+
+		a = b;
+		b = t;
+		la = lb;
+		lb = strlen(b);
+	}
+	while (i < lb && a[i] == b[i]) {
+		i++;
+	}
+	if (la == lb + 1) {
+		return !strcmp(a + i + 1, b + i) &&
+		       !isdigit((unsigned char)a[i]);
+	}
+	if (la != lb || i == la) {
+		return 0;
+	}
+	if (!strcmp(a + i + 1, b + i + 1)) {
+		unsigned char x = (unsigned char)a[i];
+		unsigned char y = (unsigned char)b[i];
+
+		return (isalpha(x) && tolower(x) == tolower(y)) ||
+		       (x == '-' && y == '_') || (x == '_' && y == '-');
+	}
+	return i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] &&
+	       !strcmp(a + i + 2, b + i + 2) &&
+	       !(isdigit((unsigned char)a[i]) &&
+		 isdigit((unsigned char)a[i + 1]));
+}
+
+// Tells each two nets named by labels or flags one edit apart, and each
+// net named by a pin that reaches a power input.
+static void check_names(const struct check *ck)
+{
+	char *pinned = xmalloc(ck->nnets + 1);
+	char msg[MSG_LEN];
+
+	auto_named(ck, pinned);
+	for (size_t a = 0; a < ck->nnets; a++) {
+		for (size_t b = a + 1; !pinned[a] && b < ck->nnets; b++) {
+			if (!pinned[b] && one_edit(ck->nets[a], ck->nets[b])) {
+				xsnprintf(msg,
+					  "nets %.1000s and %.1000s are one "
+					  "edit apart",
+					  ck->nets[a], ck->nets[b]);
+				caution(ck, msg);
+			}
+		}
+	}
+	for (size_t i = 0; i < ck->npins; i++) {
+		const struct pin *p = &ck->pins[i];
+		int first = 1;
+
+		if (!p->net || p->type != PWRIN || !pinned[p->at]) {
+			continue;
+		}
+		for (size_t j = 0; j < i; j++) {
+			first = first &&
+				!(ck->pins[j].net && ck->pins[j].at == p->at &&
+				  ck->pins[j].type == PWRIN);
+		}
+		if (first) {
+			xsnprintf(msg,
+				  "net %.1000s is named by a pin, and reaches "
+				  "power input %.400s.%.100s",
+				  ck->nets[p->at], p->ref, p->num);
+			caution(ck, msg);
+		}
+	}
+	free(pinned);
+}
+
+// The voltage of a rating, a number and V with a prefix or none, into
+// *v; 0 if it is none.
+static int rating_volts(const char *r, double *v)
+{
+	size_t num = number_len(r);
+	size_t gap = num ? strspn(r + num, " ") : 0;
+	size_t end = num + gap;
+	char unit[OUT_LEN];
+
+	while (r[end] && word_byte(r[end])) {
+		end++;
+	}
+	if (!num || !is_unit(r + num + gap, end - num - gap, 0, unit) ||
+	    unit[strlen(unit) - 1] != 'V') {
+		return 0;
+	}
+	*v = strtod(r, NULL);
+	for (size_t k = 0;
+	     strlen(unit) > 1 && k < sizeof prefixes / sizeof *prefixes; k++) {
+		if (same(unit, strlen(unit) - 1, prefixes[k].sym, 0)) {
+			*v *= pow(10, prefixes[k].power);
+		}
+	}
+	return 1;
+}
+
+// The voltage of net t into *v; 0 if it has none.
+static int net_volts(const struct check *ck, size_t t, double *v)
+{
+	for (size_t k = 0; k < ck->nvolt; k++) {
+		if (!strcmp(ck->volt_net[k], ck->nets[t])) {
+			*v = ck->volt[k];
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells each capacitor (a part whose designator's letters are C) on a
+// net of a voltage: a fault if the voltage across it is rule capderate
+// of its rating or more, a warning if it has no rating in volts.  The
+// voltage across it is the greatest difference of the voltages of the
+// nets of its pins, and if a pin is on a net of none, or on no net, the
+// greatest voltage (in size) of the others.
+static void check_ratings(struct check *ck)
+{
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+		double hi = 0;
+		double lo = 0;
+		double across = 0;
+		double rated = 0;
+		int known = 0;
+		int unknown = 0;
+		char msg[MSG_LEN];
+
+		if (!same(q->ref, strcspn(q->ref, "0123456789"), "C", 0)) {
+			continue;
+		}
+		for (size_t j = 0; j < ck->npins; j++) {
+			const struct pin *p = &ck->pins[j];
+			double v = 0;
+
+			if (strcmp(p->ref, q->ref) != 0) {
+				continue;
+			}
+			if (!p->net || !net_volts(ck, p->at, &v)) {
+				unknown = 1;
+				continue;
+			}
+			hi = known && hi > v ? hi : v;
+			lo = known && lo < v ? lo : v;
+			known = 1;
+		}
+		across = hi - lo;
+		if (unknown) {
+			across = fmax(across, fmax(fabs(hi), fabs(lo)));
+		}
+		if (!known || !(across > 0)) {
+			continue;
+		}
+		if (!q->rating || !rating_volts(q->rating, &rated)) {
+			if (q->listed) {
+				xsnprintf(msg,
+					  "%.400s has %g V across it, and no "
+					  "rating in volts",
+					  q->ref, across);
+				caution(ck, msg);
+			}
+		} else if (across >= ck->capderate * rated) {
+			xsnprintf(msg,
+				  "%.400s has %g V across it, not below "
+				  "capderate %g of its rating, %.400s",
+				  q->ref, across, ck->capderate, q->rating);
+			fault(ck, msg);
+		}
+	}
+}
+
+// Tells what the values and texts write otherwise than as they should.
+static void check_texts(const struct check *ck)
+{
+	for (size_t i = 0; i < ck->nparts; i++) {
+		check_value(ck, &ck->parts[i]);
+	}
+	for (size_t i = 0; i < ck->ntexts; i++) {
+		check_units(ck, ck->texts[i].text, 1, ck->texts[i].what,
+			    ck->texts[i].line);
+	}
+}
+
 int main(int argc, char **argv)
 {
-	struct check ck = { .file = "stdin" };
+	struct check ck = { .file = "stdin", .capderate = 1 };
 
 	if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
 		(void)fprintf(stderr, "usage: schcheck [FILE.nl]\n");
@@ -673,6 +1311,9 @@ int main(int argc, char **argv)
 	check_types(&ck);
 	check_fields(&ck);
 	check_tables(&ck);
+	check_ratings(&ck);
+	check_names(&ck);
+	check_texts(&ck);
 	note_untested(&ck);
 	for (size_t i = 0; i < ck.nparts; i++) {
 		free(ck.parts[i].ref);
@@ -681,6 +1322,9 @@ int main(int argc, char **argv)
 		free(ck.parts[i].table);
 		free(ck.parts[i].untested);
 		free(ck.parts[i].types);
+		free(ck.parts[i].value);
+		free(ck.parts[i].rating);
+		free(ck.parts[i].name);
 		for (size_t f = 0; f < ck.parts[i].nfields; f++) {
 			free(ck.parts[i].fields[f]);
 		}
@@ -701,5 +1345,15 @@ int main(int argc, char **argv)
 	}
 	free((void *)ck.nets);
 	free(ck.power);
+	for (size_t i = 0; i < ck.nvolt; i++) {
+		free(ck.volt_net[i]);
+	}
+	free((void *)ck.volt_net);
+	free(ck.volt);
+	for (size_t i = 0; i < ck.ntexts; i++) {
+		free(ck.texts[i].what);
+		free(ck.texts[i].text);
+	}
+	free(ck.texts);
 	return ck.faults;
 }
