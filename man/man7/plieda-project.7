@@ -8,10 +8,10 @@ plieda-project \- the standard targets of a board's Makefile
 .nf
 NAME := \fIboard\fP
 \fR[\fP\fIVARIABLE\fP = \fIvalue\fP\fR] ...\fP
-include \fIplieda\fP/lib/project.mk
+include \fIplieda\fP/mk/board.mk
 .fi
 .SH DESCRIPTION
-.I lib/project.mk
+.I mk/board.mk
 of the PliEDA tree, included by a board's Makefile, builds the board's
 outputs from
 .IB NAME .sch
@@ -170,7 +170,7 @@ the board's name; no default.
 .TP
 .B PLIEDA
 the PliEDA tree: the one
-.I project.mk
+.I board.mk
 is in.
 .TP
 .BR SCH ", " BOARD
@@ -229,7 +229,7 @@ as
 NAME := power_test
 DATE = $(shell date \-d "$(call field,field Date)" +%d%b%y)
 F = $(NAME)\-rev$(REV)
-include $(HOME)/plieda/lib/project.mk
+include $(HOME)/plieda/mk/board.mk
 .fi
 .SH SEE ALSO
 plieda(7), make(1)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# project.mk -- the standard targets of a board built with PliEDA
+# board.mk -- the standard targets of a board built with PliEDA
 # Copyright (c) 2026 Jakob Kastelic
 #
 # A board's Makefile sets NAME (and any variable below it wants
@@ -66,7 +66,7 @@ out/$(NAME).pdf: out/$(NAME).ps
 
 # Each part's Datasheet field names a file in DATASHEETS; a PDF there
 # that no part names is a note.
-DSCHECK = sh $(PLIEDA)/lib/datasheets.sh out/$(NAME).nl $(DATASHEETS)
+DSCHECK = sh $(PLIEDA)/mk/datasheets.sh out/$(NAME).nl $(DATASHEETS)
 
 out/check: out/$(NAME).nl $(P)/schcheck FORCE
 	$(P)/schcheck out/$(NAME).nl && $(DSCHECK) && touch $@
@@ -109,7 +109,7 @@ pcbview: layers
 # aside in out/fab and swapped in whole.
 fab: fab/.done
 fab/.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
-		$(wildcard $(DATASHEETS)/*) $(PLIEDA)/lib/datasheets.sh \
+		$(wildcard $(DATASHEETS)) $(PLIEDA)/mk/datasheets.sh \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(DSCHECK)
 	$(PCBCHECK)

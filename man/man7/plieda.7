@@ -71,7 +71,7 @@ the notes and the selection of a viewer showing
 .IR file ,
 .IR plieda-view (7).
 .TP
-.I lib/project.mk
+.I mk/board.mk
 the standard targets of a board's Makefile,
 .IR plieda-project (7).
 .SH PIPELINE
@@ -121,12 +121,12 @@ vecps \-w 300 200 600 400 name.vec | /usr/bin/gs \-q \-dSAFER \e
 .fi
 .PP
 Each part's datasheet in the board's datasheets/, by its Datasheet
-field, for a board whose Makefile does not include project.mk (it
+field, for a board whose Makefile does not include mk/board.mk (it
 faults by the netlist's line, and notes a PDF no part names;
 PLIEDA is the tree of PliEDA):
 .PP
 .nf
-sh $PLIEDA/lib/datasheets.sh out/name.nl datasheets
+sh $PLIEDA/mk/datasheets.sh out/name.nl datasheets
 .fi
 .PP
 Two drawings compared: render both the same way (same window, colours
