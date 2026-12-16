@@ -74,18 +74,36 @@ no warning.
 The value of a part whose designator's letters are R, C or L, if it
 starts with a digit, is a warning unless its first word is a number,
 at least 1 and below 1000 (below 1 only of the least multiplier, 1000
-or more only of the greatest; or 0), and right after it
+or more only of a resistor's G, a capacitor's \(*m or none, an
+inductor's none; or 0), with a point, not the letter, for its point,
+and right after it
 .PP
 .RS
 .nf
 R    R, K, M or G (IEC 60062)
-C    p, n, \(*m, m or none, then F
+C    p, n, \(*m or none, then F
 L    p, n, \(*m, m or none, then H
 .fi
 .RE
 .PP
-the letter standing for the point or after the number (4K7, 4.7K),
 then nothing or no letter nor digit (4.7\(*mF\-T35).
+A value warned of is told as it should be written: 4K7 as 4.7K, 4n7
+as 4.7nF, 2.2mF as 2200\(*mF.
+.PP
+The value of a resistor with a field rating in watts (a number, a
+blank or none, and W with a prefix or none) of rule rpower
+.RI ( sch (5);
+0.5 W by default) or more is a warning unless a word of it after its
+first is that rating (18R 5W).
+.PP
+The value of a capacitor with a field dielectric is a warning unless
+it says it: of dielectric tantalum (in any case), its first word ends
+in \-T and the volts of its field rating in volts (4.7\(*mF\-T35), or
+of no such rating, in \-T and a number; of another dielectric, a word
+of it after its first is the dielectric, in any case, NP0 and C0G
+standing for each other (10nF C0G), but
+for X7R and X5R, and for NP0 and C0G of a value below 1 nF, which need
+not say it.
 .PP
 A unit is one of V, A, W, Hz, F, H, \(*W, s and m, after one of the
 prefixes p, n, \(*m, m, k, M and G or none, or one of dB, dBm and
@@ -128,8 +146,11 @@ sheet.nl: warning: C402 has 5 V across it, and no rating in volts
 sheet.nl: warning: net ch1.amp.c.1 is named by a pin, and reaches power input U401.7
 sheet.nl: warning: nets DCKLP and DCLKP are one edit apart
 sheet.nl: warning: C403 value 0.01uF: write 10nF
-sheet.nl: warning: R402 value 4k7: write 4K7
+sheet.nl: warning: R402 value 4K7: write 4.7K
 sheet.nl: warning: R403 value 4.7k\(*W: write 4.7K
+sheet.nl: warning: R404 value 18R: write 18R 5W, its rating 5 W
+sheet.nl: warning: C404 value 4.7\(*mF: write 4.7\(*mF\-T35, of a tantalum capacitor rated 35 V
+sheet.nl: warning: C405 value 1nF: write 1nF C0G, its dielectric
 sheet.nl:31: warning: note ch1: 10MHz: write 10 MHz, a blank between number and unit
 sheet.nl:9: note: untested table ti/lmh6609: U401 U402
 .fi

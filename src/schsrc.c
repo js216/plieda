@@ -956,21 +956,27 @@ static size_t class_width(struct reader *rd)
 	return 4;
 }
 
-// rule NAME VALUE: a rule of sch(5), VALUE a fraction above 0, said
-// once.
+// rule NAME VALUE: a rule of sch(5), VALUE above 0 and at most its
+// greatest (0 for none), said once.
 static void st_rule(struct reader *rd)
 {
-	static const char *const names[] = { "capderate" };
+	static const struct {
+		const char *name;
+		double most;
+	} rules[] = { { "capderate", 1 }, { "rpower", 0 } };
 	struct sch *s = rd->s;
 	double v = 0;
 	int known = 0;
 
-	for (size_t k = 0; rd->l.n == 3 && k < sizeof names / sizeof *names;
+	for (size_t k = 0; rd->l.n == 3 && k < sizeof rules / sizeof *rules;
 	     k++) {
-		known = known || !strcmp(rd->l.w[1], names[k]);
+		known = known || (!strcmp(rd->l.w[1], rules[k].name) &&
+				  number(rd->l.w[2], &v) && v > 0 &&
+				  (!rules[k].most || v <= rules[k].most));
 	}
-	if (!known || !number(rd->l.w[2], &v) || !(v > 0) || v > 1) {
-		bad(rd, "rule capderate F, F above 0 and at most 1");
+	if (!known) {
+		bad(rd, "rule capderate F, F above 0 and at most 1, or rule "
+			"rpower W, W above 0");
 		return;
 	}
 	for (size_t k = 0; k < s->nrule; k++) {

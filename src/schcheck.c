@@ -76,9 +76,9 @@ struct part {
 	// the line of its record.
 	char *type, *pins, *table, *untested;
 	int line;
-	// Its value, its field rating, unescaped, and its key name (NULL
-	// for none).
-	char *value, *rating, *name;
+	// Its value, its fields rating and dielectric, unescaped, and its
+	// key name (NULL for none).
+	char *value, *rating, *dielectric, *name;
 };
 
 // A text of the netlist: what it is (text, note GROUP, layout GROUP),
@@ -120,8 +120,8 @@ struct check {
 	size_t nvolt;
 	struct text *texts;
 	size_t ntexts;
-	// Rule capderate, sch(5).
-	double capderate;
+	// Rules capderate and rpower, sch(5).
+	double capderate, rpower;
 };
 
 // Splits a line into words at blanks, up to a #.
@@ -235,6 +235,11 @@ static void read_part(struct check *ck, char **w, size_t n)
 				free(q->rating);
 				q->rating = xstrdup(eq + 1);
 				(void)field_unput(q->rating);
+			} else if (!strncmp(v, "dielectric=",
+					    strlen("dielectric="))) {
+				free(q->dielectric);
+				q->dielectric = xstrdup(eq + 1);
+				(void)field_unput(q->dielectric);
 			}
 		} else if (!strcmp(k, "mpn") || !strcmp(k, "rating")) {
 			// Of an older netlist, a field.
@@ -380,6 +385,9 @@ static void read_netlist(struct check *ck, FILE *in)
 		} else if (n == 3 && !strcmp(w[0], "rule") &&
 			   !strcmp(w[1], "capderate")) {
 			ck->capderate = strtod(w[2], NULL);
+		} else if (n == 3 && !strcmp(w[0], "rule") &&
+			   !strcmp(w[1], "rpower")) {
+			ck->rpower = strtod(w[2], NULL);
 		} else if (n >= 3 && !strcmp(w[0], "part")) {
 			read_part(ck, w, n);
 		} else if (n >= 1 && !strcmp(w[0], "require")) {
@@ -910,21 +918,37 @@ static void check_units(const struct check *ck, const char *s, int blank,
 // The values of resistors, capacitors and inductors (parts whose
 // designators' letters are R, C, L): the unit of each (none, for a
 // resistor), and its multipliers, the least first; IEC 60062's letters
-// R K M G for a resistor, SI's prefixes for the others.
+// R K M G for a resistor, SI's prefixes for the others (no mF: a
+// capacitor's value runs on in uF); top, the index of the first
+// multiplier whose numbers may be 1000 and above.
 struct kind {
 	const char *letters, *unit;
 	const char *mult[6];
 	int power[6];
+	size_t top;
 };
 static const struct kind kinds[] = {
-	{ "R", "", { "R", "K", "M", "G", NULL }, { 0, 3, 6, 9 } },
-	{ "C", "F", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 } },
-	{ "L", "H", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 } },
+	{ "R", "", { "R", "K", "M", "G", NULL }, { 0, 3, 6, 9 }, 3 },
+	{ "C", "F", { "p", "n", MU, "", NULL }, { -12, -9, -6, 0 }, 2 },
+	{ "L", "H", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 }, 4 },
 };
 
+// The kind of part q, NULL for none of kinds.
+static const struct kind *kind_of(const struct part *q)
+{
+	size_t letters = strcspn(q->ref, "0123456789");
+
+	for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+		if (same(q->ref, letters, kinds[i].letters, 0)) {
+			return &kinds[i];
+		}
+	}
+	return NULL;
+}
+
 // Of a value's multiplier and unit, the n bytes at w, written otherwise
-// (another case, Latin u for micro, no unit, ohms), its power of ten
-// into *power; 0 if it is none of these.
+// (another case, Latin u for micro, mF, no unit, ohms), its power of
+// ten into *power; 0 if it is none of these.
 static int loose_mult(const struct kind *k, const char *w, size_t n, int *power)
 {
 	static const struct {
@@ -964,95 +988,102 @@ static int loose_mult(const struct kind *k, const char *w, size_t n, int *power)
 	return 0;
 }
 
-// Tells the value of part q if it is a resistor's, a capacitor's or an
-// inductor's and starts with a digit, but its first word is not of the
-// one form: a number, at least 1 and below 1000 (less only of the least
-// multiplier, more only of the greatest, or 0), then its multiplier and
-// unit as kinds has them, or with the letter for the point (IEC 60062,
-// 4K7); then nothing, or a mark.  Its other words are checked as
-// check_units does.
-static void check_value(const struct check *ck, const struct part *q)
-{
-	const char *v = q->value;
-	const struct kind *k = NULL;
-	size_t letters = strcspn(q->ref, "0123456789");
-	size_t num = 0;
-	size_t end = 0;
-	size_t tail = 0;
-	double x = 0;
-	int power = 0;
-	int ok = 0;
-	char what[MSG_LEN];
+// A value of a kind read: the lengths of its number, of its number and
+// multiplier and unit, and of the digits after them (of the letter for
+// the point, 4K7); the number, its power of ten, and whether it is of
+// the one form (1), another (2), or no number and unit (-1), or no
+// multiplier and unit known (0).
+struct reading {
+	size_t num, end, tail;
+	double x;
+	int power, ok;
+};
 
-	if (!v) {
+// Reads value v of kind k into *r: a number, at least 1 and below 1000
+// (less only of the least multiplier, more only from multiplier top,
+// or 0), then its multiplier and unit as kinds has them, is the one
+// form; the letter for the point (4K7) another.
+static void read_value(const struct kind *k, const char *v, struct reading *r)
+{
+	memset(r, 0, sizeof *r);
+	r->num = number_len(v);
+	r->end = r->num;
+	while (v[r->end] && word_byte(v[r->end]) &&
+	       !isdigit((unsigned char)v[r->end])) {
+		r->end++;
+	}
+	r->tail = strspn(v + r->end, "0123456789");
+	if (!r->num || word_byte(v[r->end + r->tail]) ||
+	    (r->tail && memchr(v, '.', r->num))) {
+		r->ok = -1; // Not a number and a unit: no telling what it is.
 		return;
-	}
-	xsnprintf(what, "%.400s value %.1000s", q->ref, v);
-	for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
-		if (same(q->ref, letters, kinds[i].letters, 0)) {
-			k = &kinds[i];
-		}
-	}
-	if (!k || !isdigit((unsigned char)v[0])) {
-		check_units(ck, v, 0, what, 0);
-		return;
-	}
-	num = number_len(v);
-	end = num;
-	while (v[end] && word_byte(v[end]) && !isdigit((unsigned char)v[end])) {
-		end++;
-	}
-	tail = strspn(v + end, "0123456789");
-	if (word_byte(v[end + tail]) || (tail && memchr(v, '.', num))) {
-		ok = -1; // Not a number and a unit: no telling what it is.
 	} else {
 		char buf[MSG_LEN];
 
-		xsnprintf(buf, "%.*s%s%.*s", (int)num, v, tail ? "." : "",
-			  (int)tail, v + end);
-		x = strtod(buf, NULL);
+		xsnprintf(buf, "%.*s%s%.*s", (int)r->num, v, r->tail ? "." : "",
+			  (int)r->tail, v + r->end);
+		r->x = strtod(buf, NULL);
 	}
-	for (size_t m = 0; !ok && k->mult[m]; m++) {
+	for (size_t m = 0; !r->ok && k->mult[m]; m++) {
 		size_t len = strlen(k->mult[m]) + strlen(k->unit);
 		char sym[OUT_LEN];
-
 		char sign[OUT_LEN];
 
 		(void)snprintf(sym, sizeof sym, "%s%s", k->mult[m], k->unit);
 		(void)snprintf(sign, sizeof sign, "%s%s",
 			       strcmp(k->mult[m], MU) ? k->mult[m] : MICRO,
 			       k->unit);
-		if (len && (same(v + num, end - num, sym, 0) ||
-			    same(v + num, end - num, sign, 0))) {
-			power = k->power[m];
-			ok = x == 0 || ((x >= 1 || m == 0) &&
-					(x < 1000 || !k->mult[m + 1]));
-			ok = ok ? 1 : 2;
+		if (len && (same(v + r->num, r->end - r->num, sym, 0) ||
+			    same(v + r->num, r->end - r->num, sign, 0))) {
+			r->power = k->power[m];
+			r->ok = !r->tail &&
+				(r->x == 0 || ((r->x >= 1 || m == 0) &&
+					       (r->x < 1000 || m >= k->top)));
+			r->ok = r->ok ? 1 : 2;
 		}
 	}
-	if (!ok && loose_mult(k, v + num, end - num, &power)) {
-		ok = 2;
+	if (!r->ok && loose_mult(k, v + r->num, r->end - r->num, &r->power)) {
+		r->ok = 2;
 	}
-	if (ok == 1) {
-		check_units(ck, v + end + tail, 0, what, 0);
+}
+
+// Tells the value of part q if it is a resistor's, a capacitor's or an
+// inductor's and starts with a digit, but its first word is not of the
+// one form, as read_value has it, then nothing, or a mark.  Its other
+// words are checked as check_units does.
+static void check_value(const struct check *ck, const struct part *q)
+{
+	const char *v = q->value;
+	const struct kind *k = kind_of(q);
+	struct reading r;
+	char what[MSG_LEN];
+
+	if (!v) {
 		return;
 	}
-	if (ok == 2) {
+	xsnprintf(what, "%.400s value %.1000s", q->ref, v);
+	if (!k || !isdigit((unsigned char)v[0])) {
+		check_units(ck, v, 0, what, 0);
+		return;
+	}
+	read_value(k, v, &r);
+	if (r.ok == 1) {
+		check_units(ck, v + r.end + r.tail, 0, what, 0);
+		return;
+	}
+	if (r.ok == 2) {
 		char msg[MSG_LEN];
 		size_t m = 0;
+		double x = r.x * pow(10, r.power - k->power[0]);
 
-		x *= pow(10, power - k->power[0]);
-		while (k->mult[m + 1] && x >= 1000) {
+		while (m < k->top && x >= 1000) {
 			x /= 1000;
 			m++;
 		}
-		if (k->power[m] == power && tail) {
-			xsnprintf(msg, "warning: %.1000s: write %.*s%s%s%.*s",
-				  what, (int)num, v, k->mult[m], k->unit,
-				  (int)tail, v + end);
-		} else if (k->power[m] == power) {
-			xsnprintf(msg, "warning: %.1000s: write %.*s%s%s", what,
-				  (int)num, v, k->mult[m], k->unit);
+		if (k->power[m] == r.power) {
+			xsnprintf(msg, "warning: %.1000s: write %.*s%s%.*s%s%s",
+				  what, (int)r.num, v, r.tail ? "." : "",
+				  (int)r.tail, v + r.end, k->mult[m], k->unit);
 		} else {
 			xsnprintf(msg, "warning: %.1000s: write %.6g%s%s", what,
 				  x, k->mult[m], k->unit);
@@ -1067,7 +1098,7 @@ static void check_value(const struct check *ck, const struct part *q)
 				       "R, K, M or G");
 		printf("%s: %s\n", ck->file, msg);
 	}
-	check_units(ck, v + end + tail, 0, what, 0);
+	check_units(ck, v + r.end + r.tail, 0, what, 0);
 }
 
 // Marks in pinned each net named by a pin, NAME.PIN, NAME the name of
@@ -1175,9 +1206,9 @@ static void check_names(const struct check *ck)
 	free(pinned);
 }
 
-// The voltage of a rating, a number and V with a prefix or none, into
-// *v; 0 if it is none.
-static int rating_volts(const char *r, double *v)
+// The quantity of a rating, a number, a blank or none, and unit u (V,
+// W) with a prefix or none, into *v; 0 if it is none.
+static int rating_in(const char *r, char u, double *v)
 {
 	size_t num = number_len(r);
 	size_t gap = num ? strspn(r + num, " ") : 0;
@@ -1188,7 +1219,7 @@ static int rating_volts(const char *r, double *v)
 		end++;
 	}
 	if (!num || !is_unit(r + num + gap, end - num - gap, 0, unit) ||
-	    unit[strlen(unit) - 1] != 'V') {
+	    unit[strlen(unit) - 1] != u) {
 		return 0;
 	}
 	*v = strtod(r, NULL);
@@ -1256,7 +1287,7 @@ static void check_ratings(struct check *ck)
 		if (!known || !(across > 0)) {
 			continue;
 		}
-		if (!q->rating || !rating_volts(q->rating, &rated)) {
+		if (!q->rating || !rating_in(q->rating, 'V', &rated)) {
 			if (q->listed) {
 				xsnprintf(msg,
 					  "%.400s has %g V across it, and no "
@@ -1274,11 +1305,152 @@ static void check_ratings(struct check *ck)
 	}
 }
 
+// Of value v, the length of its first word into *first, and its words
+// after it but those that are a rating in watts into rest (a blank
+// before each), of MSG_LEN bytes; whether one of those is a rating of
+// want watts.
+static int power_words(const char *v, double want, size_t *first, char *rest)
+{
+	const char *s = v + strcspn(v, " \t");
+	int has = 0;
+
+	*first = (size_t)(s - v);
+	rest[0] = 0;
+	while (*(s += strspn(s, " \t"))) {
+		size_t n = strcspn(s, " \t");
+		char word[MSG_LEN];
+		double w = 0;
+
+		xsnprintf(word, "%.*s", (int)n, s);
+		if (rating_in(word, 'W', &w)) {
+			has = has || fabs(w - want) <= 1e-9 * want;
+		} else if (strlen(rest) + n + 2 < MSG_LEN) {
+			(void)strcat(rest, " ");
+			(void)strncat(rest, s, n);
+		}
+		s += n;
+	}
+	return has;
+}
+
+// Tells the value of a resistor (a part whose designator's letters are
+// R) rated rule rpower or more in watts (field rating) if no word of it
+// after its first is its rating.
+static void check_power(const struct check *ck, const struct part *q)
+{
+	const struct kind *k = kind_of(q);
+	double rated = 0;
+	size_t first = 0;
+	char rest[MSG_LEN];
+	char msg[MSG_LEN];
+
+	if (!q->value || !k || strcmp(k->letters, "R") != 0 || !q->rating ||
+	    !rating_in(q->rating, 'W', &rated) || rated < ck->rpower ||
+	    power_words(q->value, rated, &first, rest)) {
+		return;
+	}
+	xsnprintf(msg,
+		  "warning: %.400s value %.1000s: write %.*s %gW%s, its "
+		  "rating %.400s",
+		  q->ref, q->value, (int)first, q->value, rated, rest,
+		  q->rating);
+	printf("%s: %s\n", ck->file, msg);
+}
+
+// Whether the n bytes at d are NP0 or C0G, one dielectric, in any case.
+static int class1(const char *d, size_t n)
+{
+	return same(d, n, "NP0", 1) || same(d, n, "C0G", 1);
+}
+
+// Tells the value of a capacitor (a part whose designator's letters are
+// C) of field dielectric if it does not say it: of tantalum, its first
+// word ending in -T and its rating in volts (field rating; any number
+// if it has none); of another, a word after its first the dielectric
+// (NP0 or C0G for either), but of X7R or X5R, or of NP0 or C0G below
+// 1 nF.
+static void check_dielectric(const struct check *ck, const struct part *q)
+{
+	const struct kind *k = kind_of(q);
+	const char *v = q->value;
+	const char *d = q->dielectric;
+	char what[MSG_LEN];
+	char msg[MSG_LEN];
+	size_t first = 0;
+
+	if (!v || !d || !k || strcmp(k->letters, "C") != 0) {
+		return;
+	}
+	first = strcspn(v, " \t");
+	xsnprintf(what, "%.400s value %.1000s", q->ref, v);
+	if (same(d, strlen(d), "tantalum", 1)) {
+		double rated = 0;
+		int known = q->rating && rating_in(q->rating, 'V', &rated);
+		const char *t = NULL;
+		size_t base = first;
+		char want[OUT_LEN];
+
+		for (size_t i = 0; i + 1 < first; i++) {
+			if (v[i] == '-' && v[i + 1] == 'T') {
+				t = v + i;
+				base = i;
+			}
+		}
+		(void)snprintf(want, sizeof want, "-T%g", rated);
+		if (t && known && same(t, first - base, want, 0)) {
+			return;
+		}
+		if (t && !known && number_len(t + 2) > 0 &&
+		    base + 2 + number_len(t + 2) == first) {
+			return;
+		}
+		if (known) {
+			xsnprintf(msg,
+				  "warning: %.1000s: write %.*s%s%s, of a "
+				  "tantalum capacitor rated %.400s",
+				  what, (int)base, v, want, v + first,
+				  q->rating);
+		} else {
+			xsnprintf(msg,
+				  "warning: %.1000s: write %.*s-T and its "
+				  "rating in volts, of a tantalum capacitor",
+				  what, (int)base, v);
+		}
+		printf("%s: %s\n", ck->file, msg);
+		return;
+	}
+	if (same(d, strlen(d), "X7R", 1) || same(d, strlen(d), "X5R", 1)) {
+		return;
+	}
+	if (class1(d, strlen(d))) {
+		struct reading r;
+
+		read_value(k, v, &r);
+		if (r.ok > 0 && r.x * pow(10, r.power + 9) < 1 - 1e-9) {
+			return;
+		}
+	}
+	for (const char *s = v + first; *(s += strspn(s, " \t"));) {
+		size_t n = strcspn(s, " \t");
+
+		if (same(s, n, d, 1) ||
+		    (class1(d, strlen(d)) && class1(s, n))) {
+			return;
+		}
+		s += n;
+	}
+	xsnprintf(msg, "warning: %.1000s: write %.*s %.100s%s, its dielectric",
+		  what, (int)first, v, d, v + first);
+	printf("%s: %s\n", ck->file, msg);
+}
+
 // Tells what the values and texts write otherwise than as they should.
 static void check_texts(const struct check *ck)
 {
 	for (size_t i = 0; i < ck->nparts; i++) {
 		check_value(ck, &ck->parts[i]);
+		check_power(ck, &ck->parts[i]);
+		check_dielectric(ck, &ck->parts[i]);
 	}
 	for (size_t i = 0; i < ck->ntexts; i++) {
 		check_units(ck, ck->texts[i].text, 1, ck->texts[i].what,
@@ -1288,7 +1460,7 @@ static void check_texts(const struct check *ck)
 
 int main(int argc, char **argv)
 {
-	struct check ck = { .file = "stdin", .capderate = 1 };
+	struct check ck = { .file = "stdin", .capderate = 1, .rpower = 0.5 };
 
 	if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
 		(void)fprintf(stderr, "usage: schcheck [FILE.nl]\n");
@@ -1324,6 +1496,7 @@ int main(int argc, char **argv)
 		free(ck.parts[i].types);
 		free(ck.parts[i].value);
 		free(ck.parts[i].rating);
+		free(ck.parts[i].dielectric);
 		free(ck.parts[i].name);
 		for (size_t f = 0; f < ck.parts[i].nfields; f++) {
 			free(ck.parts[i].fields[f]);
