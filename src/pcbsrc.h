@@ -129,6 +129,7 @@ struct pcb_part {
 	size_t nmpn;
 	size_t seq; // Its place among the part records of the netlist.
 	int dnp, nobom;
+	int hotvias; // Its netlist key hotvias, the vias of a hot pad; 0 none.
 	struct fp *fp;
 	double x, y;
 	int rot, bottom, placed, line;

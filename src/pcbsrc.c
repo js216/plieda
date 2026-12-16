@@ -837,6 +837,11 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 				pcb_fault(b, path, at, "a bad footprint %s",
 					  w[i + 1]);
 			}
+		} else if (!strcmp(w[i], "hotvias")) {
+			if (!hot_vias(w[i + 1], &q.hotvias)) {
+				pcb_fault(b, path, at, "a bad hotvias %s",
+					  w[i + 1]);
+			}
 		} else if (mpn_word(w[i]) >= 0) {
 			if (!mpn_take(&q, w[i], w[i + 1])) {
 				pcb_fault(b, path, at, "a bad %s %s", w[i],

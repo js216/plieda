@@ -97,7 +97,8 @@ fiducials 3     the fewest fiducials the board has
 conngap 1.0     the courtyard of a part on the surface to that
                 of a through-hole connector of its side
 hotpitch 1.2    the side of the square of a hot pad's area
-                that needs a via under it
+                that needs a via under it, of a part of no
+                hotvias, sch(5)
 .fi
 .RE
 .PP
@@ -195,9 +196,12 @@ overlap statement names the two.
 .PP
 The largest pad (not a hole) of a pin a hot record names
 .RI ( pcbfp (5))
-has a via under it for each whole square of rule hotpitch in its area,
-and at least one: a via of its net, or a plated hole of its pin or its
-net, whose middle lies in the pad.
+has as many vias under it as the netlist's hotvias key of its part
+.RI ( sch (5)),
+or, of a part of none, one for each whole square of rule hotpitch in
+its area, and at least one: a via of its net, or a plated hole of its
+pin or its net, whose middle lies in the pad.
+A part of hotvias whose footprint has no hot pad is a fault.
 .PP
 A part is polarized where two of its pads are of pins that may not
 trade (that the netlist's swap key does not hold both of).

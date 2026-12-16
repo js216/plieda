@@ -49,7 +49,8 @@
 //   than rule fidedge, fewer fiducials than rule fiducials
 //   (fiducials); a courtyard of a part on the surface nearer that of a
 //   through-hole connector than rule conngap
-//   (connectors); a hot pad with too few vias under it (hot_pads); a
+//   (connectors); a hot pad with too few vias under it, a part of
+//   hotvias of no hot pad (hot_pads); a
 //   polarized part whose footprint's silkscreen marks no way round
 //   (polarity);
 //   silkscreen narrower than rule silkwidth, text lower than rule
@@ -3398,10 +3399,12 @@ static double pad_area(const struct fp_pad *a)
 	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 : a->w * a->h;
 }
 
-// Tells each hot pin (pcbfp(5)) whose largest pad (not a hole) has
-// fewer vias under it, vias of its net and plated holes of its pin or
-// net whose middle lies in the pad, than one for each whole square of
-// rule hotpitch in its area, and at least one.
+// Tells each part of hotvias (sch(5)) whose footprint has no hot pad,
+// and each hot pin (pcbfp(5)) whose largest pad (not a hole) has fewer
+// vias under it, vias of its net and plated holes of its pin or net
+// whose middle lies in the pad, than its part's hotvias, or, of a part
+// of none, than one for each whole square of rule hotpitch in its area,
+// and at least one.
 static void hot_pads(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -3411,7 +3414,17 @@ static void hot_pads(struct check *ck)
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 		const struct fp *f = p->fp;
+		int hot = 0;
 
+		for (size_t k = 0; f && k < f->npad; k++) {
+			hot |= f->pad[k].hot;
+		}
+		if (f && p->hotvias && !hot) {
+			fault(ck, p->line, p->x, p->y,
+			      "%s (%s) has hotvias %d, but its footprint %s has "
+			      "no hot pad (sch(5))",
+			      p->name, pcb_ref(p), p->hotvias, p->fpname);
+		}
 		for (size_t k = 0; p->placed && k < f->npad; k++) {
 			const struct fp_pad *a = &f->pad[k];
 			const struct item *x = &ck->it[ck->padbase[q] + k];
@@ -3431,7 +3444,9 @@ static void hot_pads(struct check *ck)
 			if (!largest) {
 				continue;
 			}
-			if (sq > 0 && area / sq >= 2) {
+			if (p->hotvias) {
+				need = (size_t)p->hotvias;
+			} else if (sq > 0 && area / sq >= 2) {
 				need = (size_t)floor((area / sq) + SLACK);
 			}
 			for (size_t i = 0; i < ck->nit; i++) {
@@ -3449,7 +3464,14 @@ static void hot_pads(struct check *ck)
 					has++;
 				}
 			}
-			if (has < need) {
+			if (has < need && p->hotvias) {
+				fault(ck, p->line, (x->ax + x->bx) / 2,
+				      (x->ay + x->by) / 2,
+				      "hot %s has %zu via%s under it, under the "
+				      "%zu of its part's hotvias (sch(5))",
+				      item_name(ck, ck->padbase[q] + k, nm),
+				      has, has == 1 ? "" : "s", need);
+			} else if (has < need) {
 				fault(ck, p->line, (x->ax + x->bx) / 2,
 				      (x->ay + x->by) / 2,
 				      "hot %s has %zu via%s under it, under the "
