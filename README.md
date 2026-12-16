@@ -49,3 +49,9 @@ The manual starts at plieda(7), `man/man7/plieda.7`.
    except the last group we worked on. It executes the group. Then, the
    foreground agent checks if the remedy works. If not, it finds a better remedy
    and tests, until we have a proven-working remedy.
+
+### Testing
+
+PliEDA does not have any persistent tests. The programs are constantly being
+changed and tests slow it down. This is a research project, not a production EDA
+tool.

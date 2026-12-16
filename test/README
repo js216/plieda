@@ -1,3 +1,0 @@
-Dear agent: please do not make any persistent tests for pliEDA. The programs are
-constantly being changed and tests slow it down. This is a research project, not
-a production EDA tool.
