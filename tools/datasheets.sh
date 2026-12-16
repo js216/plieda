@@ -4,9 +4,10 @@
 # Copyright (c) 2026 Jakob Kastelic
 #
 # usage: sh datasheets.sh NETLIST [DIR]
-# A fault for each file an mpn's datasheet (one) or errata (a list, by
-# commas) names that is not in DIR (default datasheets), but none for
-# datasheet none, and a note for each PDF in DIR no mpn names.
+# A fault for each mpn (but mpn none) that names no datasheet, a file
+# or none, and for each file an mpn's datasheet (one) or errata (a
+# list, by commas) names that is not in DIR (default datasheets); a
+# note for each PDF in DIR no mpn names.
 nl=${1:?usage: sh datasheets.sh NETLIST [DIR]}
 dir=${2:-datasheets}
 [ -r "$nl" ] || { echo "$nl: cannot read the netlist" >&2; exit 1; }
@@ -31,12 +32,20 @@ function hex(h,  n, i) {
 				   tolower(substr(h, i, 1))) - 1
 	return n
 }
+function owed() {
+	if (m != "" && m != "none" && !had)
+		print FNR "\t" ref "\t" m "\tnone\t"
+}
 $1 == "part" {
 	m = ""
+	ref = $2
 	for (i = 4; i < NF; i += 2)
 		if ($i == "mpn") {
+			owed()
 			m = unescape($(i + 1))
+			had = 0
 		} else if ($i == "datasheet") {
+			had = 1
 			print FNR "\t" $2 "\t" m "\tdatasheet\t" \
 			    unescape($(i + 1))
 		} else if ($i == "errata") {
@@ -45,10 +54,17 @@ $1 == "part" {
 				print FNR "\t" $2 "\t" m "\terrata\t" \
 				    unescape(f[j])
 		}
+	owed()
 }' "$nl")
 s=0
 tab=$(printf '\t')
 while IFS=$tab read -r line ref mpn kind file; do
+	if [ "$kind" = none ]; then
+		echo "$nl:$line: part $ref, mpn $mpn, names no datasheet" \
+			"(a file or none)"
+		s=1
+		continue
+	fi
 	[ -n "$file" ] && [ "$file" != none ] || continue
 	if [ ! -f "$dir/$file" ]; then
 		echo "$nl:$line: part $ref, mpn $mpn, names $kind" \
