@@ -120,7 +120,9 @@ the bottom (ROT the part's).
 bom no leaves the footprint's parts off the bill of materials, cpl no
 off the placement list, which needs no assembly record of it (bare
 copper such as a test point).
-Footprints are looked up in footprints/ by the board source, then the
+A part's footprint is named in the schematic,
+.IR sch (5),
+and looked up in footprints/ beside the board source, then the
 libraries.
 The status record says whether the footprint is proven on a board
 built and working, as
@@ -212,4 +214,4 @@ bom no
 cpl no
 .fi
 .SH SEE ALSO
-pcb(5), pcbcheck(1), schsym(5)
+pcb(5), sch(5), pcbcheck(1), schsym(5)

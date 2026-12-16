@@ -808,6 +808,12 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 				pcb_fault(b, path, at, "a bad value %s",
 					  w[i + 1]);
 			}
+		} else if (!strcmp(w[i], "footprint")) {
+			set_word(&q.fpname, w[i + 1]);
+			if (!field_unput(q.fpname)) {
+				pcb_fault(b, path, at, "a bad footprint %s",
+					  w[i + 1]);
+			}
 		} else if (!strcmp(w[i], "mpn") || !strcmp(w[i], "rating")) {
 			add_field(&q, pcb_strdup(w[i]), pcb_strdup(w[i + 1]));
 		} else if (!strcmp(w[i], "field")) {
@@ -1314,17 +1320,26 @@ static void st_class(struct pcb *b, const struct stmt *st)
 	c->line = st->line;
 }
 
+// part NAME X Y [rot R] [bottom] [solid] [overedge], of the footprint
+// the netlist gives the part.
 static void st_part(struct pcb *b, const struct stmt *st)
 {
-	long q = st->n >= BOX_WORDS ? part_named(b, st->w[1]) : -1;
+	long q = st->n >= 4 ? part_named(b, st->w[1]) : -1;
 	struct pcb_part *p = NULL;
 	double v[2];
-	int i = BOX_WORDS;
+	int i = 4;
 
-	if (st->n < BOX_WORDS || !numbers(st->w + 3, 2, v)) {
-		bad(b, st,
-		    "part NAME FOOTPRINT X Y [rot R] [bottom] [solid] "
-		    "[overedge]");
+	// Of the old form, part NAME FOOTPRINT X Y: no word of the new
+	// is a number after Y.
+	if (st->n >= BOX_WORDS && numbers(st->w + 3, 2, v)) {
+		pcb_fault(b, NULL, st->line,
+			  "part %s: its footprint %s is named in the schematic "
+			  "(sch(5)), not here",
+			  st->w[1], st->w[2]);
+		return;
+	}
+	if (st->n < 4 || !numbers(st->w + 2, 2, v)) {
+		bad(b, st, "part NAME X Y [rot R] [bottom] [solid] [overedge]");
 		return;
 	}
 	if (q < 0) {
@@ -1353,7 +1368,13 @@ static void st_part(struct pcb *b, const struct stmt *st)
 		}
 	}
 	rest(b, st, i);
-	p->fp = footprint(b, st->w[2], st->line);
+	if (!p->fpname) {
+		pcb_fault(b, NULL, st->line,
+			  "part %s (%s): no footprint in the netlist (sch(5))",
+			  p->name, pcb_ref(p));
+		return;
+	}
+	p->fp = footprint(b, p->fpname, st->line);
 	p->placed = p->fp != NULL;
 }
 
@@ -1940,6 +1961,7 @@ static void free_part(struct pcb_part *q)
 	free(q->ref);
 	free(q->type);
 	free(q->value);
+	free(q->fpname);
 	free(q->untested);
 	for (size_t k = 0; k < 2 * q->nfield; k++) {
 		free(q->field[k]);

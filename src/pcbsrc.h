@@ -111,12 +111,13 @@ struct fp {
 };
 
 // A part of the netlist: its name (fp.power.r), designator, type,
-// value and fields, by name and value in turn; and, once a part statement places it, its footprint, place
-// and the statement's line, and the place of its designator (refmode:
+// value, the name of its footprint (NULL for none) and fields, by name
+// and value in turn; and, once a part statement places it, its
+// footprint, place and the statement's line, and the place of its designator (refmode:
 // 0 by rule, 1 as a ref statement says, 2 left off; refside 0 the
 // part's side, 1 the top, 2 the bottom).
 struct pcb_part {
-	char *name, *ref, *type, *value;
+	char *name, *ref, *type, *value, *fpname;
 	char *untested; // Its netlist key untested, or NULL.
 	char **field;
 	size_t nfield;

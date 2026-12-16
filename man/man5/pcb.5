@@ -24,7 +24,7 @@ rule NAME VALUE
 rule via DIA DRILL
 class CLASS clearance D
 decap CAP.PIN PIN L
-part PART FOOTPRINT X Y [rot R] [bottom] [solid] [overedge]
+part PART X Y [rot R] [bottom] [solid] [overedge]
 ref PART X Y [size H] [rot R] [top|bottom]
 ref PART off
 track NET LAYER X Y X Y... [width W]
@@ -147,9 +147,11 @@ pad on a net that has a plane and the other on a net that has none is
 joined at the first by no track wider than the widest at the other.
 .SS Parts
 part puts the part of the netlist named PART (its name, as
-fp.power.r) on the board with the origin of FOOTPRINT at X Y.
+fp.power.r) on the board with the origin of its footprint at X Y.
 Every part of the netlist but those of board no needs one.
-FOOTPRINT is a file of
+The footprint is the part's in the netlist, as the schematic names it
+.RI ( sch (5)),
+a file of
 .IR pcbfp (5)
 in footprints/ beside the source, else in each library given by
 .B \-L
@@ -283,14 +285,18 @@ faults ink that comes so near.
 and every program reading the source tell a fault of the source on
 stderr as FILE:LINE: and its words: a statement it cannot read, a word
 it does not know, a part, net, layer or footprint not found, a part
-placed twice or not at all.
+placed twice or not at all, a part statement naming a footprint (the
+schematic names it,
+.IR sch (5)),
+a part placed whose netlist record names no footprint.
 The faults of the board itself, from a short to ink on a pad, are
 .IR pcbcheck (1)'s ,
 each at the line of the statement that made what is at fault.
 .SH EXAMPLES
 A 5 V regulator, 7 to 20 V in at a two-pin header on the left, out at
 one on the right, all parts on the top, both layers a ground pour.
-The footprints are those whose pin 1 is at their origin:
+The footprints, as its schematic names them, are those whose pin 1 is
+at their origin:
 dpak's input pad 1 at 0 0, its output pad 3 at 4.57 0 and its tab,
 pad 2, at 2.285 5.88; c0603's pads 1.55 apart, r0603's 1.65, led0805's
 1.875 along x; hdr2's holes 2.54 apart along x, turned 90 here to run
@@ -300,15 +306,15 @@ up; hole_440 a 5.72 mm land with a 6.4 mm keep-out.
 netlist reg5.nl
 board 0 0 30 22
 
-part reg5.in.j hdr2 4.5 9 rot 90
-part reg5.in.c c0603 8.5 3
-part reg5.reg.u dpak 12 6 solid
-part reg5.out.c c0603 19.5 3
-part reg5.out.j hdr2 26 9 rot 90
-part reg5.led.r r0603 20.15 17
-part reg5.led.d led0805 24 17
-part reg5.mount.h1 hole_440 4 18.5 solid
-part reg5.mount.h2 hole_440 26 3.5 solid
+part reg5.in.j 4.5 9 rot 90
+part reg5.in.c 8.5 3
+part reg5.reg.u 12 6 solid
+part reg5.out.c 19.5 3
+part reg5.out.j 26 9 rot 90
+part reg5.led.r 20.15 17
+part reg5.led.d 24 17
+part reg5.mount.h1 4 18.5 solid
+part reg5.mount.h2 26 3.5 solid
 ref reg5.mount.h1 8.2 18.5
 ref reg5.mount.h2 22 1.2
 
@@ -336,5 +342,5 @@ The ground pads of the capacitors, the LED and the headers join the
 top pour by spokes, the tab and the screw holes whole; the vias stitch
 the two pours together.
 .SH SEE ALSO
-pcbfp(5), netlist(5), pcbcheck(1), pcbgerber(1), pcbvec(1),
+pcbfp(5), sch(5), netlist(5), pcbcheck(1), pcbgerber(1), pcbvec(1),
 pcbview(1), pcbbom(1), pcbcpl(1)
