@@ -61,6 +61,11 @@ struct pnr {
 	size_t *placed; // The parts pnr placed, in turn.
 	size_t nplaced;
 	size_t ntrack0, nvia0; // The board's own tracks and vias.
+	// The groups of -g; with any, whether each part is in one, and
+	// whether each net has a pin of such a part (else NULL: all).
+	char **group;
+	size_t ngroup;
+	uint8_t *partin, *netin;
 	long budget; // Search steps left.
 	long steps; // Search steps taken.
 	int failed;

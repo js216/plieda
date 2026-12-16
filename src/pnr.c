@@ -2,7 +2,7 @@
 // pnr.c -- Place the unplaced parts of a board and join its open nets
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pnr [-h hints] [-o out.pcb] [-L lib]... board.pcb
+// Usage: pnr [-h hints] [-o out.pcb] [-L lib]... [-g group]... board.pcb
 //
 // Reads the board source (pcb(5)) with the parts no part statement
 // places left unplaced, and the hints (pnrhint(5)); runs pcbcheck on the
@@ -13,7 +13,9 @@
 // and then its part, via and track lines to a file beside it, runs
 // pcbcheck on that, and renames it over the source (or -o) if it passes,
 // else to the name with .fail before .pcb.  All or nothing: a part not
-// placed or a connection not made fails the run too.
+// placed or a connection not made fails the run too.  With -g, only
+// the parts of the groups are placed and only their nets joined, and
+// the check after leaves out what lies outside them.
 
 #include "pnr.h"
 #include <ctype.h>
@@ -35,6 +37,7 @@
 #define PLACE_MORE 0.5 // Rings searched past the first that fits, mm.
 #define PLACE_FAR 30.0 // The farthest a part is placed from its anchor, mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
+#define INK_NEAR 2.0 // Ink farther than this from a courtyard, mm, clears it.
 
 static void pnr_say(const char *fmt, ...)
 {
@@ -129,9 +132,8 @@ static long part_named(const struct pcb *b, const char *name)
 	return -1;
 }
 
-// Resolves pin word w of hint h; whether it is a pin of the netlist.
-static int pin_word(struct pnr *p, struct pnr_hint *h, const char *w,
-		    struct pnr_pin *k)
+// Finds pin w (PART.PIN) of the netlist into *k; whether there is one.
+static int pin_named(const struct pcb *b, const char *w, struct pnr_pin *k)
 {
 	const char *dot = strrchr(w, '.');
 	char *name = pcb_strdup(w);
@@ -139,17 +141,27 @@ static int pin_word(struct pnr *p, struct pnr_hint *h, const char *w,
 
 	if (dot) {
 		name[dot - w] = 0;
-		q = part_named(&p->b, name);
+		q = part_named(b, name);
 	}
 	free(name);
-	for (size_t i = 0;
-	     q >= 0 && p->b.part[q].fp && i < p->b.part[q].fp->npad; i++) {
-		if (!strcmp(p->b.part[q].fp->pad[i].name, dot + 1)) {
+	for (size_t i = 0; q >= 0 && b->part[q].fp && i < b->part[q].fp->npad;
+	     i++) {
+		if (!strcmp(b->part[q].fp->pad[i].name, dot + 1)) {
 			k->part = (size_t)q;
 			k->pad = i;
-			k->net = pcb_net_of(&p->b, (size_t)q, i);
+			k->net = pcb_net_of(b, (size_t)q, i);
 			return 1;
 		}
+	}
+	return 0;
+}
+
+// Resolves pin word w of hint h; whether it is a pin of the netlist.
+static int pin_word(struct pnr *p, struct pnr_hint *h, const char *w,
+		    struct pnr_pin *k)
+{
+	if (pin_named(&p->b, w, k)) {
+		return 1;
 	}
 	hint_fault(p, h->line, "%s: no pin %s of the netlist", h->w[0], w);
 	return 0;
@@ -374,8 +386,9 @@ int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
 // ---- pcbcheck
 
 // Runs pcbcheck -k on file, its lines into *out (their number
-// returned), stdout and stderr; whether it passed into *ok.
-static size_t check(const struct pnr *p, const char *file, char ***out, int *ok)
+// returned), stdout and stderr; its exit status into *st (-1 if it did
+// not exit).
+static size_t check(const struct pnr *p, const char *file, char ***out, int *st)
 {
 	int fd[2];
 	pid_t pid = 0;
@@ -386,7 +399,7 @@ static size_t check(const struct pnr *p, const char *file, char ***out, int *ok)
 	FILE *in = NULL;
 	char *buf = NULL;
 	size_t cap = 0;
-	int st = 0;
+	int ws = 0;
 
 	if (slash) {
 		size_t len = (size_t)(slash - p->self) + sizeof "/pcbcheck";
@@ -443,8 +456,8 @@ static size_t check(const struct pnr *p, const char *file, char ***out, int *ok)
 	if (in) {
 		(void)fclose(in);
 	}
-	(void)waitpid(pid, &st, 0);
-	*ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	(void)waitpid(pid, &ws, 0);
+	*st = WIFEXITED(ws) ? WEXITSTATUS(ws) : -1;
 	for (size_t i = 0; argv[i]; i++) {
 		free(argv[i]);
 	}
@@ -479,6 +492,99 @@ static void free_lines(char **l, size_t n)
 		free(l[i]);
 	}
 	free((void *)l);
+}
+
+// Whether fault line of file is the run's to answer for: with -g, not
+// a part not placed outside the groups, nor a net in pieces or a
+// decoupling capacitor too far whose pad named first is of a net with
+// no pin in them; else every fault.
+static int is_ours(const struct pnr *p, const char *line, const char *file)
+{
+	int unplaced = !strncmp(line, "unplaced ", 9);
+	const char *s = NULL;
+	char *name = NULL;
+	size_t n = 0;
+	int ours = 1;
+
+	if (!is_fault(line)) {
+		return 0;
+	}
+	if (!p->partin || (!unplaced && strncmp(line, "pieces ", 7) != 0 &&
+			   strncmp(line, "decap ", 6) != 0)) {
+		return 1;
+	}
+	s = strstr(after_file(line, file), ": ");
+	if (!s || (!unplaced && strncmp(s + 2, "pad ", 4) != 0)) {
+		return 1;
+	}
+	s += unplaced ? 2 : 6;
+	n = strcspn(s, " ");
+	name = pcb_alloc(n + 1);
+	memcpy(name, s, n);
+	name[n] = 0;
+	if (unplaced) {
+		long q = part_named(&p->b, name);
+
+		ours = q < 0 || p->partin[q];
+	} else {
+		struct pnr_pin k;
+
+		ours = !pin_named(&p->b, name, &k) || k.net < 0 ||
+		       p->netin[k.net];
+	}
+	free(name);
+	return ours;
+}
+
+// Whether part name is in group g: g itself or g and a dot before more.
+static int in_group(const char *name, const char *g)
+{
+	size_t n = strlen(g);
+
+	return !strncmp(name, g, n) && (name[n] == 0 || name[n] == '.');
+}
+
+// Marks the parts of the groups of -g and the nets with a pin of one;
+// whether each group has a part.
+static int scope(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	int ok = 1;
+
+	if (!p->ngroup) {
+		return 1;
+	}
+	p->partin = pcb_alloc(b->npart + 1);
+	p->netin = pcb_alloc(b->nnet + 1);
+	memset(p->partin, 0, b->npart + 1);
+	memset(p->netin, 0, b->nnet + 1);
+	for (size_t g = 0; g < p->ngroup; g++) {
+		int any = 0;
+
+		for (size_t q = 0; q < b->npart; q++) {
+			if (in_group(b->part[q].name, p->group[g])) {
+				p->partin[q] = 1;
+				any = 1;
+			}
+		}
+		if (!any) {
+			pnr_say("%s: no part of the netlist in group %s",
+				p->src, p->group[g]);
+			ok = 0;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		for (size_t k = 0;
+		     p->partin[q] && b->part[q].fp && k < b->part[q].fp->npad;
+		     k++) {
+			int t = pcb_net_of(b, q, k);
+
+			if (t >= 0) {
+				p->netin[t] = 1;
+			}
+		}
+	}
+	return ok;
 }
 
 // ---- Placing
@@ -552,18 +658,62 @@ static double place_cost(const struct pnr *p, size_t q,
 	return cost;
 }
 
+// Whether the ink of placed part q and its mask openings clear the ink
+// of the others: its openings by rule silkgap, its own ink their
+// designators.
+static int ink_fits(const struct pnr *p, size_t q, const struct pcb_strokes *ss)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_part *pt = &b->part[q];
+	double c[4];
+	int ok = 1;
+
+	pcb_court(pt, c);
+	for (size_t i = 0; ok && i < ss->n; i++) {
+		const struct pcb_stroke *s = &ss->s[i];
+		const double a0[2] = { s->x0, s->y0 };
+		const double a1[2] = { s->x1, s->y1 };
+		double at[2];
+
+		if (s->part == q || pcb_seg_box(a0, a1, c, at) > INK_NEAR) {
+			continue;
+		}
+		for (size_t k = 0; ok && k < pt->fp->npad; k++) {
+			struct pcb_end e = { q, k };
+			double m[4];
+
+			if (pcb_opening(b, e, s->bottom, m)) {
+				ok = pcb_seg_box(a0, a1, m, at) >=
+				     (s->w / 2) + b->silkgap;
+			}
+		}
+		for (size_t j = 0; s->ref && ok && j < ss->n; j++) {
+			const struct pcb_stroke *t = &ss->s[j];
+			const double c0[2] = { t->x0, t->y0 };
+			const double c1[2] = { t->x1, t->y1 };
+
+			if (t->part == q && !t->ref && t->bottom == s->bottom) {
+				ok = pcb_seg_seg(a0, a1, c0, c1, at) >=
+				     ((s->w + t->w) / 2) + INK;
+			}
+		}
+	}
+	return ok;
+}
+
 // Whether the designator of placed part q, by rule, clears the other
-// ink of its side, the mask openings there, and the edge.
+// ink of its side, the mask openings there, and the edge; and the ink
+// and openings of q the ink of the others (ink_fits).
 static int ref_fits(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
 	struct pcb_strokes ss = pcb_silk(b);
 	double box[4];
-	int ok = 1;
+	int ok = ink_fits(p, q, &ss);
 
-	if (!pcb_ref_box(&ss, q, box)) {
+	if (!ok || !pcb_ref_box(&ss, q, box)) {
 		pcb_free_silk(&ss);
-		return 1;
+		return ok;
 	}
 	ok = box[0] >= b->board[0] && box[1] >= b->board[1] &&
 	     box[2] <= b->board[2] && box[3] <= b->board[3];
@@ -812,7 +962,8 @@ static void place(struct pnr *p)
 
 		for (size_t i = 0; i < b->npart; i++) {
 			if (b->part[i].placed || !b->part[i].fp ||
-			    b->part[i].line < 0) {
+			    b->part[i].line < 0 ||
+			    (p->partin && !p->partin[i])) {
 				continue;
 			}
 			if (q == b->npart || by_place(p, i, q) < 0) {
@@ -1285,7 +1436,6 @@ static int write_result(const struct pnr *p, FILE *f)
 
 		(void)fputs("part", f);
 		put_word(f, q->name);
-		put_word(f, q->fp->name);
 		put_num(f, q->x);
 		put_num(f, q->y);
 		if (q->rot) {
@@ -1407,10 +1557,11 @@ static char *dir_of(const char *path)
 	return d;
 }
 
-// Prints the faults of the result, those the source had marked (before
-// pnr), with name for the temporary file's; returns how many.
-static size_t tell(char **l, size_t n, const char *tmp, const char *name,
-		   char **before, size_t nb, const char *src)
+// Prints the faults of the result the run answers for, those the
+// source had marked (before pnr), with name for the temporary file's;
+// returns how many.
+static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
+		   const char *name, char **before, size_t nb)
 {
 	size_t faults = 0;
 
@@ -1418,13 +1569,13 @@ static size_t tell(char **l, size_t n, const char *tmp, const char *name,
 		const char *rest = after_file(l[i], tmp);
 		int old = 0;
 
-		if (!is_fault(l[i])) {
+		if (!is_ours(p, l[i], tmp)) {
 			continue;
 		}
 		faults++;
 		for (size_t k = 0; k < nb && !old; k++) {
 			old = is_fault(before[k]) &&
-			      !strcmp(after_file(before[k], src), rest);
+			      !strcmp(after_file(before[k], p->src), rest);
 		}
 		printf("%s%s%s\n", name, rest, old ? " (before pnr)" : "");
 	}
@@ -1434,12 +1585,14 @@ static size_t tell(char **l, size_t n, const char *tmp, const char *name,
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pnr [-h hints] [-o out.pcb] [-L lib]... board.pcb";
+		"usage: pnr [-h hints] [-o out.pcb] [-L lib]... [-g group]... "
+		"board.pcb";
 	struct pnr p;
 	int given = 0;
 	int i = 1;
 	char **before = NULL;
 	size_t nb = 0;
+	int st = 0;
 	int ok = 0;
 	char *dir = NULL;
 	char *tmp = NULL;
@@ -1463,6 +1616,10 @@ int main(int argc, char **argv)
 						  sizeof *p.lib);
 			p.lib[p.nlib++] = argv[++i];
 			pcb_add_lib(&p.b, argv[i]);
+		} else if (!strcmp(argv[i], "-g") && i + 1 < argc) {
+			p.group = (char **)pcb_grow((void *)p.group, p.ngroup,
+						    sizeof *p.group);
+			p.group[p.ngroup++] = argv[++i];
 		} else {
 			pcb_die("%s", usage);
 		}
@@ -1506,8 +1663,12 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 	resolve(&p);
+	if (!scope(&p)) {
+		p.failed = 1;
+	}
 	for (size_t q = 0; q < p.b.npart; q++) {
-		if (!p.b.part[q].placed && !p.b.part[q].fp) {
+		if (!p.b.part[q].placed && !p.b.part[q].fp &&
+		    (!p.partin || p.partin[q])) {
 			pnr_say("%s (%s): no footprint to place it with",
 				p.b.part[q].name, pcb_ref(&p.b.part[q]));
 			p.failed = 1;
@@ -1517,7 +1678,7 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 	// The check before: faults pnr cannot mend stop it.
-	nb = check(&p, p.src, &before, &ok);
+	nb = check(&p, p.src, &before, &st);
 	{
 		int stop = 0;
 
@@ -1561,10 +1722,16 @@ int main(int argc, char **argv)
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
 	}
-	na = check(&p, tmp, &after, &ok);
+	na = check(&p, tmp, &after, &st);
 	fail = fail_name(p.out);
+	// With -g, faults outside the groups pass, but not a check that
+	// did not judge (exit status other than 0 or 1).
+	ok = st == 0 || (p.partin && st == 1);
+	for (size_t k = 0; p.partin && k < na && ok; k++) {
+		ok = !is_ours(&p, after[k], tmp);
+	}
 	if (!ok || p.failed) {
-		size_t k = tell(after, na, tmp, fail, before, nb, p.src);
+		size_t k = tell(&p, after, na, tmp, fail, before, nb);
 
 		if (rename(tmp, fail) != 0) {
 			(void)unlink(tmp);

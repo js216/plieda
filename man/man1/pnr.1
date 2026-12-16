@@ -15,6 +15,9 @@ pnr \- place the unplaced parts of a board and join its open nets
 ] [
 .B \-L
 .I lib
+] ... [
+.B \-g
+.I group
 ] ...
 .I board.pcb
 .SH DESCRIPTION
@@ -140,10 +143,24 @@ looks for footprints in
 .IR lib /footprints
 too, after the source's own, and passes the same to
 .IR pcbcheck (1).
+.TP
+.BI \-g " group"
+places only the parts to place in the groups so given, and joins only
+the nets with a pin of a part in them (all of their pieces); a part is
+in group G, a dotted prefix of names as
+.IR sch (5)
+groups them, if its name is G or begins with G and a dot.
+A group naming no part of the netlist is a fault.
+Faults of the result that lie outside the groups are not the run's:
+a part not placed (unplaced) outside them, and a net in pieces
+(pieces) or a decoupling capacitor too far (decap) where the pad the
+fault names first is of a net with no pin in them.
+Placement in the groups is the same whatever lies outside them.
 .SH EXAMPLES
 .nf
 pnr reg5.pcb
 pnr \-h reg5.try.pnr \-o reg5.try.pcb reg5.pcb
+pnr \-g input.jack \-g input.bpf mb.pcb
 sed '/^track +5V /d' reg5.pcb > t.pcb && pnr t.pcb
 .fi
 .SH DIAGNOSTICS
@@ -186,7 +203,9 @@ is left as it was and the result is written to its name with .fail
 before .pcb instead.
 Exit status 0 when the result was written and
 .IR pcbcheck (1)
-passes it, 1 otherwise.
+passes it (with
+.BR \-g ,
+finds no fault that is the run's), 1 otherwise.
 The same input gives the same output.
 .SH SEE ALSO
 pnrhint(5), pcb(5), pcbfp(5), pcbcheck(1), pcbview(1)

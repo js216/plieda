@@ -621,9 +621,29 @@ static const struct pnr_hint *hint_of(const struct pnr *p, int kind, size_t a,
 	return NULL;
 }
 
-static void add_conn(struct pnr *p, struct pnr_conn **cs, size_t *n, int net,
-		     size_t a, size_t c, size_t from, size_t to, int rank,
-		     double len)
+// Width w of a track into pad item i at most: of a pad heating a small
+// part of two pins from a plane (pcb(5)), the width of the other pad's
+// net (a neck), but no less than its own net's least neck.
+static double heat_width(const struct pnr *p, size_t i, double w)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_item *x = NULL;
+	int o = 0;
+
+	if (i >= p->nit || p->it[i].kind != PCB_PAD) {
+		return w;
+	}
+	x = &p->it[i];
+	if (!pcb_heat_pad(b, x->part, x->pad)) {
+		return w;
+	}
+	o = pcb_net_of(b, x->part, 1 - x->pad);
+	return fmax(fmin(w, b->net[o].width), b->net[x->net].neckmin);
+}
+
+static void add_conn(const struct pnr *p, struct pnr_conn **cs, size_t *n,
+		     int net, size_t a, size_t c, size_t from, size_t to,
+		     int rank, double len)
 {
 	struct pnr_conn k;
 	const struct pnr_hint *h = NULL;
@@ -637,7 +657,10 @@ static void add_conn(struct pnr *p, struct pnr_conn **cs, size_t *n, int net,
 	k.rank = rank;
 	k.len = len;
 	k.layer = -1;
-	k.width = p->b.net[net].width;
+	k.width = heat_width(p, from, p->b.net[net].width);
+	if (to != SIZE_MAX) {
+		k.width = heat_width(p, to, k.width);
+	}
 	if (to != SIZE_MAX && (h = hint_of(p, H_WIDTH, from, to)) != NULL) {
 		k.width = fmax(h->width, p->b.net[net].minwidth);
 		k.hintline = h->line;
@@ -908,7 +931,7 @@ struct pnr_conn *pnr_conns(struct pnr *p, size_t *n)
 
 	*n = 0;
 	for (size_t k = 0; k < p->b.nnet; k++) {
-		int skip = 0;
+		int skip = p->netin && !p->netin[k];
 
 		for (size_t i = 0; i < p->nh && !skip; i++) {
 			for (size_t j = 0;
