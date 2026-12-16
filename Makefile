@@ -49,7 +49,7 @@ build/%: build/%.o build/libplieda.a
 SRCS := $(wildcard src/*.c)
 HDRS := $(wildcard src/*.h)
 
-check: format cppcheck analyze
+check: format cppcheck analyze status
 	@echo "check: all passed"
 
 analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
@@ -91,9 +91,18 @@ tidy-objs: $(patsubst src/%.c,build/tidy/%.o,$(SRCS))
 build/tidy/%.o: src/%.c
 	clang -std=c99 -D_XOPEN_SOURCE=700 -c $< -o $@
 
+# The library parts' status records, through all history
+# (schsym(5)); hooks makes git refuse a commit that breaks them.
+status:
+	tools/hooks/commit-msg --history
+
+hooks:
+	git config core.hooksPath tools/hooks
+
 clean:
 	rm -rf build
 
-.PHONY: FORCE all check format cppcheck analyze tidy tidy-objs clean
+.PHONY: FORCE all check format cppcheck analyze status hooks tidy tidy-objs \
+	clean
 
 -include $(wildcard build/*.d)

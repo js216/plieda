@@ -214,5 +214,16 @@ naming the board (Tested-on: ACME/AMP1/MAIN).
 A commit that sets a part back to untested carries
 .B Defect-on:
 and the board that showed the fault, alike.
+A part file is added untested.
+.PP
+The repository's hook tools/hooks/commit-msg, which
+.B make hooks
+enables in a clone, refuses a commit that breaks these rules: a
+status changed without its trailer, or with one not of that form; a
+status changed in a commit that changes any other file; a part file
+added tested.
+.B make check
+fails on any commit of the history that breaks them, naming the commit
+and the rule.
 .SH SEE ALSO
 schdraw(1), schcheck(1), vecps(1), sch(5), pcbfp(5)
