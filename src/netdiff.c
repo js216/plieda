@@ -5,28 +5,28 @@
 // Usage: netdiff a.nl b.nl
 //
 // Reads two netlists (netlist(5)) and matches the parts of one to those
-// of the other by their type, value, footprint and fields, in any order,
-// and mpns, in theirs (and board no, a part of the bill of materials alone, dnp and bom no),
-// and by how they are connected; designators play a part only among
-// parts the connections cannot tell apart, the names of nets none, but a
-// global net matches only the global net of its name, and the class of a
-// net and the width of a class play no part.  Then prints each part and
-// each pin of a net that differs, one per line; no output means the
-// circuits are the same.  A net of one pin, unless it is global, is no
-// connection.
+// of the other by their type, value, footprint, hotvias and fields, in
+// any order, and mpns, in theirs (and board no, a part of the bill of
+// materials alone, dnp and bom no), and by how they are connected;
+// designators play a part only among parts the connections cannot
+// tell apart, the names of nets none, but a global net matches only the
+// global net of its name, and the class of a net and the width of a
+// class play no part.  Then prints each part and each pin of a net that
+// differs, one per line; no output means the circuits are the same.  A
+// net of one pin, unless it is global, is no connection.
 //
 // The match refines labels, as in the method of Weisfeiler and Lehman.
-// A part starts with a hash of its type, values and footprint; a net
-// takes the sum of a hash of each of its pins (the label of the part
-// and the class of the pin: the pins of a swap list are one class); a
-// part takes its own label and the sum for its pins of a hash of the
-// class and the label of the net.  Sums make the labels of a set the
-// same in any order.  The passes go on while the labels split.  Then a
-// label that one unmatched part holds on each side pairs them; if there
-// is none, two parts of one label and one designator pair, else one
-// pair is taken from the label most held on both sides (alike parts, as
-// in parallel).  A pair gets a label of its own and the refining goes
-// on from there.
+// A part starts with a hash of its type, values, footprint and
+// hotvias; a net takes the sum of a hash of each of its pins (the label
+// of the part and the class of the pin: the pins of a swap list are one
+// class); a part takes its own label and the sum for its pins of a
+// hash of the class and the label of the net.  Sums make the labels of
+// a set the same in any order.  The passes go on while the labels
+// split.  Then a label that one unmatched part holds on each side
+// pairs them; if there is none, two parts of one label and one
+// designator pair, else one pair is taken from the label most held on
+// both sides (alike parts, as in parallel).  A pair gets a label of its
+// own and the refining goes on from there.
 // Where the circuits differ, the labels differ all the way out from the
 // difference; then the labels are made again from the values and the
 // pairs with 3, 2, 1 and no passes, which see less far, and a label
@@ -385,6 +385,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 	char sig[SIG_LEN];
 	char v[VALUE_LEN] = "";
 	const char *fp = "";
+	const char *hv = "";
 	uint64_t fields = 0;
 	uint64_t mpns = 0;
 	struct marks mk = { "", "", "" };
@@ -418,6 +419,13 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 				free(raw);
 			} else if (!strcmp(k, "footprint")) {
 				fp = x;
+			} else if (!strcmp(k, "hotvias")) {
+				int nv = 0;
+
+				if (!hot_vias(x, &nv)) {
+					fail("a bad hotvias", file, ln);
+				}
+				hv = x;
 			} else if (field_key(k, x, &fields, &mpns, &fits) ||
 				   mark(k, x, &mk, ln, file)) {
 				// A field, summed, or a mark, set.
@@ -436,8 +444,8 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 					       i > 2 ? " " : "", w[i]);
 		}
 	}
-	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s", w[2], v,
-			       fp, mk.board, mk.dnp, mk.bom);
+	len = (size_t)snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%s", w[2], v,
+			       fp, hv, mk.board, mk.dnp, mk.bom);
 	if (!fits || len >= sizeof sig) {
 		fail("a value of a part record is too long", file, ln);
 	}

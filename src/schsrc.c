@@ -1054,7 +1054,7 @@ static void st_page(struct reader *rd)
 struct part_opts {
 	const char *value, *footprint, *unit;
 	int rot, mirror, dnp, nobom, side, has_ref, has_val, ref_just, val_just,
-		own;
+		own, hotvias;
 	double ref[2], val[2];
 };
 
@@ -1172,6 +1172,8 @@ static int part_options(struct reader *rd, struct part_opts *o,
 			o->own++;
 		} else if (!strcmp(w, "footprint")) {
 			o->footprint = a;
+			o->own++;
+		} else if (!strcmp(w, "hotvias") && hot_vias(a, &o->hotvias)) {
 			o->own++;
 		} else if (!strcmp(w, "unit")) {
 			o->unit = a;
@@ -1365,6 +1367,7 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 	q->sym = y;
 	q->dnp = o->dnp;
 	q->nobom = o->nobom;
+	q->hotvias = o->hotvias;
 	q->line = rd->l.no;
 	q->net = xmalloc((y->npin ? y->npin : 1) * sizeof *q->net);
 	q->nc = xcalloc(y->npin ? y->npin : 1, sizeof *q->nc);
@@ -1380,8 +1383,8 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 static void st_part(struct reader *rd)
 {
 	struct sch *s = rd->s;
-	struct part_opts o = { NULL, NULL, NULL, 0, 0, 0,	 0,	  -1,
-			       0,    0,	   0,	 0, 0, { 0, 0 }, { 0, 0 } };
+	struct part_opts o = { NULL, NULL, NULL, 0, 0, 0, 0,	    -1,
+			       0,    0,	   0,	 0, 0, 0, { 0, 0 }, { 0, 0 } };
 	struct sch_part q;
 	struct sch_place pl;
 	size_t j = SIZE_MAX;

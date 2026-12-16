@@ -82,6 +82,11 @@ char *stream_text(FILE *f);
 // past what it read.
 int scan(const char **in, const char *fmt, ...);
 
+// Reads the count of a part's hotvias (sch(5)), all of word w, into
+// *v: a whole number, 1 or more, of decimal digits alone; returns 0 if
+// it is none.
+int hot_vias(const char *w, int *v);
+
 // Writes s to out as part of a word of a netlist field (netlist(5)):
 // each byte that is %, =, #, a blank, a control or DEL as %XX, in
 // capital hex digits, the others as they are.

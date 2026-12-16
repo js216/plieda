@@ -306,6 +306,24 @@ static int hex_digit(int c)
 	return at ? (int)(at - digits) : -1;
 }
 
+int hot_vias(const char *w, int *v)
+{
+	enum { MOST = 1000000 }; // Past any pad's room.
+	long n = 0;
+
+	if (!w[0]) {
+		return 0;
+	}
+	for (const char *c = w; *c; c++) {
+		if (!isdigit((unsigned char)*c) || n >= MOST) {
+			return 0;
+		}
+		n = (n * DECIMAL_BASE) + (*c - '0');
+	}
+	*v = (int)n;
+	return n > 0 && n <= MOST;
+}
+
 int field_unput(char *s)
 {
 	char *to = s;

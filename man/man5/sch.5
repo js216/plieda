@@ -42,6 +42,8 @@ rot R                   turned R degrees counterclockwise: 0, 90, 180, 270
 mirror                  mirrored left to right, before it is turned
 value VALUE             its value or part number
 footprint NAME          its footprint on the board, pcbfp(5)
+hotvias N               the vias under each hot pad of its footprint,
+                        a whole number, 1 or more, pcb(5)
 field KEY VALUE         a field, as rating, carried to the netlist
 mpn MPN [maker MAKER] [jlcpcb NUMBER] [datasheet FILE]
     [errata FILE,...] [status untested|tested]
@@ -147,8 +149,8 @@ itself; a symbol
 needs one if a pin of it has no number of its own and a name that does
 not start with a digit (opamp).
 A part of units is placed by one statement each unit, of one REF, NAME
-and SYMBOL; the first says its value, footprint, fields, shows, dnp
-and nobom, and those after it only unit.
+and SYMBOL; the first says its value, footprint, hotvias, fields, shows,
+dnp and nobom, and those after it only unit.
 A pin common to all units is drawn on each and is one pin.
 Its designator is drawn on the side of the body the symbol says,
 turned with the part, unless side or ref says otherwise; its value and

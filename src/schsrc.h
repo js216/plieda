@@ -85,8 +85,9 @@ struct sch_sym {
 
 // A part: its designator, its full name, its value, its footprint
 // (NULL for none), fields (name and value pairs), its mpns, the names of the fields it shows, whether it is not
-// fitted or off the bill of materials, its line, the net of each pin
-// (SIZE_MAX for none), and the line of each pin's nc mark (0 for none).
+// fitted or off the bill of materials, the vias its hot pads need (0
+// for none said), its line, the net of each pin (SIZE_MAX for none),
+// and the line of each pin's nc mark (0 for none).
 struct sch_part {
 	char *ref, *name, *value, *footprint;
 	const struct sch_sym *sym;
@@ -96,7 +97,7 @@ struct sch_part {
 	size_t nmpn;
 	char **show;
 	size_t nshow;
-	int dnp, nobom, line;
+	int dnp, nobom, hotvias, line;
 	size_t *net;
 	int *nc;
 };

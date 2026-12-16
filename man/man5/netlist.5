@@ -34,6 +34,11 @@ and keys:
 (its footprint,
 .IR pcbfp (5),
 escaped as a value: c0603),
+.B hotvias
+(the vias under each hot pad of its footprint, a whole number, 1 or
+more, as
+.IR sch (5)
+says it: 9),
 .B field
 NAME=VALUE (a field of the schematic, any number; in NAME and VALUE
 each byte that is %, =, #, a blank, a control or DEL is written %XX in

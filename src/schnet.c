@@ -125,6 +125,9 @@ static void write_part(const struct sch_part *q)
 		printf(" footprint ");
 		field_put(stdout, q->footprint);
 	}
+	if (q->hotvias) {
+		printf(" hotvias %d", q->hotvias);
+	}
 	if (q->dnp) {
 		printf(" dnp yes");
 	}
