@@ -92,6 +92,8 @@ railtrack 10    the most track of a rail off its pours, on a
                 board with inner layers
 fidedge 5       a fiducial's pad middle to the outline and the
                 cutouts
+conngap 1.0     the courtyard of a part on the surface to that
+                of a through-hole connector of its side
 .fi
 .RE
 .PP
@@ -180,6 +182,11 @@ overlap lets the courtyards of the two parts overlap (a capacitor
 under an inductor's body).
 A fiducial, a part of the symbol fiducial, has the middle of each of
 its pads at least rule fidedge from the outline and the cutouts.
+A through-hole connector is a part of a designator beginning J and a
+plated hole; a part on the surface, of a soldered pad (not nopaste)
+and no plated hole, keeps its courtyard at least rule conngap from
+the courtyard of a through-hole connector of its side, but where an
+overlap statement names the two.
 .PP
 A pad is on the net the netlist gives its pin: a pin REF.N is every pad
 of the footprint named N.

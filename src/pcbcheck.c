@@ -45,7 +45,9 @@
 //   hole; a courtyard past the edge (but of a part overedge); a track
 //   or via in a footprint's keepout area that forbids it, but a track's
 //   way in to its own pad (way_in); a fiducial's pad nearer the edge
-//   than rule fidedge (fiducials);
+//   than rule fidedge (fiducials); a courtyard of a part on the
+//   surface nearer that of a through-hole connector than rule conngap
+//   (connectors);
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
@@ -3364,6 +3366,107 @@ static void heat(struct check *ck)
 	}
 }
 
+#define CONN_REF "J" // The designators of connectors begin so.
+
+// Whether part p is a through-hole connector: of a designator that
+// begins with J, with a plated hole.
+static int th_connector(const struct pcb_part *p)
+{
+	if (strncmp(pcb_ref(p), CONN_REF, strlen(CONN_REF)) != 0) {
+		return 0;
+	}
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		if (p->fp->pad[k].hole) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part p is mounted on its surface: soldered pads, no plated
+// hole.
+static int smt(const struct pcb_part *p)
+{
+	int soldered = 0;
+
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		if (p->fp->pad[k].hole) {
+			return 0;
+		}
+		soldered |= !p->fp->pad[k].nopaste;
+	}
+	return soldered;
+}
+
+// Piece c of a courtyard as an item, for gap.
+static struct item court_item(const struct fp_court *c)
+{
+	struct item y;
+
+	memset(&y, 0, sizeof y);
+	y.rect = !c->round;
+	y.ax = c->v[0];
+	y.ay = c->v[1];
+	y.bx = c->round ? c->v[0] : c->v[2];
+	y.by = c->round ? c->v[1] : c->v[3];
+	y.r = c->round ? c->v[2] : 0;
+	memcpy(y.box, c->v, sizeof y.box);
+	return y;
+}
+
+// Tells each part mounted on its surface whose courtyard comes nearer
+// than rule conngap to that of a through-hole connector of its side,
+// but overlapping it (parts tells that).
+static void connectors(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t o = 0; o < b->npart; o++) {
+		const struct pcb_part *j = &b->part[o];
+
+		if (!j->placed || !th_connector(j)) {
+			continue;
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			const struct pcb_part *p = &b->part[q];
+			double g = HUGE_VAL;
+			double at[2] = { p->x, p->y };
+
+			if (!p->placed || p->bottom != j->bottom || !smt(p) ||
+			    overlap_allowed(b, q, o) ||
+			    pcb_courts_meet(p, j, SLACK)) {
+				continue;
+			}
+			for (size_t i = 0; i < pcb_ncourt(p); i++) {
+				struct fp_court a = pcb_court_piece(p, i);
+				struct item x = court_item(&a);
+
+				for (size_t k = 0; k < pcb_ncourt(j); k++) {
+					struct fp_court c =
+						pcb_court_piece(j, k);
+					struct item y = court_item(&c);
+					double here[2];
+					double d = gap(&x, &y, here);
+
+					if (d < g) {
+						g = d;
+						at[0] = here[0];
+						at[1] = here[1];
+					}
+				}
+			}
+			if (g < b->conngap - SLACK) {
+				fault(ck, p->line, at[0], at[1],
+				      "the courtyard of %s (%s) comes %.2f mm "
+				      "from that of connector %s (%s, line %d), "
+				      "under rule conngap %.2f",
+				      p->name, pcb_ref(p), g, j->name,
+				      pcb_ref(j), j->line, b->conngap);
+			}
+		}
+	}
+}
+
 #define FIDUCIAL "fiducial" // The symbol of a fiducial.
 
 // Tells each pad of a fiducial whose middle is nearer the edge, the
@@ -3535,6 +3638,7 @@ int main(int argc, char **argv)
 	rails(&ck);
 	heat(&ck);
 	fiducials(&ck);
+	connectors(&ck);
 	silk(&ck);
 	untested(&ck);
 	if (lens) {
