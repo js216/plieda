@@ -103,6 +103,9 @@ struct vg_viewer {
 	int (*key)(struct vg *vg, KeySym k);
 	int (*command)(struct vg *vg, const char *s);
 	int (*click)(struct vg *vg, int x, int y);
+	// The ink of the untested line of a part's box, as on a dark and
+	// a light ground (NULL: as the box's other lines).
+	const double *untested_ink, *untested_ink_light;
 	// A click with Shift: the viewer's own (a net); 0 for the part
 	// there in or out of the selection.
 	int (*add_click)(struct vg *vg, int x, int y);
@@ -203,6 +206,9 @@ struct vg {
 	// A light view (a sheet's i): white ground, and the boxes and texts
 	// over the drawing white and black; the viewer inks the drawing.
 	int light;
+	// What is untested is not marked: no untested line in a part's
+	// box, and the viewer inks nothing for it.
+	int untested_off;
 	// A line of width 0, or every line of a file read while hair is
 	// set, is a hairline: 1.5 pixels at every zoom (an outline, not a
 	// thing).

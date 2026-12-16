@@ -344,9 +344,12 @@ static double linear(double c)
 
 void vg_color(struct vg *vg, const double c[3], double a)
 {
-	glColor4d(vg->srgb ? linear(c[0]) : c[0],
-		  vg->srgb ? linear(c[1]) : c[1],
-		  vg->srgb ? linear(c[2]) : c[2], a);
+	// Linear only where the framebuffer turns it back to sRGB: the
+	// overlay is drawn with that off, and takes c as it is.
+	int lin = vg->srgb && glIsEnabled(GL_FRAMEBUFFER_SRGB);
+
+	glColor4d(lin ? linear(c[0]) : c[0], lin ? linear(c[1]) : c[1],
+		  lin ? linear(c[2]) : c[2], a);
 }
 
 void vg_box_ground(const struct vg *vg, double a)
@@ -434,7 +437,9 @@ static char *info_lines(struct vg *vg, size_t *n, size_t *nref, int *named)
 	}
 	for (const char *a = about; a && *a; a += k + (a[k] == '\n')) {
 		k = strcspn(a, "\n");
-		if (strncmp(a, "value ", strlen("value ")) != 0) {
+		if (strncmp(a, "value ", strlen("value ")) != 0 &&
+		    !(vg->untested_off &&
+		      !strncmp(a, "untested ", strlen("untested ")))) {
 			memcpy(e, a, k);
 			e[k] = 0;
 			e += k + 1;
@@ -561,6 +566,7 @@ static void part_info(struct vg *vg)
 	long *of = NULL;
 	char *t = box_lines(vg, &n, &w, &nref, &named, &of);
 	const char *e = t;
+	int list = of != NULL; // A list of the selection, not a part's box.
 
 	free(of);
 	if (!t) {
@@ -575,8 +581,16 @@ static void part_info(struct vg *vg)
 		glColor3d(INFO_LIT_R, INFO_LIT_G, INFO_LIT_B);
 		glRectd(vg->w - w, y - (VG_CAP / 3) - 2, vg->w, y + VG_CAP + 2);
 	}
-	vg_box_text(vg);
 	for (size_t i = 0; i < n; i++, e += strlen(e) + 1) {
+		const double *ink = vg->light ? vg->viewer->untested_ink_light :
+						vg->viewer->untested_ink;
+
+		if (ink && !list &&
+		    !strncmp(e, "untested ", strlen("untested "))) {
+			vg_color(vg, ink, 1);
+		} else {
+			vg_box_text(vg);
+		}
 		vg_stroke(vg, vg->w - w + PAD_X,
 			  vg->h - PAD_Y - VG_CAP - ((double)i * HELP_LEAD), e);
 	}

@@ -145,6 +145,7 @@ static const char *const help[] = {
 	"click N or L    select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
 	"i               light view (dark on white), on and off",
+	"u               untested parts and sheet marked, on and off",
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
@@ -356,8 +357,9 @@ static void color(struct vg *vg, const struct vg_run *r)
 	} else if (r->fault == VG_FAULT) {
 		c = red;
 	} else if (r->fault == VG_WARNING ||
-		   (r->part >= 0 && vg_untested(vg, r->part)) ||
-		   (r->frame && sv->pages[sv->now]->untested)) {
+		   (!vg->untested_off &&
+		    ((r->part >= 0 && vg_untested(vg, r->part)) ||
+		     (r->frame && sv->pages[sv->now]->untested)))) {
 		c = lt ? dark_amber : amber;
 	} else if (r->gray) {
 		c = mid_gray;
@@ -671,14 +673,15 @@ static void note_text(struct schv *sv, const char *t)
 
 // The faults of the page shown, if it has fault records: in red at
 // the top left, under the page number typed, their number and the text
-// of each of no place; then in amber what of the page is untested.
+// of each of no place.
 static void fault_stamp(struct schv *sv)
 {
 	const struct vg_file *f = sv->pages[sv->now];
 	double y = sv->vg.h - (2 * (PAD_Y + VG_CAP));
-	char t[STAMP_LEN];
 
 	if (f->nfault) {
+		char t[STAMP_LEN];
+
 		(void)snprintf(t, sizeof t,
 			       "FAULTS: %zu, THIS DRAWING IS NOT GOOD",
 			       f->nfault);
@@ -688,12 +691,6 @@ static void fault_stamp(struct schv *sv)
 			y -= 2 * VG_CAP;
 			vg_stroke(&sv->vg, PAD_X, y, f->free_fault[i]);
 		}
-		y -= 2 * VG_CAP;
-	}
-	if (f->untested) {
-		(void)snprintf(t, sizeof t, "untested %s", f->untested);
-		vg_color(&sv->vg, sv->vg.light ? dark_amber : amber, 1);
-		vg_stroke(&sv->vg, PAD_X, y, t);
 	}
 }
 
@@ -1443,6 +1440,8 @@ static int key(struct vg *vg, KeySym k)
 		turn(sv, next_page(sv, k == XK_Next));
 	} else if (k == XK_i) {
 		sv->vg.light = !sv->vg.light;
+	} else if (k == XK_u) {
+		sv->vg.untested_off = !sv->vg.untested_off;
 	} else if (k == XK_g) {
 		sv->typing = 0;
 	} else if (sv->typing >= 0 && k >= XK_0 && k <= XK_9) {
@@ -2139,6 +2138,8 @@ int main(int argc, char **argv)
 {
 	static const struct vg_viewer v = { .name = "schview",
 					    .help = help,
+					    .untested_ink = amber,
+					    .untested_ink_light = dark_amber,
 					    .draw = draw,
 					    .pick = pick,
 					    .overlay = overlay,
