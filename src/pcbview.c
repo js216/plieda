@@ -334,6 +334,9 @@ struct pcbv {
 	int osolo, ooutline;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
+// Amber (#FFB000), as schview's warnings, for the silkscreen and the
+// courtyard of a part of something untested (its field untested).
+static const double amber[3] = { 1, 0xb0 / 255.0, 0 };
 
 // Whether s starts with pre.
 static int starts(const char *s, const char *pre)
@@ -439,13 +442,20 @@ static void brighten(const double c[3], double s[3])
 
 // The color of a run: brightened for a selected part or of the net
 // selected whole (its pads, tracks and vias; its zones are drawn
-// apart), a via's hole's, or the layer's.
+// apart), a via's hole's, amber on a silkscreen or a courtyard for a
+// part of something untested, or the layer's.
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct pcbv *pv = vg->user;
 
 	const double *c = r->via ? via_hole : pv->now->rgba;
+	int marks = pv->now->key == 's' || pv->now->key == 'k' ||
+		    pv->now->key == 'y';
 	double s[3];
+
+	if (marks && r->part >= 0 && vg_untested(vg, r->part)) {
+		c = amber;
+	}
 	double br = (c[0] * LUMA_R) + (c[1] * LUMA_G) + (c[2] * LUMA_B);
 	int lit = !pv->plain && (vg_selected(&pv->vg, r->part) ||
 				 (whole(pv, r->net) && !r->zone));

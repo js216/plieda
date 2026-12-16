@@ -324,7 +324,9 @@ static int about_hover(struct schv *sv, int k)
 // (#FF80FF), those it speaks of outside it orange (#FFB060); else the
 // text and the frame khaki, the rest of the drawing a whiter gray
 // (#D4D4D0), light cyan (#A0FFFF) for the part or the net selected (its
-// wires, dots and flags), a mark over the drawing (gray, vec(5))
+// wires, dots and flags), amber as a warning for a part of something
+// untested (its field untested) and for the frame of an untested sheet,
+// a mark over the drawing (gray, vec(5))
 // mid-gray (#808080), or black for what clears.  In a light view, as on
 // paper (vecps(1)): the drawing, its text and frame black, what clears
 // white, and purple, dark orange and blue for magenta, orange and cyan.
@@ -353,7 +355,9 @@ static void color(struct vg *vg, const struct vg_run *r)
 		c = lt ? blue : cyan;
 	} else if (r->fault == VG_FAULT) {
 		c = red;
-	} else if (r->fault == VG_WARNING) {
+	} else if (r->fault == VG_WARNING ||
+		   (r->part >= 0 && vg_untested(vg, r->part)) ||
+		   (r->frame && sv->pages[sv->now]->untested)) {
 		c = lt ? dark_amber : amber;
 	} else if (r->gray) {
 		c = mid_gray;
@@ -667,23 +671,29 @@ static void note_text(struct schv *sv, const char *t)
 
 // The faults of the page shown, if it has fault records: in red at
 // the top left, under the page number typed, their number and the text
-// of each of no place.
+// of each of no place; then in amber what of the page is untested.
 static void fault_stamp(struct schv *sv)
 {
 	const struct vg_file *f = sv->pages[sv->now];
 	double y = sv->vg.h - (2 * (PAD_Y + VG_CAP));
 	char t[STAMP_LEN];
 
-	if (!f->nfault) {
-		return;
-	}
-	(void)snprintf(t, sizeof t, "FAULTS: %zu, THIS DRAWING IS NOT GOOD",
-		       f->nfault);
-	glColor3d(1, 0, 0);
-	vg_stroke(&sv->vg, PAD_X, y, t);
-	for (size_t i = 0; i < f->nfree; i++) {
+	if (f->nfault) {
+		(void)snprintf(t, sizeof t,
+			       "FAULTS: %zu, THIS DRAWING IS NOT GOOD",
+			       f->nfault);
+		glColor3d(1, 0, 0);
+		vg_stroke(&sv->vg, PAD_X, y, t);
+		for (size_t i = 0; i < f->nfree; i++) {
+			y -= 2 * VG_CAP;
+			vg_stroke(&sv->vg, PAD_X, y, f->free_fault[i]);
+		}
 		y -= 2 * VG_CAP;
-		vg_stroke(&sv->vg, PAD_X, y, f->free_fault[i]);
+	}
+	if (f->untested) {
+		(void)snprintf(t, sizeof t, "untested %s", f->untested);
+		vg_color(&sv->vg, sv->vg.light ? dark_amber : amber, 1);
+		vg_stroke(&sv->vg, PAD_X, y, t);
 	}
 }
 

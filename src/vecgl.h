@@ -65,6 +65,7 @@ struct vg_file {
 	// place, nfree of them.
 	size_t nfault, nfree;
 	char **free_fault;
+	char *untested; // What of its page is untested, or NULL.
 };
 
 struct vg;
@@ -444,6 +445,9 @@ int vg_box_in(const double o[4], const double b[4], int cross);
 // first fields, "KEY TEXT" lines, any file gives (NULL for none).
 void vg_about(const struct vg *vg, int part, const char **ref,
 	      const char **fields);
+// Whether the files read say something of the part is untested (a
+// field untested).
+int vg_untested(const struct vg *vg, int part);
 // Whether the part is selected.
 int vg_selected(const struct vg *vg, int part);
 // Selects the part alone, the viewer's items cleared; -1 clears the

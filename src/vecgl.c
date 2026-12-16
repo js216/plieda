@@ -443,6 +443,7 @@ void vg_free(struct vg *vg, struct vg_file *f)
 		free(f->free_fault[i]);
 	}
 	free((void *)f->free_fault);
+	free(f->untested);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -552,6 +553,22 @@ void vg_about(const struct vg *vg, int part, const char **ref,
 	}
 }
 
+int vg_untested(const struct vg *vg, int part)
+{
+	static const char key[] = "untested ";
+	const char *ref = NULL;
+	const char *fields = NULL;
+
+	vg_about(vg, part, &ref, &fields);
+	for (const char *a = fields; a && *a; a += strcspn(a, "\n")) {
+		a += *a == '\n';
+		if (!strncmp(a, key, sizeof key - 1)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // A fault record: of a place, a ring there and its text by it; of
 // none, its text kept for the viewer to tell.  A warning record is
 // drawn alike, of its own state, and not counted.
@@ -622,6 +639,8 @@ static void state_record(struct vg *vg, char *line)
 		vg->state.frame = 0;
 	} else if (starts(line, "fault ") || starts(line, "warning ")) {
 		fault_record(vg, line);
+	} else if (starts(line, "untested ") && !vg->file->untested) {
+		vg->file->untested = xstrdup(line + strlen("untested "));
 	} else if (starts(line, "text ")) {
 		vg->state.text = 1;
 		vg->rec_seg = vg->nsv / SEG_CORNERS;
@@ -722,10 +741,11 @@ static void keep(struct vg *vg, struct vg_file *f)
 static void unknown(struct vg *vg, const char *line)
 {
 	static const char *const word[] = {
-		"layer",  "dark",  "clear", "gray",   "ink",	"disk", "line",
-		"poly",	  "text",  "page",  "name",   "zone",	"end",	"part",
-		"field",  "net",   "pin",   "flag",   "wire",	"path", "note",
-		"layout", "about", "fault", "source", "warning"
+		"layer",  "dark",    "clear",	"gray",	  "ink",   "disk",
+		"line",	  "poly",    "text",	"page",	  "name",  "zone",
+		"end",	  "part",    "field",	"net",	  "pin",   "flag",
+		"wire",	  "path",    "note",	"layout", "about", "fault",
+		"source", "warning", "untested"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;

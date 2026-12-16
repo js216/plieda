@@ -29,6 +29,11 @@ A fault record is drawn as a red ring at its place, its text beside
 it; a page with any shows in red at the top left their number and the
 text of each of no place.
 A warning record is drawn alike, in amber, and not counted.
+A part of something untested (its field untested,
+.IR schsym (5))
+is drawn in that amber, and so is the frame of a page whose sheet is
+untested (its untested record), told in amber at the top left; on the
+screen alone.
 The wheel zooms, the right or middle button pans; PgDn, PgUp and g N
 turn pages.
 .PP
@@ -104,7 +109,7 @@ yellow, and prints
 (its statement and the text as printed).
 A part selected alone shows in the upper right corner its designator
 and value, its name, and the rest of its field records (symbol, page,
-mpn, ...), a line each.
+mpn, untested, ...), a line each.
 A selection of more than one shows there a list: how many
 .RI ( N " parts" ,
 or with other items

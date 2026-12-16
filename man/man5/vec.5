@@ -52,6 +52,7 @@ source                  and end
 note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
+untested TEXT           what of the page is untested, for the viewers
 fault X Y TEXT          a fault of the drawing at X Y, or - - for none
 warning X Y TEXT        a warning of the drawing at X Y
 # TEXT                  a comment
@@ -102,8 +103,12 @@ it by it.
 A field record says what the part of the name is, a key and its text
 to the end of the line: the value, the symbol, the footprint, the side
 (top or bottom), the rotation (rot, degrees), the place (at X Y), the
-page, dnp, bom, or a field of the source (mpn, jlc, ...); it draws
-nothing.
+page, dnp, bom, untested (what of the part is untested,
+.IR schsym (5):
+symbol NAME, table MAKER/PART, footprint NAME, a comma between), or a
+field of the source (mpn, jlc, ...); it draws nothing.
+An untested record, after a page record, says what of the page is
+untested (sheet NAME); it draws nothing.
 Each key of a part is said once, a part of units in its first unit's
 bracket.
 A fault record, after the records of its page, is a fault the writer
