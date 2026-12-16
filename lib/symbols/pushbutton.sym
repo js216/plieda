@@ -1,0 +1,16 @@
+# pushbutton.sym -- A momentary push button, normally open: two contacts
+# and a bar pressed across them from the left
+status untested
+prefix SW
+pin 1 0 2 u
+pin 2 0 -2 d
+box -1.4 -1.5 0.4 1.5
+side right
+swap 1 2
+line 0 14.4 0 6.2
+line 0 -6.2 0 -14.4
+circle 0 5 1.2
+circle 0 -5 1.2
+line -3.5 -7 -3.5 7
+line -3.5 0 -9 0
+line -9 -2.5 -9 2.5

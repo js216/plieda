@@ -1,0 +1,10 @@
+# mhole.sym -- A plated hole a screw goes through, its one pin the plating
+# A circle of 4.3 pt radius round a smaller one, the lead down from it.
+status untested
+prefix H
+pin 1 0 -1 d
+box -0.8 -0.8 0.8 0.8
+side right
+circle 0 0 4.3
+circle 0 0 2
+line 0 -4.3 0 -7.2

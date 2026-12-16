@@ -1,0 +1,5 @@
+# ltl-709y -- Lite-On LTL-709Y, a yellow T-3/4 (2 mm) through-hole LED,
+# 585 nm: pin 1 the cathode, pin 2 the anode
+status untested
+pin K 1
+pin A 2

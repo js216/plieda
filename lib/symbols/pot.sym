@@ -1,0 +1,13 @@
+# pot.sym -- A trimming potentiometer: the track from pin 1 at the top
+# to pin 3 at the bottom, the wiper, pin 2, from the right
+status untested
+prefix R
+pin 1 0 2 u
+pin 3 0 -2 d
+pin 2 2 0 r
+box -0.45 -1.5 0.45 1.5
+side left
+line 0 14.4 0 7.08 -2.07 5.9 2.07 3.54 -2.07 1.18 2.07 -1.18 -2.07 -3.54 \
+  2.07 -5.9 0 -7.08 0 -14.4
+line 14.4 0 3.5 0
+fill 3.2 0 6.4 1.6 6.4 -1.6

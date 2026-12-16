@@ -1,0 +1,10 @@
+# ncp380hmu05aatbg -- onsemi NCP380HMU05AATBG, a 0.5 A power distribution
+# switch in the 6-pin UDFN with exposed pad (7)
+status untested
+pin OUT 1
+pin ILIM 2
+pin FLAG_N 3
+pin EN 4
+pin GND 5
+pin IN 6
+pin PAD 7

@@ -1,0 +1,16 @@
+# reg.sym -- A three-terminal regulator or reference: input left,
+# output right, ground down
+status untested
+prefix U
+pin IN -4 0 l pwrin
+pin OUT 4 0 r pwrout
+pin GND 0 -3 d pwrin
+box -3 -2 3 2
+side above
+names
+width 0.75
+loop -21.6 -14.4 21.6 -14.4 21.6 14.4 -21.6 14.4
+width 0.5
+line -28.8 0 -21.6 0
+line 28.8 0 21.6 0
+line 0 -21.6 0 -14.4

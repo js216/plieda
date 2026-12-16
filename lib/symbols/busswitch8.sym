@@ -1,0 +1,49 @@
+# busswitch8.sym -- An 8-bit FET bus switch: each B pin on the left is
+# joined to the A pin across from it while the enable is low; supply out
+# of the top, ground and the enable out of the bottom.
+status untested
+prefix U
+pin B1 -4 3 l
+pin B2 -4 2 l
+pin B3 -4 1 l
+pin B4 -4 0 l
+pin B5 -4 -1 l
+pin B6 -4 -2 l
+pin B7 -4 -3 l
+pin B8 -4 -4 l
+pin A1 4 3 r
+pin A2 4 2 r
+pin A3 4 1 r
+pin A4 4 0 r
+pin A5 4 -1 r
+pin A6 4 -2 r
+pin A7 4 -3 r
+pin A8 4 -4 r
+pin GND -1 -8 d
+pin OE_N 1 -8 d
+pin VCC 0 5 u
+box -2 -7 2 4
+side above
+names
+width 0.75
+loop -14.4 -50.4 14.4 -50.4 14.4 28.8 -14.4 28.8
+width 0.5
+line -28.8 21.6 -14.4 21.6
+line -28.8 14.4 -14.4 14.4
+line -28.8 7.2 -14.4 7.2
+line -28.8 0 -14.4 0
+line -28.8 -7.2 -14.4 -7.2
+line -28.8 -14.4 -14.4 -14.4
+line -28.8 -21.6 -14.4 -21.6
+line -28.8 -28.8 -14.4 -28.8
+line 28.8 21.6 14.4 21.6
+line 28.8 14.4 14.4 14.4
+line 28.8 7.2 14.4 7.2
+line 28.8 0 14.4 0
+line 28.8 -7.2 14.4 -7.2
+line 28.8 -14.4 14.4 -14.4
+line 28.8 -21.6 14.4 -21.6
+line 28.8 -28.8 14.4 -28.8
+line -7.2 -57.6 -7.2 -50.4
+line 7.2 -57.6 7.2 -50.4
+line 0 36 0 28.8

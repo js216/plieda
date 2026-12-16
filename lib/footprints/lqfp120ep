@@ -1,0 +1,145 @@
+# lqfp120ep -- 120-lead LQFP, 14 x 14 mm, 0.4 mm pitch, exposed pad 121
+status untested
+pad 1 rect -7.5 5.8 1 0.23
+pad 2 rect -7.5 5.4 1 0.23
+pad 3 rect -7.5 5 1 0.23
+pad 4 rect -7.5 4.6 1 0.23
+pad 5 rect -7.5 4.2 1 0.23
+pad 6 rect -7.5 3.8 1 0.23
+pad 7 rect -7.5 3.4 1 0.23
+pad 8 rect -7.5 3 1 0.23
+pad 9 rect -7.5 2.6 1 0.23
+pad 10 rect -7.5 2.2 1 0.23
+pad 11 rect -7.5 1.8 1 0.23
+pad 12 rect -7.5 1.4 1 0.23
+pad 13 rect -7.5 1 1 0.23
+pad 14 rect -7.5 0.6 1 0.23
+pad 15 rect -7.5 0.2 1 0.23
+pad 16 rect -7.5 -0.2 1 0.23
+pad 17 rect -7.5 -0.6 1 0.23
+pad 18 rect -7.5 -1 1 0.23
+pad 19 rect -7.5 -1.4 1 0.23
+pad 20 rect -7.5 -1.8 1 0.23
+pad 21 rect -7.5 -2.2 1 0.23
+pad 22 rect -7.5 -2.6 1 0.23
+pad 23 rect -7.5 -3 1 0.23
+pad 24 rect -7.5 -3.4 1 0.23
+pad 25 rect -7.5 -3.8 1 0.23
+pad 26 rect -7.5 -4.2 1 0.23
+pad 27 rect -7.5 -4.6 1 0.23
+pad 28 rect -7.5 -5 1 0.23
+pad 29 rect -7.5 -5.4 1 0.23
+pad 30 rect -7.5 -5.8 1 0.23
+pad 31 rect -5.8 -7.5 0.23 1
+pad 32 rect -5.4 -7.5 0.23 1
+pad 33 rect -5 -7.5 0.23 1
+pad 34 rect -4.6 -7.5 0.23 1
+pad 35 rect -4.2 -7.5 0.23 1
+pad 36 rect -3.8 -7.5 0.23 1
+pad 37 rect -3.4 -7.5 0.23 1
+pad 38 rect -3 -7.5 0.23 1
+pad 39 rect -2.6 -7.5 0.23 1
+pad 40 rect -2.2 -7.5 0.23 1
+pad 41 rect -1.8 -7.5 0.23 1
+pad 42 rect -1.4 -7.5 0.23 1
+pad 43 rect -1 -7.5 0.23 1
+pad 44 rect -0.6 -7.5 0.23 1
+pad 45 rect -0.2 -7.5 0.23 1
+pad 46 rect 0.2 -7.5 0.23 1
+pad 47 rect 0.6 -7.5 0.23 1
+pad 48 rect 1 -7.5 0.23 1
+pad 49 rect 1.4 -7.5 0.23 1
+pad 50 rect 1.8 -7.5 0.23 1
+pad 51 rect 2.2 -7.5 0.23 1
+pad 52 rect 2.6 -7.5 0.23 1
+pad 53 rect 3 -7.5 0.23 1
+pad 54 rect 3.4 -7.5 0.23 1
+pad 55 rect 3.8 -7.5 0.23 1
+pad 56 rect 4.2 -7.5 0.23 1
+pad 57 rect 4.6 -7.5 0.23 1
+pad 58 rect 5 -7.5 0.23 1
+pad 59 rect 5.4 -7.5 0.23 1
+pad 60 rect 5.8 -7.5 0.23 1
+pad 61 rect 7.5 -5.8 1 0.23
+pad 62 rect 7.5 -5.4 1 0.23
+pad 63 rect 7.5 -5 1 0.23
+pad 64 rect 7.5 -4.6 1 0.23
+pad 65 rect 7.5 -4.2 1 0.23
+pad 66 rect 7.5 -3.8 1 0.23
+pad 67 rect 7.5 -3.4 1 0.23
+pad 68 rect 7.5 -3 1 0.23
+pad 69 rect 7.5 -2.6 1 0.23
+pad 70 rect 7.5 -2.2 1 0.23
+pad 71 rect 7.5 -1.8 1 0.23
+pad 72 rect 7.5 -1.4 1 0.23
+pad 73 rect 7.5 -1 1 0.23
+pad 74 rect 7.5 -0.6 1 0.23
+pad 75 rect 7.5 -0.2 1 0.23
+pad 76 rect 7.5 0.2 1 0.23
+pad 77 rect 7.5 0.6 1 0.23
+pad 78 rect 7.5 1 1 0.23
+pad 79 rect 7.5 1.4 1 0.23
+pad 80 rect 7.5 1.8 1 0.23
+pad 81 rect 7.5 2.2 1 0.23
+pad 82 rect 7.5 2.6 1 0.23
+pad 83 rect 7.5 3 1 0.23
+pad 84 rect 7.5 3.4 1 0.23
+pad 85 rect 7.5 3.8 1 0.23
+pad 86 rect 7.5 4.2 1 0.23
+pad 87 rect 7.5 4.6 1 0.23
+pad 88 rect 7.5 5 1 0.23
+pad 89 rect 7.5 5.4 1 0.23
+pad 90 rect 7.5 5.8 1 0.23
+pad 91 rect 5.8 7.5 0.23 1
+pad 92 rect 5.4 7.5 0.23 1
+pad 93 rect 5 7.5 0.23 1
+pad 94 rect 4.6 7.5 0.23 1
+pad 95 rect 4.2 7.5 0.23 1
+pad 96 rect 3.8 7.5 0.23 1
+pad 97 rect 3.4 7.5 0.23 1
+pad 98 rect 3 7.5 0.23 1
+pad 99 rect 2.6 7.5 0.23 1
+pad 100 rect 2.2 7.5 0.23 1
+pad 101 rect 1.8 7.5 0.23 1
+pad 102 rect 1.4 7.5 0.23 1
+pad 103 rect 1 7.5 0.23 1
+pad 104 rect 0.6 7.5 0.23 1
+pad 105 rect 0.2 7.5 0.23 1
+pad 106 rect -0.2 7.5 0.23 1
+pad 107 rect -0.6 7.5 0.23 1
+pad 108 rect -1 7.5 0.23 1
+pad 109 rect -1.4 7.5 0.23 1
+pad 110 rect -1.8 7.5 0.23 1
+pad 111 rect -2.2 7.5 0.23 1
+pad 112 rect -2.6 7.5 0.23 1
+pad 113 rect -3 7.5 0.23 1
+pad 114 rect -3.4 7.5 0.23 1
+pad 115 rect -3.8 7.5 0.23 1
+pad 116 rect -4.2 7.5 0.23 1
+pad 117 rect -4.6 7.5 0.23 1
+pad 118 rect -5 7.5 0.23 1
+pad 119 rect -5.4 7.5 0.23 1
+pad 120 rect -5.8 7.5 0.23 1
+# The exposed pad is the part's ground and its heat path: copper and mask over
+# all of it, no paste there; paste on four 1.9 mm windows in its quadrants
+# (about half the pad, as for a large exposed pad), clear of the vias; nine
+# plated vias of 0.3 mm on its two centre lines tie it to the ground plane.
+pad 121 rect 0 0 5.4 5.4 nopaste
+pad 121 rect -1.45 -1.45 1.9 1.9
+pad 121 rect 1.45 -1.45 1.9 1.9
+pad 121 rect -1.45 1.45 1.9 1.9
+pad 121 rect 1.45 1.45 1.9 1.9
+hole 121 0 0 0.6 0.3
+hole 121 -1.2 0 0.6 0.3
+hole 121 1.2 0 0.6 0.3
+hole 121 -2.2 0 0.6 0.3
+hole 121 2.2 0 0.6 0.3
+hole 121 0 -1.2 0.6 0.3
+hole 121 0 1.2 0.6 0.3
+hole 121 0 -2.2 0.6 0.3
+hole 121 0 2.2 0.6 0.3
+joined 121
+# pin 1: a bevel across the corner before pin 1, clear of the leads
+silk 0.15 -7.6 6.6 -6.6 7.6
+court -8.25 -8.25 8.25 8.25
+assembly at 0 0 rot 0

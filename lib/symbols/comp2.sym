@@ -1,0 +1,36 @@
+# comp2.sym -- A dual comparator, both halves in one shape: half A over
+# half B, each a triangle with its inputs on the left and its open
+# collector output on the right; the supply leaves the top of A, ground
+# the bottom of B.
+# Each triangle is 28.8 pt high and 25.2 pt long, the inputs a quarter
+# of its height from its corners.
+status untested
+prefix U
+pin INA+ -3 4 l in
+pin INA- -3 2 l in
+pin OUTA 3 3 r oc
+pin INB+ -3 -2 l in
+pin INB- -3 -4 l in
+pin OUTB 3 -3 r oc
+pin V+ 0 6 u pwrin
+pin GND 0 -6 d pwrin
+box -2.5 -5 2.5 5
+side right
+line -21.6 28.8 -12.6 28.8
+line -21.6 14.4 -12.6 14.4
+line 12.6 21.6 21.6 21.6
+line -21.6 -14.4 -12.6 -14.4
+line -21.6 -28.8 -12.6 -28.8
+line 12.6 -21.6 21.6 -21.6
+line 0 28.8 0 43.2
+line 0 -28.8 0 -43.2
+width 0.75
+loop -12.6 36 12.6 21.6 -12.6 7.2
+loop -12.6 -7.2 12.6 -21.6 -12.6 -36
+width 0.5
+line -10.3 28.8 -6.3 28.8
+line -8.3 30.8 -8.3 26.8
+line -10.3 14.4 -6.3 14.4
+line -10.3 -14.4 -6.3 -14.4
+line -8.3 -12.4 -8.3 -16.4
+line -10.3 -28.8 -6.3 -28.8

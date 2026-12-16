@@ -1,0 +1,8 @@
+# fiducial.sym -- A fiducial: a bare copper dot the assembly machine's
+# camera aligns the board by; no pins, not on the bill of materials
+status untested
+prefix FID
+box -0.6 -0.6 0.6 0.6
+side right
+circle 0 0 3.6
+disk 0 0 1.8

@@ -1,0 +1,13 @@
+# header2.sym -- A two-pin header: pin 1 on top
+status untested
+prefix J
+pin 1 -2 1 l
+pin 2 -2 0 l
+box -1 -1 1 2
+side right
+numbers
+width 0.75
+loop -7.2 -7.2 7.2 -7.2 7.2 14.4 -7.2 14.4
+width 0.5
+line -14.4 7.2 -7.2 7.2
+line -14.4 0 -7.2 0

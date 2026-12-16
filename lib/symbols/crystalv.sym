@@ -1,0 +1,21 @@
+# crystalv.sym -- A crystal in a four-pad ceramic package, standing: its
+# two terminals, pads 3 and 1, out to the left two units apart on leads
+# two units long, the two grounded pads of its lid, 2 and 4, out to the right
+status untested
+prefix Y
+pin 3 -4 1 l
+pin 1 -4 -1 l
+pin 2 3 1 r
+pin 4 3 -1 r
+box -4 -2 2 2
+side above
+width 0.75
+loop -14.4 -14.4 14.4 -14.4 14.4 14.4 -14.4 14.4
+width 0.5
+line -28.8 7.2 0 7.2 0 3.6
+line -28.8 -7.2 0 -7.2 0 -3.6
+line -4.5 3.6 4.5 3.6
+line -4.5 -3.6 4.5 -3.6
+loop -5.4 -1.8 5.4 -1.8 5.4 1.8 -5.4 1.8
+line 14.4 7.2 21.6 7.2
+line 14.4 -7.2 21.6 -7.2

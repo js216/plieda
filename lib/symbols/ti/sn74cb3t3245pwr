@@ -1,0 +1,24 @@
+# sn74cb3t3245pwr -- Texas Instruments SN74CB3T3245PWR, an 8-bit bus
+# switch that passes no more than its 3.3 V supply, in the 20-pin TSSOP;
+# pin 1 is not connected
+status untested
+pin A1 2
+pin A2 3
+pin A3 4
+pin A4 5
+pin A5 6
+pin A6 7
+pin A7 8
+pin A8 9
+pin GND 10
+pin B1 18
+pin B2 17
+pin B3 16
+pin B4 15
+pin B5 14
+pin B6 13
+pin B7 12
+pin B8 11
+pin OE_N 19
+pin VCC 20
+nc 1

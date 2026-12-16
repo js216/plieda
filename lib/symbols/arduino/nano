@@ -1,0 +1,34 @@
+# nano -- Arduino Nano pin numbers, as the Nano's own drawings number
+# them: 1 is D1/TX, 15 is D12, 16 is D13 (opposite 15) and 30 is VIN
+# (opposite 1).
+status untested
+pin D1_TX 1
+pin D0_RX 2
+pin RST1 3
+pin GND1 4
+pin D2 5
+pin D3 6
+pin D4 7
+pin D5 8
+pin D6 9
+pin D7 10
+pin D8 11
+pin D9 12
+pin D10 13
+pin D11 14
+pin D12 15
+pin D13 16
+pin 3V3 17
+pin AREF 18
+pin A0 19
+pin A1 20
+pin A2 21
+pin A3 22
+pin A4_SDA 23
+pin A5_SCL 24
+pin A6 25
+pin A7 26
+pin 5V 27
+pin RST2 28
+pin GND2 29
+pin VIN 30

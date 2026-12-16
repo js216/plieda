@@ -1,0 +1,10 @@
+# lmc555 -- Texas Instruments LMC555, a CMOS 555 timer, SOIC-8
+status untested
+pin GND 1 pwrin
+pin TRIG 2 in
+pin OUT 3 out
+pin RST 4 in
+pin CTL 5
+pin THRES 6 in
+pin DIS 7 oc
+pin V+ 8 pwrin

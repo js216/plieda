@@ -1,0 +1,26 @@
+# timer.sym -- A 555 timer: reset, trigger and control on the left,
+# output, discharge and threshold on the right, supply up, ground down
+status untested
+prefix U
+pin RST -4 2 l in
+pin TRIG -4 0 l in
+pin CTL -4 -2 l passive
+pin OUT 4 2 r out
+pin DIS 4 0 r oc
+pin THRES 4 -2 r in
+pin V+ 0 4 u pwrin
+pin GND 0 -4 d pwrin
+box -3 -3 3 3
+side above
+names
+width 0.75
+loop -21.6 -21.6 21.6 -21.6 21.6 21.6 -21.6 21.6
+width 0.5
+line -28.8 14.4 -21.6 14.4
+line -28.8 0 -21.6 0
+line -28.8 -14.4 -21.6 -14.4
+line 28.8 14.4 21.6 14.4
+line 28.8 0 21.6 0
+line 28.8 -14.4 21.6 -14.4
+line 0 28.8 0 21.6
+line 0 -28.8 0 -21.6

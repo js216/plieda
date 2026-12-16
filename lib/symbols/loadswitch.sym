@@ -1,0 +1,25 @@
+# loadswitch.sym -- A current-limited power distribution switch: input
+# and enable on the left, output, fault flag and current limit on the
+# right, ground and the exposed pad out of the bottom.
+status untested
+prefix U
+pin IN -5 1 l
+pin EN -5 -1 l
+pin OUT 5 1 r
+pin FLAG_N 5 0 r
+pin ILIM 5 -1 r
+pin GND -1 -4 d
+pin PAD 1 -4 d
+box -4 -3 4 3
+side above
+names
+width 0.75
+loop -28.8 -21.6 28.8 -21.6 28.8 21.6 -28.8 21.6
+width 0.5
+line -36 7.2 -28.8 7.2
+line -36 -7.2 -28.8 -7.2
+line 36 7.2 28.8 7.2
+line 36 0 28.8 0
+line 36 -7.2 28.8 -7.2
+line -7.2 -28.8 -7.2 -21.6
+line 7.2 -28.8 7.2 -21.6

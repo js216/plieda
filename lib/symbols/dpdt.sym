@@ -1,0 +1,32 @@
+# dpdt.sym -- A double-pole double-throw switch: each pole's common on
+# the left, its two throws on the right, the poles ganged by a dashed bar
+status untested
+prefix SW
+pin COM1 -3 2 l passive number 2
+pin NC1 3 3 r passive number 1
+pin NO1 3 1 r passive number 3
+pin COM2 -3 -2 l passive number 5
+pin NC2 3 -1 r passive number 4
+pin NO2 3 -3 r passive number 6
+box -2 -3.5 2 3.5
+side above
+numbers
+line -21.6 14.4 -10 14.4
+line 21.6 21.6 10 21.6
+line 21.6 7.2 10 7.2
+line -21.6 -14.4 -10 -14.4
+line 21.6 -7.2 10 -7.2
+line 21.6 -21.6 10 -21.6
+circle -8.6 14.4 1.4
+circle 8.6 21.6 1.4
+circle 8.6 7.2 1.4
+circle -8.6 -14.4 1.4
+circle 8.6 -7.2 1.4
+circle 8.6 -21.6 1.4
+line -7.4 15.2 7.6 20.6
+line -7.4 -13.6 7.6 -8.2
+line 0 17.9 0 14.4
+line 0 11 0 7.6
+line 0 4.2 0 0.8
+line 0 -2.6 0 -6
+line 0 -9.4 0 -10.8

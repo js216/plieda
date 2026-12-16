@@ -1,0 +1,49 @@
+# mono2.sym -- A dual retriggerable monostable (4538), in two units, A
+# and B, one for each section: supply, triggers, clear and ground on the
+# left, the timing and outputs on the right.  Supply and ground are
+# common to both units, drawn on each.
+# The leads on the right are two grid units long, so a two-digit pin
+# number stands clear of an nc mark at the lead's end.
+status untested
+prefix U
+side above
+names
+pin VCC -5 2 l pwrin
+pin GND -5 -2 l pwrin
+width 0.75
+loop -28.8 -21.6 28.8 -21.6 28.8 21.6 -28.8 21.6
+width 0.5
+line -36 14.4 -28.8 14.4
+line -36 -14.4 -28.8 -14.4
+unit A
+pin A1 -5 1 l in
+pin B1 -5 0 l in
+pin CD1 -5 -1 l in
+pin RC1 6 2 r passive
+pin Q1 6 1 r out
+pin QN1 6 -1 r out
+pin CX1 6 -2 r passive
+box -4 -3 4 3
+line -36 7.2 -28.8 7.2
+line -36 0 -28.8 0
+line -36 -7.2 -28.8 -7.2
+line 43.2 14.4 28.8 14.4
+line 43.2 7.2 28.8 7.2
+line 43.2 -7.2 28.8 -7.2
+line 43.2 -14.4 28.8 -14.4
+unit B
+pin A2 -5 1 l in
+pin B2 -5 0 l in
+pin CD2 -5 -1 l in
+pin RC2 6 2 r passive
+pin Q2 6 1 r out
+pin QN2 6 -1 r out
+pin CX2 6 -2 r passive
+box -4 -3 4 3
+line -36 7.2 -28.8 7.2
+line -36 0 -28.8 0
+line -36 -7.2 -28.8 -7.2
+line 43.2 14.4 28.8 14.4
+line 43.2 7.2 28.8 7.2
+line 43.2 -7.2 28.8 -7.2
+line 43.2 -14.4 28.8 -14.4

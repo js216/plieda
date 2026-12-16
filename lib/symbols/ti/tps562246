@@ -1,0 +1,9 @@
+# tps562246 -- Texas Instruments TPS562246, a 2 A step-down converter in
+# the 6-pin SOT-563
+status untested
+pin VIN 1
+pin SW 2
+pin GND 3
+pin VBST 4
+pin EN 5
+pin VFB 6

@@ -1,0 +1,8 @@
+# testpoint.sym -- A test point: a ring on a short lead, its one pin
+status untested
+prefix TP
+pin 1 0 -1 d
+box -0.6 -0.2 0.6 1
+side right
+line 0 -7.2 0 0
+circle 0 3.6 3.6

@@ -1,0 +1,13 @@
+# nettie.sym -- A net tie: two nets joined at one point by a short
+# piece of copper, kept apart everywhere else
+status untested
+prefix NT
+pin 1 -1 0 l passive
+pin 2 1 0 r passive
+box -0.6 -0.4 0.6 0.4
+side above
+numbers
+line -7.2 0 -2.2 0
+line 7.2 0 2.2 0
+width 1.5
+line -2.2 0 2.2 0

@@ -1,0 +1,6 @@
+# mc78m05cdtg -- onsemi MC78M05CDTG, a 5 V 500 mA regulator, DPAK (TO-252):
+# pin 1 input, pin 2 and the tab ground, pin 3 output
+status untested
+pin IN 1 pwrin
+pin GND 2 pwrin
+pin OUT 3 pwrout

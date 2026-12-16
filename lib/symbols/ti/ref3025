@@ -1,0 +1,6 @@
+# ref3025 -- Texas Instruments REF3025, a 2.50 V reference, SOT-23-3
+# (DBZ): pin 1 input, pin 2 output, pin 3 ground
+status untested
+pin IN 1 pwrin
+pin OUT 2 pwrout
+pin GND 3 pwrin

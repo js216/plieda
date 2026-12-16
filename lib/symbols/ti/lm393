@@ -1,0 +1,10 @@
+# lm393 -- Texas Instruments LM393, a dual comparator, SOIC-8
+status untested
+pin OUTA 1 oc
+pin INA- 2 in
+pin INA+ 3 in
+pin GND 4 pwrin
+pin INB+ 5 in
+pin INB- 6 in
+pin OUTB 7 oc
+pin V+ 8 pwrin

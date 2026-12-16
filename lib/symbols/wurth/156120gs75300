@@ -1,0 +1,6 @@
+# 156120gs75300 -- Würth WL-SMRW 156120GS75300, a 1206 LED mounted on
+# the back of the board, shining through a hole in it: bright green, 520 nm;
+# pin 1 the cathode, pin 2 the anode
+status untested
+pin K 1
+pin A 2

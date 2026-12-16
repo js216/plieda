@@ -1,0 +1,16 @@
+# shf105 -- Samtec SHF-105-01-L-D-TH, 2 x 5 shrouded header, 1.27 mm pitch
+status untested
+hole 1 -2.54 -0.635 1 0.65
+hole 2 -2.54 0.635 1 0.65
+hole 3 -1.27 -0.635 1 0.65
+hole 4 -1.27 0.635 1 0.65
+hole 5 0 -0.635 1 0.65
+hole 6 0 0.635 1 0.65
+hole 7 1.27 -0.635 1 0.65
+hole 8 1.27 0.635 1 0.65
+hole 9 2.54 -0.635 1 0.65
+hole 10 2.54 0.635 1 0.65
+# pin 1: a bar below it
+silk 0.15 -3.0 -1.45 -2.1 -1.45
+court -3.29 -1.385 3.29 1.385
+assembly at 0 0 rot 0
