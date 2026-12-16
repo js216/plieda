@@ -72,7 +72,7 @@
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define STEP 0.05 // The step along a track that finds the pours it is on.
 #define NECK_STEP 0.005 // The step along a neck that measures it.
-enum { MSG_LEN = 2048, NAME_LEN = 600 };
+enum { MSG_LEN = 2048, NAME_LEN = 600, UNTESTED_LEN = 1024 };
 enum { PAD, SEG, VIA }; // The kinds of pieces of copper.
 
 // A piece of copper: a segment from a to b (a point, for a round pad or
@@ -3377,6 +3377,77 @@ static void lengths(const struct check *ck)
 	}
 }
 
+// Whether item, KIND:NAME, is one of the untested list what.
+static int lists(const char *what, const char *item)
+{
+	size_t n = strlen(item);
+
+	for (const char *w = what; *w; w += strcspn(w, ",")) {
+		w += *w == ',';
+		if (!strncmp(w, item, n) && (w[n] == ',' || !w[n])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Notes each untested symbol, pin table and footprint of a part, at
+// the line of the part statement of its first part, with the
+// designators of all its parts.
+static void untested(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	size_t n = b->npart + b->noff;
+	char(*what)[UNTESTED_LEN] = pcb_alloc((n + 1) * sizeof *what);
+
+	for (size_t i = 0; i < n; i++) {
+		pcb_untested(i < b->npart ? &b->part[i] : &b->off[i - b->npart],
+			     what[i], sizeof what[i]);
+	}
+	for (size_t i = 0; i < n; i++) {
+		for (const char *w = what[i]; *w; w += strcspn(w, ",")) {
+			char item[UNTESTED_LEN];
+			size_t len = 0;
+			int seen = 0;
+
+			w += *w == ',';
+			len = strcspn(w, ",");
+			(void)snprintf(item, sizeof item, "%.*s", (int)len, w);
+			for (size_t j = 0; j < i && !seen; j++) {
+				seen = lists(what[j], item);
+			}
+			if (seen) {
+				continue;
+			}
+			if (strchr(item, ':')) {
+				*strchr(item, ':') = ' ';
+			}
+			for (size_t j = i; j < n; j++) {
+				const struct pcb_part *q =
+					j < b->npart ? &b->part[j] :
+						       &b->off[j - b->npart];
+				char key[UNTESTED_LEN];
+
+				(void)snprintf(key, sizeof key, "%.*s",
+					       (int)len, w);
+				if (!lists(what[j], key)) {
+					continue;
+				}
+				if (j == i) {
+					printf("%s:%d: note: untested %s: %s",
+					       b->file,
+					       q->line ? q->line : b->netline,
+					       item, pcb_ref(q));
+				} else {
+					printf(" %s", pcb_ref(q));
+				}
+			}
+			printf("\n");
+		}
+	}
+	free((void *)what);
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
@@ -3423,6 +3494,7 @@ int main(int argc, char **argv)
 	rails(&ck);
 	heat(&ck);
 	silk(&ck);
+	untested(&ck);
 	if (lens) {
 		lengths(&ck);
 	}

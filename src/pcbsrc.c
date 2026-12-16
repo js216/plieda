@@ -656,6 +656,9 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 		f->nobom = 1;
 	} else if (n == 2 && !strcmp(w[0], "cpl") && !strcmp(w[1], "no")) {
 		f->nocpl = 1;
+	} else if (n == 2 && !strcmp(w[0], "status") && f->untested < 0 &&
+		   (!strcmp(w[1], "tested") || !strcmp(w[1], "untested"))) {
+		f->untested = w[1][0] == 'u';
 	} else {
 		ok = 0;
 	}
@@ -672,6 +675,7 @@ static void read_fp(struct pcb *b, FILE *in, struct fp *f)
 	int at = 0;
 
 	f->court[0] = 1; // No box yet.
+	f->untested = -1;
 	while (get_line(&buf, &cap, in) >= 0) {
 		size_t room = (strlen(buf) / 2) + 2;
 		char **w = (char **)pcb_alloc(room * sizeof *w);
@@ -704,12 +708,14 @@ static struct fp *footprint(struct pcb *b, const char *name, int line)
 			return b->fps[i];
 		}
 	}
-	for (size_t i = 0; !in && !strchr(name, '/') && i < b->nlib; i++) {
-		size_t room = strlen(b->lib[i]) + strlen(name) + 2;
+	size_t lib = 0;
+
+	for (; !in && !strchr(name, '/') && lib < b->nlib; lib++) {
+		size_t room = strlen(b->lib[lib]) + strlen(name) + 2;
 
 		free(path);
 		path = pcb_alloc(room);
-		(void)snprintf(path, room, "%s/%s", b->lib[i], name);
+		(void)snprintf(path, room, "%s/%s", b->lib[lib], name);
 		in = fopen(path, "r");
 	}
 	if (!in) {
@@ -722,6 +728,12 @@ static struct fp *footprint(struct pcb *b, const char *name, int line)
 	f->path = path;
 	read_fp(b, in, f);
 	(void)fclose(in);
+	// The source's own footprints (the first library) may say no
+	// status, untested; a library's must.
+	if (f->untested < 0 && lib > 1) {
+		pcb_fault(b, f->path, 0, "no status record (pcbfp(5))");
+	}
+	f->untested = f->untested != 0;
 	b->fps = (struct fp **)pcb_grow((void *)b->fps, b->nfp, sizeof *b->fps);
 	b->fps[b->nfp++] = f;
 	return f;
@@ -809,6 +821,8 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 			q.nobom = !strcmp(w[i + 1], "no");
 		} else if (!strcmp(w[i], "board")) {
 			off = !strcmp(w[i + 1], "no");
+		} else if (!strcmp(w[i], "untested")) {
+			set_word(&q.untested, w[i + 1]);
 		}
 	}
 	if (off) {
@@ -1907,12 +1921,23 @@ void pcb_read(struct pcb *b, const char *file)
 	free(st);
 }
 
+void pcb_untested(const struct pcb_part *q, char *buf, size_t n)
+{
+	int fp = q->fp && q->fp->untested;
+	int net = q->untested && *q->untested;
+
+	(void)snprintf(buf, n, "%s%s%s%s", net ? q->untested : "",
+		       net && fp ? "," : "", fp ? "footprint:" : "",
+		       fp ? q->fp->name : "");
+}
+
 static void free_part(struct pcb_part *q)
 {
 	free(q->name);
 	free(q->ref);
 	free(q->type);
 	free(q->value);
+	free(q->untested);
 	for (size_t k = 0; k < 2 * q->nfield; k++) {
 		free(q->field[k]);
 	}

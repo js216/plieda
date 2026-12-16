@@ -106,6 +106,13 @@ track or via in a footprint's keepout area forbidding it (but a
 track's way in to its own pad,
 .IR pcbfp (5)).
 .TP
+.B Status
+each untested symbol, pin table (the netlist's untested key) and
+footprint
+.RI ( pcbfp (5))
+is a note, not a fault, at the line of the part statement of its first
+part, with the designators of its parts.
+.TP
 .B Silkscreen
 a line narrower than rule silkwidth; a designator or text lower than
 rule silktext; ink within rule silkgap of a mask opening or an
@@ -159,6 +166,7 @@ pcbcheck -l reg5.pcb | grep '^length' | sort -k3 -n
 reg5.pcb:30: a track of +5V ends on no copper at 20.150 17.000
 reg5.pcb:19: the courtyard of reg5.led.d (D1) overlaps that of
     reg5.led.r (R1, line 18) at 24.000 17.000
+reg5.pcb:18: note: untested footprint r0603: R1 R2
 .fi
 .SH DIAGNOSTICS
 Exit status 1 on a fault of the board or of the source.

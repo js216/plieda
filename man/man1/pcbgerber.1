@@ -92,7 +92,13 @@ H, 10U as 10\(*mF, 1.2U of L as 1.2\(*mH, \(*m U+03BC in UTF-8; any
 other as written),
 Footprint, Quantity, then one for each field name
 of any part, headed by the name, in the order the netlist first gives
-it, empty where a part lacks the field.
+it, empty where a part lacks the field, and last Status:
+.B tested
+or
+.B untested
+and what of the row's parts is, each once (symbol:NAME, table:MAKER/PART,
+footprint:NAME, a comma between;
+.IR schsym (5)).
 A row holds the parts of one value, footprint and fields; rows are in
 netlist order; parts not fitted (dnp) are in rows of their own, last,
 with Quantity DNP.
@@ -123,9 +129,9 @@ pcbbom ps.pcb > bom.csv
 .fi
 .PP
 .nf
-Designator,Comment,Footprint,Quantity,mpn,rating
-"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,
-C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,50V
+Designator,Comment,Footprint,Quantity,mpn,rating,Status
+"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,,tested
+C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,50V,untested footprint:c0603
 .fi
 .PP
 .nf

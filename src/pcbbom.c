@@ -17,12 +17,16 @@
 // it empty.  The rows are in the order of their first parts in the
 // netlist, and the designators of a row too; the rows of the parts not
 // fitted (dnp) come last, their Quantity DNP.  No field is interpreted.
+// The last column, Status, is tested, or untested and what of the
+// row's parts is (their symbols, pin tables, footprints).
 
 #include "pcbsrc.h"
 #include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+enum { STATUS_LEN = 1024 }; // Room for what of a part is untested.
 
 // The bill under way: the parts in the order of the netlist, the names
 // of the fields, and the row of each part (the index of the first part
@@ -139,10 +143,46 @@ static void end_line(void)
 	(void)fputs("\r\n", stdout);
 }
 
+// What of the parts of the row of the first part r is untested, each
+// thing once, as pcb_untested has it, into buf of n bytes.
+static void row_untested(const struct bom *m, size_t r, char *buf, size_t n)
+{
+	size_t len = 0;
+
+	buf[0] = 0;
+	for (size_t i = r; i < m->npart; i++) {
+		char what[STATUS_LEN];
+		char *s = what;
+
+		if (m->row[i] != r) {
+			continue;
+		}
+		pcb_untested(m->part[i], what, sizeof what);
+		for (char *w = token(&s, ","); w; w = token(&s, ",")) {
+			size_t k = strlen(w);
+			const char *at = buf;
+			int seen = 0;
+
+			while (!seen && (at = strstr(at, w)) != NULL) {
+				seen = (at == buf || at[-1] == ',') &&
+				       (at[k] == ',' || !at[k]);
+				at += k;
+			}
+			if (!seen && len + k + 2 < n) {
+				len += (size_t)snprintf(buf + len, n - len,
+							"%s%s", len ? "," : "",
+							w);
+			}
+		}
+	}
+}
+
 // Writes the row of the first part r.
 static void write_row(const struct bom *m, size_t r)
 {
 	const struct pcb_part *q = m->part[r];
+	char what[STATUS_LEN];
+	char status[STATUS_LEN + sizeof "untested "];
 	FILE *t = text_stream("", 0);
 	char *refs = NULL;
 	char *comment = NULL;
@@ -179,6 +219,11 @@ static void write_row(const struct bom *m, size_t r)
 		(void)putchar(',');
 		csv_put(stdout, field_of(q, m->name[k]));
 	}
+	row_untested(m, r, what, sizeof what);
+	(void)snprintf(status, sizeof status, "%s%s",
+		       *what ? "untested " : "tested", what);
+	(void)putchar(',');
+	csv_put(stdout, status);
 	end_line();
 }
 
@@ -189,6 +234,7 @@ static void write_bom(const struct bom *m)
 		(void)putchar(',');
 		csv_put(stdout, m->name[k]);
 	}
+	(void)fputs(",Status", stdout);
 	end_line();
 	// The fitted rows, then those not fitted.
 	for (int dnp = 0; dnp < 2; dnp++) {

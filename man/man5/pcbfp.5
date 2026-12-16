@@ -13,6 +13,7 @@ Turning and mirroring are as in
 .PP
 .RS
 .nf
+status tested|untested
 pad NAME rect|rrect|circle X Y W H [nopaste] [mask M]
 hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]
 drill X Y DRILL [keep K]
@@ -121,9 +122,16 @@ off the placement list, which needs no assembly record of it (bare
 copper such as a test point).
 Footprints are looked up in footprints/ by the board source, then the
 libraries.
+The status record says whether the footprint is proven on a board
+built and working, as
+.IR schsym (5)
+has it of symbols, pin tables and the libraries: a footprint of a
+library without one is a fault, one of footprints/ by the source
+without one is untested, and no record links a data sheet.
 .SH EXAMPLES
 .nf
 # r0603 -- 0603 chip resistor
+status untested
 pad 1 rrect -0.825 0 0.8 0.95
 pad 2 rrect 0.825 0 0.8 0.95
 court -1.48 -0.73 1.48 0.73
@@ -204,4 +212,4 @@ bom no
 cpl no
 .fi
 .SH SEE ALSO
-pcb(5), pcbcheck(1)
+pcb(5), pcbcheck(1), schsym(5)

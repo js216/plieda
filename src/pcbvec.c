@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { DECIMAL = 10, LAYER_LEN = 64 };
+enum { DECIMAL = 10, LAYER_LEN = 64, UNTESTED_LEN = 1024 };
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 
 // The vectors under way: of the board b, into the directory dir, the file
@@ -135,6 +135,7 @@ static int by_name(const void *lhs, const void *rhs)
 static void fields(FILE *out, const struct pcb_part *q)
 {
 	const char *n = q->name;
+	char what[UNTESTED_LEN];
 
 	if (q->value && *q->value) {
 		(void)fprintf(out, "field %s value %s\n", n, q->value);
@@ -163,6 +164,20 @@ static void fields(FILE *out, const struct pcb_part *q)
 	}
 	if (q->nobom) {
 		(void)fprintf(out, "field %s bom no\n", n);
+	}
+	pcb_untested(q, what, sizeof what);
+	if (*what) {
+		(void)fprintf(out, "field %s untested ", n);
+		for (const char *c = what; *c; c++) {
+			(void)fputs(*c == ':' ? " " :
+				    *c == ',' ? ", " :
+						"",
+				    out);
+			if (*c != ':' && *c != ',') {
+				(void)putc(*c, out);
+			}
+		}
+		(void)putc('\n', out);
 	}
 }
 

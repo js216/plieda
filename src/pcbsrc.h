@@ -106,6 +106,8 @@ struct fp {
 	int ntie; // Its tie records.
 	struct fp_keep *keep;
 	size_t nkeep;
+	// Its status record (pcbfp(5)): 1 untested, 0 tested, -1 none.
+	int untested;
 };
 
 // A part of the netlist: its name (fp.power.r), designator, type,
@@ -115,6 +117,7 @@ struct fp {
 // part's side, 1 the top, 2 the bottom).
 struct pcb_part {
 	char *name, *ref, *type, *value;
+	char *untested; // Its netlist key untested, or NULL.
 	char **field;
 	size_t nfield;
 	size_t seq; // Its place among the part records of the netlist.
@@ -282,6 +285,11 @@ void pcb_read(struct pcb *b, const char *file);
 void pcb_free(struct pcb *b);
 // The name of copper layer l: top, in1, in2, ..., bottom.
 const char *pcb_layer_name(const struct pcb *b, int l);
+
+// What of part q is untested, as symbol:NAME,table:MAKER/PART,
+// footprint:NAME (those of them untested), into buf of n bytes; empty if
+// nothing.
+void pcb_untested(const struct pcb_part *q, char *buf, size_t n);
 
 const char *pcb_ref(const struct pcb_part *q);
 // The net of pad k of part q, -1 for none.
