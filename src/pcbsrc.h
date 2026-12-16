@@ -140,11 +140,16 @@ struct pcb_disk {
 	double x, y, r;
 };
 
-// A net of the netlist: its name, class (NULL for none), the least and
-// the usual width of its tracks, its clearance and its pads.
+// A net of the netlist: its name, class (NULL for none), the usual
+// width of its tracks, the least a track of it may be but a neck
+// (pcb(5), Widths), the least of a neck, its clearance and its pads;
+// the width and least its width statement says (0 for none) and the
+// statement's line.
 struct pcb_net {
 	char *name, *klass;
-	double width, minwidth, clearance;
+	double width, minwidth, neckmin, clearance;
+	double ownwidth, ownmin;
+	int widthline;
 	struct pcb_end *end;
 	size_t nend;
 };
@@ -154,6 +159,15 @@ struct pcb_net {
 struct pcb_class {
 	char *name;
 	double width, clearance;
+	int line;
+};
+
+// A decap statement, decap CAP.PIN PIN L: the capacitor's pad on the
+// supply and the pad it decouples (each the first of its pin), the
+// most copper between, and the statement's line.
+struct pcb_decap {
+	struct pcb_end cap, pin;
+	double len;
 	int line;
 };
 
@@ -220,6 +234,9 @@ struct pcb {
 	double zonegap, fillwidth, thermalgap, spokewidth;
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
+	double neck, decap, probe, railtrack;
+	struct pcb_decap *decaps; // The decap statements.
+	size_t ndecap;
 	struct pcb_class *klass;
 	size_t nclass;
 	struct pcb_part *part; // The parts of the board, as the netlist.

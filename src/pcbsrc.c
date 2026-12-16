@@ -1212,6 +1212,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"ring",	     "viaring",	  "drill",	"unplated",
 		"zonegap",   "fillwidth", "thermalgap", "spokewidth",
 		"refsize",   "silkwidth", "silktext",	"silkgap",
+		"neck",	     "decap",	  "probe",	"railtrack",
 	};
 	double *const at[] = {
 		&b->clearance, &b->track,     &b->trackmin,   &b->edge,
@@ -1219,6 +1220,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->ring,      &b->viaring,   &b->drillmin,   &b->unplated,
 		&b->zonegap,   &b->fillwidth, &b->thermalgap, &b->spokewidth,
 		&b->refsize,   &b->silkwidth, &b->silktext,   &b->silkgap,
+		&b->neck,      &b->decap,     &b->probe,      &b->railtrack,
 	};
 	double v[2];
 
@@ -1367,6 +1369,92 @@ static int net_word(struct pcb *b, const struct stmt *st, const char *w)
 			  st->w[0], w);
 	}
 	return (int)n;
+}
+
+static void st_width(struct pcb *b, const struct stmt *st)
+{
+	int n = st->n >= 3 ? net_word(b, st, st->w[1]) : -1;
+	double v[2] = { 0, 0 };
+	int i = 3;
+
+	if (st->n < 3 || !number(st->w[2], v) || !(v[0] > 0)) {
+		bad(b, st, "width NET W [min M]");
+		return;
+	}
+	if (option(b, st, &i, "min", 1, &v[1]) &&
+	    (v[1] < b->trackmin || v[1] > v[0])) {
+		pcb_fault(b, NULL, st->line,
+			  "width: min M from rule trackmin to W");
+		v[1] = 0;
+	}
+	rest(b, st, i);
+	if (n < 0) {
+		return;
+	}
+	if (b->net[n].widthline) {
+		pcb_fault(b, NULL, st->line, "width %s: said at line %d",
+			  st->w[1], b->net[n].widthline);
+		return;
+	}
+	b->net[n].widthline = st->line;
+	b->net[n].ownwidth = v[0];
+	b->net[n].ownmin = v[1];
+}
+
+// The pad of the pin word w, PART.PIN: the first of the part's pads
+// named PIN, into e; 0, a fault, if there is none.
+static int pin_word(struct pcb *b, const struct stmt *st, const char *w,
+		    struct pcb_end *e)
+{
+	const char *dot = strrchr(w, '.');
+	char *name = pcb_strdup(w);
+	long q = -1;
+
+	if (dot) {
+		name[dot - w] = 0;
+		q = part_named(b, name);
+	}
+	free(name);
+	for (size_t k = 0;
+	     q >= 0 && b->part[q].placed && k < b->part[q].fp->npad; k++) {
+		if (!strcmp(b->part[q].fp->pad[k].name, dot + 1)) {
+			e->part = (size_t)q;
+			e->pad = k;
+			return 1;
+		}
+	}
+	pcb_fault(b, NULL, st->line, "%s: no pad %s of a part placed", st->w[0],
+		  w);
+	return 0;
+}
+
+static void st_decap(struct pcb *b, const struct stmt *st)
+{
+	struct pcb_decap d;
+
+	memset(&d, 0, sizeof d);
+	d.line = st->line;
+	if (st->n != 4 || !number(st->w[3], &d.len) || !(d.len > 0)) {
+		bad(b, st, "decap CAP.PIN PIN L");
+		return;
+	}
+	if (!pin_word(b, st, st->w[1], &d.cap) ||
+	    !pin_word(b, st, st->w[2], &d.pin)) {
+		return;
+	}
+	if (b->part[d.cap.part].fp->npad != 2 ||
+	    pcb_net_of(b, d.cap.part, d.cap.pad) < 0 ||
+	    pcb_net_of(b, d.cap.part, d.cap.pad) !=
+		    pcb_net_of(b, d.pin.part, d.pin.pad) ||
+	    d.cap.part == d.pin.part) {
+		pcb_fault(b, NULL, st->line,
+			  "decap %s %s: a pin of a part of two pins and a "
+			  "pin of another part on its net",
+			  st->w[1], st->w[2]);
+		return;
+	}
+	b->decaps = pcb_grow(b->decaps, b->ndecap, sizeof *b->decaps);
+	b->decaps[b->ndecap++] = d;
 }
 
 static int layer_word(struct pcb *b, const struct stmt *st, const char *w)
@@ -1613,7 +1701,8 @@ static const struct kind kinds[] = {
 	{ "track", 2, st_track },   { "via", 2, st_via },
 	{ "pour", 2, st_pour },	    { "overlap", 2, st_overlap },
 	{ "text", 2, st_text },	    { "silk", 2, st_silk },
-	{ "plane", 2, st_plane },
+	{ "plane", 2, st_plane },   { "width", 1, st_width },
+	{ "decap", 2, st_decap },
 };
 
 // The widths and clearance of each net: of its class, else the rules;
@@ -1629,8 +1718,14 @@ static void net_rules(struct pcb *b)
 				c = &b->klass[i];
 			}
 		}
-		t->width = c && c->width > 0 ? c->width : b->track;
-		t->minwidth = c && c->width > 0 ? c->width : b->trackmin;
+		t->width = t->ownwidth > 0   ? t->ownwidth :
+			   c && c->width > 0 ? c->width :
+					       b->track;
+		t->neckmin = t->ownmin > 0 ? t->ownmin : b->trackmin;
+		t->minwidth = t->ownmin > 0 ? t->ownmin :
+			      t->ownwidth > 0 || (c && c->width > 0) ?
+					      t->width :
+					      b->trackmin;
 		t->clearance = fmax(b->clearance, c ? c->clearance : 0);
 	}
 	for (size_t i = 0; i < b->ntrack; i++) {
@@ -1723,6 +1818,10 @@ static void defaults(struct pcb *b)
 	b->silkwidth = 0.15;
 	b->silktext = 1.0;
 	b->silkgap = 0.15;
+	b->neck = 1.0;
+	b->decap = 2.5;
+	b->probe = 1.5;
+	b->railtrack = 10;
 }
 
 // Reads statement st of pass; *pins gets the pins of the netlist's
@@ -1890,6 +1989,7 @@ void pcb_free(struct pcb *b)
 	free(b->overlap);
 	free(b->silk);
 	free(b->label);
+	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);
 	free(b->netat);
