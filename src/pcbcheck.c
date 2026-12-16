@@ -2609,9 +2609,9 @@ static struct pcb_spot spot_of(const struct check *ck, size_t i)
 
 // The ways a track of width w may leave pad s from its point p: 1 along
 // x, 2 along y, 3 either.  A long pad, twice as long as wide or more (not
-// round), is left along its length, or across where it is SIDE_ENTRY
-// times w wide or more and p a width w in from its ends; another either
-// way.
+// round), is left along its length, or across, through a long side,
+// where that side is SIDE_ENTRY times w long or more and p a width w in
+// from its ends; another either way.
 static int exit_axes(const struct pcb_spot *s, double w, const double p[2])
 {
 	int alx = s->w > s->h;
@@ -2621,8 +2621,7 @@ static int exit_axes(const struct pcb_spot *s, double w, const double p[2])
 	if (s->shape == PAD_CIRCLE || len < 2 * fmin(s->w, s->h)) {
 		return 3;
 	}
-	if (fmin(s->w, s->h) >= (SIDE_ENTRY * w) - SQUARE &&
-	    off <= (len / 2) - w + SQUARE) {
+	if (len >= (SIDE_ENTRY * w) - SQUARE && off <= (len / 2) - w + SQUARE) {
 		return 3;
 	}
 	return alx ? 1 : 2;
