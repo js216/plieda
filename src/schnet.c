@@ -6,12 +6,14 @@
 //
 // Reads the source (sch(5)) and writes its flat netlist (netlist(5)):
 // a part record for each part, by its designator, a class record for
-// each class of a width, and a net record for each net with pins, by
-// their numbers, with its class; a pin record
+// each class of a width, a rule record for each rule, and a net record
+// for each net with pins, by their numbers, with its class, then a volt
+// record for each net of a voltage; a pin record
 // for each pin on no net, nc if an nc mark says so, and for each number
 // a pin table has nc; a group record for each group in the order of
 // layout, then board, and a rev record of the pages' Rev; a layout
-// record for each layout note; and a require record of the fields the
+// record for each layout note, then a note record for each note and a
+// text record for each text; and a require record of the fields the
 // source requires.  Parts and pins are sorted by designator and number,
 // nets by name, so the output of a source is always the same.
 
@@ -225,8 +227,18 @@ int main(int argc, char **argv)
 		printf("class %s width %g\n", s.width[k].klass,
 		       s.width[k].width);
 	}
+	for (size_t k = 0; k < s.nrule; k++) {
+		printf("rule %s %s\n", s.rule[k].name, s.rule[k].value);
+	}
 	for (size_t t = 0; t < s.nnet; t++) {
 		write_net(&s.net[net[t]]);
+	}
+	for (size_t t = 0; t < s.nnet; t++) {
+		const struct sch_net *v = &s.net[net[t]];
+
+		if (v->volt && v->nend) {
+			printf("volt %s %s\n", v->name, v->volt);
+		}
 	}
 	for (size_t j = 0; j < s.npart; j++) {
 		write_lone(&s.part[part[j]]);
@@ -242,6 +254,15 @@ int main(int argc, char **argv)
 			printf("layout %s %s\n",
 			       s.mark[m].name ? s.mark[m].name : "-",
 			       s.mark[m].text);
+		}
+	}
+	for (size_t m = 0; m < s.nmark; m++) {
+		if (s.mark[m].kind == SCH_NOTE) {
+			printf("note %s %s\n",
+			       s.mark[m].name ? s.mark[m].name : "-",
+			       s.mark[m].text);
+		} else if (s.mark[m].kind == SCH_TEXT) {
+			printf("text %s\n", s.mark[m].text);
 		}
 	}
 	for (size_t k = 0; k < s.nrequire; k++) {

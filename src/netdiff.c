@@ -494,8 +494,14 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 			(*recs)[nrecs++] = r;
 		} else if (!strcmp(w[0], "pin") && n == 3) {
 			// A pin on no net: schcheck's, no difference here.
-		} else if (!strcmp(w[0], "layout") && n >= 2) {
-			// A layout note: the board's, no difference here.
+		} else if ((!strcmp(w[0], "layout") || !strcmp(w[0], "note")) &&
+			   n >= 2) {
+			// A layout note, or a note: no difference here.
+		} else if (!strcmp(w[0], "text")) {
+			// A text of the drawing: schcheck's.
+		} else if ((!strcmp(w[0], "rule") || !strcmp(w[0], "volt")) &&
+			   n == 3) {
+			// A rule, or a net's voltage: schcheck's.
 		} else if (!strcmp(w[0], "class") && n == 4) {
 			// A class's width: the board's.
 		} else if (!strcmp(w[0], "require")) {

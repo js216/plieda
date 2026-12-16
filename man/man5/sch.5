@@ -20,6 +20,8 @@ field KEY TEXT
 show FIELD...
 require FIELD...
 class CLASS [width W] NET...
+volt V NET...
+rule NAME VALUE
 page TITLE
 part SYMBOL REF NAME X Y [OPTION]...
 wire X Y X Y [X Y]...
@@ -92,6 +94,16 @@ width W gives the class the least width of its tracks, in mm, and
 their width where a track says none
 .RI ( pcb (5),
 Widths): said once for a class, by a statement that may name no NET.
+volt gives each NET (its name, or a pin on it, NAME.PIN) its voltage
+V, in volts, negative below ground, for schcheck(1): one voltage a net.
+rule sets a rule of schcheck(1), once; the rules, with their defaults:
+.PP
+.RS
+.nf
+capderate F   1   a capacitor has less than F of its rating across
+                  it; F above 0, at most 1
+.fi
+.RE
 .SS Parts
 part places a part, or one unit of one, with its origin at X Y.
 SYMBOL is a file symbols/SYMBOL.sym beside the source or in a library
@@ -179,8 +191,9 @@ pin table not found, a REF or NAME said twice, a wire's end, a label
 or a flag that meets nothing, a show of a field the part has not, an
 nc mark on no pin's end or on a pin that is joined, two names on one
 net, two classes on one net, a class of no net or of a pin on none, a
-class's width said twice or of a class no net is of, anything off the
-paper.
+class's width said twice or of a class no net is of, a volt of no net
+or of a pin on none, two voltages on one net, a rule of no NAME above,
+out of its range or said twice, anything off the paper.
 .SH EXAMPLES
 .nf
 sheet sch_a

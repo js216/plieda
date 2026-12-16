@@ -12,11 +12,15 @@ a record a line; # starts a comment.
 .nf
 part REF TYPE [KEY VALUE]...
 class CLASS width W
+rule NAME VALUE
 net NAME [global] [class CLASS] REF.PIN...
+volt NAME V
 pin REF.PIN nc|\-
 group GROUP
 rev TEXT
 layout GROUP TEXT
+note GROUP TEXT
+text TEXT
 require NAME...
 .fi
 .RE
@@ -70,8 +74,16 @@ A class record gives a class the width W of its tracks, in mm, as
 says it
 .RI ( pcb (5),
 Widths).
-Parts come first, then the class records; a pin is on one net at most; pin records, after the
-nets, list pins on no net, nc if on purpose, \- if not, and the package
+Parts come first, then the class records, then the rule records,
+each a rule of
+.IR sch (5)
+the schematic sets; a pin is on one net at most.
+A volt record, after the nets, gives the net NAME its voltage V, in
+volts, as
+.IR sch (5)
+says it.
+Pin records, after the
+volt records, list pins on no net, nc if on purpose, \- if not, and the package
 pins a pin table leaves on no pin of the shape, nc.
 Group records, after the pins, list the groups of the parts on the
 board (a group is a prefix of a part's name past its first word and
@@ -82,9 +94,11 @@ schematic, then
 of the board as a whole.
 A rev record, after them, is the board's revision, text to the end of
 the line; a schematic of no revision has none.
-Layout records come last: each a layout note of the schematic, a brief
+Layout records come next: each a layout note of the schematic, a brief
 for the layout of the board, by the full path of its group (\- for
-none), text to the end of the line.
+none), text to the end of the line; after them note records, each a
+note of the schematic to the reader, as a layout record, and text
+records, each a text printed on it, to the end of the line.
 A require record, last, names the fields (escaped as a field's NAME)
 every part but those dnp yes or bom no must have, not empty.
 .SH EXAMPLES
@@ -98,6 +112,7 @@ group ch1.gain
 group board
 rev A
 layout ch1.gain the feedback resistor at the inverting input
+note ch1.gain a gain of 2, 10 MHz wide
 require mpn
 .fi
 .SH SEE ALSO

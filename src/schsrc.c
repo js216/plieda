@@ -760,15 +760,16 @@ struct klass {
 };
 
 // The reader's state: the line, the sheet and fields said before the
-// first page, and the class statements.
+// first page, the class statements, and the volt statements (a klass
+// each NET, its voltage in klass).
 struct reader {
 	struct sch *s;
 	struct line l;
 	char *sheet;
 	struct sch_field *field;
 	size_t nfield;
-	struct klass *cls;
-	size_t ncls;
+	struct klass *cls, *volt;
+	size_t ncls, nvolt;
 };
 
 // Faults the statement of rd's line.
@@ -955,17 +956,61 @@ static size_t class_width(struct reader *rd)
 	return 4;
 }
 
+// rule NAME VALUE: a rule of sch(5), VALUE a fraction above 0, said
+// once.
+static void st_rule(struct reader *rd)
+{
+	static const char *const names[] = { "capderate" };
+	struct sch *s = rd->s;
+	double v = 0;
+	int known = 0;
+
+	for (size_t k = 0; rd->l.n == 3 && k < sizeof names / sizeof *names;
+	     k++) {
+		known = known || !strcmp(rd->l.w[1], names[k]);
+	}
+	if (!known || !number(rd->l.w[2], &v) || !(v > 0) || v > 1) {
+		bad(rd, "rule capderate F, F above 0 and at most 1");
+		return;
+	}
+	for (size_t k = 0; k < s->nrule; k++) {
+		if (!strcmp(s->rule[k].name, rd->l.w[1])) {
+			bad(rd, "rule %s said at line %d", rd->l.w[1],
+			    s->rule[k].line);
+			return;
+		}
+	}
+	s->rule = more(s->rule, s->nrule, sizeof *s->rule);
+	s->rule[s->nrule].name = xstrdup(rd->l.w[1]);
+	s->rule[s->nrule].value = xstrdup(rd->l.w[2]);
+	s->rule[s->nrule++].line = rd->l.no;
+}
+
 // page TITLE, sheet TEMPLATE, field KEY TEXT, show NAME...,
-// require NAME..., class CLASS [width W] NET...
+// require NAME..., class CLASS [width W] NET..., volt V NET...
 static void st_page(struct reader *rd)
 {
 	struct sch *s = rd->s;
 	const char *k = rd->l.w[0];
 	struct sch_page *pg = s->npage ? &s->page[s->npage - 1] : NULL;
+	double v = 0;
 
 	if (rd->l.n < 2 || (!strcmp(k, "sheet") && rd->l.n != 2) ||
 	    ((!strcmp(k, "field") || !strcmp(k, "class")) && rd->l.n < 3)) {
 		bad(rd, "%s needs more words, or fewer", k);
+	} else if (!strcmp(k, "volt")) {
+		size_t i = 2;
+
+		if (rd->l.n < 3 || !number(rd->l.w[1], &v)) {
+			bad(rd, "volt V NET...");
+			i = rd->l.n;
+		}
+		for (; i < rd->l.n; i++) {
+			rd->volt = more(rd->volt, rd->nvolt, sizeof *rd->volt);
+			rd->volt[rd->nvolt].klass = xstrdup(rd->l.w[1]);
+			rd->volt[rd->nvolt].net = xstrdup(rd->l.w[i]);
+			rd->volt[rd->nvolt++].line = rd->l.no;
+		}
 	} else if (!strcmp(k, "page")) {
 		s->page = more(s->page, s->npage, sizeof *s->page);
 		pg = &s->page[s->npage++];
@@ -1321,7 +1366,8 @@ static void statement(struct reader *rd)
 		   { "layout", st_text },  { "nc", st_text },
 		   { "page", st_page },	   { "sheet", st_page },
 		   { "field", st_page },   { "show", st_page },
-		   { "require", st_page }, { "class", st_page } };
+		   { "require", st_page }, { "class", st_page },
+		   { "volt", st_page },	   { "rule", st_rule } };
 
 	for (size_t k = 0; k < sizeof st / sizeof *st; k++) {
 		if (!strcmp(rd->l.w[0], st[k].word)) {
@@ -1794,6 +1840,34 @@ static void classes(struct sch *s, const struct klass *c, size_t n)
 	}
 }
 
+// Gives the nets their voltages by the volt statements v, each net
+// named by its name or a pin on it; two voltages on a net are a fault.
+static void volts(struct sch *s, const struct klass *v, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		struct sch_net *t = NULL;
+
+		for (size_t k = 0; k < s->nnet; k++) {
+			if (!strcmp(s->net[k].name, v[i].net)) {
+				t = &s->net[k];
+			}
+		}
+		if (!t) {
+			t = pin_net(s, v[i].net, v[i].line);
+		}
+		if (!t) {
+			continue;
+		} else if (t->volt &&
+			   strtod(t->volt, NULL) != strtod(v[i].klass, NULL)) {
+			sch_fault(s, v[i].line, SIZE_MAX, 0, 0,
+				  "net %s is at %s V and at %s V", t->name,
+				  t->volt, v[i].klass);
+		} else if (!t->volt) {
+			t->volt = xstrdup(v[i].klass);
+		}
+	}
+}
+
 // Joins the pins into nets, and gives each pin, wire, label and flag
 // its net.
 static void connect(struct sch *s)
@@ -1943,10 +2017,16 @@ int sch_read(struct sch *s, const char *file)
 	page_defaults(s, &rd);
 	connect(s);
 	classes(s, rd.cls, rd.ncls);
+	volts(s, rd.volt, rd.nvolt);
 	for (size_t i = 0; i < rd.ncls; i++) {
 		free(rd.cls[i].klass);
 		free(rd.cls[i].net);
 	}
+	for (size_t i = 0; i < rd.nvolt; i++) {
+		free(rd.volt[i].klass);
+		free(rd.volt[i].net);
+	}
+	free(rd.volt);
 	for (size_t i = 0; i < rd.nfield; i++) {
 		free(rd.field[i].key);
 		free(rd.field[i].text);
@@ -2181,6 +2261,7 @@ void sch_free(struct sch *s)
 	for (size_t t = 0; t < s->nnet; t++) {
 		free(s->net[t].name);
 		free(s->net[t].klass);
+		free(s->net[t].volt);
 		free(s->net[t].end);
 	}
 	for (size_t i = 0; i < s->nfault; i++) {
@@ -2217,6 +2298,11 @@ void sch_free(struct sch *s)
 		free(s->width[k].klass);
 	}
 	free(s->width);
+	for (size_t k = 0; k < s->nrule; k++) {
+		free(s->rule[k].name);
+		free(s->rule[k].value);
+	}
+	free(s->rule);
 	free(s->page);
 	free(s->part);
 	free(s->place);

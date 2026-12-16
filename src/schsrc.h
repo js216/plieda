@@ -141,13 +141,14 @@ struct sch_page {
 	size_t nfield;
 };
 
-// A pin of a part, and a net: its name, class, whether a flag names it,
-// and its pins.
+// A pin of a part, and a net: its name, class, voltage (as the volt
+// statement writes it; NULL for none), whether a flag names it, and its
+// pins.
 struct sch_end {
 	size_t part, pin;
 };
 struct sch_net {
-	char *name, *klass;
+	char *name, *klass, *volt;
 	int global;
 	struct sch_end *end;
 	size_t nend;
@@ -157,6 +158,12 @@ struct sch_net {
 struct sch_width {
 	char *klass;
 	double width;
+	int line;
+};
+
+// A rule of the schematic, as its rule statement writes it.
+struct sch_rule {
+	char *name, *value;
 	int line;
 };
 
@@ -189,6 +196,8 @@ struct sch {
 	size_t nshow, nrequire;
 	struct sch_width *width; // The classes' widths, in source order.
 	size_t nwidth;
+	struct sch_rule *rule; // The rules said, in source order.
+	size_t nrule;
 	struct sch_fault *fault;
 	size_t nfault;
 	struct sch_sym **sym;
