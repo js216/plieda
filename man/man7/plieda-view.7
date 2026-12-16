@@ -1,0 +1,282 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" plieda-view.7 -- The viewers' interface to other programs
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH PLIEDA-VIEW 7
+.SH NAME
+plieda-view \- schview and pcbview for programs: notes, selection,
+commands on stdin
+.SH SYNOPSIS
+.B schview
+.RB [ \-s
+.IR file ]
+.RB [ \-n
+.IR file ]
+.I sheet.vec
+.br
+.B pcbview
+.RB [ \-s
+.IR file ]
+.RB [ \-n
+.IR file ]
+.I layer.vec
+\&...
+.br
+.BR schview | pcbview
+.B \-l
+.RB [ \-n
+.IR file ]
+.RI [ file.vec ]
+.SH DESCRIPTION
+This page gives what a program reading or driving
+.IR schview (1)
+or
+.IR pcbview (1)
+uses: the options, the file of the notes, the file of the selection,
+and the commands on stdin.
+The mouse, the keys and the drawing are in those pages.
+Both viewers are alike in all of it but where a note or a selection
+is: on a page of the sheet, in points
+.RB ( schview ,
+three places after the point), or on a side of the board, in mm
+.RB ( pcbview ,
+four places).
+.SH OPTIONS
+The options come before the files.
+.TP
+.BI "\-n " file
+the file of the notes is
+.IR file ;
+without
+.BR \-n ,
+it is the first file given with
+.B .notes
+appended.
+.B \-n \-
+keeps no notes.
+.TP
+.BI "\-s " file
+the file of the selection is
+.IR file ;
+without
+.BR \-s ,
+the first file given with
+.B .sel
+appended.
+.B \-s \-
+keeps none.
+.TP
+.B \-l
+prints the notes open, as the file of the notes leaves them, a line
+each in the order they were first added, and ends, with no window and
+no display:
+.PP
+.RS
+.nf
+\fBnote\fP \fIID WHERE\fP \fBat\fP \fIX Y\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+.fi
+.RE
+.PP
+.RS
+The drawing's file is not read and may be left out when
+.B \-n
+names the file of the notes.
+A file of the notes that is not there lists nothing.
+Exit status 0, 2 if stdout fails.
+.RE
+.PP
+A usage line on stderr and exit status 2 when no file is given (or
+the first starts with \-).
+.SH NOTES
+The file of the notes is a log, a record a line, appended to and
+never rewritten:
+.PP
+.RS
+.nf
+\fBnote\fP \fIID OP TIME WHERE\fP \fBat\fP \fIX Y SEL\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+\fBnote\fP \fIID\fP \fBdelete\fP
+.fi
+.RE
+.PP
+.I ID
+is the note's number;
+.I OP
+is
+.BR add ,
+.B edit
+or
+.BR delete ;
+.I TIME
+is one word, as the viewer writes it
+.IR YYYY-MM-DDTHH:MM:SSZ ,
+UTC;
+.I WHERE
+is
+.BI page " N"
+.RB ( schview )
+or
+.BR "view top" | bottom
+.RB ( pcbview ),
+the page or side on which alone the note shows;
+.I X Y
+is its point;
+.I SEL
+is what was selected when the note was made:
+.B sel
+and the lines of the file of the selection but its first two, or with
+nothing selected
+.B under
+and the lines a click at the point prints (or
+.BR "under none" ),
+the lines joined by
+.BR " ; " .
+.I TEXT
+is in double quotes, a
+.B \(dq
+in it as
+.B \e"
+and a
+.B \e
+as
+.BR \e\e ;
+the last
+.B " text \(dq"
+of the line starts it.
+.PP
+An add or edit record sets note
+.I ID
+(made anew if not yet read); a delete removes it.
+A delete needs nothing after
+.BR delete .
+The viewer numbers a new note one past the highest
+.I ID
+read.
+.PP
+A line counts only once it ends in a newline; what precedes its first
+.B "note "
+is passed over.
+A line that holds no record is told on stderr,
+.IB FILE : LINE ": not a note record, passed over" ,
+blank lines aside.
+.PP
+Another program adds a record by appending it, the whole line in one
+write to the file opened with O_APPEND; appending
+.BI "note " ID " delete"
+resolves a note.
+A viewer running reads the lines added each second and shows them; a
+file cut short or replaced is read anew from its start, as are reloads.
+.SH SELECTION
+The file of the selection holds what is selected now, rewritten whole
+(a new file renamed over it) at the start and whenever it changes, by
+the mouse, a key or a command on stdin, or a page or the board turned:
+.PP
+.RS
+.nf
+\fBtime\fP \fIYYYY-MM-DDTHH:MM:SSZ\fP
+\fBpage\fP \fIN\fP | \fBview top\fP | \fBview bottom\fP
+.fi
+.RE
+.PP
+then the lines the selection printed on stdout, or
+.B none
+with nothing selected.
+The lines of a selection, printed on stdout too when it is made in the
+window, are:
+.B select
+.I NAME
+for a part selected alone, or
+.B select
+and then
+.B add
+.I NAME
+for each part of a selection of more than one;
+.B net
+.I NAME
+(\fBadd net\fP
+.I NAME
+in a selection of more than one) and the lines after it; and the
+lines of a click on a wire, text, track, via, pad, zone or silkscreen,
+as the viewer's own page gives them.
+.I NAME
+is a part's name, its dotted name in the schematic.
+.SH COMMANDS
+Each line on stdin that ends in a newline is a command, matched as it
+stands (no blanks trimmed); a line not known is passed over, unsaid.
+What a command selects is not printed on stdout (the selection file
+says it).
+The end of stdin ends no viewer.
+.PP
+Both viewers:
+.TP
+.B select
+clear the selection.
+.TP
+.BI select " NAME"
+select part
+.I NAME
+alone.
+.TP
+.BI add " NAME"
+add part
+.I NAME
+to the selection.
+.TP
+.BI net " NAME"
+select net
+.I NAME
+alone
+.RB ( schview :
+turning to a page that has it).
+.TP
+.BI "add net" " NAME"
+add net
+.I NAME
+to the selection.
+.TP
+.B center
+center the selection, or zoom in.
+.TP
+.B fit
+fit the drawing to the window.
+.TP
+.B reload
+read the files again, as F5.
+.TP
+.BI shot " FILE"
+write the window, as drawn after every command before it, to
+.I FILE
+as PPM (P6);
+.IB FILE ": cannot write"
+on stderr if it cannot.
+.PP
+.BR schview :
+.TP
+.BR "page next" ", " "page prev" ", " page " \fIN\fP"
+turn to the next, the previous, or the page numbered
+.IR N .
+.PP
+.BR pcbview :
+.TP
+.BR "layer top" | bottom | topsilk | bottomsilk | silk | mask | paste | edge | drill | \fIN\fP
+show or hide the top or bottom copper, a silkscreen, both
+silkscreens, the mask, the paste, the outline, the holes or inner
+layer
+.I N
+(1 ... 9), as their keys t, b, s, k, s and k, m, p, e, d, 1 ... 9 do.
+.TP
+.BR "layer all" ", " "layer none"
+show every layer, or none.
+.TP
+.BR courtyard ", " bar
+show or hide the courtyards, the layer bar.
+.TP
+.BR "view top" ", " "view bottom"
+see the board from above, from below.
+.TP
+.BR "zones fill" ", " "zones outline"
+draw the zones filled, outlined.
+.SH EXIT STATUS
+0 for q or the window closed; 2 for the others (no display, a lost
+display, a usage error), the reason told on stderr first; a signal
+ends it as that signal does.
+.SH SEE ALSO
+schview(1), pcbview(1), plieda(7)

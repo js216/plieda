@@ -242,10 +242,13 @@ Commands on stdin, a line each:
 .I NAME
 (the same, added to the selection),
 .B layer
-top|bottom|N|silk|topsilk|bottomsilk|edge|drill|all|none,
-.BR courtyard ,
+top|bottom|N|silk|topsilk|bottomsilk|mask|paste|edge|drill|all|none
+and
+.B courtyard
+and
+.B bar
+(each as its keys do),
 .BR center ,
-.BR bar ,
 .B view
 top|bottom,
 .B zones
@@ -490,4 +493,4 @@ pcbview bottom.vec in1.vec top.vec drill.vec < b > a &
 echo "layer 1" > b
 .fi
 .SH SEE ALSO
-schview(1), gbrvec(1), vec(5)
+plieda-view(7), schview(1), gbrvec(1), vec(5)
