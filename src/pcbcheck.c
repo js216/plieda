@@ -2047,7 +2047,6 @@ static void shapes(struct check *ck)
 #define TESTPOINT "testpoint" // The symbol of a test point,
 #define TP_REF "TP" // and the designators of test points begin so.
 #define RAIL_PADS 6 // A rail of more pads has a pour.
-#define SMALL_PAD 1.0 // A pad of a small part is no larger, in mm2.
 
 // Whether part p is a test point: of the symbol testpoint, or of one
 // pad and a designator beginning TP.
@@ -2274,23 +2273,6 @@ static void rails(struct check *ck)
 	free(told);
 }
 
-// Whether part p is a small part of two pins: two pads, no net tie, no
-// hole, each no larger than SMALL_PAD.
-static int small_two_pin(const struct pcb_part *p)
-{
-	if (p->fp->npad != 2 || p->fp->ntie) {
-		return 0;
-	}
-	for (size_t k = 0; k < 2; k++) {
-		const struct fp_pad *d = &p->fp->pad[k];
-
-		if (d->hole || d->w * d->h > SMALL_PAD + SLACK) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
 // The widest track of its net joining pad item i, 0 for none.
 static double widest_join(const struct check *ck, size_t i)
 {
@@ -2309,17 +2291,6 @@ static double widest_join(const struct check *ck, size_t i)
 	return w;
 }
 
-// Whether net n has a plane.
-static int has_plane(const struct pcb *b, int n)
-{
-	for (size_t r = 0; r < b->npour; r++) {
-		if (b->pour[r].net == n && b->pour[r].plane != PCB_POUR) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 // Tells a small part of two pins heated unevenly: one pad on a net with
 // a plane, the other on a net with none, the one joined by a track wider
 // than any joining the other, so the plane draws its heat.
@@ -2330,12 +2301,7 @@ static void heat(struct check *ck)
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 
-		if (!p->placed || !small_two_pin(p)) {
-			continue;
-		}
-		for (size_t k = 0; k < 2; k++) {
-			int n = pcb_net_of(b, q, k);
-			int o = pcb_net_of(b, q, 1 - k);
+		for (size_t k = 0; p->placed && k < 2; k++) {
 			size_t a = ck->cu.padbase[q] + k;
 			size_t c = ck->cu.padbase[q] + 1 - k;
 			double wa = 0;
@@ -2343,8 +2309,7 @@ static void heat(struct check *ck)
 			char n1[NAME_LEN];
 			char n2[NAME_LEN];
 
-			if (n < 0 || o < 0 || !has_plane(b, n) ||
-			    has_plane(b, o)) {
+			if (!pcb_heat_pad(b, q, k)) {
 				continue;
 			}
 			wa = widest_join(ck, a);

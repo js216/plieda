@@ -333,6 +333,14 @@ int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_soldered(const struct pcb_part *q, size_t k);
+// Whether net n has a plane (not a pour).
+int pcb_has_plane(const struct pcb *b, int n);
+// Whether pad k of part q heats a small part of two pins from a plane
+// (pcb(5)): q has two pads, no net tie, no hole, each no larger than
+// PCB_SMALL_PAD mm2; pad k on a net with a plane, the other on a net
+// with none.
+#define PCB_SMALL_PAD 1.0
+int pcb_heat_pad(const struct pcb *b, size_t q, size_t k);
 // The mask opening of pad at on the side of bottom into box; 0 if it
 // has none there.
 int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,

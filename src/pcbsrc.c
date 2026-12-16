@@ -2337,6 +2337,37 @@ int pcb_soldered(const struct pcb_part *q, size_t k)
 	return q->fp->pad[k].hole || !q->fp->pad[k].nopaste;
 }
 
+int pcb_has_plane(const struct pcb *b, int n)
+{
+	for (size_t r = 0; r < b->npour; r++) {
+		if (b->pour[r].net == n && b->pour[r].plane != PCB_POUR) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_heat_pad(const struct pcb *b, size_t q, size_t k)
+{
+	const struct pcb_part *p = &b->part[q];
+	int n = 0;
+	int o = 0;
+
+	if (!p->fp || p->fp->npad != 2 || p->fp->ntie || k > 1) {
+		return 0;
+	}
+	for (size_t i = 0; i < 2; i++) {
+		const struct fp_pad *d = &p->fp->pad[i];
+
+		if (d->hole || d->w * d->h > PCB_SMALL_PAD + 1e-6) {
+			return 0;
+		}
+	}
+	n = pcb_net_of(b, q, k);
+	o = pcb_net_of(b, q, 1 - k);
+	return n >= 0 && o >= 0 && pcb_has_plane(b, n) && !pcb_has_plane(b, o);
+}
+
 int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4])
 {
