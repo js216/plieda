@@ -4,9 +4,9 @@
 # Copyright (c) 2026 Jakob Kastelic
 #
 # usage: sh datasheets.sh NETLIST [DIR]
-# A fault for each part whose Datasheet field names no file in DIR
-# (default datasheets), but none for no datasheet, and a note for each
-# PDF in DIR no part names.
+# A fault for each file a part's Datasheet field names (a list, by
+# commas) that is not in DIR (default datasheets), but none for no
+# datasheet, and a note for each PDF in DIR no part names.
 nl=${1:?usage: sh datasheets.sh NETLIST [DIR]}
 dir=${2:-datasheets}
 [ -r "$nl" ] || { echo "$nl: cannot read the netlist" >&2; exit 1; }
@@ -33,9 +33,11 @@ function hex(h,  n, i) {
 }
 $1 == "part" {
 	for (i = 3; i < NF; i++)
-		if ($i == "field" && index($(i + 1), "Datasheet=") == 1)
-			print FNR "\t" $2 "\t" \
-			    unescape(substr($(i + 1), 11))
+		if ($i == "field" && index($(i + 1), "Datasheet=") == 1) {
+			n = split(substr($(i + 1), 11), f, ",")
+			for (j = 1; j <= n; j++)
+				print FNR "\t" $2 "\t" unescape(f[j])
+		}
 }' "$nl")
 s=0
 tab=$(printf '\t')

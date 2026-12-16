@@ -64,13 +64,13 @@ of the netlist and
 touched when both pass.
 .TP
 .B datasheets
-a fault, by the netlist's line, for each part whose Datasheet field
-names no file in
+a fault, by the netlist's line, for each file a part's Datasheet
+field names that is not in
 .B DATASHEETS
-(datasheets), the field's value
-unescaped as
+(datasheets): the field is a list, by commas, of the datasheet and
+the files it goes with (errata, application notes), each unescaped as
 .IR netlist (5)
-escapes it, but none of a value
+escapes it; but none of a value
 .B none
 (no datasheet, by intent); a note for each PDF there that no part
 names.
