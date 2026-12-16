@@ -31,10 +31,11 @@ enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // from 1 (0 for none): the footprint's own copper joins the pads of one
 // tie record's pins, of different nets.  Mask is how far the solder
 // mask opens round the pad on each side (mask M, as KiCad's pad solder
-// mask margin; else PCB_MASK_GROW).
+// mask margin; else PCB_MASK_GROW).  Hot, its pin sheds the part's
+// heat into the board (hot NAME...).
 struct fp_pad {
 	char *name;
-	int shape, hole, nopaste, joined, tie;
+	int shape, hole, nopaste, joined, tie, hot;
 	double x, y, w, h, drill, keep, mask;
 };
 
@@ -235,7 +236,7 @@ struct pcb {
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe, railtrack;
-	double fidedge, conngap;
+	double fidedge, conngap, hotpitch;
 	struct pcb_decap *decaps; // The decap statements.
 	size_t ndecap;
 	struct pcb_class *klass;

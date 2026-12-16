@@ -26,6 +26,7 @@ keepout [tracks] [vias] [pours] [top|bottom] rect X0 Y0 X1 Y1
 keepout [tracks] [vias] [pours] [top|bottom] poly X Y X Y X Y ...
 joined NAME...
 tie NAME NAME...
+hot NAME...
 assembly at DX DY rot R
 bom no
 cpl no
@@ -68,6 +69,11 @@ joining their nets is a short
 .RI ( pcbcheck (1)).
 A footprint may have several tie records; a name of no pin, or of a
 pin an earlier tie record names, is a fault.
+A hot record, after the pads, names the pins whose pads shed the
+part's heat into the board (an exposed pad, a regulator's tab): the
+largest pad of each, not a hole, needs vias under it
+.RI ( pcb (5),
+Parts); a name of no pin is a fault.
 Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault

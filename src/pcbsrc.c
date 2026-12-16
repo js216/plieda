@@ -484,12 +484,13 @@ static int assembly_record(struct fp *f, char **w, int n)
 }
 
 // Marks the pads of the pins the n words w of a joined record (joined
-// NAME...) or a tie record (tie NAME NAME...) of f name; a name of no
-// pin (of a joined record, of two pads or more; of a tie record, or one
-// tied before) is a fault of line at.
+// NAME...), a tie record (tie NAME NAME...) or a hot record (hot
+// NAME...) of f name; a name of no pin (of a joined record, of two pads
+// or more; of a tie record, or one tied before) is a fault of line at.
 static void pins_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 {
 	int tie = !strcmp(w[0], "tie");
+	int hot = !strcmp(w[0], "hot");
 
 	if (n < 2 + tie) {
 		pcb_fault(b, f->path, at, "%s NAME...", w[0]);
@@ -507,6 +508,8 @@ static void pins_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 			twice |= tie && f->pad[k].tie != 0;
 			if (tie) {
 				f->pad[k].tie = f->ntie;
+			} else if (hot) {
+				f->pad[k].hot = 1;
 			} else {
 				f->pad[k].joined = 1;
 			}
@@ -514,11 +517,11 @@ static void pins_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 		}
 		if (twice) {
 			pcb_fault(b, f->path, at, "tie %s: tied before", w[i]);
-		} else if (pads < (size_t)(tie ? 1 : 2)) {
+		} else if (pads < (size_t)(tie || hot ? 1 : 2)) {
 			pcb_fault(b, f->path, at,
 				  "%s %s: no pin%s of that name before it",
 				  w[0], w[i],
-				  tie ? "" : " of two pads or more");
+				  tie || hot ? "" : " of two pads or more");
 		}
 	}
 }
@@ -650,7 +653,8 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 		ok = keep_record(f, w, n, at);
 	} else if (!strcmp(w[0], "assembly")) {
 		ok = assembly_record(f, w, n);
-	} else if (!strcmp(w[0], "joined") || !strcmp(w[0], "tie")) {
+	} else if (!strcmp(w[0], "joined") || !strcmp(w[0], "tie") ||
+		   !strcmp(w[0], "hot")) {
 		pins_record(b, f, w, n, at);
 	} else if (n == 2 && !strcmp(w[0], "bom") && !strcmp(w[1], "no")) {
 		f->nobom = 1;
@@ -1250,7 +1254,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"zonegap",   "fillwidth", "thermalgap", "spokewidth",
 		"refsize",   "silkwidth", "silktext",	"silkgap",
 		"neck",	     "decap",	  "probe",	"railtrack",
-		"fidedge",   "conngap",
+		"fidedge",   "conngap",	  "hotpitch",
 	};
 	double *const at[] = {
 		&b->clearance, &b->track,     &b->trackmin,   &b->edge,
@@ -1259,7 +1263,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->zonegap,   &b->fillwidth, &b->thermalgap, &b->spokewidth,
 		&b->refsize,   &b->silkwidth, &b->silktext,   &b->silkgap,
 		&b->neck,      &b->decap,     &b->probe,      &b->railtrack,
-		&b->fidedge,   &b->conngap,
+		&b->fidedge,   &b->conngap,   &b->hotpitch,
 	};
 	double v[2];
 
@@ -1864,6 +1868,7 @@ static void defaults(struct pcb *b)
 	b->railtrack = 10;
 	b->fidedge = 5;
 	b->conngap = 1;
+	b->hotpitch = 1.2;
 }
 
 // Reads statement st of pass; *pins gets the pins of the netlist's

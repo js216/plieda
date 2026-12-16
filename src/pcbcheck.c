@@ -47,7 +47,7 @@
 //   way in to its own pad (way_in); a fiducial's pad nearer the edge
 //   than rule fidedge (fiducials); a courtyard of a part on the
 //   surface nearer that of a through-hole connector than rule conngap
-//   (connectors);
+//   (connectors); a hot pad with too few vias under it (hot_pads);
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
@@ -3366,6 +3366,76 @@ static void heat(struct check *ck)
 	}
 }
 
+// The area of pad a, in mm2.
+static double pad_area(const struct fp_pad *a)
+{
+	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 : a->w * a->h;
+}
+
+// Tells each hot pin (pcbfp(5)) whose largest pad (not a hole) has
+// fewer vias under it, vias of its net and plated holes of its pin or
+// net whose middle lies in the pad, than one for each whole square of
+// rule hotpitch in its area, and at least one.
+static void hot_pads(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	const double sq = b->hotpitch * b->hotpitch;
+	char nm[NAME_LEN];
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		const struct fp *f = p->fp;
+
+		for (size_t k = 0; p->placed && k < f->npad; k++) {
+			const struct fp_pad *a = &f->pad[k];
+			const struct item *x = &ck->it[ck->padbase[q] + k];
+			double area = pad_area(a);
+			size_t need = 1;
+			size_t has = 0;
+			int largest = a->hot && !a->hole;
+
+			for (size_t m = 0; largest && m < f->npad; m++) {
+				const struct fp_pad *c = &f->pad[m];
+
+				largest = m == k || c->hole ||
+					  strcmp(c->name, a->name) != 0 ||
+					  pad_area(c) < area ||
+					  (pad_area(c) == area && m > k);
+			}
+			if (!largest) {
+				continue;
+			}
+			if (sq > 0 && area / sq >= 2) {
+				need = (size_t)floor((area / sq) + SLACK);
+			}
+			for (size_t i = 0; i < ck->nit; i++) {
+				const struct item *y = &ck->it[i];
+				int mine =
+					y->kind == PAD && y->part == q &&
+					!strcmp(f->pad[y->pad].name, a->name);
+
+				if ((y->kind == VIA ||
+				     (y->kind == PAD && y->drill > 0)) &&
+				    (mine ||
+				     (x->net >= 0 && y->net == x->net)) &&
+				    disk_gap(x, (y->ax + y->bx) / 2,
+					     (y->ay + y->by) / 2, 0) < TOUCH) {
+					has++;
+				}
+			}
+			if (has < need) {
+				fault(ck, p->line, (x->ax + x->bx) / 2,
+				      (x->ay + x->by) / 2,
+				      "hot %s has %zu via%s under it, under the "
+				      "%zu of rule hotpitch %.2f for its %.2f mm2",
+				      item_name(ck, ck->padbase[q] + k, nm),
+				      has, has == 1 ? "" : "s", need,
+				      b->hotpitch, area);
+			}
+		}
+	}
+}
+
 #define CONN_REF "J" // The designators of connectors begin so.
 
 // Whether part p is a through-hole connector: of a designator that
@@ -3639,6 +3709,7 @@ int main(int argc, char **argv)
 	heat(&ck);
 	fiducials(&ck);
 	connectors(&ck);
+	hot_pads(&ck);
 	silk(&ck);
 	untested(&ck);
 	if (lens) {

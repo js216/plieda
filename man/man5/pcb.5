@@ -94,6 +94,8 @@ fidedge 5       a fiducial's pad middle to the outline and the
                 cutouts
 conngap 1.0     the courtyard of a part on the surface to that
                 of a through-hole connector of its side
+hotpitch 1.2    the side of the square of a hot pad's area
+                that needs a via under it
 .fi
 .RE
 .PP
@@ -187,6 +189,12 @@ plated hole; a part on the surface, of a soldered pad (not nopaste)
 and no plated hole, keeps its courtyard at least rule conngap from
 the courtyard of a through-hole connector of its side, but where an
 overlap statement names the two.
+.PP
+The largest pad (not a hole) of a pin a hot record names
+.RI ( pcbfp (5))
+has a via under it for each whole square of rule hotpitch in its area,
+and at least one: a via of its net, or a plated hole of its pin or its
+net, whose middle lies in the pad.
 .PP
 A pad is on the net the netlist gives its pin: a pin REF.N is every pad
 of the footprint named N.
