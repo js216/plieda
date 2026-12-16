@@ -11,8 +11,10 @@
 // that page), in an X11 window by OpenGL,
 // on black, its text and its frame khaki, the rest a whiter gray,
 // its lines and characters fitted to the pixels (vecgl.h).  It opens fitted to the sheet, as Space
-// fits it; the wheel zooms round the pointer, the right or middle button
-// drags the view and the left button a box that selects (vecgl.h).  A
+// fits it; the wheel zooms round the pointer, the right button drags
+// the view, the left button a box that selects, the middle button a
+// ruler (vecgl.h): dx, dy, length in points, mm and inches and angle,
+// shown while it is held and printed when let go.  A
 // click within 3 pixels of the box of an element of a part
 // (its symbol's body, a text of it) selects the part, of the smallest
 // such element, and prints "select NAME" on stdout; a click on none
@@ -129,7 +131,8 @@ static const double dark_amber[3] = { 0xa0 / 255.0, 0x60 / 255.0, 0 };
 static const double blue[3] = { 0, 0x50 / 255.0, 0xe0 / 255.0 };
 
 static const char *const help[] = {
-	"right drag      move (or middle drag)",
+	"right drag      move",
+	"middle drag     measure: dx, dy, r, theta in pt; print them",
 	"wheel           zoom",
 	"click           select a part, print its name; on none, clear",
 	"left drag right select the parts wholly inside (labels aside)",
@@ -2146,6 +2149,7 @@ int main(int argc, char **argv)
 					    .where = where,
 					    .under = under,
 					    .places = 3,
+					    .ruler = VG_RULER_PT,
 					    .group_at = group_at,
 					    .shows = shows,
 					    .seek = seek };

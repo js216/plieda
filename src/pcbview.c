@@ -3415,7 +3415,7 @@ int main(int argc, char **argv)
 {
 	static const struct vg_viewer v = { .name = "pcbview",
 					    .dir_title = 1,
-					    .ruler = 1,
+					    .ruler = VG_RULER_MM,
 					    .reload = reload,
 					    .net = net,
 					    .shows = shows,

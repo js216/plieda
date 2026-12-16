@@ -210,6 +210,23 @@ nearest the click, drawn amber; its lines end in
 drawing's units).
 .I NAME
 is a part's name, its dotted name in the schematic.
+.SH RULER
+A middle drag let go away from where it began prints on stdout alone
+(not in the file of the selection) the line
+.PP
+.RS
+.nf
+\fBruler\fP \fIX0 Y0 X1 Y1 DX DY R THETA\fP
+.fi
+.RE
+.PP
+its ends in the drawing's coordinates, then dx, dy and the length as
+the drawing is seen, all in points
+.RB ( schview )
+or mm
+.RB ( pcbview ),
+three places after the point, and the angle in degrees
+counterclockwise from +x, one place.
 .SH COMMANDS
 Each line on stdin that ends in a newline is a command, matched as it
 stands (no blanks trimmed); a line not known is passed over, unsaid.

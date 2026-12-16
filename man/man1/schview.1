@@ -33,8 +33,19 @@ A part of something untested (its field untested,
 .IR schsym (5))
 is drawn in that amber, and so is the frame of a page whose sheet is
 untested (its untested record), on the screen alone.
-The wheel zooms, the right or middle button pans; PgDn, PgUp and g N
+The wheel zooms, the right button pans; PgDn, PgUp and g N
 turn pages.
+.PP
+A middle drag measures from where it starts to the pointer: while the
+button is held a line joins them, and dx, dy, the length r (each in
+points, mm and inches) and the angle theta (degrees, counterclockwise
+from +x) show by the pointer.
+When it is let go, it prints
+.B ruler
+.I "x0 y0 x1 y1 dx dy r theta"
+on stdout: the ends in the page's coordinates, in points, the rest as
+shown, in points and degrees.
+A middle click without moving prints nothing.
 .PP
 A left drag selects what its box holds on the page (right: window,
 wholly inside; left: crossing, touching), of one kind: the parts; or

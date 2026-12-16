@@ -158,8 +158,9 @@ struct vg_viewer {
 	// The window's title is the directory of the first file, not the
 	// file (the layers of a board).
 	int dir_title;
-	// A middle drag measures from the press to the pointer, in mm, mil
-	// and inches (a board), as it is seen; else it pans.
+	// A middle drag measures from the press to the pointer, as it is
+	// seen: VG_RULER_MM in mm, mil and inches (a board), VG_RULER_PT in
+	// points, mm and inches (a sheet); 0, it pans.
 	int ruler;
 	// For the file of the selection: what the viewer shows, a line into
 	// s of size n ("page N", "view top"); NULL for none.
@@ -521,6 +522,8 @@ void vg_box_text(const struct vg *vg);
 // advance 12 whole ones, so a text is as wide as stroke_width says),
 // its pen VG_PEN of them wide (a pixel).
 #define VG_CAP 14.4
+// The units of the drawing, for the ruler (struct vg_viewer).
+enum { VG_RULER_MM = 1, VG_RULER_PT };
 #define VG_PEN 0.11
 // Draws text in the stroke font from pixel (x, y) of the window, the
 // left end of its baseline, in the color of glColor.

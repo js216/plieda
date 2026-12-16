@@ -61,6 +61,7 @@
 #define FAR 1e300 // Past any box: where one to grow starts.
 #define MM_PER_MIL 0.0254 // The units of the ruler, in mm.
 #define MM_PER_INCH 25.4
+#define PT_PER_INCH 72.0 // A sheet's units.
 #define HALF_TURN 180.0 // Degrees.
 #define PI 3.14159265358979323846
 #define INFO_LIT_R 0.2 // The color a line of the part's box is lit in,
@@ -828,8 +829,8 @@ static int measuring(const struct vg *vg)
 }
 
 // The ruler from the pixel of the press to (px, py), as the drawing is
-// seen (x mirrored from below): dx, dy and the length in mm, and the
-// angle in degrees counterclockwise from x.
+// seen (x mirrored from below): dx, dy and the length in the drawing's
+// units, and the angle in degrees counterclockwise from x.
 static void measure(const struct vg *vg, int px, int py, double m[4])
 {
 	m[0] = (px - vg->ax) / vg->zoom;
@@ -863,8 +864,9 @@ static void ruler_line(double x0, double y0, double x1, double y1)
 
 // The ruler of a middle drag under way, over the picture unmoved: its
 // line from the middle of the pixel of the press to that of the
-// pointer, and dx, dy, r in mm, mil and inches and theta in degrees in
-// a black box beyond the pointer, away from the line, in the window.
+// pointer, and dx, dy, r in mm, mil and inches (a board) or in points,
+// mm and inches (a sheet) and theta in degrees in a black box beyond
+// the pointer, away from the line, in the window.
 static void ruler(struct vg *vg)
 {
 	static const char *const name[] = { "dx", "dy", "r" };
@@ -884,11 +886,20 @@ static void ruler(struct vg *vg)
 	}
 	ruler_line(x0, y0, x1, y1);
 	measure(vg, vg->lx, vg->ly, m);
-	// Each fits: a name and three numbers of a board.
+	// Each fits: a name and three numbers.
 	for (int k = 0; k < RULER_LINES - 1; k++) {
-		(void)snprintf(t[k], sizeof t[k],
-			       "%-5s %8.3f mm %8.1f mil %8.4f in", name[k],
-			       m[k], m[k] / MM_PER_MIL, m[k] / MM_PER_INCH);
+		if (vg->viewer->ruler == VG_RULER_PT) {
+			(void)snprintf(t[k], sizeof t[k],
+				       "%-5s %8.2f pt %8.3f mm %8.4f in",
+				       name[k], m[k],
+				       m[k] * MM_PER_INCH / PT_PER_INCH,
+				       m[k] / PT_PER_INCH);
+		} else {
+			(void)snprintf(t[k], sizeof t[k],
+				       "%-5s %8.3f mm %8.1f mil %8.4f in",
+				       name[k], m[k], m[k] / MM_PER_MIL,
+				       m[k] / MM_PER_INCH);
+		}
 	}
 	(void)snprintf(t[RULER_LINES - 1], sizeof t[RULER_LINES - 1],
 		       "theta %8.1f deg", m[3]);
