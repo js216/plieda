@@ -24,7 +24,8 @@
 //   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
 //   (pads of one pin are one only where the footprint's joined record
-//   says so), told with a graze that would join it; a track or via joining none of its net's pads; a track
+//   says so), told with a graze that would join it; a track, via or
+//   piece of a pour or plane joining none of its net's pads; a track
 //   end touching no other copper;
 //   a track narrower than its net's width but no neck (neck), or
 //   narrower than rule trackmin or its net's min;
@@ -903,8 +904,8 @@ static void net_pieces(struct check *ck, const struct pcb_net *t)
 	free(size);
 }
 
-// Tells each net whose pads are not all joined, and each track and via
-// joining none of its net's pads.
+// Tells each net whose pads are not all joined, and each track, via
+// and kept piece of a pour or plane joining none of its net's pads.
 static void nets(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -927,6 +928,24 @@ static void nets(struct check *ck)
 			fault(ck, x->line, x->ax, x->ay,
 			      "%s joins none of its net's pads",
 			      item_name(ck, i, nm));
+		}
+	}
+	for (size_t r = 0; r < b->npour; r++) {
+		const struct pg_set *cut = &ck->pours[r].cut;
+
+		for (size_t a = 0; a < cut->n; a = piece_end(cut, a)) {
+			size_t p = cut->r[a].piece;
+
+			if (ck->pours[r].kept[p] &&
+			    !pad[find(ck, ck->pbase[r] + p)]) {
+				fault(ck, b->pour[r].line,
+				      (double)cut->r[a].p[0].x * PG_UNIT,
+				      (double)cut->r[a].p[0].y * PG_UNIT,
+				      "a piece of the %s of %s joins none of "
+				      "its net's pads: floating copper",
+				      kind_word(&b->pour[r]),
+				      b->net[b->pour[r].net].name);
+			}
 		}
 	}
 	free(pad);

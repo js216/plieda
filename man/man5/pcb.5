@@ -261,6 +261,9 @@ fillwidth, and no zonegap is cut from it.
 Planes of one net on a layer are one copper where they overlap; planes
 of two nets are kept apart by their polygons alone.
 A plane joins its net's pads, vias and tracks as a pour does.
+A piece of a pour or plane that no copper joins to a pad of its net
+is floating copper, a fault
+.RI ( pcbcheck (1)).
 .SS Shape
 Each run of a track goes along x or y or at 45 degrees to them (within
 0.001 mm).
