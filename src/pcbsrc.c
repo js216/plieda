@@ -924,9 +924,16 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 	}
 	while (get_line(&buf, &cap, f) >= 0) {
 		size_t room = (strlen(buf) / 2) + 2;
-		char **w = (char **)pcb_alloc(room * sizeof *w);
-		int n = split(buf, w, (int)room, 0);
+		char **w = NULL;
+		int n = 0;
 
+		if (!strncmp(buf, "rev ", 4)) { // Text to the end of the line.
+			free(b->rev);
+			b->rev = pcb_strdup(buf + 4);
+			b->rev[strcspn(b->rev, "\r\n")] = 0;
+		}
+		w = (char **)pcb_alloc(room * sizeof *w);
+		n = split(buf, w, (int)room, 0);
 		at++;
 		if (n >= 3 && !strcmp(w[0], "part")) {
 			netlist_part(b, path, at, w, n);
@@ -1683,6 +1690,43 @@ static void st_overlap(struct pcb *b, const struct stmt *st)
 	}
 }
 
+#define REV_REF "$Rev" // In a text, the netlist's rev.
+
+// A copy of s, each $Rev the netlist's rev; with none, a fault of st.
+static char *with_rev(struct pcb *b, const struct stmt *st, const char *s)
+{
+	size_t n = 0;
+	size_t len = strlen(REV_REF);
+	char *t = NULL;
+	char *e = NULL;
+
+	for (const char *a = strstr(s, REV_REF); a;
+	     a = strstr(a + len, REV_REF)) {
+		n++;
+	}
+	if (!n || !b->rev) {
+		if (n) {
+			pcb_fault(b, NULL, st->line,
+				  "text: %s, but the netlist has no rev",
+				  REV_REF);
+		}
+		return pcb_strdup(s);
+	}
+	t = pcb_alloc(strlen(s) + (n * strlen(b->rev)) + 1);
+	e = t;
+	for (const char *a = s; *a;) {
+		if (!strncmp(a, REV_REF, len)) {
+			strcpy(e, b->rev);
+			e += strlen(b->rev);
+			a += len;
+		} else {
+			*e++ = *a++;
+		}
+	}
+	*e = 0;
+	return t;
+}
+
 static void st_text(struct pcb *b, const struct stmt *st)
 {
 	struct pcb_label t = { NULL, 0, 0, b->silktext, 0, 0, st->line };
@@ -1704,7 +1748,7 @@ static void st_text(struct pcb *b, const struct stmt *st)
 		}
 	}
 	rest(b, st, i);
-	t.text = pcb_strdup(st->w[3]);
+	t.text = with_rev(b, st, st->w[3]);
 	b->label = pcb_grow(b->label, b->nlabel, sizeof *b->label);
 	b->label[b->nlabel++] = t;
 }
@@ -2051,6 +2095,7 @@ void pcb_free(struct pcb *b)
 	free(b->overlap);
 	free(b->silk);
 	free(b->label);
+	free(b->rev);
 	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);

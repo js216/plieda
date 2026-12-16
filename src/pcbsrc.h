@@ -261,6 +261,7 @@ struct pcb {
 	struct pcb_label *label;
 	size_t nlabel;
 	int netline; // The line of the netlist statement, 0 for none.
+	char *rev; // The netlist's rev record, the board's revision, or NULL.
 	// The net of each pad (pcb_net_of): of part q's pad k netat[netbase[q]
 	// + k], -1 for none.
 	int *netat;
