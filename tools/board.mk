@@ -40,6 +40,11 @@ field = $(shell sed -n 's/^$(1) //p' $(SCH) | head -1)
 TITLE ?= $(call field,page)
 DRAWN ?= $(call field,field Drawn)
 DATE ?= $(call field,field Date)
+# PDFs dated by the schematic's Date, so that a build makes the same
+# bytes every time.
+PS2PDF = e=$$(date -u -d "$(DATE)" +%s 2>/dev/null) || \
+	{ echo "$(SCH): the Date field \"$(DATE)\" is no date" >&2; exit 1; }; \
+	SOURCE_DATE_EPOCH=$$e ps2pdf
 # The schematic's other title fields, for the board's title block too.
 FIELDS = $(filter-out Title Rev Date Drawn View File,$(shell sed -n \
 	's/^field \([^ ]*\) .*/\1/p' $(SCH) | sort -u))
@@ -84,7 +89,7 @@ out/$(NAME).ps: out/$(NAME).vec $(P)/vecps
 	$(P)/vecps -f "Title=$(TITLE)" out/$(NAME).vec > $@
 
 out/$(NAME).pdf: out/$(NAME).ps
-	ps2pdf out/$(NAME).ps $@
+	$(PS2PDF) out/$(NAME).ps $@
 
 # Each mpn's datasheet and errata name files in DATASHEETS; a PDF
 # there that no mpn names is a note.
@@ -187,7 +192,7 @@ fabset:
 	    $(foreach k,$(FIELDS),-f "$(k)=$(call field,field $(k))") \
 	    -f View=top -f File=$(BOARD) \
 	    $(PCBPAGES) > ../pcb.ps
-	ps2pdf out/pcb.ps out/fab/$(F)-pcb.pdf
+	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
 	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
 	for f in fab/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
 	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done
