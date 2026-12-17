@@ -392,7 +392,8 @@ void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_soldered(const struct pcb_part *q, size_t k);
 // Whether pad k of q is a via of its footprint: a hole whose middle
-// lies in a surface pad of its pin (an exposed pad's thermal via),
+// lies in a surface pad of its pin and has no keep-out (an exposed
+// pad's thermal via; a hole with a keep-out takes a screw),
 // held to the rules of vias.
 int pcb_pad_via(const struct pcb_part *q, size_t k);
 // The rule the hole of pad k of q keeps from copper of other nets:

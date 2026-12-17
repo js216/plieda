@@ -2628,7 +2628,8 @@ int pcb_pad_via(const struct pcb_part *q, size_t k)
 {
 	const struct fp_pad *h = &q->fp->pad[k];
 
-	for (size_t j = 0; h->hole && j < q->fp->npad; j++) {
+	// A hole with a keep-out takes a screw: never a via.
+	for (size_t j = 0; h->hole && !h->keep && j < q->fp->npad; j++) {
 		const struct fp_pad *s = &q->fp->pad[j];
 
 		if (!s->hole && !strcmp(s->name, h->name) &&

@@ -228,7 +228,7 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 
-		for (size_t k = 0; p->placed && k < p->fp->npad; k++) {
+		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			struct pcb_spot s;
 
 			pcb_spot(b, p, k, &s);
@@ -259,7 +259,9 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 		}
 		r[k].count++;
 	}
-	qsort(r, *nrow, sizeof *r, by_size);
+	if (*nrow) { // No holes: r is NULL, which qsort may not take.
+		qsort(r, *nrow, sizeof *r, by_size);
+	}
 	*hole = pcb_alloc((n ? n : 1) * sizeof **hole);
 	for (size_t i = 0; i < n; i++) {
 		(*hole)[i] = (struct plot_hole){
