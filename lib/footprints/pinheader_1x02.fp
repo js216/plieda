@@ -3,6 +3,7 @@ status untested
 hole 1 0 0 1.7 1 rect
 hole 2 0 -2.54 1.7 1
 court -1.77 -4.32 1.77 1.77
+assembly at 0 -1.27 rot 0
 silk 0.15 -1.38 1.38 0 1.38
 silk 0.15 -1.38 0 -1.38 1.38
 silk 0.15 -1.38 -1.27 -1.38 -3.92
