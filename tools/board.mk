@@ -117,9 +117,21 @@ notes: FORCE
 HISTCHECK = ! git rev-parse --git-dir >/dev/null 2>&1 || \
 	$(PLIEDA)/tools/hooks/commit-msg --history
 
+# Each item of PliEDA's REVIEW.md reviewed, review(5): its latest
+# record in the board's review log neither fail nor older than the
+# board's sources.
+REVIEWLOG ?= notes/review.log
+REVCHECK = sh $(PLIEDA)/tools/review.sh $(1) $(PLIEDA)/REVIEW.md \
+	$(REVIEWLOG) $(SCH) $(BOARD) symbols tables footprints sheets
+
+review: FORCE
+	$(call REVCHECK)
+review-status: FORCE
+	$(call REVCHECK,-s)
+
 out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
 	$(P)/schcheck out/$(NAME).nl && ($(NOTECHECK)) && ($(HISTCHECK)) && \
-	touch $@
+	$(call REVCHECK) && touch $@
 
 # git refuses a commit that breaks the status records.
 hooks:
@@ -208,5 +220,6 @@ clean:
 
 FORCE:
 
-.PHONY: all vec ps pdf netlist check datasheets notes hooks view pcbcheck gerbers \
-	bom cpl layers pcbview fab fabset clean FORCE
+.PHONY: all vec ps pdf netlist check datasheets notes review \
+	review-status hooks view pcbcheck gerbers bom cpl layers pcbview \
+	fab fabset clean FORCE

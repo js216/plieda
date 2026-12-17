@@ -1,0 +1,151 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# review.sh -- Check a board's review log against REVIEW.md
+# Copyright (c) 2026 Jakob Kastelic
+#
+# usage: sh review.sh [-s] REVIEW LOG SOURCE...
+# review(5) is the log's manual. A fault, by file and line, for each
+# item of REVIEW with no record in LOG, each record that is malformed
+# or has no evidence, and each item whose latest record is fail or
+# stale: the board's SOURCEs differ now from its board commit. With
+# -s, a table of the items' latest records instead, no faults.
+usage="usage: sh review.sh [-s] REVIEW LOG SOURCE..."
+table=0
+[ "$1" = -s ] && { table=1; shift; }
+rev=${1:?$usage}
+log=${2:?$usage}
+shift 2
+[ -r "$rev" ] || { echo "$rev: cannot read the checklist" >&2; exit 1; }
+s=0
+tab=$(printf '\t')
+
+# The items of the checklist: number, line.
+items=$(awk '/^[0-9]+\. / { sub(/\..*/, ""); print $0 "\t" FNR }' "$rev")
+
+# From the log: F and a fault, or R and the latest record of an item
+# (number, line, date, board commit, verdict).
+parsed=""
+[ ! -f "$log" ] || parsed=$(awk -v lf="$log" -v items="$items" '
+BEGIN {
+	n = split(items, a, "\n")
+	for (i = 1; i <= n; i++) {
+		split(a[i], f, "\t")
+		known[f[1]] = 1
+	}
+}
+function fault(line, msg) {
+	print "F\t" lf ":" line ": " msg
+}
+function close_rec() {
+	if (cur != "" && !ev)
+		fault(curline, "item " cur " has no evidence line")
+	cur = ""
+}
+/^[ \t]*$/ { next }
+/^[ \t]/ {
+	if (cur == "" && !skip)
+		fault(FNR, "evidence with no record above it")
+	skip = 1
+	ev = 1
+	next
+}
+{
+	close_rec()
+	skip = 0
+	if (NF != 8 || $1 != "item" || $2 !~ /^[0-9]+$/ ||
+	    $3 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ ||
+	    $4 != "board" || $6 != "plieda" ||
+	    $8 !~ /^(pass|fail|n\/a|auto)$/) {
+		fault(FNR, "not a record: item N DATE board COMMIT " \
+		    "plieda COMMIT pass|fail|n/a|auto")
+		skip = 1
+		next
+	}
+	if (!($2 in known))
+		fault(FNR, "item " $2 " is not in the checklist")
+	cur = $2
+	curline = FNR
+	ev = 0
+	rec[$2] = $2 "\t" FNR "\t" $3 "\t" $5 "\t" $8
+}
+END {
+	close_rec()
+	for (k in rec)
+		print "R\t" rec[k]
+}' "$log")
+
+if [ "$table" = 0 ] && printf '%s\n' "$parsed" | grep -q '^F'; then
+	printf '%s\n' "$parsed" | grep '^F' | cut -f2-
+	s=1
+fi
+
+git=1
+git rev-parse --git-dir >/dev/null 2>&1 || {
+	git=0
+	echo "$log: note: the board is in no git repository," \
+		"so no record is checked for staleness"
+}
+
+# stale COMMIT: whether the sources differ from those of COMMIT, as
+# yes, no or unknown (no such commit).
+stale() {
+	c=$1
+	shift
+	git rev-parse -q --verify "$c^{commit}" >/dev/null || {
+		echo unknown
+		return
+	}
+	if git diff --quiet "$c" -- "$@"; then echo no; else echo yes; fi
+}
+
+[ "$table" = 0 ] || printf '%-6s %-8s %-10s %-12s %s\n' \
+	item verdict date board state
+while IFS=$tab read -r n rline; do
+	[ -n "$n" ] || continue
+	r=$(printf '%s\n' "$parsed" | awk -F '\t' -v n="$n" \
+		'$1 == "R" && $2 == n { print; exit }')
+	if [ -z "$r" ]; then
+		if [ "$table" = 1 ]; then
+			printf '%-6s %-8s %-10s %-12s %s\n' "$n" - - - missing
+		else
+			echo "$rev:$rline: item $n has no record in $log"
+			s=1
+		fi
+		continue
+	fi
+	IFS=$tab read -r _ _ line date commit verdict <<EOF
+$r
+EOF
+	st=-
+	[ "$git" = 0 ] || st=$(stale "$commit" "$@")
+	if [ "$table" = 1 ]; then
+		case $st in
+		no) state=current ;;
+		yes) state=stale ;;
+		unknown) state="unknown commit" ;;
+		*) state=- ;;
+		esac
+		printf '%-6s %-8s %-10s %-12s %s\n' "$n" "$verdict" "$date" \
+			"$commit" "$state"
+		continue
+	fi
+	if [ "$verdict" = fail ]; then
+		echo "$log:$line: item $n failed (the latest record)"
+		s=1
+	fi
+	case $st in
+	yes)
+		echo "$log:$line: item $n is stale: the board's sources" \
+			"changed since $commit"
+		s=1
+		;;
+	unknown)
+		echo "$log:$line: item $n names board commit $commit," \
+			"which the repository does not have"
+		s=1
+		;;
+	esac
+done <<EOF
+$items
+EOF
+exit $s

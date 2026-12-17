@@ -1,0 +1,79 @@
+.\" SPDX-License-Identifier: GPL-3.0-only
+.\" review.5 -- Manual page of a board's review log
+.\" Copyright (c) 2026 Jakob Kastelic
+.TH REVIEW 5
+.SH NAME
+review \- a board's review log: each item of REVIEW.md, by pass
+.SH DESCRIPTION
+.I notes/review.log
+of a board, committed with it, records its review by the checklist of
+PliEDA,
+.IR REVIEW.md ,
+whose items are its lines that start with a number and a period
+(101.).
+The log is appended to, never rewritten: a record for each item each
+time the item is reviewed, and the latest record of an item counts.
+Blank lines are ignored.
+.PP
+.RS
+.nf
+item N DATE board COMMIT plieda COMMIT VERDICT
+  EVIDENCE
+  ...
+.fi
+.RE
+.PP
+N is the item's number; DATE the day of the review, YYYY-MM-DD; the
+commits those of the board's repository and of PliEDA reviewed, as
+.IR git (1)
+names them; VERDICT
+.BR pass ,
+.BR fail ,
+.B n/a
+(the item does not apply to the board) or
+.B auto
+(a check of
+.B make check
+covers it).
+Words are separated by blanks.
+.PP
+The evidence is one or more lines, each starting with a blank: what
+was examined (parts, nets, datasheet pages), or for
+.B auto
+the check that covers it (auto: schcheck; auto: pcbcheck rule conngap).
+.PP
+A failure is also filed as an open note of the viewers' notes,
+.IR plieda-view (7),
+at the place it concerns, so that
+.B make notes
+fails until it is resolved.
+.PP
+.B make review
+.RI ( plieda-project (7))
+is a fault, by file and line, for each item of
+.I REVIEW.md
+with no record; each line that is neither a record, evidence of one
+nor blank; each record with no evidence; each record of an item not in
+.IR REVIEW.md ;
+and each item whose latest record is
+.BR fail ,
+or stale: the board's schematic, board,
+.IR symbols/ ,
+.IR tables/ ,
+.I footprints/
+or
+.I sheets/
+differ, in the working tree, from its board commit, or the repository
+does not have that commit.
+A board in no git repository is checked for no staleness, and a note
+says so.
+.SH EXAMPLES
+.nf
+item 101 2026-12-17 board 3f2a91c plieda a896ee3 pass
+  every net name compared with the others; none differs by
+  a swapped or dropped letter
+item 104 2026-12-17 board 3f2a91c plieda a896ee3 auto
+  auto: schcheck
+.fi
+.SH SEE ALSO
+plieda-project(7), plieda-view(7)

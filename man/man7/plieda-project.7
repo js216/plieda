@@ -67,7 +67,8 @@ when the netlist or the files in
 change, and, if the directory is in a git repository, the status
 records of its history (as the hook of
 .B hooks
-checks each commit);
+checks each commit), and
+.BR review ;
 .I out/check
 touched when all pass.
 .TP
@@ -79,6 +80,23 @@ anywhere under the directory but
 still open, as
 .B schview \-l
 lists it, by its file.
+.TP
+.B review
+a fault, by file and line, for each item of PliEDA's
+.I REVIEW.md
+not reviewed in the board's review log,
+.BR REVIEWLOG ,
+as
+.IR review (5)
+says: no record, a record with no evidence, or a latest record
+that failed or is stale.
+.TP
+.B review-status
+a table of the items of
+.IR REVIEW.md :
+each one's latest verdict, date and board commit in
+.BR REVIEWLOG ,
+and whether it is current, stale or missing.
 .TP
 .B datasheets
 a fault, by the netlist's line, for each file an mpn's datasheet
@@ -273,6 +291,9 @@ the text of the schematic's first
 .B field Date
 statement.
 .TP
+.B REVIEWLOG
+.IR notes/review.log .
+.TP
 .B F
 the prefix of the files of
 .IR fab/ :
@@ -310,4 +331,4 @@ as
 include ../plieda/tools/board.mk
 .fi
 .SH SEE ALSO
-plieda(7), make(1)
+plieda(7), review(5), make(1)
