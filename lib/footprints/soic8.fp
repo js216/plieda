@@ -14,6 +14,6 @@ pad 8 rrect 5.4 0 1.55 0.6
 court -1.275 -4.855 6.675 1.045
 silk 0.15 -0.8 0.645 4.45 0.645
 silk 0.15 0.95 -4.455 4.45 -4.455
-assembly at 2.7 -1.905 rot 270
+assembly at 2.7 -1.905 rot 0
 # pin 1 marked by a dot outside its corner
 silk 0.5 -1.30 1.00 -1.30 1.00
