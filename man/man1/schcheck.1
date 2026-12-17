@@ -62,8 +62,10 @@ greatest of theirs in size.
 If that is above 0 V, it is a fault if it is rule capderate
 .RI ( sch (5);
 1 by default) of its field rating or more, the rating a number, a
-blank or none, and V with a prefix or none (50 V); a warning if it has
-no rating in volts, but one dnp yes or bom no.
+blank or none, and V with a prefix or none (50 V).
+Every capacitor (designator's letters C), fitted or not, must have a
+field dielectric and a field rating in volts: either missing is a
+fault.
 .PP
 A net named by a pin (NAME.PIN, of a part with a pin on it) that
 reaches a pwrin pin is a warning, once a net.
@@ -149,7 +151,7 @@ sheet.nl: U401: pin V+ (7) of pin table ti/lmh6609 is on no unit
 sheet.nl: U401: pin 4 is drawn twice, as V- and GND
 sheet.nl: U401: pin NC (5) is no pin of pin table ti/lmh6609
 sheet.nl: C401 has 15 V across it, not below capderate 0.5 of its rating, 25 V
-sheet.nl: warning: C402 has 5 V across it, and no rating in volts
+sheet.nl: C402 has no rating in volts (field rating)
 sheet.nl: warning: net ch1.amp.c.1 is named by a pin, and reaches power input U401.7
 sheet.nl: warning: nets DCKLP and DCLKP are one edit apart
 sheet.nl: warning: C403 value 0.01uF: write 10nF

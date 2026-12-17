@@ -466,13 +466,35 @@ static void check_parts(struct check *ck)
 	free(done);
 }
 
+static int rating_in(const char *r, char u, double *v);
+static int same(const char *a, size_t n, const char *b, int fold);
+
 // Each part of the bill of materials without an mpn, or without a
-// field required.
+// field required; each capacitor (designator's letters C), fitted or
+// not, without a dielectric or a rating in volts.
 static void check_fields(struct check *ck)
 {
 	for (size_t i = 0; i < ck->nparts; i++) {
 		const struct part *q = &ck->parts[i];
+		double v = 0;
 
+		if (same(q->ref, strcspn(q->ref, "0123456789"), "C", 0)) {
+			char msg[MSG_LEN];
+
+			if (!q->dielectric || !*q->dielectric) {
+				xsnprintf(msg,
+					  "%.1000s has no field dielectric",
+					  q->ref);
+				fault(ck, msg);
+			}
+			if (!q->rating || !rating_in(q->rating, 'V', &v)) {
+				xsnprintf(msg,
+					  "%.1000s has no rating in volts "
+					  "(field rating)",
+					  q->ref);
+				fault(ck, msg);
+			}
+		}
 		if (q->listed && !q->mpns) {
 			char msg[MSG_LEN];
 
@@ -1325,7 +1347,8 @@ static int net_volts(const struct check *ck, size_t t, double *v)
 
 // Tells each capacitor (a part whose designator's letters are C) on a
 // net of a voltage: a fault if the voltage across it is rule capderate
-// of its rating or more, a warning if it has no rating in volts.  The
+// of its rating or more (one with no rating in volts is told by
+// check_fields).  The
 // voltage across it is the greatest difference of the voltages of the
 // nets of its pins, and if a pin is on a net of none, or on no net, the
 // greatest voltage (in size) of the others.
@@ -1339,7 +1362,6 @@ static void check_ratings(struct check *ck)
 		double rated = 0;
 		int known = 0;
 		int unknown = 0;
-		char msg[MSG_LEN];
 
 		if (!same(q->ref, strcspn(q->ref, "0123456789"), "C", 0)) {
 			continue;
@@ -1367,14 +1389,11 @@ static void check_ratings(struct check *ck)
 			continue;
 		}
 		if (!q->rating || !rating_in(q->rating, 'V', &rated)) {
-			if (q->listed) {
-				xsnprintf(msg,
-					  "%.400s has %g V across it, and no "
-					  "rating in volts",
-					  q->ref, across);
-				caution(ck, msg);
-			}
-		} else if (across >= ck->capderate * rated) {
+			continue; // Told by check_fields.
+		}
+		if (across >= ck->capderate * rated) {
+			char msg[MSG_LEN];
+
 			xsnprintf(msg,
 				  "%.400s has %g V across it, not below "
 				  "capderate %g of its rating, %.400s",
