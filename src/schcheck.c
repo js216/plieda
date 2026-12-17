@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 enum { LINE = 1U << 16U, WORDS = 4096, MSG_LEN = 2100 };
 
@@ -469,6 +470,80 @@ static void check_parts(struct check *ck)
 static int rating_in(const char *r, char u, double *v);
 static int same(const char *a, size_t n, const char *b, int fold);
 
+// Whether text t holds w, in any case.
+static int holds(const char *t, const char *w)
+{
+	size_t n = strlen(w);
+
+	for (; t && *t; t++) {
+		if (!strncasecmp(t, w, n)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether part q has a pin on a net: a part of the circuit, not a
+// mechanical one (a label, a screw, the bare board).
+static int wired(const struct check *ck, const struct part *q)
+{
+	for (size_t i = 0; i < ck->npins; i++) {
+		if (ck->pins[i].net && !strcmp(ck->pins[i].ref, q->ref)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Why part q plainly needs a datasheet, NULL if not: a part of the
+// circuit that is no resistor, capacitor or inductor (designator's
+// letters R, C, L), a resistor rated rule rpower or more, a capacitor
+// of tantalum or electrolyte.
+static const char *needs_sheet(const struct check *ck, const struct part *q)
+{
+	size_t letters = strcspn(q->ref, "0123456789");
+	double w = 0;
+
+	if (same(q->ref, letters, "R", 0)) {
+		return q->rating && rating_in(q->rating, 'W', &w) &&
+				       w >= ck->rpower ?
+			       "its rating is rule rpower or more" :
+			       NULL;
+	}
+	if (same(q->ref, letters, "C", 0)) {
+		return holds(q->dielectric, "tantal") ||
+				       holds(q->dielectric, "electrolyt") ?
+			       "its dielectric is tantalum or electrolyte" :
+			       NULL;
+	}
+	if (same(q->ref, letters, "L", 0) || !wired(ck, q)) {
+		return NULL;
+	}
+	return "it is no resistor, capacitor or inductor";
+}
+
+// Warns of part q of the bill of materials if an mpn of it says
+// datasheet none where it plainly needs one (needs_sheet).
+static void none_needed(const struct check *ck, const struct part *q)
+{
+	const char *why = q->listed ? needs_sheet(ck, q) : NULL;
+	const char *m = q->mpns;
+	char msg[MSG_LEN];
+
+	if (!why) {
+		return;
+	}
+	while (m && (m = strstr(m, "datasheet none")) != NULL) {
+		if (m == q->mpns || m[-1] == ' ') {
+			xsnprintf(msg, "%.400s has datasheet none, but %s",
+				  q->ref, why);
+			caution(ck, msg);
+			return;
+		}
+		m++;
+	}
+}
+
 // Each part of the bill of materials without an mpn, or without a
 // field required; each capacitor (designator's letters C), fitted or
 // not, without a dielectric or a rating in volts.
@@ -495,6 +570,7 @@ static void check_fields(struct check *ck)
 				fault(ck, msg);
 			}
 		}
+		none_needed(ck, q);
 		if (q->listed && !q->mpns) {
 			char msg[MSG_LEN];
 

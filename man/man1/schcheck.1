@@ -66,6 +66,10 @@ blank or none, and V with a prefix or none (50 V).
 Every capacitor (designator's letters C), fitted or not, must have a
 field dielectric and a field rating in volts: either missing is a
 fault.
+An mpn saying datasheet none of a part of the bill of materials that
+plainly needs a datasheet is a warning: one with a pin on a net that
+is no resistor, capacitor or inductor (designator's letters R, C, L), a resistor rated
+rule rpower or more, a capacitor of tantalum or electrolyte.
 .PP
 A net named by a pin (NAME.PIN, of a part with a pin on it) that
 reaches a pwrin pin is a warning, once a net.
