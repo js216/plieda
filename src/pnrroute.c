@@ -2368,6 +2368,80 @@ static int way_fits(struct lat *a, const struct way *w, size_t from,
 	return 1;
 }
 
+// Whether point (x, y) leaves each pad that way w ends in, on layer l,
+// a stub of width wd: no nearer the pad's edge.
+static int keeps_stubs(const struct lat *a, const struct way *w, int l,
+		       double wd, double x, double y)
+{
+	for (int e = 0; e < 2; e++) {
+		const double *q = e ? &w->xy[(2 * w->n) - 2] : w->xy;
+		size_t pd = 0;
+
+		if (pcb_pad_at(&a->p->cu, a->net, l, q[0], q[1], &pd) &&
+		    pcb_disk_gap(&a->p->cu.it[pd], x, y, 0) < wd - PCB_SQUARE) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Cuts each corner of way w of two runs at right angles, on one layer
+// and as wide, by a run at 45 degrees, its legs the width, where it
+// fits: the stubs kept, no run left shorter than SHORT, no acute angle.
+static void cut_corners(struct lat *a, struct way *w)
+{
+	for (size_t i = 1; i + 1 < w->n; i++) {
+		const double *q = &w->xy[(2 * i) - 2];
+		int l = w->layer[i];
+		double wd = w->wd[i];
+		double ux = q[2] - q[0];
+		double uy = q[3] - q[1];
+		double vx = q[4] - q[2];
+		double vy = q[5] - q[3];
+		double la = hypot(ux, uy);
+		double lc = hypot(vx, vy);
+		double p[4];
+		double at[2];
+		struct way c = { NULL, NULL, NULL, 0, w->via_end };
+
+		if (w->layer[i - 1] != l || w->layer[i + 1] != l ||
+		    w->wd[i + 1] != wd || la < wd - 1e-9 || lc < wd - 1e-9 ||
+		    fabs((ux * vx) + (uy * vy)) > PCB_SQUARE * la * lc ||
+		    (la - wd > 1e-9 && la - wd < SHORT - 1e-9) ||
+		    (lc - wd > 1e-9 && lc - wd < SHORT - 1e-9)) {
+			continue;
+		}
+		p[0] = q[2] - (wd * ux / la);
+		p[1] = q[3] - (wd * uy / la);
+		p[2] = q[2] + (wd * vx / lc);
+		p[3] = q[3] + (wd * vy / lc);
+		if (!keeps_stubs(a, w, l, wd, p[0], p[1]) ||
+		    !keeps_stubs(a, w, l, wd, p[2], p[3]) ||
+		    !run_fits(a, l, p[0], p[1], p[2], p[3], wd, at)) {
+			continue;
+		}
+		for (size_t k = 0; k < w->n; k++) {
+			if (k == i) {
+				if (la - wd > 1e-9) {
+					way_add(&c, p[0], p[1], l, wd);
+				}
+				if (lc - wd > 1e-9) {
+					way_add(&c, p[2], p[3], l, wd);
+				}
+			} else {
+				way_add(&c, w->xy[2 * k], w->xy[(2 * k) + 1],
+					w->layer[k], w->wd[k]);
+			}
+		}
+		if (way_shape_ok(&c)) {
+			i += c.n - w->n;
+			way_free(w);
+			*w = c;
+		} else {
+			way_free(&c);
+		}
+	}
+}
 // Lays way w of net n: its tracks and vias into the board and
 // its items into piece.
 static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
@@ -2579,6 +2653,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				continue;
 			}
 			if (way_fits(&a, &w, 0, at, &l)) {
+				cut_corners(&a, &w);
 				lay(p, &w, c->net, piece);
 				ok = 1;
 			} else {
