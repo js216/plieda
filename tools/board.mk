@@ -59,7 +59,7 @@ PCBPAGES ?= edge.vec drill.vec \
 	top.vec:Layer=F.Cu bottom.vec:Layer=B.Cu \
 	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
 	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
-	fab.vec:Layer=Dwgs.User
+	fab.vec:Layer=Fab
 FAB_CPL ?= yes
 
 .SILENT:

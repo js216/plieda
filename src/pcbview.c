@@ -374,7 +374,7 @@ static void style(FILE *in, struct layer *l)
 		{ "B.Cu", 'b', 77, 127, 196, 1 },
 		{ "Edge.Cuts", 'e', 208, 210, 205, 1 },
 		{ "Drill", 'd', 194, 194, 0, 1 },
-		{ "Dwgs.User", 'f', 194, 194, 194, 1 },
+		{ "Fab", 'f', 194, 194, 194, 1 },
 	};
 	char name[LAYER_LEN];
 	size_t i = 0;

@@ -8,7 +8,7 @@
 // into DIR a vec(5) file for each layer that pcbgerber writes a Gerber
 // for, named alike (top.vec, ..., topsilk.vec), and drill.vec, the
 // holes as disks, and fab.vec, the fabrication drawing (layer
-// Dwgs.User); what each layer draws is pcbplot's.  Each file says
+// Fab); what each layer draws is pcbplot's.  Each file says
 // first what it is, by KiCad's name of the layer (layer F.Cu); a part's
 // records are bracketed by part, a net's by net (with its class, if the
 // netlist gives it one), and a pour is a zone of its net; each part's
@@ -55,7 +55,7 @@ static int starts(const char *s, const char *prefix)
 
 // KiCad's name of the layer of a file function of Gerber X2: F.Cu,
 // In1.Cu, ..., B.Cu, F.Mask, F.Paste, F.Silkscreen, F.Courtyard (B. on
-// the bottom), Edge.Cuts, Dwgs.User for the fabrication drawing, and
+// the bottom), Edge.Cuts, Fab for the fabrication drawing, and
 // Drill for the holes.
 static void layer_name(const char *function, char *name, size_t size)
 {
@@ -84,7 +84,7 @@ static void layer_name(const char *function, char *name, size_t size)
 	} else if (starts(function, "Profile")) {
 		(void)snprintf(name, size, "Edge.Cuts");
 	} else if (starts(function, "FabricationDrawing")) {
-		(void)snprintf(name, size, "Dwgs.User");
+		(void)snprintf(name, size, "Fab");
 	} else {
 		(void)snprintf(name, size, "Drill");
 	}

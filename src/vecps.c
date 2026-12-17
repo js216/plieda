@@ -48,7 +48,7 @@
 // else $Page the page, $Pages their number, $Scale the scale, $Turn the
 // turn (90 or 0) and $File the file; $Bar is the scale bar.  A file of layer Edge.Cuts, the
 // outline, is drawn on every page and a Drill file on every copper
-// page, as holes; neither has a page.  A file of layer Dwgs.User, a
+// page, as holes; neither has a page.  A file of layer Fab, a
 // drawing, is left out of the default window and drawn in its own: all
 // of it, its texts counted, fitted alike.  A layer is in its KiCad color,
 // darkened to read on paper, unless one is given; the outline is black,
@@ -65,7 +65,7 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-#define DRAWING "Dwgs.User" // The layer of a drawing beside the board.
+#define DRAWING "Fab" // The layer of a drawing beside the board.
 #define CREATOR "PliEDA vecps " PLIEDA_VERSION // In the header.
 #define HALF_TURN 180.0 // In degrees,
 #define FULL_TURN 360.0 // a full turn,

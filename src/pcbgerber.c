@@ -19,7 +19,7 @@
 // board NAME (NAME-F_Cu.gbr, NAME-In1_Cu.gbr, NAME-Edge_Cuts.gbr,
 // NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect;
 // an empty NAME leaves it and its dash off (F_Cu.gbr, PTH.drl).
-// It also writes the fabrication drawing (fab.gbr, or NAME-Dwgs_User.gbr;
+// It also writes the fabrication drawing (fab.gbr, or NAME-Fab.gbr;
 // pcb_plot_fab): the outline, a symbol at each hole, and beside it
 // the fabrication notes and the drill table.
 
@@ -103,7 +103,7 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 		{ "bottommask", "B_Mask" },	  { "toppaste", "F_Paste" },
 		{ "bottompaste", "B_Paste" },	  { "topsilk", "F_Silkscreen" },
 		{ "bottomsilk", "B_Silkscreen" }, { "topcourt", "F_Courtyard" },
-		{ "bottomcourt", "B_Courtyard" }, { "fab", "Dwgs_User" },
+		{ "bottomcourt", "B_Courtyard" }, { "fab", "Fab" },
 	};
 	int l = 0;
 	char pos[4] = "";
