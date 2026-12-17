@@ -1309,11 +1309,11 @@ static void real_others(struct pcbv *pv)
 {
 	glEnable(GL_STENCIL_TEST);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-	sheet_draw(pv, sheet_black, 1);
 	for (int opaque = 1; opaque >= 0; opaque--) {
 		if (opaque) {
 			glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
 			glEnable(GL_SAMPLE_ALPHA_TO_ONE);
+			sheet_draw(pv, sheet_black, 1); // As the fab drawing.
 		}
 		for (size_t i = 0; i < pv->nls; i++) {
 			struct layer z = pv->ls[i];
