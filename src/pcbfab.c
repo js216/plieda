@@ -21,8 +21,7 @@
 #define UNIT_LETTERS 3 // A unit after a number has no more letters.
 enum {
 	NAME_LEN = 300, // Room for the name of a file.
-	NOTE_WIDTH = 72, // The last column of a note.
-	DRILL_COLS = 12 // The width of the drill table's column of sizes.
+	NOTE_WIDTH = 72 // The last column of a note.
 };
 
 // The lines under way.
@@ -89,27 +88,10 @@ static void note_layers(const struct pcb *b, char **s)
 	add(s, NULL, "%zu", b->nlayer);
 }
 
-// The via sizes of b, into *s.
+// None, into *s, if b has no vias: the drill table gives their sizes.
 static void note_vias(const struct pcb *b, char **s)
 {
-	char d[NAME_LEN];
-	char p[NAME_LEN];
-
-	for (size_t i = 0; i < b->nvia; i++) {
-		size_t k = 0;
-
-		while (k < i &&
-		       (fabs(b->via[k].drill - b->via[i].drill) > SAME ||
-			fabs(b->via[k].dia - b->via[i].dia) > SAME)) {
-			k++;
-		}
-		if (k == i) {
-			add(s, " and ", "%s drill, %s pad",
-			    plot_mm_text(b->via[i].drill, d, sizeof d),
-			    plot_mm_text(b->via[i].dia, p, sizeof p));
-		}
-	}
-	if (!*s) {
+	if (!b->nvia) {
 		add(s, NULL, "none");
 	}
 }
@@ -196,18 +178,21 @@ static void note_line(struct lines *ls, int wide, size_t num, const char *key,
 	PUSH(ls->s, ls->n, ls->cap, s);
 }
 
-// A hole under way: its center, size, whether plated, whether of a via.
+// A hole under way: its center, size, whether plated, whether a via.
 struct hole {
 	double x, y, d;
 	int plated, via;
 };
 
-// The row of size d, plated or not, among the n rows r; n for none.
-static size_t row_of(const struct plot_drill *r, size_t n, double d, int plated)
+// The row of size d, plated or not, a via's or not, among the n rows
+// r; n for none.
+static size_t row_of(const struct plot_drill *r, size_t n, double d, int plated,
+		     int via)
 {
 	size_t k = 0;
 
-	while (k < n && (r[k].plated != plated || fabs(r[k].d - d) > SAME)) {
+	while (k < n && (r[k].plated != plated || r[k].via != via ||
+			 fabs(r[k].d - d) > SAME)) {
 		k++;
 	}
 	return k;
@@ -220,6 +205,9 @@ static int by_size(const void *lhs, const void *rhs)
 
 	if (fabs(a->d - b->d) > SAME) {
 		return a->d < b->d ? -1 : 1;
+	}
+	if (a->via != b->via) {
+		return b->via - a->via;
 	}
 	return b->plated - a->plated;
 }
@@ -247,7 +235,7 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 			if (s.layer < 0) {
 				h = pcb_grow(h, n, sizeof *h);
 				h[n++] = (struct hole){ s.x, s.y, s.drill, 1,
-							0 };
+							pcb_pad_via(p, k) };
 			}
 		}
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
@@ -260,25 +248,23 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 		}
 	}
 	for (size_t i = 0; i < n; i++) {
-		size_t k = row_of(r, *nrow, h[i].d, h[i].plated);
+		size_t k = row_of(r, *nrow, h[i].d, h[i].plated, h[i].via);
 
 		if (k == *nrow) {
 			r = pcb_grow(r, *nrow, sizeof *r);
 			r[k].d = h[i].d;
 			r[k].plated = h[i].plated;
+			r[k].via = h[i].via;
 			(*nrow)++;
 		}
-		if (h[i].via) {
-			r[k].vias++;
-		} else {
-			r[k].parts++;
-		}
+		r[k].count++;
 	}
 	qsort(r, *nrow, sizeof *r, by_size);
 	*hole = pcb_alloc((n ? n : 1) * sizeof **hole);
 	for (size_t i = 0; i < n; i++) {
 		(*hole)[i] = (struct plot_hole){
-			h[i].x, h[i].y, row_of(r, *nrow, h[i].d, h[i].plated)
+			h[i].x, h[i].y,
+			row_of(r, *nrow, h[i].d, h[i].plated, h[i].via)
 		};
 	}
 	*nhole = n;
@@ -299,25 +285,48 @@ static const char *drill_text(double v, char *buf, size_t len)
 	return buf;
 }
 
-// The drill table of b, the holes of its drill files, into ls.
+// The plating of row r of the drill table.
+static const char *plate_text(const struct plot_drill *r)
+{
+	return r->via ? "VIA" : r->plated ? "PTH" : "NPTH";
+}
+
+// The wider of w and n.
+static int col_width(int w, size_t n)
+{
+	return w > (int)n ? w : (int)n;
+}
+
+// The drill table of b, the holes of its drill files, into ls: each
+// column as wide as its widest entry, two blanks between.
 static void drill_table(const struct pcb *b, struct lines *ls)
 {
-	static const char *const of[] = { "", "parts", "vias", "vias, parts" };
 	struct plot_hole *h = NULL;
 	size_t nh = 0;
 	size_t n = 0;
 	struct plot_drill *r = plot_drills(b, &n, &h, &nh);
+	int wd = (int)strlen("Diam");
+	int wp = (int)strlen("Plate");
+	int wc = (int)strlen("Count");
 
+	for (size_t k = 0; k < n; k++) {
+		char d[NAME_LEN];
+		char c[NAME_LEN];
+
+		wd = col_width(wd, strlen(drill_text(r[k].d, d, sizeof d)));
+		wp = col_width(wp, strlen(plate_text(&r[k])));
+		(void)snprintf(c, sizeof c, "%zu", r[k].count);
+		wc = col_width(wc, strlen(c));
+	}
 	put(ls, "%s", "");
-	put(ls, "%-*s%-*s%-8s%6s  %s", PLOT_SYM_COLS, "Sym", DRILL_COLS,
-	    "Drill", "Plating", "Count", "Holes of");
+	put(ls, "%-*s%-*s  %-*s  %*s", PLOT_SYM_COLS, "Sym", wd, "Diam", wp,
+	    "Plate", wc, "Count");
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
 
-		put(ls, "%*s%-*s%-8s%6zu  %s", PLOT_SYM_COLS, "", DRILL_COLS,
-		    drill_text(r[k].d, d, sizeof d),
-		    r[k].plated ? "PTH" : "NPTH", r[k].vias + r[k].parts,
-		    of[(r[k].vias ? 2 : 0) + (r[k].parts ? 1 : 0)]);
+		put(ls, "%*s%-*s  %-*s  %*zu", PLOT_SYM_COLS, "", wd,
+		    drill_text(r[k].d, d, sizeof d), wp, plate_text(&r[k]), wc,
+		    r[k].count);
 	}
 	if (!n) {
 		put(ls, "%s", "no holes");

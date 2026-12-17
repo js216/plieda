@@ -402,12 +402,12 @@ Holes, Outline and Assembly; TEXT is the rest of the statement, its
 words joined by single blanks.
 The fab statements of one KEY join, in order, a blank between them.
 Layers, Vias, Holes and Outline the board itself fills: the
-number of copper layers (2); the via sizes (0.4 drill, 0.8 pad);
-whether the holes are plated (all plated, all unplated, or plated and
-unplated); how the outline is cut (routed, with 1 cutout).
-Sizes are in mm, no unit written.
+number of copper layers (2); none for Vias on a board of no vias, else
+nothing (the drill table gives their sizes); whether the holes are
+plated (all plated, all unplated, or plated and unplated); how the
+outline is cut (routed, with 1 cutout).
 The TEXT of such a KEY follows what the board fills, after a semicolon
-and a blank.
+and a blank, if it fills any.
 The other keys have only the TEXT given.
 The drawing's notes begin with one of their own, All dimensions are
 in millimeters (mm)., the keys' after it.

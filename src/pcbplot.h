@@ -72,11 +72,11 @@ void plot_file_name(const char *name, const char *ours, const char *kind,
 // buf of size len; returns buf.
 const char *plot_mm_text(double v, char *buf, size_t len);
 // A row of the drill table: a finished hole size d in mm, whether
-// plated, and the number of its holes of vias and of parts.
+// plated, whether of vias, and the number of its holes.
 struct plot_drill {
 	double d;
-	int plated;
-	size_t vias, parts;
+	int plated, via;
+	size_t count;
 };
 // A hole of the drill files: its center and its row of the drill table.
 struct plot_hole {
@@ -84,8 +84,9 @@ struct plot_hole {
 	size_t row;
 };
 // The rows of the drill table of b, a row of each finished hole size,
-// plated and unplated apart, by size, the plated first of a size; *nrow
-// their number; each hole into *hole, *nhole their number.  The caller
+// vias (a footprint's too, pcb_pad_via), other plated holes and
+// unplated holes apart, by size, of a size the vias first, then the
+// plated; *nrow their number; each hole into *hole, *nhole their number.  The caller
 // frees both.
 struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 			       struct plot_hole **hole, size_t *nhole);
@@ -96,7 +97,8 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 // text, wrapped at column 72 under the key; then a blank line and the
 // drill table: a heading, and the rows of plot_drills, each from column
 // PLOT_SYM_COLS (the columns before it left for its symbol), its size,
-// plating, count and whether of vias or parts; in capitals but each
+// plating (VIA, PTH or NPTH) and count, each column as wide as its
+// widest entry, two blanks between; in capitals but each
 // word of a fab statement's text of at most three letters that
 // follows a number (a unit), after a blank or at once.  *n their
 // number, *row the line of the first row; plot_free_lines frees them.

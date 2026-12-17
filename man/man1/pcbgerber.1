@@ -46,6 +46,11 @@ bottommask.gbr, bottompaste.gbr, topsilk.gbr, bottomsilk.gbr,
 topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
 drill.drl, of the vias and plated holes, and npth.drl, of the unplated
 holes, written only if there are any.
+A drill file has a tool of each hole size, the vias' (a footprint's
+too: a hole in a surface pad of its pin) apart from the parts' holes,
+each tool after its X2 attribute as a comment: TA.AperFunction
+Plated,PTH,ViaDrill, Plated,PTH,ComponentDrill or
+NonPlated,NPTH,ComponentDrill.
 It writes fab.gbr too, the fabrication drawing (file function
 FabricationDrawing): the outline as edge.gbr draws it, at each hole
 of the drill files the symbol of its row of the drill table, and right
@@ -72,12 +77,13 @@ says, and the fab statements' after it;
 .IR pcb (5)
 says which.
 After a blank line the drill table: a heading, then a row of each
-finished hole size of the drill files, plated (PTH) and unplated (NPTH)
-apart, by size, the plated first of a size: its symbol under the
-heading Sym, the size under Drill (to 0.001, at least two decimals) from
-column 6, PTH or NPTH from column 18, the number of its holes ending at
-column 31, and from column 34 vias, parts, or vias, parts: whose holes
-they are.
+finished hole size of the drill files, vias (VIA, a footprint's too),
+other plated holes (PTH) and unplated holes (NPTH) apart, by size, of
+a size VIA, PTH, NPTH: its symbol under the heading Sym, the size under
+Diam (to 0.001, at least two decimals) from column 6, VIA, PTH or NPTH
+under Plate, and the number of its holes right-aligned under Count;
+each column as wide as its widest entry, heading included, two blanks
+between.
 A board of no holes has the row no holes.
 The symbols are strokes, each row's its own, by the rows' order: x, +,
 diamond, square, circle, triangle, then two of these drawn over each
@@ -232,11 +238,11 @@ symbols of its drill table drawn here as x, +, <> and []:
     BOTTOM-SIDE LEDS MUST STAY UNPLATED AND UNMASKED
 12. OUTLINE: ROUTED
 
-SYM  DRILL       PLATING  COUNT  HOLES OF
- x   0.80        PTH          2  PARTS
- +   1.00        PTH         22  PARTS
- <>  2.10        NPTH         5  PARTS
- []  3.175       PTH          2  PARTS
+SYM  DIAM   PLATE  COUNT
+ x   0.80   PTH        2
+ +   1.00   PTH       22
+ <>  2.10   NPTH       5
+ []  3.175  PTH        2
 .fi
 .SH SEE ALSO
 pcb(5), gbrvec(1), netlist(5), sch(5), pcbfp(5)

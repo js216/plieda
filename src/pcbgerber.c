@@ -63,8 +63,10 @@ struct gerber_out {
 };
 
 // The drill sizes of a board.
+// The tools of a drill file: each a size, and whether of vias.
 struct tools {
 	double size[TOOLS_MAX];
+	int via[TOOLS_MAX];
 	size_t n;
 };
 
@@ -256,45 +258,44 @@ static void g_region(void *ctx, const double *xy, size_t n)
 	(void)fprintf(g->out, "G37*\n");
 }
 
-// Adds drill size d to t, if new and there is room.
-static void add_size(struct tools *t, double d)
+// Adds drill size d, of vias or not, to t, if new and there is room.
+static void add_size(struct tools *t, double d, int via)
 {
 	size_t k = 0;
 
-	while (k < t->n && fabs(t->size[k] - d) > SAME) {
+	while (k < t->n && (t->via[k] != via || fabs(t->size[k] - d) > SAME)) {
 		k++;
 	}
 	if (k == t->n && t->n < TOOLS_MAX) {
-		t->size[t->n++] = d;
+		t->size[t->n] = d;
+		t->via[t->n++] = via;
 	}
 }
 
 // The drill sizes of b: of the vias, then of the plated holes of each
-// placed part.
+// placed part, a footprint's vias (pcb_pad_via) of vias.
 static void drill_sizes(const struct pcb *b, struct tools *t)
 {
 	t->n = 0;
 	for (size_t i = 0; i < b->nvia; i++) {
-		add_size(t, b->via[i].drill);
+		add_size(t, b->via[i].drill, 1);
 	}
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		size_t nd = 0;
 
-		for (size_t k = 0;
-		     p->placed && k < p->fp->npad && nd < TOOLS_MAX; k++) {
+		for (size_t k = 0; p->placed && k < p->fp->npad; k++) {
 			if (p->fp->pad[k].hole) {
-				add_size(t, p->fp->pad[k].drill);
-				nd++;
+				add_size(t, p->fp->pad[k].drill,
+					 pcb_pad_via(p, k));
 			}
 		}
 	}
 }
 
-// The holes of b of drill size d, into f.
-static void drill_holes(FILE *f, const struct pcb *b, double d)
+// The holes of b of drill size d, of vias or not, into f.
+static void drill_holes(FILE *f, const struct pcb *b, double d, int via)
 {
-	for (size_t i = 0; i < b->nvia; i++) {
+	for (size_t i = 0; via && i < b->nvia; i++) {
 		if (fabs(b->via[i].drill - d) < SAME) {
 			(void)fprintf(f, "X%.3fY%.3f\n", b->via[i].x,
 				      b->via[i].y);
@@ -306,14 +307,17 @@ static void drill_holes(FILE *f, const struct pcb *b, double d)
 			struct pcb_spot s;
 
 			pcb_spot(b, &b->part[q], k, &s);
-			if (s.layer < 0 && fabs(s.drill - d) < SAME) {
+			if (s.layer < 0 && fabs(s.drill - d) < SAME &&
+			    pcb_pad_via(&b->part[q], k) == via) {
 				(void)fprintf(f, "X%.3fY%.3f\n", s.x, s.y);
 			}
 		}
 	}
 }
 
-// The Excellon file: a tool for each size, then its holes.
+// The Excellon file of the plated holes: a tool for each size of vias
+// and each of parts' holes, its function an X2 attribute before it,
+// then its holes.
 static void drill(const struct gerber_out *g)
 {
 	char file[NAME_LEN];
@@ -326,12 +330,16 @@ static void drill(const struct gerber_out *g)
 	drill_sizes(g->b, &t);
 	(void)fprintf(f, "M48\n%s\nMETRIC,TZ\n", DRILL_STAMP);
 	for (size_t k = 0; k < t.n; k++) {
-		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
+		(void)fprintf(f,
+			      "; #@! TA.AperFunction,Plated,PTH,%s\n"
+			      "T%zuC%.3f\n",
+			      t.via[k] ? "ViaDrill" : "ComponentDrill", k + 1,
+			      t.size[k]);
 	}
 	(void)fprintf(f, "%%\nG90\nG05\n");
 	for (size_t k = 0; k < t.n; k++) {
 		(void)fprintf(f, "T%zu\n", k + 1);
-		drill_holes(f, g->b, t.size[k]);
+		drill_holes(f, g->b, t.size[k], t.via[k]);
 	}
 	(void)fprintf(f, "T0\nM30\n");
 	close_out(g, f);
@@ -350,7 +358,7 @@ static void npth_holes(FILE *f, const struct pcb *b, struct tools *t, double d)
 
 			pcb_npth_at(p, k, &c);
 			if (!f) {
-				add_size(t, 2 * c.r);
+				add_size(t, 2 * c.r, 0);
 			} else if (fabs((2 * c.r) - d) < SAME) {
 				(void)fprintf(f, "X%.3fY%.3f\n", c.x, c.y);
 			}
@@ -359,7 +367,8 @@ static void npth_holes(FILE *f, const struct pcb *b, struct tools *t, double d)
 }
 
 // The Excellon file of the unplated holes, if the board has any: a tool
-// for each size, then its holes.
+// for each size, its function an X2 attribute before it, then its
+// holes.
 static void npth_drill(const struct gerber_out *g)
 {
 	char file[NAME_LEN];
@@ -375,7 +384,10 @@ static void npth_drill(const struct gerber_out *g)
 	f = open_out(g, file);
 	(void)fprintf(f, "M48\n%s\nMETRIC,TZ\n", DRILL_STAMP);
 	for (size_t k = 0; k < t.n; k++) {
-		(void)fprintf(f, "T%zuC%.3f\n", k + 1, t.size[k]);
+		(void)fprintf(f,
+			      "; #@! TA.AperFunction,NonPlated,NPTH,"
+			      "ComponentDrill\nT%zuC%.3f\n",
+			      k + 1, t.size[k]);
 	}
 	(void)fprintf(f, "%%\nG90\nG05\n");
 	for (size_t k = 0; k < t.n; k++) {
