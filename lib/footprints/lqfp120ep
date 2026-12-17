@@ -120,24 +120,54 @@ pad 117 rect -4.6 7.5 0.23 1
 pad 118 rect -5 7.5 0.23 1
 pad 119 rect -5.4 7.5 0.23 1
 pad 120 rect -5.8 7.5 0.23 1
-# The exposed pad is the part's ground and its heat path: copper and mask over
-# all of it, no paste there; paste on four 1.9 mm windows in its quadrants
-# (about half the pad, as for a large exposed pad), clear of the vias; nine
-# plated vias of 0.3 mm on its two centre lines tie it to the ground plane.
+# The exposed pad is the part's ground and its heat path: copper and mask
+# over all of it. Twenty-five plated vias of 0.2 mm on a 1.2 mm grid (5 x 5,
+# the outer ring 2.4 mm out) tie it to the ground plane, one for each
+# 1.2 mm square as rule hotpitch asks; they are to be epoxy filled and
+# capped. No paste on the pad but for sixteen 0.6 mm windows between the
+# grid's points, a fifth of the pad, clear of the vias.
 pad 121 rect 0 0 5.4 5.4 nopaste
-pad 121 rect -1.45 -1.45 1.9 1.9
-pad 121 rect 1.45 -1.45 1.9 1.9
-pad 121 rect -1.45 1.45 1.9 1.9
-pad 121 rect 1.45 1.45 1.9 1.9
-hole 121 0 0 0.6 0.3
-hole 121 -1.2 0 0.6 0.3
-hole 121 1.2 0 0.6 0.3
-hole 121 -2.2 0 0.6 0.3
-hole 121 2.2 0 0.6 0.3
-hole 121 0 -1.2 0.6 0.3
-hole 121 0 1.2 0.6 0.3
-hole 121 0 -2.2 0.6 0.3
-hole 121 0 2.2 0.6 0.3
+pad 121 rect -1.8 -1.8 0.6 0.6
+pad 121 rect -0.6 -1.8 0.6 0.6
+pad 121 rect 0.6 -1.8 0.6 0.6
+pad 121 rect 1.8 -1.8 0.6 0.6
+pad 121 rect -1.8 -0.6 0.6 0.6
+pad 121 rect -0.6 -0.6 0.6 0.6
+pad 121 rect 0.6 -0.6 0.6 0.6
+pad 121 rect 1.8 -0.6 0.6 0.6
+pad 121 rect -1.8 0.6 0.6 0.6
+pad 121 rect -0.6 0.6 0.6 0.6
+pad 121 rect 0.6 0.6 0.6 0.6
+pad 121 rect 1.8 0.6 0.6 0.6
+pad 121 rect -1.8 1.8 0.6 0.6
+pad 121 rect -0.6 1.8 0.6 0.6
+pad 121 rect 0.6 1.8 0.6 0.6
+pad 121 rect 1.8 1.8 0.6 0.6
+hole 121 -2.4 -2.4 0.5 0.2
+hole 121 -1.2 -2.4 0.5 0.2
+hole 121 0 -2.4 0.5 0.2
+hole 121 1.2 -2.4 0.5 0.2
+hole 121 2.4 -2.4 0.5 0.2
+hole 121 -2.4 -1.2 0.5 0.2
+hole 121 -1.2 -1.2 0.5 0.2
+hole 121 0 -1.2 0.5 0.2
+hole 121 1.2 -1.2 0.5 0.2
+hole 121 2.4 -1.2 0.5 0.2
+hole 121 -2.4 0 0.5 0.2
+hole 121 -1.2 0 0.5 0.2
+hole 121 0 0 0.5 0.2
+hole 121 1.2 0 0.5 0.2
+hole 121 2.4 0 0.5 0.2
+hole 121 -2.4 1.2 0.5 0.2
+hole 121 -1.2 1.2 0.5 0.2
+hole 121 0 1.2 0.5 0.2
+hole 121 1.2 1.2 0.5 0.2
+hole 121 2.4 1.2 0.5 0.2
+hole 121 -2.4 2.4 0.5 0.2
+hole 121 -1.2 2.4 0.5 0.2
+hole 121 0 2.4 0.5 0.2
+hole 121 1.2 2.4 0.5 0.2
+hole 121 2.4 2.4 0.5 0.2
 joined 121
 # pin 1: a bevel across the corner before pin 1, clear of the leads
 silk 0.15 -7.6 6.6 -6.6 7.6
