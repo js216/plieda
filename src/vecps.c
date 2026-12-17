@@ -48,7 +48,9 @@
 // else $Page the page, $Pages their number, $Scale the scale, $Turn the
 // turn (90 or 0) and $File the file; $Bar is the scale bar.  A file of layer Edge.Cuts, the
 // outline, is drawn on every page and a Drill file on every copper
-// page, as holes; neither has a page.  A layer is in its KiCad color,
+// page, as holes; neither has a page.  A file of layer Dwgs.User, a
+// drawing, is left out of the default window and drawn in its own: all
+// of it, its texts counted, fitted alike.  A layer is in its KiCad color,
 // darkened to read on paper, unless one is given; the outline is black,
 // the holes white.  Atop the room stand the layer's name, the note of
 // the view and scale, and a scale bar, unless the template has $Scale;
@@ -63,6 +65,7 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
+#define DRAWING "Dwgs.User" // The layer of a drawing beside the board.
 #define CREATOR "PliEDA vecps " PLIEDA_VERSION // In the header.
 #define HALF_TURN 180.0 // In degrees,
 #define FULL_TURN 360.0 // a full turn,
@@ -323,9 +326,36 @@ static void page_mark(const char *path, int k)
 	free(buf);
 }
 
+// Grows e by the box of the strokes of the text t of a text record
+// (size, angle, align, x, y), its pen counted.
+static void text_extent(const double v[5], int align, const char *t,
+			double e[4])
+{
+	double h = fabs(v[0]);
+	double w = stroke_width(t, h);
+	double pen = STROKE_PEN * h / 2;
+	double x0 = (align == 1 ? -w / 2 : align == 2 ? -w : 0) - pen;
+	const double c[4] = { x0, -stroke_descent(t, h) - pen,
+			      x0 + w + (2 * pen), h + pen };
+	double a = v[1] * PI / HALF_TURN;
+
+	for (int k = 0; k < 4; k++) {
+		double x = c[(k & 1) * 2] * (v[0] < 0 ? -1 : 1);
+		double y = c[(k & 2) ? 3 : 1];
+		double px = v[3] + (x * cos(a)) - (y * sin(a));
+		double py = v[4] + (x * sin(a)) + (y * cos(a));
+
+		e[0] = fmin(e[0], px);
+		e[1] = fmin(e[1], py);
+		e[2] = fmax(e[2], px);
+		e[3] = fmax(e[3], py);
+	}
+}
+
 // Grows e by the extent of a file: of its drawing records alone, each
-// line by its half width and each disk by its radius.
-static void extent(const char *path, double e[4])
+// line by its half width and each disk by its radius; with texts, its
+// texts' strokes too.
+static void extent_of(const char *path, double e[4], int texts)
 {
 	FILE *f = fopen(path, "r");
 	char *buf = malloc(LINE);
@@ -341,6 +371,19 @@ static void extent(const char *path, double e[4])
 		double h = 0;
 		int k = 0;
 
+		double tv[TEXT_FIELDS];
+		int align = 0;
+		int at = 0;
+
+		if (texts &&
+		    scan(&r, "text %lf %lf %d %lf %lf %n", &tv[0], &tv[1],
+			 &align, &tv[3], &tv[4], &at) == TEXT_FIELDS &&
+		    at > 0) {
+			buf[strcspn(buf, "\r\n")] = 0;
+			text_extent(tv, align, buf + at, e);
+			continue;
+		}
+		r = buf;
 		if (scan(&r, "disk %lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
 			e[0] = fmin(e[0], v[0] - v[2]);
 			e[1] = fmin(e[1], v[1] - v[2]);
@@ -368,6 +411,12 @@ static void extent(const char *path, double e[4])
 	}
 	(void)fclose(f);
 	free(buf);
+}
+
+// Grows e by the extent of a file, its drawing records alone.
+static void extent(const char *path, double e[4])
+{
+	extent_of(path, e, 0);
 }
 
 // A text record of a sheet, kept for the links of the flag after it.
@@ -1778,7 +1827,7 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		if (!given && !strcmp(sf.layer, "Drill")) {
 			sf.rgb[0] = sf.rgb[1] = sf.rgb[2] = 1;
 		}
-		if (!o->have) {
+		if (!o->have && strcmp(sf.layer, DRAWING) != 0) {
 			extent(sf.path, o->win);
 		}
 		if (!strcmp(sf.layer, "Edge.Cuts")) {
@@ -1811,7 +1860,18 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		printf(" /Page %zu /OUT pdfmark\n", i + 1);
 	}
 	for (size_t i = 0; i < np; i++) {
-		board_page(&bp, o, &pages[i], (int)i + 1);
+		if (!o->have && !strcmp(pages[i].layer, DRAWING)) {
+			struct board_page own = bp;
+			struct opts ow = *o;
+
+			ow.win[0] = ow.win[1] = NONE_YET;
+			ow.win[2] = ow.win[3] = -NONE_YET;
+			extent_of(pages[i].path, ow.win, 1);
+			fit_board(&own, &ow);
+			board_page(&own, &ow, &pages[i], (int)i + 1);
+		} else {
+			board_page(&bp, o, &pages[i], (int)i + 1);
+		}
 	}
 	printf("%%%%EOF\n");
 	for (size_t i = 0; i < bp.nrec; i++) {
