@@ -23,6 +23,7 @@ pin NAME X Y WAY [TYPE] [number NUMBER]
 box X0 Y0 X1 Y1
 side right|above|left|below
 swap NAME...
+nc NUMBER...
 unit NAME
 flag ground|chassis|supply|port|global
 numbers
@@ -70,7 +71,9 @@ takes the table's or, without a table, its name.
 A pin with no TYPE takes its pin table's; a TYPE other than the
 table's is a fault.
 prefix starts designators; side is where the text goes, as the shape
-stands unturned (a two-pin part: right); swap pins may trade.
+stands unturned (a two-pin part: right); swap pins may trade; nc lists
+the package pins of a symbol that numbers its pins that are on no pin
+(a pin table's nc, if it has one, wins).
 A flag names a net: a shape of one pin placed by a flag statement
 .RI ( sch (5)),
 of ground or chassis (its name not drawn, class power), supply (class

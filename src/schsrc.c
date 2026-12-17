@@ -433,6 +433,9 @@ static int sym_record(struct sch_sym *y, const struct line *l, long *u,
 		return k[0] == 'p' || !strcmp(*f, "ground") ||
 		       !strcmp(*f, "chassis") || !strcmp(*f, "supply") ||
 		       !strcmp(*f, "port") || !strcmp(*f, "global");
+	} else if (!strcmp(k, "nc") && l->n > 1 && !y->nc) {
+		y->nc = join_words(l, 1);
+		return 1;
 	} else if (!strcmp(k, "swap") && l->n > 2) {
 		free(y->swap);
 		y->swap = join_words(l, 1);
@@ -715,7 +718,7 @@ static const struct sch_sym *with_table(struct sch *s, int no,
 	c->shape = y;
 	c->name = xstrdup(t->name);
 	c->prefix = t->prefix ? xstrdup(t->prefix) : y->prefix;
-	c->nc = t->nc ? xstrdup(t->nc) : NULL;
+	c->nc = t->nc ? xstrdup(t->nc) : y->nc ? xstrdup(y->nc) : NULL;
 	c->tpin = t->pin;
 	c->ntpin = t->npin;
 	c->untested = y->untested | t->untested;
