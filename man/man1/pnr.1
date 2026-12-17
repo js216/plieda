@@ -50,6 +50,16 @@ anew, delete lines and run
 again.
 A board with every part placed and every net joined gets no lines.
 .PP
+A part statement already in the board, written by hand or by an
+earlier run, stays where it is: a part whose place is fixed (a jack
+the panel holds, with overedge; a header; a mounting hole) is given
+so, by its part statement, before
+.I pnr
+runs, and the parts left unplaced are placed round it (near it, by a
+hint, as
+.IR pnrhint (5)
+says).
+.PP
 Coordinates are written to 0.001 mm, and what is written is what is
 judged.
 A track says
