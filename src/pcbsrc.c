@@ -282,6 +282,13 @@ const char *pcb_ref(const struct pcb_part *q)
 	return q->ref && *q->ref ? q->ref : q->name;
 }
 
+int pcb_in_group(const char *name, const char *g)
+{
+	size_t n = strlen(g);
+
+	return !strncmp(name, g, n) && (name[n] == 0 || name[n] == '.');
+}
+
 // ---- Footprints
 
 // The shape of a pad of the word w.

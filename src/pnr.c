@@ -536,14 +536,6 @@ static int is_ours(const struct pnr *p, const char *line, const char *file)
 	return ours;
 }
 
-// Whether part name is in group g: g itself or g and a dot before more.
-static int in_group(const char *name, const char *g)
-{
-	size_t n = strlen(g);
-
-	return !strncmp(name, g, n) && (name[n] == 0 || name[n] == '.');
-}
-
 // Marks the parts of the groups of -g and the nets with a pin of one;
 // whether each group has a part.
 static int scope(struct pnr *p)
@@ -562,7 +554,7 @@ static int scope(struct pnr *p)
 		int any = 0;
 
 		for (size_t q = 0; q < b->npart; q++) {
-			if (in_group(b->part[q].name, p->group[g])) {
+			if (pcb_in_group(b->part[q].name, p->group[g])) {
 				p->partin[q] = 1;
 				any = 1;
 			}

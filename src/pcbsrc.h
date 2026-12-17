@@ -310,6 +310,9 @@ const char *pcb_layer_name(const struct pcb *b, int l);
 void pcb_untested(const struct pcb_part *q, char *buf, size_t n);
 
 const char *pcb_ref(const struct pcb_part *q);
+// Whether part name is in group g (pnr(1) -g): g itself or g and a dot
+// before more.
+int pcb_in_group(const char *name, const char *g);
 // The net of pad k of part q, -1 for none.
 int pcb_net_of(const struct pcb *b, size_t q, size_t k);
 // The point (x, y) of the footprint of q on the board.
