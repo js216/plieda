@@ -16,8 +16,8 @@ width 0.5
 line -36 14.4 -28.8 14.4
 line -36 -14.4 -28.8 -14.4
 unit A
-pin A1 -5 1 l in
-pin B1 -5 0 l in
+pin B1 -5 1 l in
+pin A1 -5 0 l in
 pin CD1 -5 -1 l in
 pin RC1 6 2 r passive
 pin Q1 6 1 r out
@@ -32,8 +32,8 @@ line 43.2 7.2 28.8 7.2
 line 43.2 -7.2 28.8 -7.2
 line 43.2 -14.4 28.8 -14.4
 unit B
-pin A2 -5 1 l in
-pin B2 -5 0 l in
+pin B2 -5 1 l in
+pin A2 -5 0 l in
 pin CD2 -5 -1 l in
 pin RC2 6 2 r passive
 pin Q2 6 1 r out

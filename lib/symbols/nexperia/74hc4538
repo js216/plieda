@@ -3,15 +3,15 @@ status untested
 pin CX1 1
 pin RC1 2
 pin CD1 3 in
-pin A1 4 in
-pin B1 5 in
+pin B1 4 in
+pin A1 5 in
 pin Q1 6 out
 pin QN1 7 out
 pin GND 8 pwrin
 pin QN2 9 out
 pin Q2 10 out
-pin B2 11 in
-pin A2 12 in
+pin A2 11 in
+pin B2 12 in
 pin CD2 13 in
 pin RC2 14
 pin CX2 15

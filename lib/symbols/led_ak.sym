@@ -1,9 +1,10 @@
 # led_ak.sym -- A light-emitting diode, standing, its pins named A and K
-# (anode on top), for a pin table naming them; two arrows out to the right
+# (anode on top, pin 2; cathode pin 1, as every LED of the library);
+# two arrows out to the right
 status untested
 prefix D
-pin A 0 2 u
-pin K 0 -2 d
+pin A 0 2 u number 2
+pin K 0 -2 d number 1
 box -0.55 -1.5 1.4 1.5
 side right
 line 0 14.4 0 2.92
