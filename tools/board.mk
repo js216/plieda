@@ -193,7 +193,8 @@ fabset:
 	    -f View=top -f File=$(BOARD) \
 	    $(PCBPAGES) > ../pcb.ps
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
-	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
+	cd out/fab/gerber && touch -d "$(DATE)" * && \
+	    zip -q -X ../$(F)-gerber.zip *
 	for f in fab/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
 	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done
 	rm -rf fab && mv out/fab fab
