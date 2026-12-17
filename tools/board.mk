@@ -26,11 +26,13 @@ BOARD ?= $(wildcard $(NAME).pcb)
 # The board's own parts, then the libraries': a change in either remakes
 # what uses them.
 LIBDIRS := $(LIBS) $(PLIEDA)/lib
-SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/*) \
-	$(foreach d,$(LIBDIRS),$(wildcard $(d)/symbols/*.sym \
-	$(d)/symbols/*/* $(d)/sheets/*))
-PCBSRC ?= $(BOARD) $(wildcard footprints/*) \
-	$(foreach d,$(LIBDIRS),$(wildcard $(d)/footprints/*))
+# Their directories too: a file taken away changes which one is used.
+SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/* symbols/. symbols/*/. \
+	sheets/.) $(foreach d,$(LIBDIRS),$(wildcard $(d)/symbols/*.sym \
+	$(d)/symbols/*/* $(d)/sheets/* $(d)/symbols/. $(d)/symbols/*/. \
+	$(d)/sheets/.))
+PCBSRC ?= $(BOARD) $(wildcard footprints/* footprints/.) \
+	$(foreach d,$(LIBDIRS),$(wildcard $(d)/footprints/* $(d)/footprints/.))
 DATASHEETS ?= datasheets
 
 # The fields of the drawings, from the schematic.
