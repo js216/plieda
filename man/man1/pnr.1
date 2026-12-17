@@ -39,7 +39,7 @@ the result with
 .I Pnr
 writes the bytes of
 .I board.pcb
-unchanged, then part, track and via statements of
+unchanged, then part, ref, track and via statements of
 .IR pcb (5),
 one a line, and nothing else: no comment, no other statement, no
 change to a line before them (but a newline after the last, if it
@@ -48,7 +48,8 @@ A line written once is the board's like any other; to place or join
 anew, delete lines and run
 .I pnr
 again.
-A board with every part placed and every net joined gets no lines.
+A board with every part placed, every net joined and every
+designator given gets no lines.
 .PP
 A part statement already in the board, written by hand or by an
 earlier run, stays where it is: a part whose place is fixed (a jack
@@ -59,6 +60,16 @@ runs, and the parts left unplaced are placed round it (near it, by a
 hint, as
 .IR pnrhint (5)
 says).
+.PP
+Each placed part (with
+.BR \-g ,
+of the groups, a part placed by hand too) with no ref statement gets
+one: its designator by rule where that is clear, else at the nearest
+spot clear of the other ink of its side, of mask openings by rule
+silkgap and unplated holes, and of the edge; off the courtyards where
+one is, level before turned 90.
+A part's own ref statement, and the designator by rule or as given of
+a part out of the groups, is kept.
 .PP
 Coordinates are written to 0.000001 mm, and what is written is what is
 judged.
@@ -185,6 +196,7 @@ could not make is a line
 .nf
 pnr: NET: PART.PIN to PART.PIN: no way
 pnr: PART: no place
+pnr: PART (REF): no place for its designator
 .fi
 .RE
 .PP
@@ -202,8 +214,9 @@ A board with a fault before of a kind other than a part not placed, a
 net in pieces or a decoupling capacitor too far by copper from its pin,
 by the kind
 .IR pcbcheck (1)
-gives each fault (unplaced, pieces, decap), is not worked on, and
-nothing is written.
+gives each fault (unplaced, pieces, decap), or than a fault of the
+silkscreen (silk) naming the designator of a part that gets a ref
+statement, is not worked on, and nothing is written.
 .PP
 On any fault, or a connection or part not made,
 .I board.pcb
