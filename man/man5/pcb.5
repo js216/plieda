@@ -392,15 +392,15 @@ Thickness, Copper, Finish, Solder mask, Silkscreen, Impedance, Vias,
 Holes, Outline and Assembly; TEXT is the rest of the statement, its
 words joined by single blanks.
 The fab statements of one KEY join, in order, a blank between them.
-Layers, Vias, Holes, Outline and Assembly the board itself fills: the
+Layers, Vias, Holes and Outline the board itself fills: the
 number of copper layers (2); the via sizes (0.4 mm drill, 0.8 mm pad);
 whether the holes are plated (all plated, all unplated, or plated and
-unplated); the outline size (155.5 x 130.23 mm, routed, with 1 cutout);
-the sides of the surface-mount and the through-hole parts (SMT and THT,
-top; SMT top, THT both sides).
+unplated); the outline size (155.5 x 130.23 mm, routed, with 1 cutout).
 The TEXT of such a KEY follows what the board fills, after a semicolon
 and a blank.
 The other keys have only the TEXT given.
+The drawing prints the notes in capitals, Impedance as Impedance
+control.
 A board must say Material, Thickness, Copper, Finish, Solder mask,
 Silkscreen and Impedance; Stackup if it has more than 2 copper layers
 (each layer, its copper weight, the thickness of each dielectric
@@ -468,7 +468,7 @@ fab Copper 1 oz (35 um) outer layers
 fab Finish lead-free HASL
 fab Solder mask green, both sides
 fab Silkscreen white
-fab Impedance not controlled
+fab Impedance none
 fab Vias tented both sides, not filled or plugged
 .fi
 .PP

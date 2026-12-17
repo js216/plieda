@@ -8,6 +8,7 @@
 #include "pcbplot.h"
 #include "pcbsrc.h"
 #include "util.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,7 +18,8 @@
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
 enum {
 	NAME_LEN = 300, // Room for the name of a file.
-	NOTE_WIDTH = 72 // The last column of a note.
+	NOTE_WIDTH = 72, // The last column of a note.
+	DRILL_COLS = 21 // The width of the drill table's column of sizes.
 };
 
 // The lines under way.
@@ -143,38 +145,6 @@ static void note_outline(const struct pcb *b, char **s)
 	if (b->ncut) {
 		add(s, NULL, ", with %zu cutout%s", b->ncut,
 		    b->ncut > 1 ? "s" : "");
-	}
-}
-
-// The sides of the parts of b to be assembled, surface-mount and
-// through-hole, into *s.
-static void note_assembly(const struct pcb *b, char **s)
-{
-	static const char *const side[] = { "", "top", "bottom", "both sides" };
-	int on[2] = { 0, 0 }; // Of each kind the sides, top 1, bottom 2.
-
-	for (size_t q = 0; q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
-		int th = 0;
-
-		if (!p->placed || !p->fp || p->dnp || p->nobom ||
-		    p->fp->nobom) {
-			continue;
-		}
-		for (size_t k = 0; k < p->fp->npad; k++) {
-			th |= p->fp->pad[k].hole;
-		}
-		on[th != 0] |= p->bottom ? 2 : 1;
-	}
-	if (on[0] && on[0] == on[1]) {
-		add(s, NULL, "SMT and THT, %s", side[on[0]]);
-	} else if (on[0] && on[1]) {
-		add(s, NULL, "SMT %s, THT %s", side[on[0]], side[on[1]]);
-	} else if (on[0] || on[1]) {
-		add(s, NULL, "%s, %s", on[0] ? "SMT" : "THT",
-		    side[on[0] | on[1]]);
-	} else {
-		add(s, NULL, "no parts");
 	}
 }
 
@@ -338,12 +308,12 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 	struct plot_drill *r = plot_drills(b, &n, &h, &nh);
 
 	put(ls, "%s", "");
-	put(ls, "%-*s%-12s%-8s%6s  %s", PLOT_SYM_COLS, "Sym", "Drill (mm)",
-	    "Plating", "Count", "Holes of");
+	put(ls, "%-*s%-*s%-8s%6s  %s", PLOT_SYM_COLS, "Sym", DRILL_COLS,
+	    "Finished drill (mm)", "Plating", "Count", "Holes of");
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
 
-		put(ls, "%*s%-12s%-8s%6zu  %s", PLOT_SYM_COLS, "",
+		put(ls, "%*s%-*s%-8s%6zu  %s", PLOT_SYM_COLS, "", DRILL_COLS,
 		    drill_text(r[k].d, d, sizeof d),
 		    r[k].plated ? "PTH" : "NPTH", r[k].vias + r[k].parts,
 		    of[(r[k].vias ? 2 : 0) + (r[k].parts ? 1 : 0)]);
@@ -372,8 +342,6 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 			note_holes(b, &s[k]);
 		} else if (k == FAB_OUTLINE) {
 			note_outline(b, &s[k]);
-		} else if (k == FAB_ASSEMBLY) {
-			note_assembly(b, &s[k]);
 		}
 		if (b->fab[k]) {
 			add(&s[k], "; ", "%s", b->fab[k]);
@@ -385,12 +353,20 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 	}
 	for (size_t k = 0; k < FAB_KEYS; k++) {
 		if (s[k]) {
-			note_line(&ls, wide, ++num, pcb_fab_key[k], s[k]);
+			note_line(&ls, wide, ++num,
+				  k == FAB_IMPEDANCE ? "Impedance control" :
+						       pcb_fab_key[k],
+				  s[k]);
 		}
 		free(s[k]);
 	}
 	*row = ls.n + 2;
 	drill_table(b, &ls);
+	for (size_t i = 0; i < ls.n; i++) {
+		for (char *c = ls.s[i]; *c; c++) {
+			*c = (char)toupper((unsigned char)*c);
+		}
+	}
 	*n = ls.n;
 	return ls.s;
 }
