@@ -27,7 +27,7 @@ Start the review only when the board's `make check` passes.
      and value for the intended mode.
 
 107. Check for populated components that have no functional connection (stray or
-     leftover parts) and flag them for removal or connection.
+     leftover parts) and flag them for removal or connection. [auto: schcheck]
 
 108. Verify that no schematic elements are drawn on top of each other in a way
      that hinders readability.
@@ -256,7 +256,7 @@ Start the review only when the board's `make check` passes.
      when others read the schematic or board.
 
 905. Check that the bare PCB is itself a line item on the BOM with its own part
-     number.
+     number. [auto: schcheck]
 
 906. Check that each schematic and PCB sheet's title block is complete: company
      logo, PCB part number, title, company name and address, date, designer
