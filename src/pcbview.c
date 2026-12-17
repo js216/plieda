@@ -848,9 +848,11 @@ static void out_of_memory(void);
 // counted, as vecps's page of it.  Seen from below the sheet is laid
 // mirrored, its texts too, so the view's mirror shows it as printed.
 
-// KiCad's color of the drawing sheet, on the layers' dark ground; on
-// the realistic view's light one, black, as the fabrication drawing.
-static const double sheet_ink[4] = { 200 / 255.0, 114 / 255.0, 171 / 255.0, 1 };
+// Khaki (#BBBB99), schview's color of the frame, on the layers' dark
+// ground; on the realistic view's light one, black, as the fabrication
+// drawing and as schview's light view.
+static const double sheet_ink[4] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0,
+				     1 };
 static const double sheet_black[4] = { 0, 0, 0, 1 };
 
 // The windows of the sheet from the files: of the board (0) and of the
