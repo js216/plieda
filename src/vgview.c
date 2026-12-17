@@ -1230,7 +1230,7 @@ struct vg_note {
 	long id;
 	char where[VG_FIND_LEN];
 	double x, y;
-	char *text;
+	char *text, *sel; // Its SEL, NULL for none.
 };
 
 enum {
@@ -1331,6 +1331,14 @@ static int note_parse(const char *line, struct vg_note *nt, char op[NOTE_OP])
 		t = s;
 	}
 	nt->text = t ? unquote(t + strlen(" text \"")) : NULL;
+	while (t && f < t && *f == ' ') {
+		f++;
+	}
+	if (nt->text && f < t) {
+		nt->sel = xmalloc((size_t)(t - f) + 1);
+		memcpy(nt->sel, f, (size_t)(t - f));
+		nt->sel[t - f] = 0;
+	}
 	return nt->text != NULL;
 }
 
@@ -1343,11 +1351,13 @@ static void note_apply(struct vg *vg, struct vg_note *nt, const char *op)
 	if (!strcmp(op, "delete")) {
 		if (i >= 0) {
 			free(vg->notes[i].text);
+			free(vg->notes[i].sel);
 			vg->nnotes--;
 			memmove(vg->notes + i, vg->notes + i + 1,
 				(vg->nnotes - (size_t)i) * sizeof *vg->notes);
 		}
 		free(nt->text);
+		free(nt->sel);
 		return;
 	}
 	if (i < 0) {
@@ -1356,6 +1366,7 @@ static void note_apply(struct vg *vg, struct vg_note *nt, const char *op)
 		vg->notes[vg->nnotes++] = *nt;
 	} else {
 		free(vg->notes[i].text);
+		free(vg->notes[i].sel);
 		vg->notes[i] = *nt;
 	}
 }
@@ -1396,6 +1407,7 @@ static void notes_clear(struct vg *vg)
 {
 	for (size_t i = 0; i < vg->nnotes; i++) {
 		free(vg->notes[i].text);
+		free(vg->notes[i].sel);
 	}
 	vg->nnotes = 0;
 }
@@ -1711,6 +1723,53 @@ static long note_at(struct vg *vg, int px, int py)
 	return at;
 }
 
+// Whether a line of sel, a note's SEL (its lines joined by " ; ", the
+// first after its first word), is word and name.
+static int sel_line(const char *sel, const char *word, const char *name)
+{
+	size_t nw = strlen(word);
+	size_t nn = strlen(name);
+	const char *s = strchr(sel, ' ');
+
+	while (s) {
+		const char *e = strstr(++s, " ; ");
+		size_t k = e ? (size_t)(e - s) : strlen(s);
+
+		if (k == nw + 1 + nn && !strncmp(s, word, nw) && s[nw] == ' ' &&
+		    !strncmp(s + nw + 1, name, nn)) {
+			return 1;
+		}
+		s = e ? e + 2 : NULL;
+	}
+	return 0;
+}
+
+int vg_note_names(struct vg *vg, int part, int net)
+{
+	const char *sel = NULL;
+
+	if (vg->note_hover >= 0 && (size_t)vg->note_hover < vg->nnotes) {
+		sel = vg->notes[vg->note_hover].sel;
+	}
+
+	if (!sel) {
+		return 0;
+	}
+	if (part >= 0) {
+		const char *name = vg_part_name(vg, part);
+
+		return sel_line(sel, "select", name) ||
+		       sel_line(sel, "add", name);
+	}
+	if (net >= 0) {
+		const char *name = vg_net_name(vg, net);
+
+		return sel_line(sel, "net", name) ||
+		       sel_line(sel, "add net", name);
+	}
+	return 0;
+}
+
 // The box asked at the pixel of want: of the note whose marker is
 // there, else a new note at the point there; what it says of the
 // selection as the selection is now.
@@ -1795,6 +1854,7 @@ static void note_delete(struct vg *vg)
 	if (i >= 0) {
 		note_write(vg, &vg->notes[i], "delete", NULL);
 		free(vg->notes[i].text);
+		free(vg->notes[i].sel);
 		vg->nnotes--;
 		memmove(vg->notes + i, vg->notes + i + 1,
 			(vg->nnotes - (size_t)i) * sizeof *vg->notes);
@@ -1817,6 +1877,8 @@ static void note_ok(struct vg *vg)
 	if (i >= 0 && strcmp(vg->notes[i].text, vg->note_text) != 0) {
 		free(vg->notes[i].text);
 		vg->notes[i].text = xstrdup(vg->note_text);
+		free(vg->notes[i].sel);
+		vg->notes[i].sel = xstrdup(vg->note_sel);
 		note_write(vg, &vg->notes[i], "edit", vg->note_sel);
 	} else if (i < 0) {
 		notes_replay(vg, 0); // Past the ids written by any other.
@@ -1826,6 +1888,7 @@ static void note_ok(struct vg *vg)
 		nt.x = vg->note_x;
 		nt.y = vg->note_y;
 		nt.text = xstrdup(vg->note_text);
+		nt.sel = xstrdup(vg->note_sel);
 		vg->notes = xrealloc(vg->notes,
 				     (vg->nnotes + 1) * sizeof *vg->notes);
 		vg->notes[vg->nnotes++] = nt;
@@ -2738,6 +2801,9 @@ static void draw_frame(struct vg *vg)
 		GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
 	view_matrix(vg, vg->w, vg->h);
+	// The note under the pointer, for the drawing (vg_note_names).
+	vg->note_hover =
+		vg->down || vg->noting ? -1 : note_at(vg, vg->ptr_x, vg->ptr_y);
 	draw_scene(vg);
 	if (vg->searching && vg->find_file.nrun) {
 		vg_draw(vg, &vg->find_file, dark_run, find_ink);

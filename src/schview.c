@@ -57,7 +57,8 @@
 // stdin.  The selection is kept in SHEET.vec.sel, or FILE (- none), as
 // vecgl.h says: "page N" of the page shown, then its lines.  The notes
 // (o) are kept in SHEET.vec.notes, or -n FILE (- none), at a point of
-// a page ("page N").  With -p, the parts no part statement of
+// a page ("page N"); the pointer over one's marker lights the parts and
+// nets it was made on magenta.  With -p, the parts no part statement of
 // the board places (board no aside) are drawn azure while u marks what
 // is untested, over its amber.
 
@@ -368,7 +369,8 @@ static int unplaced(struct schv *sv, int k)
 }
 
 // The parts of the group of the note under the pointer magenta
-// (#FF80FF), those it speaks of outside it orange (#FFB060); else the
+// (#FF80FF), and those a note of o under the pointer names, those it
+// speaks of outside it orange (#FFB060); else the
 // text and the frame khaki, the rest of the drawing a whiter gray
 // (#D4D4D0), light cyan (#A0FFFF) for the part or the net selected (its
 // wires, dots and flags), azure for a part the board does not place
@@ -394,7 +396,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 
 	if (!r->dark) {
 		c = lt ? white : black;
-	} else if (in_hover_group(sv, r->part)) {
+	} else if (in_hover_group(sv, r->part) ||
+		   vg_note_names(vg, r->part, r->net)) {
 		c = lt ? purple : magenta;
 	} else if (about_hover(sv, r->part)) {
 		c = lt ? dark_orange : orange;

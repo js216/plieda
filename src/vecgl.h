@@ -473,6 +473,10 @@ void vg_about(const struct vg *vg, int part, const char **ref,
 // Whether the files read say something of the part is untested (a
 // field untested).
 int vg_untested(const struct vg *vg, int part);
+// Whether the note (o) under the pointer names the part (-1 none) or
+// else the net in what it says of the selection: its select and add
+// lines, its net and add net lines.
+int vg_note_names(struct vg *vg, int part, int net);
 // Whether the part is selected.
 int vg_selected(const struct vg *vg, int part);
 // Selects the part alone, the viewer's items cleared; -1 clears the
