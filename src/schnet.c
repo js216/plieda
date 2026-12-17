@@ -12,7 +12,8 @@
 // for each pin on no net, nc if an nc mark says so, and for each number
 // a pin table has nc; a group record for each group in the order of
 // layout, then board, a rev record of the pages' Rev and a title
-// record for each other field the title blocks agree on; a layout
+// record for each other field the title blocks agree on, the pages'
+// title their Title; a layout
 // record for each layout note, then a note record for each note and a
 // text record for each text; and a require record of the fields the
 // source requires.  Parts and pins are sorted by designator and number,
@@ -214,7 +215,8 @@ static const char *page_field(const struct sch_page *pg, const char *key)
 }
 
 // Writes a title record for each field of the title blocks but Rev
-// that every page has, with the same text.
+// that every page has, with the same text, then of the pages' title,
+// Title, if every page has the same.
 static void write_titles(const struct sch *s)
 {
 	const struct sch_page *first = s->npage ? &s->page[0] : NULL;
@@ -235,6 +237,18 @@ static void write_titles(const struct sch *s)
 			printf("title ");
 			field_put(stdout, key);
 			printf(" %s\n", t);
+		}
+	}
+	// The pages' titles, a title block's Title, if all one.
+	for (size_t k = 0; first && first->title && !page_field(first, "Title");
+	     k++) {
+		if (k == s->npage) {
+			printf("title Title %s\n", first->title);
+			break;
+		}
+		if (!s->page[k].title || page_field(&s->page[k], "Title") ||
+		    strcmp(s->page[k].title, first->title) != 0) {
+			break;
 		}
 	}
 }
