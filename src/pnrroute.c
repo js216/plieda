@@ -33,6 +33,7 @@
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
+#define VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
@@ -2093,7 +2094,8 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 }
 
 // Searches the way from pad item src to the goals; whether found, into
-// w.  Each step taken counts against the budget.
+// w; via_out as via_hinted gives it.  Each step taken counts against
+// the budget.
 static int search(struct lat *a, size_t src, int via_out, struct way *w)
 {
 	struct pnr *p = a->p;
@@ -2114,7 +2116,8 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	for (int d = 0; d < NDIR; d += 2) {
 		long len = stub_len(&s, d, a->w);
 
-		if (!(ways & (d == 0 || d == 4 ? 1 : 2))) {
+		if (!(ways & (d == 0 || d == 4 ? 1 : 2)) ||
+		    (via_out > 1 && d != 2 * (via_out - 2))) {
 			continue;
 		}
 		for (size_t m = 0; m < a->L; m++) {
@@ -2133,6 +2136,12 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 							(long)(p->b.neck / UM) :
 					    len;
 
+				// A via of its own: the stub at the net's width
+				// runs on until the via fits at its end.
+				if (via_out && !t) {
+					l1 += (long)(VIA_OUT / UM);
+				}
+
 				wd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
 				if (t) {
 					l0 = stub_len(&s, d, wd);
@@ -2142,6 +2151,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 						    my + (DY[d] * ln));
 					if (k != SIZE_MAX &&
 					    !blocked(a, m, k) &&
+					    (!via_out || via_fits(a, k)) &&
 					    run_fits(a, (int)m, (double)mx * UM,
 						     (double)my * UM,
 						     (double)(mx +
@@ -2481,6 +2491,19 @@ static void nearest(const struct pnr *p, size_t target, int single, int n,
 	}
 }
 
+// Whether a via hint gives pad item i a via of its own: 0 not, 1 out
+// of the pad any way, 2 + WAY out of it that way.
+static int via_hinted(const struct pnr *p, size_t i)
+{
+	for (size_t k = 0; k < p->nh; k++) {
+		if (p->h[k].kind == H_VIA && p->h[k].npin &&
+		    pin_item(p, &p->h[k].pin[0]) == i) {
+			return 2 + p->h[k].way;
+		}
+	}
+	return 0;
+}
+
 // Tries to join pad src to the target (a piece's root, or with single a
 // pad item) in windows of growing size; whether it did.
 static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
@@ -2490,12 +2513,8 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	static const double grow[] = { 2, 6, 20, 1e9 };
 	struct pcb_spot s = pcb_spot_of(&p->cu, src);
 	double t[2];
-	int via_out = 0;
+	int via_out = nohints ? 0 : via_hinted(p, src);
 
-	for (size_t i = 0; !nohints && i < p->nh; i++) {
-		via_out |= p->h[i].kind == H_VIA && p->h[i].npin &&
-			   pin_item(p, &p->h[i].pin[0]) == src;
-	}
 	nearest(p, target, single, c->net, s.x, s.y, t);
 	for (size_t gi = 0; gi < sizeof grow / sizeof grow[0]; gi++) {
 		struct lat a;
@@ -2734,7 +2753,10 @@ int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 		p->up[rc] = ra;
 		return 1;
 	}
-	other = pad_near(p, c->net, rc, ra);
+	// Not into a pad of a via of its own, which the way would miss.
+	other = nohints || !via_hinted(p, c->from) ?
+			pad_near(p, c->net, rc, ra) :
+			SIZE_MAX;
 	if (other != SIZE_MAX && try_join(p, c, other, ra, 0, nohints, rc)) {
 		p->up[ra] = rc;
 		return 1;

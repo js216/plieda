@@ -309,6 +309,7 @@ static void resolve(struct pnr *p)
 			      !num_word(h->w[3], &h->width) || !(h->width > 0);
 			break;
 		case H_VIA:
+			h->way = -1;
 			bad = h->n < 2 || h->n > 3 || !add_pin(p, h, h->w[1]) ||
 			      (h->n == 3 && (h->way = way_word(h->w[2])) < 0);
 			break;
