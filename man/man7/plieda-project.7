@@ -174,7 +174,13 @@ outline and the holes, on
 filled as in
 .IB F -pcb.pdf
 (the revision the netlist's, if built); its notes in
-.IB notes/NAME .pcb.notes\fR.
+.IB notes/NAME .pcb.notes\fR,
+the state of its view in
+.IB notes/NAME .pcb.view\fR,
+which is not the board's: its
+.I .gitignore
+lists
+.BR notes/*.view .
 .TP
 .B fab
 .IR fab/ ,

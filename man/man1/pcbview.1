@@ -505,6 +505,55 @@ note 2 delete 2026-12-14T22:18:02Z view top at 152.8330 155.4485
 The notes stay after the viewer ends.
 A file that cannot be written is told once on stderr; the notes are
 kept in the window alone.
+.TP
+.IB notes .view
+the state of the view, beside the file of the notes (its
+.B .notes
+made
+.BR .view ;
+none with
+.BR "\-n \-" ),
+read at the start and written whenever the view changes, but while a
+button is held, whole to a new file then renamed.
+Its lines, a
+.I "key value"
+each, the layers by the names of their layer records:
+.B realistic
+0|1 (the realistic view showing),
+.B view
+top|bottom,
+.B rotate
+0|90|180|270,
+.B zoom
+.I Z
+(pixels a mm),
+.B center
+.I "X Y"
+(the point of the board in the middle of the window, mm),
+.B bar
+on|off; then for each view,
+.I V
+.B layers
+and
+.BR realistic :
+.IB V .shown
+and
+.IB V .hidden
+.I "LAYER ..."
+(the layers it shows and hides),
+.IB V .top
+.I "LAYER[,LAYER...] ..."
+(the layers raised on top, from the lowest; those raised by one key
+joined by commas),
+.IB V .zones
+fill|outline and
+.IB V .sheet
+on|off.
+At the start the view is as the file says: a line not known is passed
+over, a layer of a name not among the files is passed over, a layer
+not named is as at first, and with no zoom or no center the view is
+fitted.
+Commands on stdin change it after.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP
@@ -538,6 +587,14 @@ goes on.
 .IB FILE : LINE ": not a note record, passed over"
 a line of the file of the notes that is no record (blank lines
 aside), told once.
+.TP
+.IB pcbview ": cannot write " FILE " (" REASON "); the view is not kept"
+the file of the view could not be written, told once; the viewer goes
+on.
+.TP
+.IB FILE : LINE ": not a line of the view, passed over"
+the first line of the file of the view that is not known (blank lines
+aside).
 .PP
 Every exit says why on stderr first:
 .IB pcbview ": quit (q)" ,

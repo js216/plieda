@@ -4252,7 +4252,9 @@ static void reload(struct vg *vg)
 	}
 	if (vg->waiting && !*vg->trouble) {
 		vg->waiting = 0;
-		fit(vg); // The first drawing.
+		if (vg->fresh) { // The first drawing, unless the viewer set it.
+			fit(vg);
+		}
 	}
 }
 
@@ -4683,7 +4685,9 @@ void vg_loop(struct vg *vg, const double box[4])
 	int moving = 0;
 
 	memcpy(vg->fit_box, box, sizeof vg->fit_box);
-	fit(vg);
+	if (vg->fresh) { // Unless the viewer set the view.
+		fit(vg);
+	}
 	XMapWindow(vg->dpy, vg->win);
 	if (setvbuf(stdout, NULL, _IOLBF, 0) != 0) {
 		(void)fprintf(stderr, "%s: stdout not line by line\n",

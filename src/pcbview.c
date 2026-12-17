@@ -78,7 +78,10 @@
 // The selection is kept in LAYER.vec.sel of the first file, or FILE
 // (- none), as vecgl.h says: "view top" or "view bottom", then its
 // lines.  The notes (o) are kept in LAYER.vec.notes, or -n FILE (-
-// none), at a point of the board in mm on a side ("view top").
+// none), at a point of the board in mm on a side ("view top").  The
+// state of the view (its side, turn, zoom and center, and each view's
+// layers, zones and sheet) is kept beside the notes, .notes made .view,
+// read at the start and written as it changes.
 //
 // The opaque layers are drawn from the top down at depths, so a pixel is
 // drawn about once; of each, its runs alike in polarity from the last
@@ -99,6 +102,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static const char *const help[] = {
 	"right drag      move",
@@ -289,9 +294,11 @@ struct silk_item {
 // bottom, B.*, 0 neither), its color and opacity, its names (copper
 // only), and its items (silkscreen only).  Shown, was and rank are
 // of the view showing, the layers' or the realistic; oshown, owas and
-// orank the same of the other, each view keeping its own.
+// orank the same of the other, each view keeping its own; its name
+// (its layer record's, "" none).
 struct layer {
 	struct vg_file f;
+	char name[LAYER_LEN];
 	int shown, was, key, side, oshown, owas;
 	size_t rank; // Its place in the order of drawing, the highest on top.
 	size_t orank;
@@ -366,6 +373,11 @@ struct pcbv {
 	struct vg_file sheet_f;
 	int sheet_as;
 	int sheet_on[2]; // The sheet shown (w), in the layers' view and the realistic.
+	// The file of the state of the view ("" none), the text last
+	// written to it, and whether a write of it failed (said once).
+	char view_path[VG_SHOT_LEN];
+	char *view_kept;
+	int view_warned;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 // Amber (#FFB000) for the segment clicked of a track selected.
@@ -410,6 +422,7 @@ static void style(FILE *in, struct layer *l)
 
 	vg_layer_stream(in, name, sizeof name);
 	rewind(in);
+	(void)snprintf(l->name, sizeof l->name, "%s", name);
 	l->side = 0;
 	if (starts(name, "F.") || starts(name, "B.")) {
 		l->side = name[0] == 'F' ? 1 : -1;
@@ -1389,6 +1402,315 @@ static void real_defaults(struct pcbv *pv)
 	}
 }
 
+// The state of the view, kept in a file beside the notes (pcbview(1),
+// FILES): the view showing, the side seen, the turn, the zoom and the
+// center, the bar; and of each view, the layers' and the realistic,
+// the layers shown and hidden by name, those raised on top from the
+// lowest (a group raised by one key joined by commas), the zones and
+// the sheet.  A view is 0 the layers', 1 the realistic.
+static const char *const view_names[2] = { "layers", "realistic" };
+
+// Whether view v is the one showing (its layers in shown and rank).
+static int view_showing(const struct pcbv *pv, int v)
+{
+	return (pv->real != 0) == v;
+}
+
+// Whether layer i's name is that of a layer before it.
+static int named_before(const struct pcbv *pv, size_t i)
+{
+	for (size_t j = 0; j < i; j++) {
+		if (!strcmp(pv->ls[j].name, pv->ls[i].name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The lines of view v into out.
+static void view_put(FILE *out, const struct pcbv *pv, int v)
+{
+	int now = view_showing(pv, v);
+
+	for (int on = 1; on >= 0; on--) {
+		(void)fprintf(out, "%s.%s", view_names[v],
+			      on ? "shown" : "hidden");
+		for (size_t i = 0; i < pv->nls; i++) {
+			const struct layer *l = &pv->ls[i];
+
+			if (*l->name && !named_before(pv, i) &&
+			    (now ? l->shown : l->oshown) == on) {
+				(void)fprintf(out, " %s", l->name);
+			}
+		}
+		(void)fputc('\n', out);
+	}
+	(void)fprintf(out, "%s.top", view_names[v]);
+	for (size_t r = pv->nls; r <= pv->ranks; r++) {
+		int first = 1;
+
+		for (size_t i = 0; i < pv->nls; i++) {
+			const struct layer *l = &pv->ls[i];
+
+			if (*l->name && !named_before(pv, i) &&
+			    (now ? l->rank : l->orank) == r) {
+				(void)fprintf(out, "%s%s", first ? " " : ",",
+					      l->name);
+				first = 0;
+			}
+		}
+	}
+	(void)fprintf(out, "\n%s.zones %s\n%s.sheet %s\n", view_names[v],
+		      (now ? pv->outline : pv->ooutline) ? "outline" : "fill",
+		      view_names[v], pv->sheet_on[v] ? "on" : "off");
+}
+
+// The text of the file of the view as it is.
+static char *view_text(const struct pcbv *pv)
+{
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *out = open_memstream(&buf, &len);
+
+	if (!out) {
+		out_of_memory();
+	}
+	(void)fprintf(out,
+		      "realistic %d\nview %s\nrotate %d\nzoom %.17g\n"
+		      "center %.17g %.17g\nbar %s\n",
+		      pv->real != 0, pv->vg.flip ? "bottom" : "top",
+		      (pv->vg.turn & 3) * QUARTER_TURN, pv->vg.zoom, pv->vg.x,
+		      pv->vg.y, pv->bar_on ? "on" : "off");
+	view_put(out, pv, 0);
+	view_put(out, pv, 1);
+	if (fclose(out) != 0 || !buf) {
+		out_of_memory();
+	}
+	return buf;
+}
+
+// Writes the file of the view if the view changed since it was last
+// written, but while a button is down or the files are waited for:
+// whole to a file beside it, then renamed to it.  A write that fails
+// is said once.
+static void view_save(struct pcbv *pv)
+{
+	enum { MODE = 0644 };
+	char tmp[VG_SHOT_LEN + 8];
+	char *t = NULL;
+	FILE *f = NULL;
+	int fd = -1;
+	int bad = 0;
+
+	if (!*pv->view_path || pv->vg.waiting || pv->vg.down) {
+		return;
+	}
+	t = view_text(pv);
+	if (pv->view_kept && !strcmp(t, pv->view_kept)) {
+		free(t);
+		return;
+	}
+	(void)snprintf(tmp, sizeof tmp, "%s.XXXXXX", pv->view_path);
+	fd = mkstemp(tmp);
+	f = fd < 0 ? NULL : fdopen(fd, "w");
+	bad = !f || fchmod(fd, MODE) != 0;
+	bad |= f && fputs(t, f) < 0;
+	bad |= f && fclose(f) != 0;
+	if (fd >= 0 && !f) {
+		(void)close(fd);
+	}
+	if (bad || rename(tmp, pv->view_path) != 0) {
+		int e = errno;
+
+		if (fd >= 0) {
+			(void)unlink(tmp);
+		}
+		if (!pv->view_warned) {
+			(void)fprintf(stderr,
+				      "pcbview: cannot write %s (%s); the view "
+				      "is not kept\n",
+				      pv->view_path, strerror(e));
+		}
+		pv->view_warned = 1;
+		free(t);
+		return;
+	}
+	free(pv->view_kept);
+	pv->view_kept = t;
+}
+
+// The layers named name, of view v, shown or hidden; or with top
+// raised to rank top.
+static void view_layer(struct pcbv *pv, int v, const char *name, int on,
+		       size_t top)
+{
+	int now = view_showing(pv, v);
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		struct layer *l = &pv->ls[i];
+
+		if (strcmp(l->name, name) != 0) {
+			continue;
+		}
+		if (top) {
+			*(now ? &l->rank : &l->orank) = top;
+		} else if (now) {
+			l->shown = l->was = on;
+		} else {
+			l->oshown = l->owas = on;
+		}
+	}
+}
+
+// A line of the file of the view, s (its newline cut), taken; whether
+// it is one known.  *real is set by "realistic", *place by "zoom" and
+// "center" (1 and 2).
+static int view_line(struct pcbv *pv, char *s, int *real, int *place)
+{
+	char *k = token(&s, " \t");
+	char *w = token(&s, " \t");
+	const char *dot = k ? strchr(k, '.') : NULL;
+	char *end = NULL;
+
+	if (!k || !w) { // An empty list.
+		return k && dot &&
+		       (!strcmp(dot, ".top") || !strcmp(dot, ".shown") ||
+			!strcmp(dot, ".hidden"));
+	}
+	if (!strcmp(k, "realistic") && (!strcmp(w, "0") || !strcmp(w, "1"))) {
+		*real = *w == '1';
+	} else if (!strcmp(k, "view") &&
+		   (!strcmp(w, "top") || !strcmp(w, "bottom"))) {
+		pv->vg.flip = *w == 'b';
+	} else if (!strcmp(k, "rotate") &&
+		   (!strcmp(w, "0") || !strcmp(w, "90") || !strcmp(w, "180") ||
+		    !strcmp(w, "270"))) {
+		pv->vg.turn = (int)strtol(w, NULL, 10) / QUARTER_TURN;
+	} else if (!strcmp(k, "zoom")) {
+		double z = strtod(w, &end);
+
+		if (*end || !isfinite(z) || z <= 0) {
+			return 0;
+		}
+		pv->vg.zoom = z;
+		*place |= 1;
+	} else if (!strcmp(k, "center")) {
+		const char *y = token(&s, " \t");
+		double cx = strtod(w, &end);
+		double cy = 0;
+
+		if (*end || !y) {
+			return 0;
+		}
+		cy = strtod(y, &end);
+		if (*end || !isfinite(cx) || !isfinite(cy)) {
+			return 0;
+		}
+		pv->vg.x = cx;
+		pv->vg.y = cy;
+		*place |= 2;
+	} else if (!strcmp(k, "bar") &&
+		   (!strcmp(w, "on") || !strcmp(w, "off"))) {
+		pv->bar_on = w[1] == 'n';
+	} else if (dot) {
+		int v = -1;
+
+		for (int i = 0; i < 2; i++) {
+			if ((size_t)(dot - k) == strlen(view_names[i]) &&
+			    !strncmp(k, view_names[i], (size_t)(dot - k))) {
+				v = i;
+			}
+		}
+		if (v < 0) {
+			return 0;
+		}
+		dot++;
+		if (!strcmp(dot, "shown") || !strcmp(dot, "hidden")) {
+			for (; w; w = token(&s, " \t")) {
+				view_layer(pv, v, w, *dot == 's', 0);
+			}
+		} else if (!strcmp(dot, "top")) {
+			for (; w; w = token(&s, " \t")) {
+				char *g = w;
+
+				pv->ranks++;
+				for (char *n = token(&g, ","); n;
+				     n = token(&g, ",")) {
+					view_layer(pv, v, n, 1, pv->ranks);
+				}
+			}
+		} else if (!strcmp(dot, "zones") &&
+			   (!strcmp(w, "fill") || !strcmp(w, "outline"))) {
+			*(view_showing(pv, v) ? &pv->outline : &pv->ooutline) =
+				*w == 'o';
+		} else if (!strcmp(dot, "sheet") &&
+			   (!strcmp(w, "on") || !strcmp(w, "off"))) {
+			pv->sheet_on[v] = w[1] == 'n';
+		} else {
+			return 0;
+		}
+	} else {
+		return 0;
+	}
+	return 1;
+}
+
+// The view as the file of the view keeps it, if there is one: its
+// lines known taken, a layer of a name not shown left as it is; the
+// first line not known said on stderr.  The zoom and the center, both
+// given, are the view's, not fitted.
+static void view_load(struct pcbv *pv)
+{
+	FILE *f = *pv->view_path ? fopen(pv->view_path, "r") : NULL;
+	char *line = NULL;
+	size_t cap = 0;
+	long bad = 0;
+	int real = 0;
+	int place = 0;
+
+	if (!f) {
+		return;
+	}
+	for (long ln = 1; get_line(&line, &cap, f) >= 0; ln++) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (*line && !view_line(pv, line, &real, &place) && !bad) {
+			bad = ln;
+		}
+	}
+	free(line);
+	(void)fclose(f);
+	if (bad) {
+		(void)fprintf(stderr,
+			      "%s:%ld: not a line of the view, passed over\n",
+			      pv->view_path, bad);
+	}
+	if (real) {
+		real_key(pv);
+	}
+	if (place == 3) {
+		pv->vg.fresh = 0;
+	}
+}
+
+// The path of the file of the view: the notes' file's, its .notes
+// (if it has it) made .view; "" with no notes.
+static void view_path(struct pcbv *pv)
+{
+	const char *n = pv->vg.note_path;
+	size_t len = strlen(n);
+	size_t ext = strlen(".notes");
+
+	if (len >= ext && !strcmp(n + len - ext, ".notes")) {
+		len -= ext;
+	}
+	if (!*n || len + sizeof ".view" > sizeof pv->view_path) {
+		*pv->view_path = 0;
+		return;
+	}
+	(void)snprintf(pv->view_path, sizeof pv->view_path, "%.*s.view",
+		       (int)len, n);
+}
+
 static void real_draw(struct pcbv *pv)
 {
 	int seen = pv->vg.flip ? -1 : 1;
@@ -1609,6 +1931,8 @@ static void overlay(struct vg *vg)
 	int keys[BAR_MAX];
 	int n = bar_keys(pv, keys, of);
 	int top = top_key(pv);
+
+	view_save(pv); // The view as this frame shows it, if it changed.
 	double cw = key_w();
 	double ch = KEY_H;
 
@@ -3715,6 +4039,7 @@ static void reload(struct vg *vg)
 		}
 		mirror(pv);
 		real_defaults(pv);
+		view_load(pv);
 	}
 	for (size_t i = 0; i < pv->nls; i++) {
 		vg_free(&pv->vg, &pv->ls[i].f);
@@ -3882,8 +4207,10 @@ int main(int argc, char **argv)
 	free((void *)in);
 	free((void *)buf);
 	mirror(&ctx);
+	view_path(&ctx);
 	if (!ctx.vg.waiting) {
 		real_defaults(&ctx);
+		view_load(&ctx);
 	}
 	make_via_names(&ctx);
 	if (!ctx.vg.waiting) {

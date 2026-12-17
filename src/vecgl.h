@@ -427,7 +427,9 @@ struct vg_point {
 };
 // The point of the drawing at the pixel (px, py) of the window.
 struct vg_point vg_point_at(const struct vg *vg, int px, int py);
-// Fits the box into the window and runs the viewer.
+// Fits the box into the window, unless the viewer set the view (x, y,
+// zoom; fresh 0), and runs the viewer; files waited for are fitted
+// alike when they come.
 void vg_loop(struct vg *vg, const double box[4]);
 // Fits the view to box, which Space fits from then on (a new page).
 void vg_fit(struct vg *vg, const double box[4]);
