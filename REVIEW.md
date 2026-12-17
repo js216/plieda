@@ -249,6 +249,12 @@ Start the review only when the board's `make check` passes.
 813. Check that open vias in reflowed pads do not wick solder away from the
      joint. [auto: pcbcheck openvia]
 
+814. Check every board-to-board, cable and harness connection against the
+     mating part as assembled: with the boards or cable in their final
+     positions, pin 1 meets pin 1, the keying matches, and the connector faces
+     the right way, including after any mirroring when a board mates face to
+     face.
+
 ### 9. Verification and documentation
 
 901. Run ERC and DRC and check that all warnings are resolved (floating pins,
@@ -379,11 +385,3 @@ Start the review only when the board's `make check` passes.
 1021. Check that the polarity or orientation of all parts (for example, all
       integrated circuits, diodes, polarized capacitors) is marked on
       silkscreen, except when it does not matter (e.g. resistors).
-
-### 11. PCB: connectors and mating
-
-1101. Check every board-to-board, cable and harness connection against the
-      mating part as assembled: with the boards or cable in their final
-      positions, pin 1 meets pin 1, the keying matches, and the connector faces
-      the right way, including after any mirroring when a board mates face to
-      face.
