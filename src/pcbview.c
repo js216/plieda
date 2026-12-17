@@ -332,7 +332,9 @@ struct own {
 // key gives its layers the next, so they go on top and the rest keep
 // their order; the names of the vias, once for all the layers;
 // whether the key 0 shows the layer on top alone; the nets selected
-// whole, a flag a net (vg_net), nlit of them, set as a frame begins; of
+// whole, a flag a net (vg_net), nlit of them, and the parts the note
+// under the pointer names (vg_note_names), a flag a part, nhint of
+// them, both set as a frame begins and lit as the selection is; of
 // each layer, its place in the order of the files seen from below (the
 // layers of a side or of copper reversed among themselves, the others
 // kept), and the layers by their ranks, as they are seen, from the
@@ -349,8 +351,8 @@ struct pcbv {
 	size_t ranks;
 	struct vg_file via_names[VIEWS][NAMES];
 	int solo;
-	unsigned char *lit;
-	size_t nlit;
+	unsigned char *lit, *hint;
+	size_t nlit, nhint;
 	size_t *mirror, *order;
 	// The realistic view (r) on; while it draws, the colors of the
 	// layers plain (a part selected not brightened), and the bits of the
@@ -465,7 +467,16 @@ static int dark(const struct vg *vg, const struct vg_run *r)
 	return r->dark;
 }
 
-// Whether net n (-1 none) is selected whole.
+// Whether part p (-1 none) is selected, or named by the note under
+// the pointer.
+static int picked(const struct pcbv *pv, int p)
+{
+	return vg_selected(&pv->vg, p) ||
+	       (p >= 0 && (size_t)p < pv->nhint && pv->hint[p]);
+}
+
+// Whether net n (-1 none) is selected whole, or named by the note
+// under the pointer.
 static int whole(const struct pcbv *pv, int n)
 {
 	return n >= 0 && (size_t)n < pv->nlit && pv->lit[n];
@@ -500,8 +511,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 	const double *c = r->via ? via_hole : pv->now->rgba;
 	double s[3];
 	double br = (c[0] * LUMA_R) + (c[1] * LUMA_G) + (c[2] * LUMA_B);
-	int lit = !pv->plain && (vg_selected(&pv->vg, r->part) ||
-				 (whole(pv, r->net) && !r->zone));
+	int lit = !pv->plain &&
+		  (picked(pv, r->part) || (whole(pv, r->net) && !r->zone));
 
 	brighten(c, s);
 	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, pv->now->rgba[3]);
@@ -1271,7 +1282,7 @@ static int lit_run(const struct vg *vg, const struct vg_run *r)
 	const struct pcbv *pv = vg->user;
 
 	return r->dark && !r->edge &&
-	       (vg_selected(vg, r->part) || (whole(pv, r->net) && !r->zone));
+	       (picked(pv, r->part) || (whole(pv, r->net) && !r->zone));
 }
 
 static void lit_ink(struct vg *vg, const struct vg_run *r)
@@ -1757,7 +1768,8 @@ static void draw(struct vg *vg)
 {
 	struct pcbv *pv = vg->user;
 
-	// The nets selected whole, for color and lit_run.
+	// The nets selected whole and the parts and nets of the note under
+	// the pointer, for color and lit_run.
 	pv->lit = xrealloc(pv->lit, vg->nnets + 1);
 	pv->nlit = vg->nnets;
 	memset(pv->lit, 0, vg->nnets + 1);
@@ -1768,6 +1780,14 @@ static void draw(struct vg *vg)
 		    (size_t)n < pv->nlit) {
 			pv->lit[n] = 1;
 		}
+	}
+	for (size_t n = 0; n < pv->nlit; n++) {
+		pv->lit[n] |= (unsigned char)vg_note_names(vg, -1, (int)n);
+	}
+	pv->hint = xrealloc(pv->hint, vg->nparts + 1);
+	pv->nhint = vg->nparts;
+	for (size_t p = 0; p < pv->nhint; p++) {
+		pv->hint[p] = (unsigned char)vg_note_names(vg, (int)p, -1);
 	}
 	sheet_make(pv);
 	if (pv->real) {
