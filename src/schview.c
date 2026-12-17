@@ -59,6 +59,7 @@
 // (o) are kept in SHEET.vec.notes, or -n FILE (- none), at a point of
 // a page ("page N").
 
+#include "schsrc.h"
 #include "stroke.h"
 #include "util.h"
 #include "vecgl.h"
@@ -214,7 +215,6 @@ struct item {
 // The notes (vec(5) note X Y GROUP TEXT, and layout X Y GROUP TEXT of
 // a layout note): the middle of the box, its group (- outside any), its
 // text and page, and whether it is a layout note.
-#define NOTE_BOX 10.0
 struct note {
 	double x, y;
 	char group[GROUP_LEN], *text;
@@ -1163,8 +1163,8 @@ static long note_at(struct schv *sv, int px, int py)
 
 	for (size_t i = 0; px >= 0 && i < sv->nnotes; i++) {
 		if (sv->notes[i].page == sv->now &&
-		    fabs(sv->notes[i].x - w.x) <= NOTE_BOX / 2 &&
-		    fabs(sv->notes[i].y - w.y) <= NOTE_BOX / 2) {
+		    fabs(sv->notes[i].x - w.x) <= SCH_NOTE_BOX / 2 &&
+		    fabs(sv->notes[i].y - w.y) <= SCH_NOTE_BOX / 2) {
 			at = (long)i;
 		}
 	}
@@ -1844,7 +1844,7 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 // The badge of a note: its box with an N in it, an L of a layout note.
 static void badge(FILE *out, const struct note *nt)
 {
-	double h = NOTE_BOX / 2;
+	double h = SCH_NOTE_BOX / 2;
 
 	// An error of a write shows as the file is read back.
 	(void)fprintf(out,
@@ -1852,8 +1852,9 @@ static void badge(FILE *out, const struct note *nt)
 		      "%.3f %.3f\n",
 		      nt->x - h, nt->y - h, nt->x + h, nt->y - h, nt->x + h,
 		      nt->y + h, nt->x - h, nt->y + h, nt->x - h, nt->y - h);
-	(void)fprintf(out, "text %.3f 0 1 %.3f %.3f %c\n", NOTE_BOX / 2, nt->x,
-		      nt->y - (NOTE_BOX / 4), nt->layout ? 'L' : 'N');
+	(void)fprintf(out, "text %.3f 0 1 %.3f %.3f %c\n", SCH_NOTE_BOX / 2,
+		      nt->x, nt->y - (SCH_NOTE_BOX / 4),
+		      nt->layout ? 'L' : 'N');
 }
 
 // The boxes of the notes of page pg, each with an N or an L in it, into

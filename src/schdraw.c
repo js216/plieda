@@ -1232,9 +1232,11 @@ static void write_faults(const struct sch *s, size_t k)
 // records, each by the line of the first of two things that clash and
 // naming both: two bodies nearer than LINT_BODY, a text nearer than
 // LINT_TEXT to the strokes of a body, to a text of another thing or to
-// a wire (a label nearer than label_gap to a wire), two texts side by side on one line nearer than a space, and
-// a wire through a body; and a text with a character the font draws as
-// ? (glyph_warn), by its line, once a character.
+// a wire (a label nearer than label_gap to a wire), two texts side by
+// side on one line nearer than a space, a wire through a body, and a
+// note's box nearer than LINT_TEXT to any of these; and a text with a
+// character the font draws as ? (glyph_warn), by its line, once a
+// character.
 
 // A thing drawn that may clash: what it is, its box in points (of the
 // strokes of a text, its pen with them), its statement, its owner (a
@@ -1251,7 +1253,8 @@ enum {
 	LINT_TEXT_ST,
 	LINT_BODY_PART,
 	LINT_BODY_FLAG,
-	LINT_BODY_NC
+	LINT_BODY_NC,
+	LINT_NOTE
 };
 struct lint {
 	int kind, line, angle;
@@ -1418,9 +1421,33 @@ static void add_nc(struct lints *ts, const struct sch_mark *m, size_t i)
 	PUSH(ts->t, ts->n, ts->cap, l);
 }
 
+// Adds the box the viewers draw for the note or layout note m, of mark
+// index i, to ts (vec(5)), its edges its strokes.
+static void add_note(struct lints *ts, const struct sch_mark *m, size_t i)
+{
+	struct lint l;
+	double h = SCH_NOTE_BOX / 2;
+
+	memset(&l, 0, sizeof l);
+	l.kind = LINT_NOTE;
+	l.line = m->line;
+	l.place = SIZE_MAX;
+	l.mark = i;
+	l.b[0] = (m->x * G) - h;
+	l.b[1] = (m->y * G) - h;
+	l.b[2] = (m->x * G) + h;
+	l.b[3] = (m->y * G) + h;
+	memcpy(l.sb, l.b, sizeof l.sb);
+	add_seg(&l, l.b[0], l.b[1], l.b[2], l.b[1]);
+	add_seg(&l, l.b[2], l.b[1], l.b[2], l.b[3]);
+	add_seg(&l, l.b[2], l.b[3], l.b[0], l.b[3]);
+	add_seg(&l, l.b[0], l.b[3], l.b[0], l.b[1]);
+	PUSH(ts->t, ts->n, ts->cap, l);
+}
+
 // The things of page k into ts: of each part its body, its text and
 // its pins' numbers and names as drawn; of each flag its body and text,
-// of each label and text statement its text.
+// of each label and text statement its text; of each note its box.
 static void lint_things(const struct sch *s, size_t k, struct lints *ts)
 {
 	for (size_t i = 0; i < s->nplace; i++) {
@@ -1477,6 +1504,8 @@ static void lint_things(const struct sch *s, size_t k, struct lints *ts)
 			add_body(ts, m->sym, &pl, m->line, SIZE_MAX, i);
 		} else if (m->kind == SCH_NC) {
 			add_nc(ts, m, i);
+		} else if (m->kind >= SCH_NOTE) {
+			add_note(ts, m, i);
 		}
 		if ((m->kind == SCH_FLAG || m->kind == SCH_LABEL) &&
 		    flag_text(s, m, &t)) {
@@ -1539,6 +1568,12 @@ static void lint_name(const struct sch *s, const struct lint *l, char *buf,
 		break;
 	case LINT_BODY_NC:
 		(void)snprintf(buf, n, "the nc mark at %g %g", m->x, m->y);
+		break;
+	case LINT_NOTE:
+		(void)snprintf(buf, n, "the %s%s%s at %g %g",
+			       m->kind == SCH_NOTE ? "note" : "layout note",
+			       m->name ? " " : "", m->name ? m->name : "", m->x,
+			       m->y);
 		break;
 	default:
 		(void)snprintf(buf, n, "the %s %s", m->sym->flag, m->name);
@@ -1870,6 +1905,76 @@ static void lint_text_wires(const struct sch *s, size_t k,
 	}
 }
 
+// How near the thing l comes to the box of the note nt: 0 where a
+// stroke of it runs into the box, else at its strokes, less the half
+// pen of a text, and a part's body at its box too.
+static double note_apart(const struct lint *nt, const struct lint *l)
+{
+	double d = 0;
+	double t[2];
+
+	if (box_apart(nt->b, l->kind < LINT_BODY_PART ? l->b : l->sb) >=
+	    LINT_TEXT) {
+		return HUGE_VAL;
+	}
+	for (size_t i = 0; i < l->nseg; i++) {
+		if (clip_seg(nt->b, &l->seg[4 * i], t)) {
+			return 0;
+		}
+	}
+	d = strokes_apart(nt, l);
+	if (l->kind == LINT_BODY_PART) {
+		d = fmin(d, box_apart(nt->b, l->b));
+	}
+	return d;
+}
+
+// Warns of the notes of page k that a wire runs into the box of or
+// nearer than LINT_TEXT to, at the middle of the note.
+static void lint_note_wires(const struct sch *s, size_t k,
+			    const struct lints *ts)
+{
+	for (size_t i = 0; i < ts->n; i++) {
+		const struct lint *nt = &ts->t[i];
+
+		for (size_t w = 0; nt->kind == LINT_NOTE && w < s->nwire; w++) {
+			const struct sch_wire *wi = &s->wire[w];
+			double d = HUGE_VAL;
+			char nn[LINE_LEN];
+			char how[LINE_LEN];
+
+			for (size_t j = 0; wi->page == k && j + 1 < wi->n;
+			     j++) {
+				const double sg[4] = { wi->xy[2 * j] * G,
+						       wi->xy[(2 * j) + 1] * G,
+						       wi->xy[(2 * j) + 2] * G,
+						       wi->xy[(2 * j) + 3] *
+							       G };
+				double t[2];
+
+				if (clip_seg(nt->b, sg, t)) {
+					d = 0;
+					break;
+				}
+				for (size_t e = 0; e < nt->nseg; e++) {
+					d = fmin(d,
+						 seg_seg(sg, &nt->seg[4 * e]));
+				}
+			}
+			if (d >= LINT_TEXT - NEAR) {
+				continue;
+			}
+			lint_name(s, nt, nn, sizeof nn);
+			lint_how(d, how, sizeof how);
+			lint_say((nt->b[0] + nt->b[2]) / 2,
+				 (nt->b[1] + nt->b[3]) / 2,
+				 "%s:%d: warning: %s %s a wire of %s (line %d)",
+				 s->file, nt->line, nn, how, wire_net(s, wi),
+				 wi->line);
+		}
+	}
+}
+
 // Warns of the texts of page k drawn with ?, and of what clashes there.
 static void lint_page(const struct sch *s, size_t k)
 {
@@ -1896,7 +2001,16 @@ static void lint_page(const struct sch *s, size_t k)
 			int bb = b->kind >= LINT_BODY_PART;
 			double d = 0;
 
-			if (ba && bb) {
+			if (a->kind == LINT_NOTE || b->kind == LINT_NOTE) {
+				const struct lint *nt =
+					a->kind == LINT_NOTE ? a : b;
+				const struct lint *l = nt == a ? b : a;
+
+				if ((d = note_apart(nt, l)) <
+				    LINT_TEXT - NEAR) {
+					lint_warn(s, nt, l, d);
+				}
+			} else if (ba && bb) {
 				d = box_apart(a->b, b->b);
 				if (a->kind == LINT_BODY_PART &&
 				    b->kind == LINT_BODY_PART &&
@@ -1927,6 +2041,7 @@ static void lint_page(const struct sch *s, size_t k)
 	}
 	lint_wires(s, k, &ts);
 	lint_text_wires(s, k, &ts);
+	lint_note_wires(s, k, &ts);
 	for (size_t i = 0; i < ts.n; i++) {
 		free(ts.t[i].s);
 		free(ts.t[i].seg);

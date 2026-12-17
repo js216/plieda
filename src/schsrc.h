@@ -16,6 +16,7 @@ struct mpn; // util.h
 enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
 
 #define SCH_GRID 7.2 // Points to a unit of the grid.
+#define SCH_NOTE_BOX 10.0 // The side of a note's box, in points (vec(5)).
 
 // A pin of a symbol: its name, its electrical type (in, out, ... as
 // schsym(5) has them; NULL for passive), its number (the symbol's, a
