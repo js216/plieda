@@ -704,8 +704,8 @@ static void drills(struct check *ck)
 }
 
 // Tells mask openings nearer each other than rule maskweb (but of the
-// pads of one pin of a part, or of one tie record), and an opening
-// nearer a via.
+// pads of one pin of a part, of one tie record, or of one part whose
+// footprint has maskbridge), and an opening nearer a via.
 static void mask(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -739,12 +739,13 @@ static void mask(struct check *ck)
 					   !pcb_opening(b, f, side, p) ||
 					   pcb_tied(&ck->b, x, y) ||
 					   (y->part == x->part &&
-					    !strcmp(b->part[x->part]
-							    .fp->pad[x->pad]
-							    .name,
-						    b->part[y->part]
-							    .fp->pad[y->pad]
-							    .name))) {
+					    (b->part[x->part].fp->maskbridge ||
+					     !strcmp(b->part[x->part]
+							     .fp->pad[x->pad]
+							     .name,
+						     b->part[y->part]
+							     .fp->pad[y->pad]
+							     .name)))) {
 					continue;
 				} else {
 					struct pcb_item oy =

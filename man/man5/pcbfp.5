@@ -31,6 +31,7 @@ hot NAME...
 assembly at DX DY rot R
 bom no
 cpl no
+maskbridge
 .fi
 .RE
 .PP
@@ -128,6 +129,14 @@ the bottom (ROT the part's).
 bom no leaves the footprint's parts off the bill of materials, cpl no
 off the placement list, which needs no assembly record of it (bare
 copper such as a test point).
+maskbridge lets the solder mask web between the pads of two of the
+footprint's pins go, as KiCad's footprint attribute allow bridged solder
+mask apertures between pads: two of their openings nearer than rule
+maskweb
+.RI ( pcb (5))
+are no fault, and the mask is open over the convex hull of the two
+.RI ( pcbgerber (1));
+webs to other parts' pads and to vias are kept as without it.
 A part's footprint is named in the schematic,
 .IR sch (5),
 without its extension, and looked up as footprints/NAME.fp beside the

@@ -124,6 +124,7 @@ struct fp {
 	int has_asm;
 	double asm_x, asm_y, asm_rot;
 	int nobom, nocpl; // Left off the bill of materials, the placement.
+	int maskbridge; // Its own pads' mask webs may be absent (maskbridge).
 	int ntie; // Its tie records.
 	struct fp_keep *keep;
 	size_t nkeep;

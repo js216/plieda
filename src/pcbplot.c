@@ -5,6 +5,7 @@
 // See pcbplot.h.
 
 #include "pcbplot.h"
+#include "pcbcopper.h"
 #include "pcbsrc.h"
 #include "stroke.h"
 #include <math.h>
@@ -16,8 +17,11 @@
 #define FAB_H 2.5 // The capital height of the fabrication drawing, mm,
 #define FAB_PITCH 1.6 // its lines' pitch and its gap right of the board,
 #define FAB_GAP 4.0 // by the capital height.
+#define WEB_SLACK 1e-6 // What rule maskweb lets go of rounding, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
+	END_PTS = 32, // The corners of the polygon round a round end.
+	HULL_PTS = 4 * END_PTS, // Room for the corners of two openings.
 	FN_LEN = 300, // Room for the function of a copper layer.
 	PIN_LEN = 1200 // Room for a pin, REF.PIN.
 };
@@ -536,10 +540,118 @@ static void copper(const struct plotter *pl, int l)
 	p->end(pl->ctx);
 }
 
+// The corners of opening o into xy from n, its box or, round, the
+// polygon of END_PTS corners round each end; the new count.
+static size_t opening_pts(const struct pcb_item *o, double *xy, size_t n)
+{
+	if (o->rect) {
+		const double c[8] = { o->ax, o->ay, o->bx, o->ay,
+				      o->bx, o->by, o->ax, o->by };
+
+		memcpy(xy + (2 * n), c, sizeof c);
+		return n + 4;
+	}
+	for (int e = 0; e < 2; e++) {
+		double r = o->r / cos(PI / END_PTS);
+
+		for (int i = 0; i < END_PTS; i++) {
+			double a = 2 * PI * i / END_PTS;
+
+			xy[2 * n] = (e ? o->bx : o->ax) + (r * cos(a));
+			xy[(2 * n) + 1] = (e ? o->by : o->ay) + (r * sin(a));
+			n++;
+		}
+	}
+	return n;
+}
+
+static int by_xy(const void *a, const void *c)
+{
+	const double *p = a;
+	const double *q = c;
+
+	if (p[0] != q[0]) {
+		return p[0] < q[0] ? -1 : 1;
+	}
+	return (p[1] > q[1]) - (p[1] < q[1]);
+}
+
+static double turn(const double *o, const double *a, const double *c)
+{
+	return ((a[0] - o[0]) * (c[1] - o[1])) -
+	       ((a[1] - o[1]) * (c[0] - o[0]));
+}
+
+// The mask over the webs of part q (its footprint's maskbridge) on the
+// side bottom: of each two of its openings of two pins nearer than
+// rule maskweb, the convex hull of both, a region.
+static void bridges(const struct plotter *pl, size_t q, int bottom)
+{
+	const struct pcb *b = pl->b;
+	const struct pcb_part *pt = &b->part[q];
+	double box[4];
+
+	for (size_t k = 0; k < pt->fp->npad; k++) {
+		struct pcb_end e = { q, k };
+		struct pcb_item x = pcb_pad_item(b, q, k);
+		struct pcb_item ox;
+
+		if (!pcb_opening(b, e, bottom, box)) {
+			continue;
+		}
+		ox = pcb_opening_item(b, &x);
+		pcb_item_box(&ox);
+		for (size_t j = k + 1; j < pt->fp->npad; j++) {
+			struct pcb_end f = { q, j };
+			struct pcb_item y = pcb_pad_item(b, q, j);
+			struct pcb_item oy;
+			double pts[2 * HULL_PTS];
+			double h[2 * (HULL_PTS + 1)];
+			double at[2];
+			size_t n = 0;
+			size_t m = 0;
+
+			if (!strcmp(pt->fp->pad[k].name, pt->fp->pad[j].name) ||
+			    !pcb_opening(b, f, bottom, box)) {
+				continue;
+			}
+			oy = pcb_opening_item(b, &y);
+			pcb_item_box(&oy);
+			if (pcb_gap(&ox, &oy, at) >= b->maskweb - WEB_SLACK) {
+				continue;
+			}
+			n = opening_pts(&oy, pts, opening_pts(&ox, pts, 0));
+			qsort(pts, n, 2 * sizeof(double), by_xy);
+			// Andrew's monotone chain: the lower hull, then the
+			// upper, counterclockwise.
+			for (size_t i = 0; i < n; i++) {
+				while (m >= 2 && turn(h + (2 * (m - 2)),
+						      h + (2 * (m - 1)),
+						      pts + (2 * i)) <= 0) {
+					m--;
+				}
+				memcpy(h + (2 * m++), pts + (2 * i),
+				       2 * sizeof(double));
+			}
+			for (size_t i = n - 1, lo = m + 1; i-- > 0;) {
+				while (m >= lo && turn(h + (2 * (m - 2)),
+						       h + (2 * (m - 1)),
+						       pts + (2 * i)) <= 0) {
+					m--;
+				}
+				memcpy(h + (2 * m++), pts + (2 * i),
+				       2 * sizeof(double));
+			}
+			pl->p->region(pl->ctx, h, m);
+		}
+	}
+}
+
 // The solder mask or paste of one side, of layer t: the pads of its
 // side, where they stand on the board seen from the top (a part on the
 // bottom is mirrored by its place, pcb_spot), and for the mask the
-// holes, an unplated hole's opening as wide as its drill.
+// holes, an unplated hole's opening as wide as its drill, and the webs
+// a footprint's maskbridge lets go (bridges).
 static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 {
 	const struct pcb *b = pl->b;
@@ -561,6 +673,11 @@ static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 				pad(pl, &s, t->grow ? pt->fp->pad[k].mask : 0);
 				p->part(pl->ctx, NULL);
 			}
+		}
+		if (t->grow && pt->placed && pt->fp && pt->fp->maskbridge) {
+			p->part(pl->ctx, pt->name);
+			bridges(pl, q, t->bottom);
+			p->part(pl->ctx, NULL);
 		}
 		for (size_t k = 0;
 		     !t->smd_only && pt->placed && pt->fp && k < pt->fp->nnpth;

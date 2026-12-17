@@ -708,6 +708,8 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 		f->nobom = 1;
 	} else if (n == 2 && !strcmp(w[0], "cpl") && !strcmp(w[1], "no")) {
 		f->nocpl = 1;
+	} else if (n == 1 && !strcmp(w[0], "maskbridge")) {
+		f->maskbridge = 1;
 	} else if (n == 2 && !strcmp(w[0], "status") && f->untested < 0 &&
 		   (!strcmp(w[1], "tested") || !strcmp(w[1], "untested"))) {
 		f->untested = w[1][0] == 'u';

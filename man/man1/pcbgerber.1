@@ -90,6 +90,10 @@ The mask opens 0.05 mm round each pad (or as its footprint says,
 .IR pcbfp (5))
 and over plated holes, and over
 an unplated hole as wide as its drill; vias are tented.
+Of a part whose footprint has maskbridge, the mask is also open over
+the convex hull of each two of its openings of two pins nearer than
+rule maskweb
+.RI ( pcb (5)).
 Paste covers each pad that takes it (not nopaste pads or holes).
 The silkscreen is footprint silk, designators and texts, cut rule
 silkgap
