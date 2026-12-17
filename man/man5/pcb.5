@@ -402,14 +402,17 @@ Holes, Outline and Assembly; TEXT is the rest of the statement, its
 words joined by single blanks.
 The fab statements of one KEY join, in order, a blank between them.
 Layers, Vias, Holes and Outline the board itself fills: the
-number of copper layers (2); the via sizes (0.4 mm drill, 0.8 mm pad);
+number of copper layers (2); the via sizes (0.4 drill, 0.8 pad);
 whether the holes are plated (all plated, all unplated, or plated and
-unplated); the outline size (155.5 x 130.23 mm, routed, with 1 cutout).
+unplated); the outline size (155.5 x 130.23, routed, with 1 cutout),
+in mm, no unit written.
 The TEXT of such a KEY follows what the board fills, after a semicolon
 and a blank.
 The other keys have only the TEXT given.
-The drawing prints the notes in capitals, but each word that follows
-a number, after a blank or at once (35 \(*mm, 1.6 mm, 100kHz), in its
+The drawing's notes begin with one of their own, All dimensions are
+in millimeters (mm)., the keys' after it.
+The drawing prints the notes in capitals, but each word of TEXT that
+follows a number, after a blank or at once (35 \(*mm, 1 oz, 100kHz), in its
 own case; Impedance as Impedance control.
 A board must say Material, Thickness, Copper, Finish, Solder mask,
 Silkscreen and Impedance; Stackup if it has more than 2 copper layers
@@ -476,8 +479,8 @@ text 13 20 "5V REG A" size 1.2
 silk 9.5 18.8 16.5 18.8
 
 fab Material FR-4
-fab Thickness 1.6 mm finished
-fab Copper 1 oz (35 um) outer layers
+fab Thickness 1.6
+fab Copper 1 oz
 fab Finish lead-free HASL
 fab Solder mask green, both sides
 fab Silkscreen white

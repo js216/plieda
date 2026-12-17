@@ -16,6 +16,8 @@
 #include <string.h>
 
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
+// The first note: the unit of the sizes of the notes and the table.
+#define UNITS_NOTE "All dimensions are in millimeters (mm)."
 enum {
 	NAME_LEN = 300, // Room for the name of a file.
 	NOTE_WIDTH = 72, // The last column of a note.
@@ -102,7 +104,7 @@ static void note_vias(const struct pcb *b, char **s)
 			k++;
 		}
 		if (k == i) {
-			add(s, " and ", "%s mm drill, %s mm pad",
+			add(s, " and ", "%s drill, %s pad",
 			    mm_text(b->via[i].drill, d, sizeof d),
 			    mm_text(b->via[i].dia, p, sizeof p));
 		}
@@ -140,7 +142,7 @@ static void note_outline(const struct pcb *b, char **s)
 	char w[NAME_LEN];
 	char h[NAME_LEN];
 
-	add(s, NULL, "%s x %s mm, routed", mm_text(c[2] - c[0], w, sizeof w),
+	add(s, NULL, "%s x %s, routed", mm_text(c[2] - c[0], w, sizeof w),
 	    mm_text(c[3] - c[1], h, sizeof h));
 	if (b->ncut) {
 		add(s, NULL, ", with %zu cutout%s", b->ncut,
@@ -168,16 +170,20 @@ static void put(struct lines *ls, const char *fmt, ...)
 	PUSH(ls->s, ls->n, ls->cap, s);
 }
 
-// The lines of note number num of key, its text t, into ls: the
-// number right-aligned in wide columns, a period, the key and its
-// text, wrapped, each line it goes on starting under the key.
+// The lines of note number num of key (NULL for none), its text t,
+// into ls: the number right-aligned in wide columns, a period, the key
+// and a colon and its text, wrapped, each line it goes on starting
+// under the key.
 static void note_line(struct lines *ls, int wide, size_t num, const char *key,
 		      const char *t)
 {
 	char *s = NULL;
 	int indent = wide + 2;
 
-	add(&s, NULL, "%*zu. %s:", wide, num, key);
+	add(&s, NULL, "%*zu.", wide, num);
+	if (key) {
+		add(&s, NULL, " %s:", key);
+	}
 	while (*t) {
 		size_t n = strcspn(t, " ");
 
@@ -309,7 +315,7 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 
 	put(ls, "%s", "");
 	put(ls, "%-*s%-*s%-8s%6s  %s", PLOT_SYM_COLS, "Sym", DRILL_COLS,
-	    "Drill (mm)", "Plating", "Count", "Holes of");
+	    "Drill", "Plating", "Count", "Holes of");
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
 
@@ -359,7 +365,7 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 {
 	struct lines ls = { NULL, 0, 0 };
 	char *s[FAB_KEYS] = { NULL };
-	size_t notes = 0;
+	size_t notes = 1; // UNITS_NOTE.
 	size_t num = 0;
 	int wide = 1;
 
@@ -373,6 +379,9 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 		} else if (k == FAB_OUTLINE) {
 			note_outline(b, &s[k]);
 		}
+		for (char *c = s[k]; c && *c; c++) {
+			*c = (char)toupper((unsigned char)*c);
+		}
 		if (b->fab[k]) {
 			add(&s[k], "; ", "%s", b->fab[k]);
 		}
@@ -381,6 +390,7 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 	for (size_t m = notes; m >= 10; m /= 10) {
 		wide++;
 	}
+	note_line(&ls, wide, ++num, NULL, UNITS_NOTE);
 	for (size_t k = 0; k < FAB_KEYS; k++) {
 		if (s[k]) {
 			note_line(&ls, wide, ++num,

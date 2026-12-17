@@ -51,14 +51,16 @@ FabricationDrawing): the outline as edge.gbr draws it, at each hole of
 the drill files the symbol of its row of the drill table, and right of
 the outline, its top line level with the board's top edge, the
 fabrication notes and the drill table, in capitals but each word that
-follows a number (a unit: 35 \(*mm, 1.6 mm, 100kHz), in the stroke
+follows a number in a fab statement's text (a unit: 35 \(*mm, 1 oz,
+100kHz), in the stroke
 font, capitals 2.5 mm high, a line every 4 mm, each character advancing 2.083 mm.
-The notes are a line of each key of the
+The notes are first All dimensions are in millimeters (mm)., then a
+line of each key of the
 .IR pcb (5)
 fab statement that has a text, in its order, numbered from 1: the
 number, right-aligned to the width of the last, a period, a blank,
 the key (Impedance as Impedance control), a colon, a blank and the text, wrapped at column 72, each line
-it goes on starting under the key.
+it goes on starting under the key (the first note has no key).
 The text of Layers, Vias, Holes and Outline is what the board
 says, and the fab statements' after it;
 .IR pcb (5)
@@ -66,7 +68,7 @@ says which.
 After a blank line the drill table: a heading, then a row of each
 finished hole size of the drill files, plated (PTH) and unplated (NPTH)
 apart, by size, the plated first of a size: its symbol under the
-heading Sym, the size in mm (to 0.001 mm, at least two decimals) from
+heading Sym, the size under Drill (to 0.001, at least two decimals) from
 column 6, PTH or NPTH from column 18, the number of its holes ending at
 column 31, and from column 34 vias, parts, or vias, parts: whose holes
 they are.
@@ -210,20 +212,21 @@ The lines of the fabrication drawing of a two-layer board, the
 symbols of its drill table drawn here as x, +, <> and []:
 .PP
 .nf
- 1. LAYERS: 2
- 2. MATERIAL: FR-4, TG 130-140
- 3. THICKNESS: 1.6 mm FINISHED
- 4. COPPER: 1 oz (35 um) OUTER LAYERS
- 5. FINISH: LEAD-FREE HASL
- 6. SOLDER MASK: GREEN, BOTH SIDES
- 7. SILKSCREEN: WHITE, BOTH SIDES
- 8. IMPEDANCE CONTROL: NONE
- 9. VIAS: NONE
-10. HOLES: PLATED AND UNPLATED; THE 2.1 mm LIGHT HOLES UNDER THE
+ 1. ALL DIMENSIONS ARE IN MILLIMETERS (MM).
+ 2. LAYERS: 2
+ 3. MATERIAL: FR-4, TG 130-140
+ 4. THICKNESS: 1.6
+ 5. COPPER: 1 oz
+ 6. FINISH: LEAD-FREE HASL
+ 7. SOLDER MASK: GREEN, BOTH SIDES
+ 8. SILKSCREEN: WHITE, BOTH SIDES
+ 9. IMPEDANCE CONTROL: NONE
+10. VIAS: NONE
+11. HOLES: PLATED AND UNPLATED; THE 2.1 mm LIGHT HOLES UNDER THE
     BOTTOM-SIDE LEDS MUST STAY UNPLATED AND UNMASKED
-11. OUTLINE: 11.43 x 73.66 mm, ROUTED
+12. OUTLINE: 11.43 X 73.66, ROUTED
 
-SYM  DRILL (MM)  PLATING  COUNT  HOLES OF
+SYM  DRILL       PLATING  COUNT  HOLES OF
  x   0.80        PTH          2  PARTS
  +   1.00        PTH         22  PARTS
  <>  2.10        NPTH         5  PARTS
