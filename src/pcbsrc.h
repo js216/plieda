@@ -52,11 +52,16 @@ extern const char *const pcb_fab_key[FAB_KEYS];
 // tie record's pins, of different nets.  Mask is how far the solder
 // mask opens round the pad on each side (mask M, as KiCad's pad solder
 // mask margin; else PCB_MASK_GROW).  Hot, its pin sheds the part's
-// heat into the board (hot NAME...).
+// heat into the board (hot NAME...).  Lead is the widest section of
+// the lead its hole takes, of the lead record naming its pin (across
+// the corners of a square or rectangular lead; 0 for none), leadline
+// that record's line.
 struct fp_pad {
 	char *name;
 	int shape, hole, nopaste, joined, tie, hot;
 	double x, y, w, h, drill, keep, mask;
+	double lead;
+	int leadline;
 };
 
 // An unplated hole of a footprint (drill X Y DRILL [keep K]): its
@@ -125,6 +130,10 @@ struct fp {
 	double asm_x, asm_y, asm_rot;
 	int nobom, nocpl; // Left off the bill of materials, the placement.
 	int maskbridge; // Its own pads' mask webs may be absent (maskbridge).
+	// The lead of a lead record naming no pin, as fp_pad's: of each
+	// hole no lead record names; 0 for none.
+	double lead;
+	int leadline;
 	int ntie; // Its tie records.
 	struct fp_keep *keep;
 	size_t nkeep;
@@ -274,6 +283,7 @@ struct pcb {
 	double ring, viaring, drillmin, unplated;
 	double viadrillgap, viaholegap, unplatedring;
 	double ringnote, holenote, viaringnote; // The notes' rules.
+	double holetol, holepos, aspect; // The fab's hole tolerances.
 	double zonegap, fillwidth, thermalgap, spokewidth;
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;

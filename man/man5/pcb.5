@@ -113,6 +113,11 @@ hotpitch 1.2    the side of the square of a hot pad's area
                 hotvias, sch(5)
 gndprobe 50     the farthest a point of the board lies from
                 a test point on a ground
+holetol 0.08    how much smaller a plated hole may be than
+                its drill
+holepos 0.075   how far a hole may be off its place
+aspect 10       the most the board's thickness may be over
+                its smallest plated drill
 .fi
 .RE
 .PP
@@ -411,6 +416,9 @@ Silkscreen and Impedance; Stackup if it has more than 2 copper layers
 (each layer, its copper weight, the thickness of each dielectric
 between); Vias if it has vias, and whether they are filled, plugged or
 capped (its TEXT holding fill, plug or cap).
+Thickness's first number is the board's thickness in mm (rule aspect).
+Vias in a pad given paste, the board's or a footprint's, need Vias to
+say they are filled, plugged or capped.
 .IR pcbcheck (1)
 faults a board that does not.
 .SH FAULTS

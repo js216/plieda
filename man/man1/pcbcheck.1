@@ -97,6 +97,9 @@ two pins heated unevenly.
 a via or plated hole drilled under rule drill, its ring under rule
 viaring or ring (ring by the number of copper layers,
 .IR pcb (5));
+a part's plated hole (not a via of its footprint) whose ring, less
+rule holepos and half rule holetol, is no wider than nothing (the
+hole, off its place and oversize, may break out of its land);
 an unplated hole under rule unplated; two vias of a
 net at one point; two drills' walls nearer than rule drillgap, two
 vias' than rule viadrillgap; a via within rule viagap of a soldered
@@ -108,6 +111,20 @@ an opening and a via of
 another net, nearer than rule maskweb (an opening is the pad's shape
 grown by its mask: round about a round pad or oval, a box about any
 other).
+The smallest plated drill, a via's or a part's, at its first place,
+if the board's thickness (the first number of its fab Thickness, in
+mm) over it is above rule aspect.
+A via, of the board or of a footprint, whose drill reaches into a
+surface pad of a pin given paste
+.RI ( pcbfp (5)),
+unless the board's fab Vias says the vias are filled, plugged or
+capped: open, it wicks the solder from the joint.
+A hole that takes a lead (a part's plated hole, not a via of its
+footprint, a screw's hole of keep K, a test point's, nor a hole of a
+footprint of bom no) whose drill less rule holetol is narrower than
+its lead across its widest
+.RI ( pcbfp (5),
+lead), once a footprint, at the line of its first part.
 .TP
 .B Pours and planes
 a pad a pour or plane joins by spokes joined by fewer than rule spokes
@@ -187,6 +204,9 @@ has not
 as U+ and its code point and the character itself (a control by its
 code point alone), or UTF-8 not well formed, as its bytes in hex; each
 character once a text.
+A footprint of a part placed with a hole that takes a lead and no
+lead record that gives it, once a footprint, at the line of its first
+part.
 .SS Options
 .TP
 .BI \-g " group"
@@ -261,7 +281,17 @@ a small part of two pins heated unevenly
 a hot pad with too few vias
 .TP
 .B drill
-a drill or ring too small, or a land's ring on an unplated hole
+a drill or ring too small, a ring a hole may break out of, or a
+land's ring on an unplated hole
+.TP
+.B aspect
+the board too thick for its smallest plated drill
+.TP
+.B openvia
+an open via in a reflowed pad
+.TP
+.B lead
+a hole too narrow for its lead
 .TP
 .B drillgap
 two drills too near, or two vias of a net at one point

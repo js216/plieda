@@ -37,7 +37,9 @@
 //   (probes); a rail as a long track or without a pour (rails); a small
 //   part of two pins heated unevenly (heat);
 //   a via or plated hole drilled under rule drill, its ring under rule
-//   viaring or ring, an unplated hole under rule unplated, two vias of
+//   viaring or ring, a part's plated hole that may break out of its
+//   ring after rules holepos and holetol, an unplated hole under rule
+//   unplated, two vias of
 //   a net at one point, two drills' walls nearer than rule drillgap
 //   (two vias', rule viadrillgap); a via within rule viagap of a
 //   soldered pad of its net; mask openings, or an opening and a via,
@@ -64,7 +66,9 @@
 //   of a mask opening or an unplated hole, under a designator or a
 //   text, or narrower than rule silkwidth;
 //   a key of the fabrication notes the board needs and no fab
-//   statement gives (fab_notes).
+//   statement gives (fab_notes); a hole narrower than its lead
+//   (leads); the board too thick for its smallest plated drill
+//   (aspect); an open via in a reflowed pad (open_vias).
 // Notes, not faults, tell a ring under rule ringnote or viaringnote, a
 // part's plated hole nearer a track of another net than rule holenote,
 // what a track's shape could do better, a
@@ -72,7 +76,8 @@
 // small part of two pins joined unevenly (even_joins), and a point of
 // the board far from a test point on a ground (ground_probes).
 // A warning, not a fault, tells a designator or a text statement with
-// a character the stroke font draws as ? (glyphs).
+// a character the stroke font draws as ? (glyphs), and a footprint
+// with a hole of no lead (leads).
 // With -k each line of a fault begins with a word for its kind, of a
 // note with note, of a warning with warning (and faults of the source
 // on stderr with source, or unplaced for a part not placed).  With -l
@@ -760,6 +765,17 @@ static void drills(struct check *ck)
 				      p->name, p->fp->pad[d[i].k].name,
 				      pcb_ref(p), s.drill, fmin(s.w, s.h),
 				      b->drillmin, pv ? "viaring" : "ring", rf);
+			} else if (!pv && (fmin(s.w, s.h) - s.drill) / 2 -
+							  b->holepos -
+							  (b->holetol / 2) <=
+						  SLACK) {
+				fault(ck, "drill", line, s.x, s.y,
+				      "the hole of pad %s.%s (%s), drilled "
+				      "%.3f in %.3f, may break out of its ring "
+				      "after rule holepos %.3f and holetol %.3f",
+				      p->name, p->fp->pad[d[i].k].name,
+				      pcb_ref(p), s.drill, fmin(s.w, s.h),
+				      b->holepos, b->holetol);
 			} else if ((fmin(s.w, s.h) - s.drill) / 2 <
 				   rn - SLACK) {
 				note(ck, line, s.x, s.y,
@@ -2915,6 +2931,220 @@ static void fiducials(struct check *ck)
 	}
 }
 
+// Whether the board's fab Vias says the vias are filled, plugged or
+// capped (pcb(5)).
+static int vias_closed(const struct pcb *b)
+{
+	const char *t = b->fab[FAB_VIAS];
+
+	return t &&
+	       (strstr(t, "fill") || strstr(t, "plug") || strstr(t, "cap"));
+}
+
+// Whether hole k of part p takes a lead: a plated hole, but a via of
+// its footprint (pcb_pad_via), a screw's (keep K), a test point's
+// (probes) and one of a footprint off the bill of materials (nothing
+// mounted in it).
+static int takes_lead(const struct pcb_part *p, size_t k)
+{
+	const struct fp_pad *a = &p->fp->pad[k];
+
+	return a->hole && !(a->keep > 0) && !p->fp->nobom && !testpoint(p) &&
+	       !pcb_pad_via(p, k);
+}
+
+// Warns of each footprint of a part placed, at the first such part
+// told, with a hole that takes a lead and no lead record says its
+// lead; tells each hole whose drill less rule holetol is narrower than
+// its lead across its widest (pcbfp(5)).
+static void leads(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	const struct fp **seen = pcb_alloc((b->npart + 1) * sizeof *seen);
+	size_t nseen = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		const struct fp *f = p->fp;
+		int done = 0;
+		int none = 0;
+
+		for (size_t i = 0; i < nseen && !done; i++) {
+			done = seen[i] == f;
+		}
+		if (!p->placed || !f || done || !shown(ck, p->line)) {
+			continue;
+		}
+		seen[nseen++] = f;
+		for (size_t k = 0; k < f->npad; k++) {
+			const struct fp_pad *a = &f->pad[k];
+			double lead = a->leadline ? a->lead : f->lead;
+			int at = a->leadline ? a->leadline : f->leadline;
+			struct pcb_spot sp;
+
+			if (!takes_lead(p, k)) {
+				continue;
+			}
+			if (!at) {
+				none = 1;
+				continue;
+			}
+			if (a->drill - b->holetol >= lead - SLACK) {
+				continue;
+			}
+			pcb_spot(b, p, k, &sp);
+			fault(ck, "lead", p->line, sp.x, sp.y,
+			      "the hole of pin %s of footprint %s (%s, %s), "
+			      "drilled %.3f, %.3f after rule holetol %.3f, "
+			      "is narrower than its lead, %.3f across (%s "
+			      "line %d)",
+			      a->name, f->name, p->name, pcb_ref(p), a->drill,
+			      a->drill - b->holetol, b->holetol, lead, f->path,
+			      at);
+		}
+		if (none) {
+			printf("%s%s:%d: warning: footprint %s (%s, %s) has a "
+			       "hole of no lead record (pcbfp(5))\n",
+			       ck->kinds ? "warning " : "", b->file, p->line,
+			       f->name, p->name, pcb_ref(p));
+			ck->warned = 1;
+		}
+	}
+	free((void *)seen);
+}
+
+// The board's thickness in mm, the first number of its fab Thickness,
+// or 0 for none.
+static double thickness(const struct pcb *b)
+{
+	const char *t = b->fab[FAB_THICKNESS];
+
+	while (t && *t && !isdigit((unsigned char)*t)) {
+		t++;
+	}
+	return t && *t ? strtod(t, NULL) : 0;
+}
+
+// Tells the smallest plated drill, a via's or a part's, at its first
+// place, if the board's thickness over it is above rule aspect.
+static void aspect(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	double t = thickness(b);
+	double least = HUGE_VAL;
+	double at[2] = { 0, 0 };
+	int line = 0;
+	char what[NAME_LEN];
+
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+
+		if (v->drill < least - SLACK) {
+			least = v->drill;
+			at[0] = v->x;
+			at[1] = v->y;
+			line = v->line;
+			(void)snprintf(what, sizeof what, "a via of %s",
+				       b->net[v->net].name);
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < p->fp->npad; k++) {
+			const struct fp_pad *a = &p->fp->pad[k];
+			struct pcb_spot sp;
+
+			if (!a->hole || a->drill >= least - SLACK) {
+				continue;
+			}
+			pcb_spot(b, p, k, &sp);
+			least = a->drill;
+			at[0] = sp.x;
+			at[1] = sp.y;
+			line = p->line;
+			(void)snprintf(what, sizeof what, "pad %s.%s (%s)",
+				       p->name, a->name, pcb_ref(p));
+		}
+	}
+	if (line && t > 0 && t / least > b->aspect + SLACK) {
+		fault(ck, "aspect", line, at[0], at[1],
+		      "the drill of %s, %.3f in a board %.3f thick, is %.1f "
+		      "to 1, above rule aspect %.1f",
+		      what, least, t, t / least, b->aspect);
+	}
+}
+
+// Whether a surface pad of the pin of pad k of footprint f is given
+// paste: the pin's copper is reflowed.
+static int pasted_pin(const struct fp *f, size_t k)
+{
+	for (size_t m = 0; m < f->npad; m++) {
+		const struct fp_pad *c = &f->pad[m];
+
+		if (!c->hole && !c->nopaste &&
+		    !strcmp(c->name, f->pad[k].name)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Tells each via, a board's or a part's own (pcb_pad_via), whose drill
+// reaches into a surface pad of a pin given paste (pasted_pin), unless
+// the board's fab Vias says the vias are filled, plugged or capped:
+// the open hole wicks the solder from the joint.
+static void open_vias(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char n1[NAME_LEN + 8];
+	char n2[NAME_LEN];
+
+	if (vias_closed(b)) {
+		return;
+	}
+	for (size_t i = 0; i < ck->cu.nit; i++) {
+		const struct pcb_item *y = &ck->cu.it[i];
+		double vx = (y->ax + y->bx) / 2;
+		double vy = (y->ay + y->by) / 2;
+
+		if (!(y->kind == PCB_VIA ||
+		      (y->kind == PCB_PAD && y->drill > 0 &&
+		       pcb_pad_via(&b->part[y->part], y->pad)))) {
+			continue;
+		}
+		for (size_t j = 0; j < ck->cu.nit; j++) {
+			const struct pcb_item *x = &ck->cu.it[j];
+			const struct fp *f;
+
+			if (x->kind != PCB_PAD) {
+				continue;
+			}
+			f = b->part[x->part].fp;
+			if (f->pad[x->pad].hole || !pasted_pin(f, x->pad) ||
+			    pcb_disk_gap(x, vx, vy, y->drill / 2) >=
+				    PCB_TOUCH) {
+				continue;
+			}
+			ck->with = x->line;
+			if (y->kind == PCB_VIA) {
+				(void)snprintf(n1, sizeof n1, "%s is",
+					       item_name(ck, i, n2));
+			} else {
+				(void)snprintf(n1, sizeof n1,
+					       "the footprint's vias are");
+			}
+			fault(ck, "openvia", y->line, vx, vy,
+			      "%s open in the reflowed %s (line %d): fab "
+			      "Vias says not that the vias are filled, "
+			      "plugged or capped",
+			      n1, item_name(ck, j, n2), x->line);
+			ck->with = 0;
+			break;
+		}
+	}
+}
+
 // Faults each key of the fabrication notes only the designer knows
 // that no fab statement says (pcb(5)), Stackup above two layers and
 // Vias on a board of vias, and a Vias that says not whether they are
@@ -2937,8 +3167,7 @@ static void fab_notes(struct check *ck)
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "no fab %s for the fabrication notes (pcb(5))",
 			      pcb_fab_key[need[i]]);
-		} else if (need[i] == FAB_VIAS && !strstr(t, "fill") &&
-			   !strstr(t, "plug") && !strstr(t, "cap")) {
+		} else if (need[i] == FAB_VIAS && !vias_closed(b)) {
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "fab Vias says not whether the vias are filled, "
 			      "plugged or capped (pcb(5))");
@@ -3440,6 +3669,9 @@ int main(int argc, char **argv)
 	silk(&ck);
 	untested(&ck);
 	fab_notes(&ck);
+	leads(&ck);
+	aspect(&ck);
+	open_vias(&ck);
 	if (lens) {
 		lengths(&ck);
 	}

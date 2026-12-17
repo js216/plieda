@@ -554,6 +554,63 @@ static void pins_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 	}
 }
 
+// Reads a lead record (lead D [square|rect H] [NAME...]) of the n words
+// w, line at, into f: the widest section of the lead into the pads of
+// the pins it names, or, naming none, into f for the other holes.
+static void lead_record(struct pcb *b, struct fp *f, char **w, int n, int at)
+{
+	double d = 0;
+	double h = 0;
+	int i = 2;
+
+	if (n < 2 || !number(w[1], &d) || !(d > 0)) {
+		pcb_fault(b, f->path, at, "lead D [square|rect H] [NAME...]");
+		return;
+	}
+	if (i < n && !strcmp(w[i], "square")) {
+		d *= M_SQRT2;
+		i++;
+	} else if (i < n && !strcmp(w[i], "rect")) {
+		if (i + 1 >= n || !number(w[i + 1], &h) || !(h > 0)) {
+			pcb_fault(b, f->path, at,
+				  "lead D [square|rect H] [NAME...]");
+			return;
+		}
+		d = hypot(d, h);
+		i += 2;
+	}
+	if (i == n && f->leadline) {
+		pcb_fault(b, f->path, at, "a second lead record of no pin");
+	} else if (i == n) {
+		f->lead = d;
+		f->leadline = at;
+	}
+	for (; i < n; i++) {
+		size_t holes = 0;
+
+		for (size_t k = 0; k < f->npad; k++) {
+			struct fp_pad *p = &f->pad[k];
+
+			if (!p->hole || strcmp(p->name, w[i]) != 0) {
+				continue;
+			}
+			if (p->leadline) {
+				pcb_fault(b, f->path, at,
+					  "lead %s: named before, line %d",
+					  w[i], p->leadline);
+			}
+			p->lead = d;
+			p->leadline = at;
+			holes++;
+		}
+		if (!holes) {
+			pcb_fault(b, f->path, at,
+				  "lead %s: no hole of that name before it",
+				  w[i]);
+		}
+	}
+}
+
 // Reads the words of what a keepout forbids (tracks, vias, pours, in
 // that order, all for none) of the n words w from w[*i] into k, *i past
 // them.
@@ -704,6 +761,8 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 	} else if (!strcmp(w[0], "joined") || !strcmp(w[0], "tie") ||
 		   !strcmp(w[0], "hot")) {
 		pins_record(b, f, w, n, at);
+	} else if (!strcmp(w[0], "lead")) {
+		lead_record(b, f, w, n, at);
 	} else if (n == 2 && !strcmp(w[0], "bom") && !strcmp(w[1], "no")) {
 		f->nobom = 1;
 	} else if (n == 2 && !strcmp(w[0], "cpl") && !strcmp(w[1], "no")) {
@@ -1392,7 +1451,8 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"neck",	       "decap",	      "probe",	      "railtrack",
 		"fidedge",     "conngap",     "hotpitch",     "gndprobe",
 		"viadrillgap", "viaholegap",  "unplatedring", "ringnote",
-		"holenote",    "viaringnote",
+		"holenote",    "viaringnote", "holetol",      "holepos",
+		"aspect",
 	};
 	double *const at[] = {
 		&b->clearance,	  &b->track,	   &b->trackmin,
@@ -1406,7 +1466,8 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->fidedge,	  &b->conngap,	   &b->hotpitch,
 		&b->gndprobe,	  &b->viadrillgap, &b->viaholegap,
 		&b->unplatedring, &b->ringnote,	   &b->holenote,
-		&b->viaringnote,
+		&b->viaringnote,  &b->holetol,	   &b->holepos,
+		&b->aspect,
 	};
 	double v[2];
 
@@ -2182,6 +2243,9 @@ static void defaults(struct pcb *b)
 	b->ringnote = -1;
 	b->holenote = 0.35;
 	b->viaringnote = 0.075;
+	b->holetol = 0.08;
+	b->holepos = 0.075;
+	b->aspect = 10;
 	b->drillmin = 0.3;
 	b->unplated = 0.5;
 	b->zonegap = 0.5;

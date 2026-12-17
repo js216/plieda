@@ -28,6 +28,7 @@ keepout [tracks] [vias] [pours] [top|bottom] poly X Y X Y X Y ...
 joined NAME...
 tie NAME NAME...
 hot NAME...
+lead D [square|rect H] [NAME...]
 assembly at DX DY rot R
 bom no
 cpl no
@@ -78,6 +79,19 @@ largest pad of each, not a hole, needs vias under it, as many as its
 part asks
 .RI ( pcb (5),
 Parts); a name of no pin is a fault.
+A lead record, after the pads, gives the lead a plated hole takes:
+round, D across; square, of side D; or rect, D by H; of the holes of
+the pins it names, or, naming none, of every hole no lead record
+names.
+.IR pcbcheck (1)
+faults a hole whose drill less rule holetol
+.RI ( pcb (5))
+is narrower than its lead across its widest (the diagonal of a square
+or rectangular lead), and warns of a footprint with a hole that takes
+a lead and none given: a hole not a via of the footprint, not a
+screw's (keep K), not a test point's, of a footprint without bom no.
+A name of no hole, a pin two lead records name, or two lead records
+of no pin, is a fault.
 Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault
