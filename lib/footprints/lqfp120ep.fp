@@ -207,5 +207,4 @@ joined 121
 # pin 1: a bevel across the corner before pin 1, clear of the leads
 silk 0.15 -7.6 6.6 -6.6 7.6
 court -8.7 -8.7 8.7 8.7
-assembly at 0 0 rot 0
 hot 121

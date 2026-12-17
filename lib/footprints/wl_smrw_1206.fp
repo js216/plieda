@@ -13,4 +13,3 @@ court -1.6 -0.8 1.6 0.8
 # the cathode marked on the silkscreen by a bar along each side of pad 1
 silk 0.15 -1.75 1.15 -1.45 1.15
 silk 0.15 -1.75 -1.15 -1.45 -1.15
-assembly at 0 0 rot 0

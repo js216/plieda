@@ -4,6 +4,5 @@
 status untested
 hole 1 0 0 4.5 3.175 keep 5.5
 court -2.75 -2.75 2.75 2.75
-assembly at 0 0 rot 0
 bom no
 cpl no

@@ -16,5 +16,4 @@ joined 7
 # pin 1: a bar outside its end of the row
 silk 0.15 -1.7 0.45 -1.7 0.9
 court -1.625 -1.075 1.625 1.075
-assembly at 0 0 rot 0
 hot 7

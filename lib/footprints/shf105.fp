@@ -17,4 +17,3 @@ silk 0.15 -2.9 6.45 -2.9 -6.45 2.9 -6.45 2.9 6.45 -2.9 6.45
 # pin 1: a bar left of the shroud beside it
 silk 0.15 -3.15 3 -3.15 2.1
 court -3.05 -6.6 3.05 6.6
-assembly at 0 0 rot 0

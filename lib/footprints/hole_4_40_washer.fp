@@ -3,6 +3,5 @@
 status untested
 hole 1 0 0 5.6 3.2 keep 7
 court -2.8 -2.8 2.8 2.8
-assembly at 0 0 rot 0
 bom no
 cpl no

@@ -9,4 +9,3 @@ pad 6 rrect 0.7125 0.5 0.675 0.3
 # pin 1: a bar above it
 silk 0.15 -1.05 1.0 -0.55 1.0
 court -1.2 -0.95 1.2 0.95
-assembly at 0 0 rot 0

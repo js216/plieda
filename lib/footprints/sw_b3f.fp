@@ -10,4 +10,3 @@ joined 1 2
 court -4.1 -3.25 4.1 3.25
 silk 0.15 -2.2 3.1 2.2 3.1
 silk 0.15 -2.2 -3.1 2.2 -3.1
-assembly at 0 0 rot 0
