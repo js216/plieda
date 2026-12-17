@@ -69,7 +69,7 @@ MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
 $(P)/%: ;
 
-all: out/$(NAME).pdf out/$(NAME).nl out/check $(if $(BOARD),out/fab.done)
+all: out/$(NAME).pdf out/$(NAME).nl out/check
 
 vec: out/$(NAME).vec
 ps: out/$(NAME).ps
