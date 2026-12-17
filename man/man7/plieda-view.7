@@ -93,7 +93,7 @@ never rewritten:
 .RS
 .nf
 \fBnote\fP \fIID OP TIME WHERE\fP \fBat\fP \fIX Y SEL\fP \fBtext "\fP\fITEXT\fP\fB"\fP
-\fBnote\fP \fIID\fP \fBdelete\fP
+\fBnote\fP \fIID\fP \fBdelete\fP [\fIRESOLUTION\fP]
 .fi
 .RE
 .PP
@@ -146,7 +146,9 @@ An add or edit record sets note
 .I ID
 (made anew if not yet read); a delete removes it.
 A delete needs nothing after
-.BR delete .
+.BR delete ;
+what follows it, if anything, is free text the viewers pass over, kept
+in the log: what resolved the note, as a commit or a few words.
 The viewer numbers a new note one past the highest
 .I ID
 read.

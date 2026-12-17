@@ -119,8 +119,11 @@ out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
 hooks:
 	git config core.hooksPath $(PLIEDA)/tools/hooks
 
+# The viewers' notes are kept with the board, not in out/: they are the
+# log of its review, committed with it.
 view: out/$(NAME).vec
-	$(P)/schview out/$(NAME).vec
+	mkdir -p notes
+	$(P)/schview -n notes/$(NAME).sch.notes out/$(NAME).vec
 
 # The board's check: its findings other than notes shown, all of them
 # in out/pcbcheck.out.
@@ -147,7 +150,9 @@ layers:
 # The layers in pcbview, the first underneath: the bottom's, the
 # copper from the bottom up, the top's, the outline and the holes.
 pcbview: layers
-	cd out/vec && $(P)/pcbview $$(for f in bottompaste bottommask \
+	mkdir -p notes
+	cd out/vec && $(P)/pcbview -n $(abspath notes/$(NAME).pcb.notes) \
+	    $$(for f in bottompaste bottommask \
 	    bottomcourt bottomsilk bottom in9 in8 in7 in6 in5 in4 in3 in2 in1 \
 	    top topsilk topcourt topmask toppaste edge drill; do \
 	    [ -f $$f.vec ] && echo $$f.vec; done)
