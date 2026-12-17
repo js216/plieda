@@ -8,9 +8,12 @@
 # item of REVIEW with no record in LOG (but an item tagged [auto: ...]),
 # each record that is malformed or has no
 # evidence, and each item whose latest record is fail or stale: the
-# board's SOURCEs differ now from its board commit. With -c, items
-# with no record and stale ones are a note, counted, not a fault. With
-# -s, a table of the items' latest records instead, no faults.
+# board's SOURCEs differ now from its board commit. Also each notes/
+# path in the evidence of an item's latest record that its board
+# commit does not have, and each item listed in cite whose latest
+# record, a pass, names no notes/ path. With -c, items with no record,
+# stale ones and the notes/ paths are a note, counted, not a fault.
+# With -s, a table of the items' latest records instead, no faults.
 usage="usage: sh review.sh [-c | -s] REVIEW LOG SOURCE..."
 table=0
 lax=0
@@ -26,6 +29,10 @@ s=0
 tab=$(printf '\t')
 missing=0
 old=0
+uncited=0
+# Items whose pass must cite a capture kept in notes/: 811, the
+# fabricator's published capabilities.
+cite="811"
 
 # The items of the checklist: number, line, and what covers it, of an
 # item whose text ends in [auto: CHECK].
@@ -66,6 +73,8 @@ function fault(line, msg) {
 function close_rec() {
 	if (cur != "" && !ev)
 		fault(curline, "item " cur " has no evidence line")
+	if (cur != "")
+		rec[cur] = rec[cur] "\t" paths
 	cur = ""
 }
 /^[ \t]*$/ { next }
@@ -74,6 +83,14 @@ function close_rec() {
 		fault(FNR, "evidence with no record above it")
 	skip = 1
 	ev = 1
+	# The notes/ paths the evidence names, less quotes, brackets and
+	# trailing punctuation.
+	for (i = 1; i <= NF; i++) {
+		w = $i
+		gsub(/^[("`\047]+|[)"`\047.,;:]+$/, "", w)
+		if (w ~ /^notes\/./)
+			paths = paths (paths == "" ? "" : " ") w
+	}
 	next
 }
 {
@@ -93,6 +110,7 @@ function close_rec() {
 	cur = $2
 	curline = FNR
 	ev = 0
+	paths = ""
 	rec[$2] = $2 "\t" FNR "\t" $3 "\t" $5 "\t" $8
 }
 END {
@@ -110,7 +128,7 @@ git=1
 git rev-parse --git-dir >/dev/null 2>&1 || {
 	git=0
 	echo "$log: note: the board is in no git repository," \
-		"so no record is checked for staleness"
+		"so no record is checked for staleness or its notes/ files"
 }
 
 # stale COMMIT: whether the sources differ from those of COMMIT, as
@@ -145,7 +163,7 @@ while IFS=$tab read -r n rline a; do
 		fi
 		continue
 	fi
-	IFS=$tab read -r _ _ line date commit verdict <<EOF
+	IFS=$tab read -r _ _ line date commit verdict paths <<EOF
 $r
 EOF
 	st=-
@@ -178,9 +196,35 @@ EOF
 		s=1
 		;;
 	esac
+	if [ "$st" = no ] || [ "$st" = yes ]; then
+		for p in $paths; do
+			git cat-file -e "$commit:./$p" 2>/dev/null && continue
+			if [ "$lax" = 1 ]; then
+				uncited=$((uncited + 1))
+			else
+				echo "$log:$line: item $n cites $p, which board" \
+					"commit $commit does not have"
+				s=1
+			fi
+		done
+	fi
+	case " $cite " in
+	*" $n "*)
+		[ "$verdict" = pass ] && [ -z "$paths" ] || continue
+		if [ "$lax" = 1 ]; then
+			uncited=$((uncited + 1))
+		else
+			echo "$log:$line: item $n passes citing no capture" \
+				"kept in notes/"
+			s=1
+		fi
+		;;
+	esac
 done <<EOF
 $items
 EOF
 [ "$missing$old" = 00 ] || echo "$log: note: $missing items with no" \
 	"record, $old stale; make review-status lists them"
+[ "$uncited" = 0 ] || echo "$log: note: $uncited notes/ citations" \
+	"missing or not committed; make review names them"
 exit $s

@@ -41,6 +41,15 @@ The evidence is one or more lines, each starting with a blank: what
 was examined (parts, nets, datasheet pages), or for
 .B auto
 the check that covers it (auto: schcheck; auto: pcbcheck rule conngap).
+A word of the evidence that starts with
+.I notes/
+names a file of the board's
+.I notes/
+directory, committed at the record's board commit; quotes, brackets
+and trailing punctuation around it are not part of it.
+Item 811's evidence names a capture of the fabricator's capabilities
+kept in
+.IR notes/ .
 .PP
 A failure is also filed as an open note of the viewers' notes,
 .IR plieda-view (7),
@@ -77,13 +86,24 @@ or stale: the board's schematic, board,
 or
 .I sheets/
 differ, in the working tree, from its board commit, or the repository
-does not have that commit.
-A board in no git repository is checked for no staleness, and a note
-says so.
+does not have that commit;
+each file of
+.I notes/
+that the evidence of an item's latest record names and its board
+commit does not have;
+and item 811 whose latest record is a
+.B pass
+whose evidence names no file of
+.IR notes/ .
+A board in no git repository is checked for no staleness and no
+files of
+.IR notes/ ,
+and a note says so.
 .B make check
-faults all but an item with no record and a stale one, which a note
-counts: a review must be whole and current for fabrication, not
-during design.
+faults all but an item with no record, a stale one, the files of
+.I notes/
+and item 811's, which a note counts: a review must be whole and current for
+fabrication, not during design.
 .SH EXAMPLES
 .nf
 item 101 2026-12-17 board 3f2a91c plieda a896ee3 pass
@@ -91,6 +111,9 @@ item 101 2026-12-17 board 3f2a91c plieda a896ee3 pass
   a swapped or dropped letter
 item 104 2026-12-17 board 3f2a91c plieda a896ee3 auto
   auto: schcheck
+item 811 2026-12-17 board 3f2a91c plieda a896ee3 pass
+  rules compared with notes/fab-capabilities.txt, the fabricator's
+  capabilities page captured 2026-12-17
 .fi
 .SH SEE ALSO
 plieda-project(7), plieda-view(7)
