@@ -1234,7 +1234,8 @@ static void write_faults(const struct sch *s, size_t k)
 // LINT_TEXT to the strokes of a body, to a text of another thing or to
 // a wire (a label nearer than label_gap to a wire), two texts side by
 // side on one line nearer than a space, a wire through a body, and a
-// note's box nearer than LINT_TEXT to any of these; and a text with a
+// note's box nearer than LINT_TEXT to any of these; a flag not joined
+// the way its pin points (lint_flags); and a text with a
 // character the font draws as ? (glyph_warn), by its line, once a
 // character.
 
@@ -1975,6 +1976,174 @@ static void lint_note_wires(const struct sch *s, size_t k,
 	}
 }
 
+// How far the point x y, in points, is from the strokes of l.
+static double point_strokes(double x, double y, const struct lint *l)
+{
+	double d = HUGE_VAL;
+
+	for (size_t i = 0; i < l->nseg; i++) {
+		d = fmin(d, point_seg(x, y, &l->seg[4 * i]));
+	}
+	return d;
+}
+
+// What runs into a flag the way its pin points, as much as shows of it
+// between the flag's strokes and where it comes from: a wire, of its
+// statement, which must show LINT_BODY (the lead of a pin), or a pin's
+// lead, of its part's place, which must show at all (the symbol has
+// its lead as it is); how much in d, how much more than it must in
+// over, HUGE_VAL for nothing.
+struct stub {
+	double d, over;
+	int line;
+	size_t place, pin;
+};
+
+// Keeps in st the wire's piece from the flag bd at x y, in grid units,
+// to the end e of the piece sg of a wire, of line, if it runs the way
+// dir, and it shows more than it must by more than what st has.
+static void stub_wire(const struct lint *bd, double x, double y, const int *dir,
+		      const double *e, int line, struct stub *st)
+{
+	double vx = e[0] - x;
+	double vy = e[1] - y;
+	double n = hypot(vx, vy);
+	double d = 0;
+
+	if (n < NEAR || ((vx * dir[0]) + (vy * dir[1])) < n - NEAR) {
+		return;
+	}
+	d = fmin(n * G, point_strokes(e[0] * G, e[1] * G, bd));
+	if (st->over == HUGE_VAL || d - LINT_BODY > st->over) {
+		st->d = d;
+		st->over = d - LINT_BODY;
+		st->line = line;
+		st->place = SIZE_MAX;
+	}
+}
+
+// Keeps in st the lead of pin p of the part of place index i, its end
+// at the flag bd, if it points against the flag's pin, way, and shows
+// more than it must by more than what st has.
+static void stub_lead(const struct sch *s, const struct lint *bd, int way,
+		      size_t i, size_t p, struct stub *st)
+{
+	const struct sch_place *pl = &s->place[i];
+	const struct sch_sym *y = s->part[pl->part].sym;
+	double b[4];
+	double d = 0;
+
+	if (sch_turn_way(pl, y->pin[p].way) != (way + 2) % 4) {
+		return;
+	}
+	body_box(y, pl, b);
+	d = box_apart(bd->sb, b);
+	if (st->over == HUGE_VAL || d - NEAR > st->over) {
+		st->d = d;
+		st->over = d - NEAR;
+		st->line = pl->line;
+		st->place = i;
+		st->pin = p;
+	}
+}
+
+// What runs into the flag bd of page k the way its pin points, into
+// st; whether anything joins it at all.
+static int flag_stub(const struct sch *s, size_t k, const struct lint *bd,
+		     struct stub *st)
+{
+	static const int dx[] = { 1, 0, -1, 0 };
+	static const int dy[] = { 0, 1, 0, -1 };
+	const struct sch_mark *m = &s->mark[bd->mark];
+	struct sch_place fp;
+	int way = 0;
+	int dir[2];
+	int joined = 0;
+
+	flag_place(m, &fp);
+	way = sch_turn_way(&fp, m->sym->pin[0].way);
+	dir[0] = dx[way];
+	dir[1] = dy[way];
+	st->over = HUGE_VAL;
+	for (size_t w = 0; w < s->nwire; w++) {
+		const struct sch_wire *wi = &s->wire[w];
+
+		for (size_t j = 0; wi->page == k && j + 1 < wi->n; j++) {
+			const double *sg = &wi->xy[2 * j];
+
+			if (point_seg(m->x, m->y, sg) < NEAR) {
+				joined = 1;
+				stub_wire(bd, m->x, m->y, dir, sg, wi->line,
+					  st);
+				stub_wire(bd, m->x, m->y, dir, sg + 2, wi->line,
+					  st);
+			}
+		}
+	}
+	for (size_t i = 0; i < s->nplace; i++) {
+		const struct sch_place *pl = &s->place[i];
+		const struct sch_sym *y = s->part[pl->part].sym;
+
+		for (size_t p = 0; pl->page == k && p < y->npin; p++) {
+			double x = 0;
+			double v = 0;
+
+			if (!sch_on_unit(s, pl, p)) {
+				continue;
+			}
+			sch_pin_at(s, pl, p, &x, &v);
+			if (same(x, v, m->x, m->y)) {
+				joined = 1;
+				stub_lead(s, bd, way, i, p, st);
+			}
+		}
+	}
+	return joined;
+}
+
+// Warns of the flags of page k that nothing joining them runs into
+// the way their pins point, showing as much as a stub must, at the
+// flag's point.
+static void lint_flags(const struct sch *s, size_t k, const struct lints *ts)
+{
+	for (size_t i = 0; i < ts->n; i++) {
+		const struct lint *bd = &ts->t[i];
+		const struct sch_mark *m = &s->mark[bd->mark];
+		struct stub st;
+		char nf[LINE_LEN];
+
+		if (bd->kind != LINT_BODY_FLAG || !flag_stub(s, k, bd, &st) ||
+		    (st.over != HUGE_VAL && st.over >= -NEAR)) {
+			continue;
+		}
+		lint_name(s, bd, nf, sizeof nf);
+		if (st.over == HUGE_VAL) {
+			lint_say(m->x * G, m->y * G,
+				 "%s:%d: warning: %s is joined from the "
+				 "side, no wire or lead running into it "
+				 "the way its pin points",
+				 s->file, m->line, nf);
+		} else if (st.place == SIZE_MAX) {
+			lint_say(m->x * G, m->y * G,
+				 "%s:%d: warning: %s shows %.1f pt of the "
+				 "wire into it, less than %.1f (line %d)",
+				 s->file, m->line, nf, st.d, LINT_BODY,
+				 st.line);
+		} else {
+			char ref[LINE_LEN];
+			const struct sch_place *pl = &s->place[st.place];
+
+			sch_unit_ref(s, pl, ref, sizeof ref);
+			lint_say(m->x * G, m->y * G,
+				 "%s:%d: warning: %s hides the lead of "
+				 "%s.%s, reaching its body (line %d)",
+				 s->file, m->line, nf, ref,
+				 s->part[pl->part].sym->pin[st.pin].num,
+				 st.line);
+		}
+	}
+}
+
 // Warns of the texts of page k drawn with ?, and of what clashes there.
 static void lint_page(const struct sch *s, size_t k)
 {
@@ -2042,6 +2211,7 @@ static void lint_page(const struct sch *s, size_t k)
 	lint_wires(s, k, &ts);
 	lint_text_wires(s, k, &ts);
 	lint_note_wires(s, k, &ts);
+	lint_flags(s, k, &ts);
 	for (size_t i = 0; i < ts.n; i++) {
 		free(ts.t[i].s);
 		free(ts.t[i].seg);
