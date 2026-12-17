@@ -1090,7 +1090,8 @@ static int starts(const char *f, const char *pre)
 
 // KiCad's name of the layer of a file function of Gerber X2: F.Cu,
 // In1.Cu, ..., B.Cu, F.Mask, F.Paste, F.Silkscreen, F.Courtyard (B. on
-// the bottom), Edge.Cuts; "" for another.  The name fits in LAYER_LEN.
+// the bottom), Edge.Cuts, Dwgs.User (a fabrication drawing); "" for
+// another.  The name fits in LAYER_LEN.
 static void layer_name(const char *fn, char name[LAYER_LEN])
 {
 	char f[FUNCTION_LEN];
@@ -1120,6 +1121,8 @@ static void layer_name(const char *fn, char name[LAYER_LEN])
 		(void)snprintf(name, LAYER_LEN, "%s.Courtyard", side);
 	} else if (starts(f, "Profile")) {
 		(void)snprintf(name, LAYER_LEN, "Edge.Cuts");
+	} else if (starts(f, "FabricationDrawing")) {
+		(void)snprintf(name, LAYER_LEN, "Dwgs.User");
 	}
 }
 
