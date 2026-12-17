@@ -20,6 +20,24 @@ struct mpn; // util.h
 // ends round (pcb_spot_oval).
 enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
 enum { PCB_CUTS = 8 }; // The most cutouts of a board.
+// The keys of the fabrication notes, in their order (pcb(5)).
+enum {
+	FAB_LAYERS,
+	FAB_STACKUP,
+	FAB_MATERIAL,
+	FAB_THICKNESS,
+	FAB_COPPER,
+	FAB_FINISH,
+	FAB_MASK,
+	FAB_SILK,
+	FAB_IMPEDANCE,
+	FAB_VIAS,
+	FAB_HOLES,
+	FAB_OUTLINE,
+	FAB_ASSEMBLY,
+	FAB_KEYS
+};
+extern const char *const pcb_fab_key[FAB_KEYS];
 #define PCB_MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 
 // A pad of a footprint: its name (the pin number), its shape and its
@@ -293,6 +311,8 @@ struct pcb {
 	// text layout[2 * i + 1].
 	char **layout;
 	size_t nlayout;
+	// The text of the fab statements of each key, joined; NULL for none.
+	char *fab[FAB_KEYS];
 	// The net of each pad (pcb_net_of): of part q's pad k netat[netbase[q]
 	// + k], -1 for none.
 	int *netat;

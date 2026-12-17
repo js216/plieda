@@ -54,7 +54,6 @@ PCBPAGES ?= edge.vec drill.vec \
 	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
 	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask
 FAB_CPL ?= yes
-FAB_NOTES ?= $(wildcard fabnotes.txt)
 
 .SILENT:
 
@@ -189,7 +188,6 @@ fabset:
 	    -f View=top -f File=$(BOARD) \
 	    $(PCBPAGES) > ../pcb.ps
 	ps2pdf out/pcb.ps out/fab/$(F)-pcb.pdf
-	$(if $(FAB_NOTES),cp $(FAB_NOTES) out/fab/gerber/fab_notes.txt)
 	cd out/fab/gerber && zip -q -X ../$(F)-gerber.zip *
 	for f in fab/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
 	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done

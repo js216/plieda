@@ -46,6 +46,21 @@ bottommask.gbr, bottompaste.gbr, topsilk.gbr, bottomsilk.gbr,
 topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
 drill.drl, of the vias and plated holes, and npth.drl, of the unplated
 holes, written only if there are any.
+It writes fab_notes.txt too, the fabrication notes: a line of the
+board's title (the netlist's title record Board, else Title,
+.IR netlist (5))
+and revision (Rev, then the netlist's rev record), then a blank line,
+then a line
+of each key of the
+.IR pcb (5)
+fab statement that has a text, in its order: the key, blanks to
+column 16, and the text, wrapped at column 72, each line it goes on
+on starting at column 16.
+The text of Layers, Vias, Holes, Outline and Assembly is what the board
+says (the layer and file names as the files are named), and the fab
+statements' after it;
+.IR pcb (5)
+says which.
 With
 .B \-n
 .I name
@@ -167,6 +182,28 @@ pcbcpl ps.pcb > cpl.csv
 Designator,Mid X,Mid Y,Layer,Rotation
 C101,12.500000,-30.250000,Top,90.000000
 U101,20.000000,-25.000000,Bottom,-90.000000
+.fi
+.PP
+The fabrication notes of a two-layer board, with -n "":
+.PP
+.nf
+Front Panel, Rev A -- fabrication notes
+
+Layers         2 copper layers (F_Cu, B_Cu), no inner layers
+Material       FR-4, TG 130-140
+Thickness      1.6 mm finished
+Copper         1 oz (35 um) outer layers
+Finish         lead-free HASL
+Solder mask    green, both sides
+Silkscreen     white, both sides
+Impedance      not controlled
+Vias           none
+Holes          plated holes in PTH.drl; unplated holes in NPTH.drl; the
+               2.1 mm light holes under the bottom-side LEDs must stay
+               unplated and unmasked
+Outline        Edge_Cuts.gbr, 11.43 x 73.66 mm, routed
+Assembly       surface-mount parts on the bottom; through-hole parts on
+               both sides
 .fi
 .SH SEE ALSO
 pcb(5), gbrvec(1), netlist(5), sch(5), pcbfp(5)

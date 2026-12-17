@@ -59,7 +59,9 @@
 //   hole, a designator or a text overlapping other ink, ink off the
 //   board; a silk fill (pcbfp(5)) off the board, within rule silkgap
 //   of a mask opening or an unplated hole, under a designator or a
-//   text, or narrower than rule silkwidth.
+//   text, or narrower than rule silkwidth;
+//   a key of the fabrication notes the board needs and no fab
+//   statement gives (fab_notes).
 // Notes, not faults, tell what a track's shape could do better and a
 // decoupling capacitor far from its pin or behind a series part.
 // A warning, not a fault, tells a designator or a text statement with
@@ -2639,6 +2641,37 @@ static void fiducials(struct check *ck)
 	}
 }
 
+// Faults each key of the fabrication notes only the designer knows
+// that no fab statement says (pcb(5)), Stackup above two layers and
+// Vias on a board of vias, and a Vias that says not whether they are
+// filled, plugged or capped.
+static void fab_notes(struct check *ck)
+{
+	static const int need[] = { FAB_STACKUP, FAB_MATERIAL,	FAB_THICKNESS,
+				    FAB_COPPER,	 FAB_FINISH,	FAB_MASK,
+				    FAB_SILK,	 FAB_IMPEDANCE, FAB_VIAS };
+	const struct pcb *b = &ck->b;
+
+	for (size_t i = 0; i < sizeof need / sizeof need[0]; i++) {
+		const char *t = b->fab[need[i]];
+
+		if ((need[i] == FAB_STACKUP && b->nlayer <= 2) ||
+		    (need[i] == FAB_VIAS && !b->nvia)) {
+			continue;
+		}
+		if (!t) {
+			fault(ck, "fab", b->netline, b->board[0], b->board[1],
+			      "no fab %s for the fabrication notes (pcb(5))",
+			      pcb_fab_key[need[i]]);
+		} else if (need[i] == FAB_VIAS && !strstr(t, "fill") &&
+			   !strstr(t, "plug") && !strstr(t, "cap")) {
+			fault(ck, "fab", b->netline, b->board[0], b->board[1],
+			      "fab Vias says not whether the vias are filled, "
+			      "plugged or capped (pcb(5))");
+		}
+	}
+}
+
 // Prints each net's track length and vias.
 static void lengths(const struct check *ck)
 {
@@ -3128,6 +3161,7 @@ int main(int argc, char **argv)
 	polarity(&ck);
 	silk(&ck);
 	untested(&ck);
+	fab_notes(&ck);
 	if (lens) {
 		lengths(&ck);
 	}

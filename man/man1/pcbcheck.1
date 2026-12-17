@@ -139,6 +139,14 @@ off the board (but of a part overedge), within rule silkgap of a mask
 opening or an unplated hole, under a designator or text of its side,
 or narrower than rule silkwidth, longer than twice the rule's width,
 with about how wide and how long.
+.TP
+.B Fabrication notes
+a key of the fabrication notes the board must give and no fab
+statement does, or a Vias that does not say whether the vias are
+filled, plugged or capped
+.RI ( pcb (5),
+Fabrication notes), a fault each, at the line of the netlist
+statement.
 .SS Notes
 Notes are not faults: FILE:LINE: note: WORDS at X Y, of a track
 .RI ( pcb (5),
@@ -266,6 +274,9 @@ a polarized part whose silkscreen marks no way round
 .TP
 .B silk
 a fault of the silkscreen
+.TP
+.B fab
+a key of the fabrication notes missing
 .PD
 .RE
 .TP

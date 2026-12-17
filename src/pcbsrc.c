@@ -1985,6 +1985,65 @@ static void st_silk(struct pcb *b, const struct stmt *st)
 	b->silk[b->nsilk++] = s;
 }
 
+const char *const pcb_fab_key[FAB_KEYS] = {
+	"Layers", "Stackup",	 "Material",   "Thickness", "Copper",
+	"Finish", "Solder mask", "Silkscreen", "Impedance", "Vias",
+	"Holes",  "Outline",	 "Assembly"
+};
+
+// Whether the words of st from 1 on begin with the words of key; their
+// number into *n.
+static int fab_key_words(const struct stmt *st, const char *key, int *n)
+{
+	int i = 1;
+
+	for (;;) {
+		size_t len = strcspn(key, " ");
+
+		if (i >= st->n || strlen(st->w[i]) != len ||
+		    strncmp(st->w[i], key, len) != 0) {
+			return 0;
+		}
+		i++;
+		key += len;
+		if (!*key) {
+			*n = i - 1;
+			return 1;
+		}
+		key++;
+	}
+}
+
+// fab KEY TEXT: the text joins that of the fab statements of the key
+// before it, after a space.
+static void st_fab(struct pcb *b, const struct stmt *st)
+{
+	size_t k = 0;
+	int n = 0;
+	size_t len = 0;
+	char *t = NULL;
+
+	while (k < FAB_KEYS && !fab_key_words(st, pcb_fab_key[k], &n)) {
+		k++;
+	}
+	if (k == FAB_KEYS || n + 1 >= st->n) {
+		bad(b, st, "fab KEY TEXT, a KEY of pcb(5)");
+		return;
+	}
+	len = b->fab[k] ? strlen(b->fab[k]) : 0;
+	for (int i = n + 1; i < st->n; i++) {
+		size_t m = strlen(st->w[i]);
+
+		t = xrealloc(b->fab[k], len + m + 2);
+		if (len) {
+			t[len++] = ' ';
+		}
+		memcpy(t + len, st->w[i], m + 1);
+		len += m;
+		b->fab[k] = t;
+	}
+}
+
 // The statements, by their first words, and the passes they are read
 // in: the board and its rules before the nets take them, the parts
 // before what names them.  The netlist is read in the first pass, and
@@ -2005,6 +2064,7 @@ static const struct kind kinds[] = {
 	{ "text", 2, st_text },	    { "silk", 2, st_silk },
 	{ "plane", 2, st_plane },   { "width", 1, st_width },
 	{ "decap", 2, st_decap },   { "keepout", 2, st_keepout },
+	{ "fab", 0, st_fab },
 };
 
 // The widths and clearance of each net: of its class, else the rules;
@@ -2325,6 +2385,9 @@ void pcb_free(struct pcb *b)
 		free(b->layout[i]);
 	}
 	free((void *)b->layout);
+	for (size_t k = 0; k < FAB_KEYS; k++) {
+		free(b->fab[k]);
+	}
 	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);

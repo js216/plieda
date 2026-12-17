@@ -158,10 +158,9 @@ gives the revision
 .I gerber/
 as
 .BR gerbers ,
-with
-.B FAB_NOTES
-as
-.IR gerber/fab_notes.txt ;
+with the fabrication notes
+.I gerber/fab_notes.txt
+.RI ( pcbgerber (1));
 .IB F -gerber.zip
 of it;
 .IB F -bom.csv\fR,
@@ -291,10 +290,6 @@ silkscreen and mask, each page naming its KiCad layer.
 .TP
 .B FAB_CPL
 .BR yes .
-.TP
-.B FAB_NOTES
-.I fabnotes.txt
-if it is there.
 .PP
 .B $(call field,\fIWORDS\fP)
 is the rest of the schematic's first line that starts with

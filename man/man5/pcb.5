@@ -37,6 +37,7 @@ keepout pours [LAYER...] net NET D
 overlap PART PART
 text X Y TEXT [size H] [rot R] [bottom]
 silk X Y X Y... [width W] [bottom]
+fab KEY TEXT
 .fi
 .RE
 .PP
@@ -348,6 +349,30 @@ cuts the silkscreen rule silkgap clear of each mask opening and
 unplated hole;
 .IR pcbcheck (1)
 faults ink that comes so near.
+.SS Fabrication notes
+fab says what the fab must know that the board does not show, for the
+fabrication notes
+.IR pcbgerber (1)
+writes.
+KEY is one of, in the notes' order: Layers, Stackup, Material,
+Thickness, Copper, Finish, Solder mask, Silkscreen, Impedance, Vias,
+Holes, Outline and Assembly; TEXT is the rest of the statement, its
+words joined by single blanks.
+The fab statements of one KEY join, in order, a blank between them.
+Layers, Vias, Holes, Outline and Assembly the board itself fills: the
+copper layers; the via sizes; the drill files of the plated and
+unplated holes; the outline file and size; the sides of the
+surface-mount and the through-hole parts.
+The TEXT of such a KEY follows what the board fills, after a semicolon
+and a blank.
+The other keys have only the TEXT given.
+A board must say Material, Thickness, Copper, Finish, Solder mask,
+Silkscreen and Impedance; Stackup if it has more than 2 copper layers
+(each layer, its copper weight, the thickness of each dielectric
+between); Vias if it has vias, and whether they are filled, plugged or
+capped (its TEXT holding fill, plug or cap).
+.IR pcbcheck (1)
+faults a board that does not.
 .SH FAULTS
 .IR pcbcheck (1)
 and every program reading the source tell a fault of the source on
@@ -401,6 +426,15 @@ via GND 28 16
 
 text 13 20 "5V REG A" size 1.2
 silk 9.5 18.8 16.5 18.8
+
+fab Material FR-4
+fab Thickness 1.6 mm finished
+fab Copper 1 oz (35 um) outer layers
+fab Finish lead-free HASL
+fab Solder mask green, both sides
+fab Silkscreen white
+fab Impedance not controlled
+fab Vias tented both sides, not filled or plugged
 .fi
 .PP
 VIN and +5V are of class power in the netlist, of width 0.5 there
