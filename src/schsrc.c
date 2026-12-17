@@ -1014,12 +1014,12 @@ static int just_word(const char *w)
 	return -1;
 }
 
-// Whether a field named k is of what an mpn says now: mpn, jlc,
-// jlcpcb, alt_mpn, datasheet or errata, in any case.
+// Whether a field named k is of what an mpn says now: mpn, alt_mpn,
+// datasheet or errata, in any case.
 static int old_field(const char *k)
 {
-	static const char *const old[] = { "mpn",     "jlc",	   "jlcpcb",
-					   "alt_mpn", "datasheet", "errata" };
+	static const char *const old[] = { "mpn", "alt_mpn", "datasheet",
+					   "errata" };
 
 	for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
 		size_t c = 0;
@@ -1154,6 +1154,14 @@ static int part_options(struct reader *rd, struct part_opts *o,
 			q->field[2 * q->nfield] = xstrdup(a);
 			q->field[2 * q->nfield++ + 1] = xstrdup(l->w[++k]);
 			o->own++;
+		} else if (q->nmpn) {
+			bad(rd,
+			    "what is %s %s? an mpn's words are %s, %s, %s, "
+			    "%s and %s",
+			    w, a, mpn_key[MPN_MAKER], mpn_key[MPN_SUPPLIER],
+			    mpn_key[MPN_DATASHEET], mpn_key[MPN_ERRATA],
+			    mpn_key[MPN_STATUS]);
+			return 0;
 		} else {
 			bad(rd, "what is %s %s?", w, a);
 			return 0;

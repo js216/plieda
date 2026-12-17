@@ -883,9 +883,9 @@ static void write_fields(const struct sch *s, const struct sch_place *pl)
 			printf("%s %s", i ? "," : "", q->mpn[i].v[MPN_NAME]);
 		}
 		printf("\n");
-		if (c->v[MPN_JLCPCB]) {
-			printf("field %s jlcpcb %s\n", q->name,
-			       c->v[MPN_JLCPCB]);
+		if (c->v[MPN_SUPPLIER]) {
+			printf("field %s supplier %s\n", q->name,
+			       c->v[MPN_SUPPLIER]);
 		}
 	}
 	if (q->dnp) {

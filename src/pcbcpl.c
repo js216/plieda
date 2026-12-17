@@ -8,7 +8,7 @@
 // the component placement list as CSV (RFC 4180), a row for
 // each part on the board but those not fitted (dnp), of a footprint
 // of cpl no, or whose chosen mpn (the first tested, else the first) has
-// no jlcpcb, not assembled by JLCPCB, in the order of the
+// no supplier, not assembled by the supplier, in the order of the
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
 // seen from the top), Layer (Top or Bottom) and Rotation (of the body's
 // zero, in degrees counterclockwise, in (-180, 180]), as KiCad's
@@ -47,12 +47,12 @@ static double body_rot(const struct pcb_part *q, const struct fp *f)
 }
 
 // Whether q is placed: on the board, fitted, of a footprint not cpl no,
-// and of no mpns or a chosen one of a jlcpcb.
+// and of no mpns or a chosen one of a supplier.
 static int placed(const struct pcb_part *q)
 {
 	return q->fp && !q->dnp && !q->fp->nocpl &&
 	       (!q->nmpn ||
-		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_JLCPCB] != NULL);
+		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_SUPPLIER] != NULL);
 }
 
 // Tells each placed part with no place; returns their number.

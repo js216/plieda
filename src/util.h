@@ -115,7 +115,7 @@ char *shown_value(const char *ref, const char *value);
 enum {
 	MPN_NAME,
 	MPN_MAKER,
-	MPN_JLCPCB,
+	MPN_SUPPLIER,
 	MPN_DATASHEET,
 	MPN_ERRATA,
 	MPN_STATUS,

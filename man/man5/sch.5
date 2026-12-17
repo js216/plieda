@@ -46,7 +46,7 @@ table NAME              its pin table, schsym(5)
 hotvias N               the vias under each hot pad of its footprint,
                         a whole number, 1 or more, pcb(5)
 field KEY VALUE         a field, as rating, carried to the netlist
-mpn MPN [maker MAKER] [jlcpcb NUMBER] [datasheet FILE]
+mpn MPN [maker MAKER] [supplier NUMBER] [datasheet FILE]
     [errata FILE,...] [status untested|tested]
                         a part number it may be bought as
 show KEY                its field KEY drawn, as show does of every part
@@ -173,7 +173,8 @@ bnc                     1 \-2 0 l
 Each mpn of a part is a part number it may be bought as, the first
 preferred; each is the same part, of one pinout and package.
 The words after an mpn, up to the next, are of it: maker, its maker;
-jlcpcb, its part number at JLCPCB; datasheet, its datasheet, a file in
+supplier, its part number at the supplier that assembles the board;
+datasheet, its datasheet, a file in
 the board's datasheets/ (no comma in its name), or none; errata, its
 errata there, a list by commas; status, untested (by default) or
 tested, proven on a board built
@@ -182,7 +183,7 @@ Promotion).
 An mpn \- is a part number not yet known; mpn none, alone and of no
 subfield, says the part, fitted, cannot be bought.
 The chosen mpn is the first tested, else the first.
-A field named mpn, jlc, jlcpcb, alt_mpn, datasheet or errata, in any
+A field named mpn, alt_mpn, datasheet or errata, in any
 case, is a fault: an mpn says them.
 .SS Wires, labels and flags
 A wire is a line through its points.
@@ -235,7 +236,7 @@ page Inverting amplifier
 part opamp U1 amp.gain.u 50 40 value LMH6609 table lmh6609 mirror \e
     rot 180
 part resistor R1 amp.gain.rin 40 41 rot 90 value 1K \e
-    mpn 0603WAF1001T5E maker UNI-ROYAL jlcpcb C21190 status tested \e
+    mpn 0603WAF1001T5E maker UNI-ROYAL supplier C21190 status tested \e
     mpn RC0603FR-071KL maker YAGEO
 part resistor R2 amp.gain.rf 50 45 rot 90 value 10K
 wire 38 41 34 41

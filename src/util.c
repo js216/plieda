@@ -389,7 +389,7 @@ char *shown_value(const char *ref, const char *value)
 	return s;
 }
 
-const char *const mpn_key[MPN_KEYS] = { "mpn",	     "maker",  "jlcpcb",
+const char *const mpn_key[MPN_KEYS] = { "mpn",	     "maker",  "supplier",
 					"datasheet", "errata", "status" };
 
 int mpn_word(const char *w)

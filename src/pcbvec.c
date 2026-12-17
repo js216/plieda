@@ -173,9 +173,9 @@ static void fields(FILE *out, const struct pcb_part *q)
 				      q->mpn[i].v[MPN_NAME]);
 		}
 		(void)fprintf(out, "\n");
-		if (c->v[MPN_JLCPCB]) {
-			(void)fprintf(out, "field %s jlcpcb %s\n", n,
-				      c->v[MPN_JLCPCB]);
+		if (c->v[MPN_SUPPLIER]) {
+			(void)fprintf(out, "field %s supplier %s\n", n,
+				      c->v[MPN_SUPPLIER]);
 		}
 	}
 	if (q->dnp) {

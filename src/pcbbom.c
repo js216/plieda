@@ -12,7 +12,7 @@
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
 // designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity,
-// MPN and JLCPCB Part # (the name and jlcpcb of the chosen mpn, the
+// MPN and Supplier Part # (the name and supplier of the chosen mpn, the
 // first tested, else the first), then one for each name of a field of
 // any part, headed by the name, in the order the netlist first gives
 // them, a part without the field leaving it empty, and six for each
@@ -230,7 +230,7 @@ static void write_row(const struct bom *m, size_t r)
 
 		csv_put(stdout, c->v[MPN_NAME]);
 		(void)putchar(',');
-		csv_put(stdout, c->v[MPN_JLCPCB] ? c->v[MPN_JLCPCB] : "");
+		csv_put(stdout, c->v[MPN_SUPPLIER] ? c->v[MPN_SUPPLIER] : "");
 	} else {
 		(void)putchar(',');
 	}
@@ -259,7 +259,7 @@ static void write_row(const struct bom *m, size_t r)
 
 static void write_bom(const struct bom *m)
 {
-	(void)fputs("Designator,Comment,Footprint,Quantity,MPN,JLCPCB Part #",
+	(void)fputs("Designator,Comment,Footprint,Quantity,MPN,Supplier Part #",
 		    stdout);
 	for (size_t k = 0; k < m->nname; k++) {
 		(void)putchar(',');
