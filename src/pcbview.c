@@ -161,7 +161,7 @@ enum {
 	KEY_NAME_LEN = 64,
 	NUMS = 512, // The numbers of a record read, the most.
 	TRACK_LEAST = 5, // A track's numbers, the least: its width, two points.
-	BAR_MAX = 20, // The keys of the bar, the most.
+	BAR_MAX = 21, // The keys of the bar, the most.
 	KEY_MARGIN = 5, // The margin of a key's character, either side,
 	KEY_TOP = 6, // and above its capital.
 	NAME_MARGIN = 8, // The margin of a key's name in its box.
@@ -1494,7 +1494,8 @@ static void draw(struct vg *vg)
 }
 
 // The keys of the bar, from the top down, each with its layer on top as
-// the board is seen, and z last; returns how many.
+// the board is seen, then w if there is a sheet, and z last; returns
+// how many.
 static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 		    const struct layer *of[BAR_MAX])
 {
@@ -1514,6 +1515,10 @@ static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 			keys[n] = (unsigned char)*o;
 			of[n++] = &pv->ls[best];
 		}
+	}
+	if (pv->sheet_f.nrun) {
+		keys[n] = 'w';
+		of[n++] = NULL;
 	}
 	keys[n] = 'z';
 	of[n++] = NULL;
@@ -1541,7 +1546,8 @@ static int bar_at(struct pcbv *pv, int x, int y)
 }
 
 // The bar: a shown layer's key on its color, in black or white as the
-// color is light or dark, a hidden one's plain, z on gray while the
+// color is light or dark, a hidden one's plain, w on gray while the sheet
+// shows, z on gray while the
 // zones are filled, the key of the layer on top underlined; the name of
 // the key under the pointer under it.
 // The box in the upper right corner of item it selected alone: its
@@ -1576,12 +1582,19 @@ static void overlay(struct vg *vg)
 
 	static const double gray[4] = { 0.8, 0.8, 0.8, 1 };
 	static const char *const names[] = {
-		"t top copper (F.Cu)", "b bottom copper (B.Cu)",
-		"s top silkscreen",    "k bottom silkscreen",
-		"m solder mask",       "p solder paste",
-		"y courtyards",	       "e board edge",
-		"d drill holes",       "f fabrication drawing",
-		"z zones: filled",     "Z zones: outlines",
+		"t top copper (F.Cu)",
+		"b bottom copper (B.Cu)",
+		"s top silkscreen",
+		"k bottom silkscreen",
+		"m solder mask",
+		"p solder paste",
+		"y courtyards",
+		"e board edge",
+		"d drill holes",
+		"f fabrication drawing",
+		"w sheet",
+		"z zones: filled",
+		"Z zones: outlines",
 	};
 	const struct layer *of[BAR_MAX];
 	int keys[BAR_MAX];
@@ -1598,7 +1611,9 @@ static void overlay(struct vg *vg)
 
 	for (int i = 0; pv->bar_on && i < n; i++) {
 		const double *c = of[i] ? of[i]->rgba : gray;
-		int on = of[i] ? of[i]->shown : !pv->outline;
+		int on = of[i]		? of[i]->shown :
+			 keys[i] == 'w' ? pv->sheet_on[pv->real != 0] :
+					  !pv->outline;
 		char k[2] = { (char)keys[i], 0 };
 		char name[KEY_NAME_LEN];
 		double lum =
