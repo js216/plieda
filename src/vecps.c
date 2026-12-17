@@ -48,9 +48,9 @@
 // else $Page the page, $Pages their number, $Scale the scale, $Turn the
 // turn (90 or 0) and $File the file; $Bar is the scale bar.  A file of layer Edge.Cuts, the
 // outline, is drawn on every page and a Drill file on every copper
-// page, as holes; neither has a page.  With a file of layer Fab, a
-// drawing, the default window is all of it, its texts counted, for
-// every page alike.  A layer is in its KiCad color,
+// page, as holes; neither has a page.  A file of layer Fab, a
+// drawing, is left out of the default window and drawn in its own: all
+// of it, its texts counted, fitted alike.  A layer is in its KiCad color,
 // darkened to read on paper, unless one is given; the outline is black,
 // the holes white.  Atop the room stand the layer's name, the note of
 // the view and scale, and a scale bar, unless the template has $Scale;
@@ -1564,15 +1564,6 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		fail("vecps", "no layer to draw a page of");
 	}
 	bp.npages = np;
-	// With a drawing, every page shows its window, its texts counted.
-	for (size_t i = 0; !o->have && i < np; i++) {
-		if (!strcmp(pages[i].layer, DRAWING)) {
-			o->win[0] = o->win[1] = NONE_YET;
-			o->win[2] = o->win[3] = -NONE_YET;
-			extent_of(pages[i].path, o->win, 1);
-			break;
-		}
-	}
 	pcb_sheet_fit(&bp.sh, o->win, o->turn, &bp.fit);
 	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
@@ -1591,7 +1582,17 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		printf(" /Page %zu /OUT pdfmark\n", i + 1);
 	}
 	for (size_t i = 0; i < np; i++) {
-		board_page(&bp, o, &pages[i], (int)i + 1);
+		if (!o->have && !strcmp(pages[i].layer, DRAWING)) {
+			struct board_page own = bp;
+			double win[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					  -NONE_YET };
+
+			extent_of(pages[i].path, win, 1);
+			pcb_sheet_fit(&own.sh, win, o->turn, &own.fit);
+			board_page(&own, o, &pages[i], (int)i + 1);
+		} else {
+			board_page(&bp, o, &pages[i], (int)i + 1);
+		}
 	}
 	printf("%%%%EOF\n");
 	pcb_sheet_free(&bp.sh);
