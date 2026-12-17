@@ -365,9 +365,9 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 	}
 }
 
-// Clears the plane r of box t round the unplated holes by rule holegap,
-// the vias of other nets by the clearance (their drills by rule
-// holegap) and the tracks of its layer of other nets by the clearance.
+// Clears the plane r of box t round the unplated holes by rule
+// viaholegap, the vias of other nets by the clearance (their drills by
+// rule viaholegap) and the tracks of its layer of other nets by the clearance.
 static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 			const double t[4])
 {
@@ -383,10 +383,11 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 			pcb_npth_at(p, k, &d);
 			c[0] = c[2] = d.x;
 			c[1] = c[3] = d.y;
-			if (in_plane(t, c, d.r + b->holegap)) {
-				struct plot_flash f = { 0, d.x, d.y,
-							2 * (d.r + b->holegap),
-							0 };
+			if (in_plane(t, c, d.r + b->viaholegap)) {
+				struct plot_flash f = {
+					0, d.x, d.y, 2 * (d.r + b->viaholegap),
+					0
+				};
 
 				pl->p->flash(pl->ctx, f);
 			}
@@ -396,7 +397,7 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 		const struct pcb_via *v = &b->via[i];
 		const double c[4] = { v->x, v->y, v->x, v->y };
 		double vd = fmax(v->dia + (2 * pcb_pour_gap(b, r, v->net)),
-				 v->drill + (2 * b->holegap));
+				 v->drill + (2 * b->viaholegap));
 
 		if (v->net != r->net && in_plane(t, c, vd / 2)) {
 			via_disk(pl, v, vd);

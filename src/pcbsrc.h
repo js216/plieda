@@ -272,6 +272,8 @@ struct pcb {
 	double clearance, track, trackmin, via_dia, via_drill, edge;
 	double viagap, maskweb, drillgap, holegap;
 	double ring, viaring, drillmin, unplated;
+	double viadrillgap, viaholegap, unplatedring;
+	double ringnote, holenote, viaringnote; // The notes' rules.
 	double zonegap, fillwidth, thermalgap, spokewidth;
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
@@ -433,8 +435,9 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // an outline and its holes; kept[p] whether piece p is copper.  A pour
 // is its polygon, rule edge in from the outline and the cutouts, less
 // the clearance round the pads, holes, tracks and vias of other nets on
-// its layer (rule holegap round a drill), less the thermal relief of
-// each pad of its net it joins by spokes (pcb_spoked), less rule zonegap
+// its layer (rules holegap and viaholegap round the drills), less the
+// thermal relief of each pad of its net it joins by spokes
+// (pcb_spoked), less rule zonegap
 // round each pour before it of another net there, less the rule areas
 // forbidding pours, then opened by rule fillwidth; a piece holding no
 // pad or via of its net is dropped.  A plane is its polygon (whole, the

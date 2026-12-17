@@ -68,9 +68,16 @@ double pcb_seg_box(const double a[2], const double b[2], const double c[4],
 // into at.
 double pcb_gap(const struct pcb_item *a, const struct pcb_item *c,
 	       double at[2]);
-// The gap from the plated hole of either item to the copper of the
-// other, the less; HUGE_VAL if neither has one.
-double pcb_hole_gap(const struct pcb_item *a, const struct pcb_item *c);
+// The gap from the wall of the plated hole of item h to the copper of
+// item c; HUGE_VAL if h has none.
+double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c);
+// The rule the plated hole of item h keeps from copper of other nets:
+// rule viaholegap of a via, rule holegap of a part's hole.
+double pcb_hole_rule(const struct pcb *b, const struct pcb_item *h);
+// Whether the plated hole of each of items a and c keeps its rule and
+// m from the copper of the other.
+int pcb_holes_keep(const struct pcb *b, const struct pcb_item *a,
+		   const struct pcb_item *c, double m);
 // The gap from the disk (x, y, r) to item c.
 double pcb_disk_gap(const struct pcb_item *c, double x, double y, double r);
 // Whether items a and c share a layer.

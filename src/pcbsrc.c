@@ -1384,22 +1384,29 @@ static void st_layers(struct pcb *b, const struct stmt *st)
 static void st_rule(struct pcb *b, const struct stmt *st)
 {
 	static const char *const name[] = {
-		"clearance", "track",	  "trackmin",	"edge",
-		"viagap",    "maskweb",	  "drillgap",	"holegap",
-		"ring",	     "viaring",	  "drill",	"unplated",
-		"zonegap",   "fillwidth", "thermalgap", "spokewidth",
-		"refsize",   "silkwidth", "silktext",	"silkgap",
-		"neck",	     "decap",	  "probe",	"railtrack",
-		"fidedge",   "conngap",	  "hotpitch",	"gndprobe",
+		"clearance",   "track",	      "trackmin",     "edge",
+		"viagap",      "maskweb",     "drillgap",     "holegap",
+		"ring",	       "viaring",     "drill",	      "unplated",
+		"zonegap",     "fillwidth",   "thermalgap",   "spokewidth",
+		"refsize",     "silkwidth",   "silktext",     "silkgap",
+		"neck",	       "decap",	      "probe",	      "railtrack",
+		"fidedge",     "conngap",     "hotpitch",     "gndprobe",
+		"viadrillgap", "viaholegap",  "unplatedring", "ringnote",
+		"holenote",    "viaringnote",
 	};
 	double *const at[] = {
-		&b->clearance, &b->track,     &b->trackmin,   &b->edge,
-		&b->viagap,    &b->maskweb,   &b->drillgap,   &b->holegap,
-		&b->ring,      &b->viaring,   &b->drillmin,   &b->unplated,
-		&b->zonegap,   &b->fillwidth, &b->thermalgap, &b->spokewidth,
-		&b->refsize,   &b->silkwidth, &b->silktext,   &b->silkgap,
-		&b->neck,      &b->decap,     &b->probe,      &b->railtrack,
-		&b->fidedge,   &b->conngap,   &b->hotpitch,   &b->gndprobe,
+		&b->clearance,	  &b->track,	   &b->trackmin,
+		&b->edge,	  &b->viagap,	   &b->maskweb,
+		&b->drillgap,	  &b->holegap,	   &b->ring,
+		&b->viaring,	  &b->drillmin,	   &b->unplated,
+		&b->zonegap,	  &b->fillwidth,   &b->thermalgap,
+		&b->spokewidth,	  &b->refsize,	   &b->silkwidth,
+		&b->silktext,	  &b->silkgap,	   &b->neck,
+		&b->decap,	  &b->probe,	   &b->railtrack,
+		&b->fidedge,	  &b->conngap,	   &b->hotpitch,
+		&b->gndprobe,	  &b->viadrillgap, &b->viaholegap,
+		&b->unplatedring, &b->ringnote,	   &b->holenote,
+		&b->viaringnote,
 	};
 	double v[2];
 
@@ -2165,10 +2172,16 @@ static void defaults(struct pcb *b)
 	b->edge = 0.5;
 	b->viagap = 0.3;
 	b->maskweb = 0.1;
-	b->drillgap = 0.25;
-	b->holegap = 0.25;
-	b->ring = 0.13;
+	b->drillgap = 0.45;
+	b->viadrillgap = 0.2;
+	b->holegap = 0.28;
+	b->viaholegap = 0.2;
+	b->ring = -1; // By the layers (layer_rules).
 	b->viaring = 0.1;
+	b->unplatedring = 0.45;
+	b->ringnote = -1;
+	b->holenote = 0.35;
+	b->viaringnote = 0.075;
 	b->drillmin = 0.3;
 	b->unplated = 0.5;
 	b->zonegap = 0.5;
@@ -2189,6 +2202,18 @@ static void defaults(struct pcb *b)
 	b->conngap = 1;
 	b->hotpitch = 1.2;
 	b->gndprobe = 50;
+}
+
+// The defaults of the rules that go by the number of copper layers,
+// where the source sets none.
+static void layer_rules(struct pcb *b)
+{
+	if (b->ring < 0) {
+		b->ring = b->nlayer > 2 ? 0.15 : 0.18;
+	}
+	if (b->ringnote < 0) {
+		b->ringnote = b->nlayer > 2 ? 0.2 : 0.25;
+	}
 }
 
 // Reads statement st of pass; *pins gets the pins of the netlist's
@@ -2278,6 +2303,9 @@ void pcb_read(struct pcb *b, const char *file)
 		}
 		if (pass == 0 && !(b->board[2] > b->board[0])) {
 			pcb_fault(b, NULL, 0, "no board statement");
+		}
+		if (pass == 0) {
+			layer_rules(b);
 		}
 		for (size_t q = 0; pass == 1 && b->unplaced && q < b->npart;
 		     q++) {

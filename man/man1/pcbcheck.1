@@ -53,8 +53,11 @@ copper of two nets touching: a short, or a track or via on the wrong
 net (pads of a net tie's tie record excepted,
 .IR pcbfp (5));
 copper of two nets nearer than their clearance (rule clearance, or a
-class's larger one), or than rule holegap from the wall of a plated
-hole of the other; any copper within rule holegap of an unplated hole;
+class's larger one), or than rule holegap from the wall of a part's
+plated hole of the other, or rule viaholegap from a via's; any copper
+within rule viaholegap of an unplated hole, but a land of the hole's
+part on it (its middle in the land), whose ring under rule
+unplatedring is a fault of its own;
 copper within rule edge of the outline or a cutout, and copper past
 the outline or in a cutout, told as past the edge (but pads of a part
 overedge).
@@ -92,8 +95,11 @@ two pins heated unevenly.
 .TP
 .B Holes and mask
 a via or plated hole drilled under rule drill, its ring under rule
-viaring or ring; an unplated hole under rule unplated; two vias of a
-net at one point; two drills' walls nearer than rule drillgap; a via within rule viagap of a soldered
+viaring or ring (ring by the number of copper layers,
+.IR pcb (5));
+an unplated hole under rule unplated; two vias of a
+net at one point; two drills' walls nearer than rule drillgap, two
+vias' than rule viadrillgap; a via within rule viagap of a soldered
 pad of its net (not one with its middle in a hot pad of it); mask openings of two pins (not of one tie record, nor of one part
 whose footprint has maskbridge,
 .IR pcbfp (5)),
@@ -162,6 +168,11 @@ to its pin.
 Of a decoupling capacitor: farther from its pin than its own length;
 a series part (two pins, the other on neither of its nets) reached
 first along its supply's copper from the pin.
+Of a part's plated hole, its ring under rule ringnote, its wall
+nearer a track of another net than rule holenote; of a via, its ring
+under rule viaringnote
+.RI ( pcb (5),
+Rules).
 Of a small part of two pins, its pads joined unevenly; of the board,
 a point too far from a test point on a ground, or no test point on a
 ground
@@ -250,7 +261,7 @@ a small part of two pins heated unevenly
 a hot pad with too few vias
 .TP
 .B drill
-a drill or ring too small
+a drill or ring too small, or a land's ring on an unplated hole
 .TP
 .B drillgap
 two drills too near, or two vias of a net at one point

@@ -130,25 +130,31 @@ double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
 	return fmax(pcb_seg_seg(a0, a1, c0, c1, at) - a->r - c->r, 0);
 }
 
-double pcb_hole_gap(const struct pcb_item *a, const struct pcb_item *c)
+double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c)
 {
-	double g = HUGE_VAL;
+	struct pcb_item d = *h;
 	double at[2];
 
-	for (int k = 0; k < 2; k++) {
-		const struct pcb_item *h = k ? c : a;
-		struct pcb_item d = *h;
-
-		if (!(h->drill > 0)) {
-			continue;
-		}
-		d.rect = 0;
-		d.ax = d.bx = (h->ax + h->bx) / 2;
-		d.ay = d.by = (h->ay + h->by) / 2;
-		d.r = h->drill / 2;
-		g = fmin(g, pcb_gap(&d, k ? a : c, at));
+	if (!(h->drill > 0)) {
+		return HUGE_VAL;
 	}
-	return g;
+	d.rect = 0;
+	d.ax = d.bx = (h->ax + h->bx) / 2;
+	d.ay = d.by = (h->ay + h->by) / 2;
+	d.r = h->drill / 2;
+	return pcb_gap(&d, c, at);
+}
+
+double pcb_hole_rule(const struct pcb *b, const struct pcb_item *h)
+{
+	return h->kind == PCB_VIA ? b->viaholegap : b->holegap;
+}
+
+int pcb_holes_keep(const struct pcb *b, const struct pcb_item *a,
+		   const struct pcb_item *c, double m)
+{
+	return pcb_wall_gap(a, c) >= pcb_hole_rule(b, a) + m &&
+	       pcb_wall_gap(c, a) >= pcb_hole_rule(b, c) + m;
 }
 
 double pcb_disk_gap(const struct pcb_item *c, double x, double y, double r)
@@ -299,7 +305,8 @@ void pcb_gather(struct pcb_copper *cu, const struct pcb *b)
 	for (size_t i = 0; i < b->nvia; i++) {
 		pcb_cu_add(cu, pcb_via_item(b, i));
 	}
-	cu->reach = fmax(fmax(b->clearance, b->holegap), b->viagap);
+	cu->reach = fmax(fmax(b->clearance, fmax(b->holegap, b->holenote)),
+			 fmax(b->viaholegap, b->viagap));
 	for (size_t n = 0; n < b->nnet; n++) {
 		cu->reach = fmax(cu->reach, b->net[n].clearance);
 	}

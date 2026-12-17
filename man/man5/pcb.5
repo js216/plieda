@@ -59,7 +59,8 @@ layers is the number of copper layers, even, 2 by default; they are
 top, in1, in2, ... and bottom, top first.
 .SS Rules
 rule sets one rule, in mm (spokes and fiducials counts).
-The defaults are a common fab house's least, or KiCad's where looser:
+The defaults are a common fab house's least (ring and ringnote by the
+number of copper layers), or KiCad's where looser:
 .PP
 .RS
 .nf
@@ -68,13 +69,20 @@ track 0.25      a track's width where it says none
 trackmin 0.15   the narrowest track
 via 0.6 0.3     a via's diameter and drill where it says none
 edge 0.5        copper to the outline and the cutouts
-holegap 0.25    a hole's wall to copper of another net (of an
-                unplated hole, to any copper)
+holegap 0.28    a part's plated hole's wall to copper of
+                another net
+viaholegap 0.2  a via's wall to copper of another net, an
+                unplated hole's to any copper
 drill 0.3       the least drill of a via or plated hole
-ring 0.13       the least ring of a plated hole
+ring 0.18       the least ring of a part's plated hole; 0.15
+                with more than 2 copper layers
 viaring 0.1     the least ring of a via
 unplated 0.5    the least drill of an unplated hole
-drillgap 0.25   between the walls of two drills
+unplatedring 0.45
+                the least ring of a land of the part's on its
+                unplated hole
+drillgap 0.45   between the walls of two drills, one not a via's
+viadrillgap 0.2 between the walls of two vias' drills
 viagap 0.3      a via to a soldered pad of its net (0: via in pad;
                 a via in a hot pad, pcbfp(5), keeps none)
 maskweb 0.1     between two mask openings, or an opening and a via
@@ -105,6 +113,20 @@ hotpitch 1.2    the side of the square of a hot pad's area
                 hotvias, sch(5)
 gndprobe 50     the farthest a point of the board lies from
                 a test point on a ground
+.fi
+.RE
+.PP
+and that fab house's recommended values, a note under each
+.RI ( pcbcheck (1)):
+.PP
+.RS
+.nf
+ringnote 0.25   the ring of a part's plated hole; 0.2 with
+                more than 2 copper layers
+holenote 0.35   a part's plated hole's wall to a track of
+                another net
+viaringnote 0.075
+                the ring of a via
 .fi
 .RE
 .PP
@@ -267,8 +289,8 @@ crossing, with copper of NET on LAYER, as
 draws it:
 the polygon, rule edge in from the outline and the cutouts, less the
 net's clearance round the pads, tracks and vias of other nets on the
-layer (rule holegap round their drills; round unplated holes too, and
-on the top and bottom the keep-out of a screw hole), less rule zonegap
+layer (rule holegap round the drills of parts' holes, rule viaholegap
+round vias' drills and unplated holes, and on the top and bottom the keep-out of a screw hole), less rule zonegap
 round each pour or plane before it of another net there (the one said
 first wins), less the keepout areas forbidding pours, then
 opened so none of it is narrower than rule fillwidth.
@@ -288,7 +310,8 @@ plane fills LAYER with copper of NET: the whole layer, or the polygon
 given (three corners or more, its edges not crossing), rule edge in
 from the outline and the cutouts, less the net's clearance round the
 pads, tracks and vias of other nets on the layer (rule holegap round
-their drills and round unplated holes), less the keepout areas
+the drills of parts' holes, rule viaholegap round vias' drills and
+unplated holes), less the keepout areas
 forbidding pours.
 Its pads join it by thermal reliefs as a pour's (the spokes never
 dropped for rule fillwidth; with a part's solid, whole).

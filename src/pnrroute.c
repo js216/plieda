@@ -454,7 +454,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			continue;
 		}
 		if (g < clear_of(b, o->net, x->net) + m ||
-		    pcb_hole_gap(o, x) < b->holegap + m) {
+		    !pcb_holes_keep(b, o, x, m)) {
 			return 0;
 		}
 		if (via && o->kind == PCB_PAD) {
@@ -481,7 +481,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			continue;
 		}
 		if (h->keep == 0 &&
-		    pcb_disk_gap(x, h->x, h->y, h->r) < b->holegap + m) {
+		    pcb_disk_gap(x, h->x, h->y, h->r) < b->viaholegap + m) {
 			return 0;
 		}
 		if (h->keep &&
@@ -497,7 +497,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 
 			if (hypot(e->x - x->ax, e->y - x->ay) - (e->d / 2) -
 				    (x->drill / 2) <
-			    b->drillgap + m) {
+			    (e->via >= 0 ? b->viadrillgap : b->drillgap) + m) {
 				return 0;
 			}
 		}
@@ -1078,11 +1078,11 @@ static void cell_test(struct lat *a, size_t k)
 			    clear_of(b, o->net, a->net) + MARGIN) {
 				bad |= on;
 			}
-			if (o->drill > 0 && hypot(x - ((o->ax + o->bx) / 2),
-						  y - ((o->ay + o->by) / 2)) -
-							    (o->drill / 2) -
-							    hw <
-						    b->holegap + MARGIN) {
+			if (o->drill > 0 &&
+			    hypot(x - ((o->ax + o->bx) / 2),
+				  y - ((o->ay + o->by) / 2)) -
+					    (o->drill / 2) - hw <
+				    pcb_hole_rule(b, o) + MARGIN) {
 				bad = all;
 			}
 		}
@@ -1095,7 +1095,7 @@ static void cell_test(struct lat *a, size_t k)
 			continue;
 		}
 		d = hypot(h->x - x, h->y - y) - h->r - hw;
-		if (h->keep == 0 && d < b->holegap + MARGIN) {
+		if (h->keep == 0 && d < b->viaholegap + MARGIN) {
 			bad = all;
 		} else if (h->keep && (h->keep == 1 || h->net != a->net) &&
 			   d < MARGIN) {
@@ -2478,12 +2478,12 @@ static int way_fits(struct lat *a, const struct way *w, size_t from,
 			}
 			at[0] = x0;
 			at[1] = y0;
-			// Two vias of the way keep rule drillgap.
+			// Two vias of the way keep rule viadrillgap.
 			for (size_t j = 0; j < i; j++) {
 				if (w->layer[j] != w->layer[j + 1] &&
 				    hypot(x0 - w->xy[2 * j],
 					  y0 - w->xy[(2 * j) + 1]) <
-					    p->b.via_drill + p->b.drillgap +
+					    p->b.via_drill + p->b.viadrillgap +
 						    SLACK) {
 					return 0;
 				}
@@ -3238,7 +3238,7 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			if (pcb_same_layer(o, &x) &&
 			    !(o->net == x.net && x.net >= 0) &&
 			    (pcb_gap(o, &x, at) < clear_of(b, o->net, x.net) ||
-			     pcb_hole_gap(o, &x) < b->holegap)) {
+			     !pcb_holes_keep(b, o, &x, 0))) {
 				ok = 0;
 			}
 			if (ok && o->kind == PCB_PAD) {

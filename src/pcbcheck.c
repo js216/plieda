@@ -18,8 +18,10 @@
 //   wrong net; a net tie's pin on no net or on another tied pin's), or
 //   nearer than their clearance (the larger of the two
 //   nets' class clearance and rule clearance), or than rule holegap
-//   from the wall of a plated hole of the other net; copper of any net
-//   within rule holegap of an unplated hole; copper within rule edge of
+//   from the wall of a part's plated hole of the other net (a via's,
+//   rule viaholegap); copper of any net within rule viaholegap of an
+//   unplated hole, but a land of its part's on it, whose ring under
+//   rule unplatedring is a fault; copper within rule edge of
 //   the outline or a cutout, or past it (but pads of a part overedge);
 //   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
@@ -36,7 +38,8 @@
 //   part of two pins heated unevenly (heat);
 //   a via or plated hole drilled under rule drill, its ring under rule
 //   viaring or ring, an unplated hole under rule unplated, two vias of
-//   a net at one point, two drills' walls nearer than rule drillgap; a via within rule viagap of a
+//   a net at one point, two drills' walls nearer than rule drillgap
+//   (two vias', rule viadrillgap); a via within rule viagap of a
 //   soldered pad of its net; mask openings, or an opening and a via,
 //   nearer than rule maskweb;
 //   a pad a pour joins by thermal spokes joined by fewer than rule
@@ -62,7 +65,9 @@
 //   text, or narrower than rule silkwidth;
 //   a key of the fabrication notes the board needs and no fab
 //   statement gives (fab_notes).
-// Notes, not faults, tell what a track's shape could do better, a
+// Notes, not faults, tell a ring under rule ringnote or viaringnote, a
+// part's plated hole nearer a track of another net than rule holenote,
+// what a track's shape could do better, a
 // decoupling capacitor far from its pin or behind a series part, a
 // small part of two pins joined unevenly (even_joins), and a point of
 // the board far from a test point on a ground (ground_probes).
@@ -225,6 +230,9 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 	}
 }
 
+static void note(const struct check *ck, int line, double x, double y,
+		 const char *fmt, ...);
+
 // Joins and checks items a and c of a pair near each other.
 static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 {
@@ -234,7 +242,6 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 	double at[2];
 	double g = 0;
 	double d = 0;
-	double h = 0;
 	char n1[NAME_LEN];
 	char n2[NAME_LEN];
 	int k = pcb_pair(cu, a, c, &g, at);
@@ -262,12 +269,27 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 		      "%.3f",
 		      n2, g, n1, x->line, d);
 	}
-	h = pcb_hole_gap(x, y);
-	if (h < ck->b.holegap - SLACK) {
-		fault(ck, "holegap", y->line, at[0], at[1],
-		      "%s is %.3f mm from %s (line %d) hole to copper, under "
-		      "rule holegap %.3f",
-		      n2, h, n1, x->line, ck->b.holegap);
+	for (int e = 0; e < 2; e++) {
+		const struct pcb_item *o = e ? x : y;
+		const struct pcb_item *w = e ? y : x;
+		double r = pcb_hole_rule(&ck->b, w);
+		double h = pcb_wall_gap(w, o);
+
+		ck->with = w->line;
+		if (h < r - SLACK) {
+			fault(ck, "holegap", o->line, at[0], at[1],
+			      "%s is %.3f mm from %s (line %d) hole to "
+			      "copper, under rule %s %.3f",
+			      e ? n1 : n2, h, e ? n2 : n1, w->line,
+			      w->kind == PCB_VIA ? "viaholegap" : "holegap", r);
+		} else if (w->kind == PCB_PAD && o->kind == PCB_SEG &&
+			   h < ck->b.holenote - SLACK) {
+			note(ck, o->line, at[0], at[1],
+			     "%s is %.3f mm from %s (line %d) hole to track, "
+			     "under rule holenote %.3f",
+			     e ? n1 : n2, h, e ? n2 : n1, w->line,
+			     ck->b.holenote);
+		}
 	}
 	ck->with = 0;
 }
@@ -577,8 +599,59 @@ static void tracks(struct check *ck)
 
 // ---- Holes, edge and mask
 
-// Tells copper within rule holegap of an unplated hole, and copper
-// within rule edge of the edge.
+// How far (x, y) is inside item t, from its edge; negative outside.
+static double depth_in(const struct pcb_item *t, double x, double y)
+{
+	const double p[2] = { x, y };
+	const double a[2] = { t->ax, t->ay };
+	const double b[2] = { t->bx, t->by };
+	double at[2];
+
+	if (t->rect) {
+		return fmin(fmin(x - t->ax, t->bx - x),
+			    fmin(y - t->ay, t->by - y));
+	}
+	return t->r - pcb_seg_dist(p, a, b, at);
+}
+
+// Tells of unplated hole h of part p and item i: a land of p's on it
+// whose ring is under rule unplatedring, or else copper within rule
+// viaholegap of it.
+static void npth_copper(struct check *ck, size_t i, const struct pcb_part *p,
+			const struct pcb_disk *h)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_item *x = &ck->cu.it[i];
+	char nm[NAME_LEN];
+	double g = 0;
+
+	ck->with = p->line;
+	if (x->kind == PCB_PAD && &b->part[x->part] == p &&
+	    depth_in(x, h->x, h->y) > 0) {
+		g = depth_in(x, h->x, h->y) - h->r;
+		if (g < b->unplatedring - SLACK) {
+			fault(ck, "drill", x->line, h->x, h->y,
+			      "%s, a land on the unplated hole of %s (%s), "
+			      "keeps a ring of %.3f, under rule unplatedring "
+			      "%.3f",
+			      item_name(ck, i, nm), p->name, pcb_ref(p), g,
+			      b->unplatedring);
+		}
+	} else {
+		g = pcb_disk_gap(x, h->x, h->y, h->r);
+		if (g < b->viaholegap - SLACK) {
+			fault(ck, "holegap", x->line, h->x, h->y,
+			      "%s is %.3f mm from the unplated hole of %s "
+			      "(%s), under rule viaholegap %.3f",
+			      item_name(ck, i, nm), g, p->name, pcb_ref(p),
+			      b->viaholegap);
+		}
+	}
+	ck->with = 0;
+}
+
+// Tells copper near an unplated hole (npth_copper), and copper within
+// rule edge of the edge.
 static void holes_and_edge(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -611,27 +684,18 @@ static void holes_and_edge(struct check *ck)
 
 			for (size_t k = 0; p->placed && k < p->fp->nnpth; k++) {
 				struct pcb_disk h;
-				double g = 0;
 
 				pcb_npth_at(p, k, &h);
-				g = pcb_disk_gap(x, h.x, h.y, h.r);
-				if (g < b->holegap - SLACK) {
-					ck->with = p->line;
-					fault(ck, "holegap", x->line, h.x, h.y,
-					      "%s is %.3f mm from the unplated "
-					      "hole of %s (%s), under rule "
-					      "holegap %.3f",
-					      item_name(ck, i, nm), g, p->name,
-					      pcb_ref(p), b->holegap);
-					ck->with = 0;
-				}
+				npth_copper(ck, i, p, &h);
 			}
 		}
 	}
 }
 
 // Tells drills under the fab's least, rings too narrow, a via of a net
-// at the point of another of it, and drills nearer than rule drillgap.
+// at the point of another of it, and drills nearer than rule drillgap
+// (two vias', rule viadrillgap); notes rings under rule ringnote or
+// viaringnote.
 static void drills(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -648,6 +712,12 @@ static void drills(struct check *ck)
 			      "%.3f or viaring %.3f",
 			      b->net[v->net].name, v->dia, v->drill,
 			      b->drillmin, b->viaring);
+		} else if ((v->dia - v->drill) / 2 < b->viaringnote - SLACK) {
+			note(ck, v->line, v->x, v->y,
+			     "a via of %s, %.3f drilled %.3f, under rule "
+			     "viaringnote %.3f",
+			     b->net[v->net].name, v->dia, v->drill,
+			     b->viaringnote);
 		}
 		for (size_t j = 0; j < i; j++) {
 			const struct pcb_via *u = &b->via[j];
@@ -680,6 +750,14 @@ static void drills(struct check *ck)
 				      p->name, p->fp->pad[d[i].k].name,
 				      pcb_ref(p), s.drill, fmin(s.w, s.h),
 				      b->drillmin, b->ring);
+			} else if ((fmin(s.w, s.h) - s.drill) / 2 <
+				   b->ringnote - SLACK) {
+				note(ck, line, s.x, s.y,
+				     "the hole of pad %s.%s (%s), drilled %.3f "
+				     "in %.3f, under rule ringnote %.3f",
+				     p->name, p->fp->pad[d[i].k].name,
+				     pcb_ref(p), s.drill, fmin(s.w, s.h),
+				     b->ringnote);
 			}
 		}
 		if (d[i].npth && d[i].d < b->unplated - SLACK) {
@@ -693,13 +771,16 @@ static void drills(struct check *ck)
 				   (d[i].d / 2) - (d[j].d / 2);
 			int lj = d[j].via >= 0 ? b->via[d[j].via].line :
 						 b->part[d[j].q].line;
+			int vv = d[i].via >= 0 && d[j].via >= 0;
+			double r = vv ? b->viadrillgap : b->drillgap;
 
-			if (w < b->drillgap - SLACK) {
+			if (w < r - SLACK) {
 				ck->with = line;
 				fault(ck, "drillgap", lj, d[j].x, d[j].y,
 				      "a drill %.3f mm from the drill at %.3f "
-				      "%.3f (line %d), under rule drillgap %.3f",
-				      w, d[i].x, d[i].y, line, b->drillgap);
+				      "%.3f (line %d), under rule %s %.3f",
+				      w, d[i].x, d[i].y, line,
+				      vv ? "viadrillgap" : "drillgap", r);
 				ck->with = 0;
 			}
 		}
@@ -1965,7 +2046,7 @@ static int run_fits(const struct check *ck, size_t i, double ax, double ay,
 		d = fmax(o->net >= 0 ? b->net[o->net].clearance : b->clearance,
 			 b->net[t->net].clearance);
 		if (pcb_gap(o, &c, at) < d - SLACK ||
-		    pcb_hole_gap(o, &c) < b->holegap - SLACK) {
+		    !pcb_holes_keep(b, o, &c, -SLACK)) {
 			return 0;
 		}
 	}
