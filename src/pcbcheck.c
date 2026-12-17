@@ -35,8 +35,8 @@
 //   (probes); a rail as a long track or without a pour (rails); a small
 //   part of two pins heated unevenly (heat);
 //   a via or plated hole drilled under rule drill, its ring under rule
-//   viaring or ring, an unplated hole under rule unplated, two drills'
-//   walls nearer than rule drillgap; a via within rule viagap of a
+//   viaring or ring, an unplated hole under rule unplated, two vias of
+//   a net at one point, two drills' walls nearer than rule drillgap; a via within rule viagap of a
 //   soldered pad of its net; mask openings, or an opening and a via,
 //   nearer than rule maskweb;
 //   a pad a pour joins by thermal spokes joined by fewer than rule
@@ -626,8 +626,8 @@ static void holes_and_edge(struct check *ck)
 	}
 }
 
-// Tells drills under the fab's least, rings too narrow, and drills
-// nearer than rule drillgap.
+// Tells drills under the fab's least, rings too narrow, a via of a net
+// at the point of another of it, and drills nearer than rule drillgap.
 static void drills(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -644,6 +644,19 @@ static void drills(struct check *ck)
 			      "%.3f or viaring %.3f",
 			      b->net[v->net].name, v->dia, v->drill,
 			      b->drillmin, b->viaring);
+		}
+		for (size_t j = 0; j < i; j++) {
+			const struct pcb_via *u = &b->via[j];
+
+			if (u->net == v->net &&
+			    hypot(u->x - v->x, u->y - v->y) < SLACK) {
+				ck->with = u->line;
+				fault(ck, "drillgap", v->line, v->x, v->y,
+				      "a via of %s doubles the via of line %d",
+				      b->net[v->net].name, u->line);
+				ck->with = 0;
+				break;
+			}
 		}
 	}
 	for (size_t i = 0; i < n; i++) {
