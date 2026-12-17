@@ -107,12 +107,15 @@ struct vg_viewer {
 	// The ink of the untested line of a part's box, as on a dark and
 	// a light ground (NULL: as the box's other lines).
 	const double *untested_ink, *untested_ink_light;
-	// A click with Shift: the viewer's own (a net); 0 for the part
-	// there in or out of the selection.
+	// A click with Shift: the viewer's own item there in or out of
+	// the selection, the rest kept, said by vgview if the items
+	// changed; 0 for the part there in or out of the selection.
 	int (*add_click)(struct vg *vg, int x, int y);
 	// A click with Ctrl: the viewer's own item there in or out of the
 	// selection (vg_item_add, vg_item_drop), the rest kept; 0 for the
-	// part there in or out, if a click there would select the part.
+	// part there in or out, if a click there would select the part;
+	// 1 when done, said by vgview if the items changed; 2 when done
+	// and said by the viewer.
 	int (*toggle)(struct vg *vg, int x, int y);
 	// A box b of a drag (cross: a crossing) that holds no part takes
 	// the viewer's own items of one kind it holds, the first kind of

@@ -21,14 +21,15 @@
 // click on a via or a track selects it alone, before any part, and
 // one on the copper of a zone (no track, via or element of a part there,
 // a courtyard's inside too) the zone, each brightened, its net in the
-// corner, and prints "net NAME"; with Shift, a click on any of them or
-// on a pad of a pin selects its net whole instead.  Before the part,
+// corner, and prints "net NAME"; with Ctrl, a click on any of them or
+// on a pad of a pin selects its net whole instead, with Ctrl and Shift
+// adds it to the selection.  Before the part,
 // out of the pads of its pins, a click on an item of a silkscreen shown
 // (the strokes of a text or silk statement, its vec(5) source bracket,
 // or a line of a footprint's) selects it alone, brightened, and prints
 // "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  A click
-// with Ctrl takes what a click there selects in or out of the
-// selection, the rest kept, and a box takes the parts it holds, or
+// with Shift (or with Ctrl off the copper) takes what a click there
+// selects in or out of the selection, the rest kept, and a box takes the parts it holds, or
 // with none the items of one kind it holds, the first there of tracks,
 // vias, zones (in a window) and silk items of the board's statements;
 // a selection of more than one prints "select", "add NAME"
@@ -106,13 +107,14 @@ static const char *const help[] = {
 	"click           select a part, print its name; on none, clear",
 	"left drag right select the parts wholly inside (labels aside)",
 	"left drag left  select the parts it touches (labels aside)",
-	"Shift click     add a part to the selection, or take it out",
+	"Shift click     add what a click selects, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a field   of the part's box: copy its value (clipboard)",
 	"click a track   select it alone, print its net",
 	"click a via     select it alone, print its net",
 	"click silk      select a silk item alone, print its source",
-	"Shift click cu  select the net of a pad, track, via or zone",
+	"Ctrl click cu   select the net of a pad, track, via or zone",
+	"Ctrl Shift cu   add the net of a pad, track, via or zone",
 	"click a zone    select it, print its net (filled; tracks, parts first)",
 	"space           fit all",
 	"Shift+space     fit the sheet (-S)",
@@ -3227,32 +3229,6 @@ static int click(struct vg *vg, int x, int y)
 	return 1;
 }
 
-// A click with Ctrl: what a click there selects, a via, a track, a silk
-// item or a zone, in or out of the selection, the rest kept; on a
-// part, 0 for vgview's; on the bar, as the key.
-static int toggle(struct vg *vg, int x, int y)
-{
-	struct pcbv *pv = vg->user;
-
-	int k = bar_at(pv, x, y);
-	size_t l = 0;
-	size_t b = 0;
-	long seg = -1;
-	int kind = -1;
-
-	if (k) {
-		return key(&pv->vg, (KeySym)k);
-	}
-	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b, &seg);
-	if (kind == ITEM_PART) {
-		return 0;
-	}
-	if (kind >= 0) {
-		item_put(pv, kind, l, b, seg, 1);
-	}
-	return 1;
-}
-
 // Whether the strokes s (n of them, x0 y0 x1 y1 and half the width
 // each) are in box b (vg_seg_in), all, or with cross any.
 static int strokes_in(const double *s, size_t n, const double b[4], int cross)
@@ -3374,12 +3350,37 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 	}
 }
 
-// A click with Shift: on the copper of a pad of a pin (of a net), a
-// track, a via or a zone, as a click there selects (parts before
-// zones), its net selected whole alone, said as the click says it; on
-// the bar, on none, or on a part elsewhere, 0: the part there in or out
-// of the selection.
+// A click with Shift: what a click there selects, a via, a track, a
+// silk item or a zone, in or out of the selection, the rest kept; on a
+// part, 0 for vgview's; on the bar, as the key.
 static int add_click(struct vg *vg, int x, int y)
+{
+	struct pcbv *pv = vg->user;
+
+	int k = bar_at(pv, x, y);
+	size_t l = 0;
+	size_t b = 0;
+	long seg = -1;
+	int kind = -1;
+
+	if (k) {
+		return key(&pv->vg, (KeySym)k);
+	}
+	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b, &seg);
+	if (kind == ITEM_PART) {
+		return 0;
+	}
+	if (kind >= 0) {
+		item_put(pv, kind, l, b, seg, 1);
+	}
+	return 1;
+}
+
+// A click with Ctrl: on the copper of a via, a track, a pad of a pin
+// (of a net) or a zone, as a click there selects (parts before zones),
+// its net selected whole alone, said as the click says it; with Shift
+// too, the net added to the selection; elsewhere as with Shift alone.
+static int toggle(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
 
@@ -3393,7 +3394,7 @@ static int add_click(struct vg *vg, int x, int y)
 	int z;
 
 	if (bar_at(pv, x, y)) {
-		return 0;
+		return add_click(vg, x, y);
 	}
 	v = via_at(pv, w.x, w.y, tol, &l);
 	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
@@ -3405,11 +3406,15 @@ static int add_click(struct vg *vg, int x, int y)
 	} else if (p && *p->net) {
 		n = p->net;
 	} else if (pick(vg, w.x, w.y, tol) >= 0) {
-		return 0;
+		return add_click(vg, x, y);
 	} else if ((z = zone_under(pv, w.x, w.y, &l)) >= 0) {
 		n = pv->ls[l].names->zones[z].net;
 	} else {
-		return 0;
+		return add_click(vg, x, y);
+	}
+	if (vg->add) {
+		net(vg, n);
+		return 1;
 	}
 	vg_select(vg, -1);
 	net(vg, n);
@@ -3421,7 +3426,7 @@ static int add_click(struct vg *vg, int x, int y)
 	} else if (p) {
 		report_pad(pv, l, p);
 	}
-	return 1;
+	return 2;
 }
 
 // What a click at pixel (x, y) would select, said as click says it (a

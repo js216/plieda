@@ -3333,12 +3333,26 @@ static int group_click(struct vg *vg, int px, int py)
 }
 
 // A click with Ctrl on the viewer's own item, taken in or out (toggle),
-// the selection said if it changed; whether it was not on a part.
+// the selection said if it changed and the viewer has not said it;
+// whether it was not on a part.
 static int toggled(struct vg *vg, int px, int py)
 {
 	size_t was = vg->nitem;
+	int r = vg->viewer->toggle ? vg->viewer->toggle(vg, px, py) : 0;
 
-	if (!vg->viewer->toggle || !vg->viewer->toggle(vg, px, py)) {
+	if (r == 1 && vg->nitem != was) {
+		report(vg);
+	}
+	return r != 0;
+}
+
+// A click with Shift on the viewer's own (add_click), the selection
+// said if its items changed; whether it was not on a part.
+static int added(struct vg *vg, int px, int py)
+{
+	size_t was = vg->nitem;
+
+	if (!vg->viewer->add_click || !vg->viewer->add_click(vg, px, py)) {
 		return 0;
 	}
 	if (vg->nitem != was) {
@@ -3350,8 +3364,8 @@ static int toggled(struct vg *vg, int px, int py)
 // A click: on a mark of a group, its parts (group_click); the viewer's
 // own (its bar), or the part there alone, or clear; with Ctrl, the
 // viewer's own item (toggle) or the part there in or out of the
-// selection, the rest kept; with Shift, the viewer's own (add_click),
-// or the part there in or out of the selection.
+// selection, the rest kept; with Shift, the viewer's own item
+// (add_click) or the part there in or out of the selection.
 static void click(struct vg *vg, int px, int py)
 {
 	struct vg_point w = vg_point_at(vg, px, py);
@@ -3373,8 +3387,7 @@ static void click(struct vg *vg, int px, int py)
 	if (vg->flip_sel && toggled(vg, px, py)) {
 		return;
 	}
-	if (!vg->flip_sel && vg->add && vg->viewer->add_click &&
-	    vg->viewer->add_click(vg, px, py)) {
+	if (!vg->flip_sel && vg->add && added(vg, px, py)) {
 		return;
 	}
 	if (vg->add || vg->flip_sel) {

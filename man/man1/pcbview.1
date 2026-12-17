@@ -77,7 +77,7 @@ or with no part there, the first kind there of the tracks, the vias,
 in a window the zones if drawn filled, and the items of the silkscreen of the board's
 text and silk statements.
 Shift adds them to the selection, Ctrl takes each in or out of it;
-a selection of several kinds is made by clicks with Ctrl.
+a selection of several kinds is made by clicks with Shift.
 A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
 showing net, width and routed length) and with it the straight
@@ -95,15 +95,18 @@ Before the part, out of the pads of its pins, a click on an item of a
 silkscreen shown selects that item alone: the text or the line of a
 text or silk statement of the board, all of it, or a line of a
 footprint's silkscreen (not a designator, which selects its part).
-A click with Shift on a via, a track, the pad of a pin or a zone
-selects its net whole instead, as
-.B net
-.I NAME
-does; elsewhere on a part it takes the part in or out of the
-selection.
-A click with Ctrl takes what a click there selects (a via, a track,
+A click with Shift takes what a click there selects (a via, a track,
 an item of a silkscreen, a part, a zone) in or out of the selection,
 the rest kept; a selection holds any number of each together.
+A click with Ctrl on a via, a track, the pad of a pin or a zone (as a
+click there selects, a part before a zone) selects its net whole
+instead, as
+.B net
+.I NAME
+does; with Ctrl and Shift, it adds the net to the selection, as
+.B add net
+.I NAME
+does; elsewhere a click with Ctrl is one with Shift.
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
 Clicks, boxes and the selection are the same in the realistic view
@@ -120,7 +123,7 @@ Selections print
 .B select
 .I NAME
 on stdout for a part selected alone, a via, track or zone, or a net
-with Shift,
+with Ctrl,
 .B net
 .IR NAME .
 A selection of more than one prints
