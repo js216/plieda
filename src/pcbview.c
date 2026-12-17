@@ -861,8 +861,8 @@ static void out_of_memory(void);
 // The sheet (-S): the template round the board as vecps -b prints its
 // page (pcbsheet.h), in board mm.  The window is of the layers of the
 // board as made (all but the courtyards and the fabrication drawing),
-// or while the fabrication drawing is shown, of it alone, its texts
-// counted, as vecps's page of it.  Seen from below the sheet is laid
+// or if the board has a fabrication drawing, shown or not, of it
+// alone, its texts counted, as vecps's page of it.  Seen from below the sheet is laid
 // mirrored, its texts too, so the view's mirror shows it as printed.
 
 // Khaki (#BBBB99), schview's color of the frame, on the layers' dark
@@ -896,17 +896,11 @@ static void sheet_windows(struct pcbv *pv)
 	pv->sheet_as = 0;
 }
 
-// Which window the sheet is laid round: the fabrication drawing's (1)
-// while it is shown, else the board's (0).
+// Which window the sheet is laid round, shown or not: the fabrication
+// drawing's (1) if the board has one, else the board's (0).
 static int sheet_which(const struct pcbv *pv)
 {
-	for (size_t i = 0; i < pv->nls; i++) {
-		if (pv->ls[i].key == 'f' && pv->ls[i].shown &&
-		    pv->win[1][2] > pv->win[1][0]) {
-			return 1;
-		}
-	}
-	return 0;
+	return pv->win[1][2] > pv->win[1][0];
 }
 
 // The point q of the sheet (points) on the board (mm), as fit lays it,
@@ -1013,7 +1007,7 @@ static void sheet_record(FILE *out, const struct pcb_fit *f, int flip,
 }
 
 // The sheet as the view wants it, made anew if it wants it otherwise
-// (the fabrication drawing shown or not, the side seen).
+// (the side seen).
 static void sheet_make(struct pcbv *pv)
 {
 	struct pcb_fit f;
