@@ -62,8 +62,10 @@
 //   text, or narrower than rule silkwidth;
 //   a key of the fabrication notes the board needs and no fab
 //   statement gives (fab_notes).
-// Notes, not faults, tell what a track's shape could do better and a
-// decoupling capacitor far from its pin or behind a series part.
+// Notes, not faults, tell what a track's shape could do better, a
+// decoupling capacitor far from its pin or behind a series part, a
+// small part of two pins joined unevenly (even_joins), and a point of
+// the board far from a test point on a ground (ground_probes).
 // A warning, not a fault, tells a designator or a text statement with
 // a character the stroke font draws as ? (glyphs).
 // With -k each line of a fault begins with a word for its kind, of a
@@ -2255,6 +2257,79 @@ static int on_pour(const struct check *ck, int n, int l, double x, double y)
 	return 0;
 }
 
+#define PROBE_GRID 1.0 // The step of the grid the board is sampled on.
+
+// Notes the point of the board, sampled on a grid of PROBE_GRID mm
+// within the outline and out of the cutouts, farthest from every pad
+// middle of a test point on a ground, if farther than rule gndprobe;
+// or, of a board with a test point, that none is on a ground.
+static void ground_probes(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	double *xy = NULL;
+	size_t n = 0;
+	int any = 0;
+	double worst = 0;
+	double at[2] = { 0, 0 };
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		any |= p->placed && testpoint(p);
+		for (size_t k = 0; p->placed && testpoint(p) && k < p->fp->npad;
+		     k++) {
+			const struct pcb_item *x =
+				&ck->cu.it[ck->cu.padbase[q] + k];
+
+			if (x->net >= 0 &&
+			    strstr(b->net[x->net].name, PCB_GROUND)) {
+				xy = pcb_grow(xy, 2 * n, sizeof *xy);
+				xy = pcb_grow(xy, 2 * n + 1, sizeof *xy);
+				xy[2 * n] = x->ax;
+				xy[2 * n + 1] = x->ay;
+				n++;
+			}
+		}
+	}
+	if (!n && any) {
+		note(ck, b->netline, b->board[0], b->board[1],
+		     "no test point is on a ground (rule gndprobe %.1f)",
+		     b->gndprobe);
+	}
+	for (long j = 0;
+	     n && b->board[1] + (double)j * PROBE_GRID <= b->board[3] + SLACK;
+	     j++) {
+		for (long i = 0; b->board[0] + (double)i * PROBE_GRID <=
+				 b->board[2] + SLACK;
+		     i++) {
+			double x = b->board[0] + (double)i * PROBE_GRID;
+			double y = b->board[1] + (double)j * PROBE_GRID;
+			const double s[4] = { x, y, x, y };
+			double d = HUGE_VAL;
+
+			if (pcb_edge_dist(b, 0, s, 0, NULL) < 0) {
+				continue;
+			}
+			for (size_t t = 0; t < n; t++) {
+				d = fmin(d, hypot(x - xy[2 * t],
+						  y - xy[2 * t + 1]));
+			}
+			if (d > worst) {
+				worst = d;
+				at[0] = x;
+				at[1] = y;
+			}
+		}
+	}
+	free(xy);
+	if (worst > b->gndprobe + SLACK) {
+		note(ck, b->netline, at[0], at[1],
+		     "the board is %.1f mm from the nearest test point on a "
+		     "ground, over rule gndprobe %.1f",
+		     worst, b->gndprobe);
+	}
+}
+
 // Whether track t touches a pad of a test point at an end.
 static int to_testpoint(const struct check *ck, const struct pcb_track *t)
 {
@@ -2414,6 +2489,97 @@ static void heat(struct check *ck)
 				      item_name(ck, a, n1), wa,
 				      item_name(ck, c, n2), wc);
 			}
+		}
+	}
+}
+
+// How wide the pours and planes joining pad k of placed part q, of its
+// net, on its layer, join it: a solid join wider than any track
+// (HUGE_VAL), a join by spokes as wide as a spoke, 0 for none.
+static double pour_join(const struct check *ck, size_t q, size_t k)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_end e = { q, k };
+	int n = pcb_net_of(b, q, k);
+	double w = 0;
+	struct pcb_spot s;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	for (size_t i = 0; n >= 0 && i < b->npour; i++) {
+		const struct pcb_area *a = &ck->cu.pours[i];
+		char *on = NULL;
+		int got = 0;
+
+		if (b->pour[i].net != n) {
+			continue;
+		}
+		on = pcb_alloc(a->cut.npiece + 1);
+		memset(on, 0, a->cut.npiece + 1);
+		pcb_pad_pieces(b, &a->cut, b->pour[i].layer, e, on);
+		for (size_t c = 0; !got && c < a->cut.npiece; c++) {
+			got = on[c] && a->kept[c];
+		}
+		free(on);
+		if (got) {
+			w = fmax(w,
+				 pcb_spoked(b, &b->pour[i], q, k) ?
+					 fmin(b->spokewidth, fmin(s.w, s.h)) :
+					 HUGE_VAL);
+		}
+	}
+	return w;
+}
+
+// Notes each small part of two pins (each pad PCB_SMALL_PAD mm2 or
+// less, no hole, no tie), but one the heat rule judges (pcb_heat_pad),
+// whose pads are joined by copper of unequal width: the widest track
+// reaching each, a spoke of a pour or plane on its layer as a track as
+// wide, a solid join wider than any track; a pad reached by none aside.
+static void even_joins(const struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		const struct fp *f = p->fp;
+		double w[2];
+		char n[2][NAME_LEN];
+		char say[2][NAME_LEN];
+		int small = f && f->npad == 2 && !f->ntie;
+
+		for (size_t k = 0; small && k < 2; k++) {
+			small = !f->pad[k].hole &&
+				f->pad[k].w * f->pad[k].h <=
+					PCB_SMALL_PAD + SLACK;
+		}
+		if (!p->placed || !small || pcb_heat_pad(b, q, 0) ||
+		    pcb_heat_pad(b, q, 1)) {
+			continue;
+		}
+		for (size_t k = 0; k < 2; k++) {
+			double t = widest_join(ck, ck->cu.padbase[q] + k);
+			double r = pour_join(ck, q, k);
+
+			w[k] = fmax(t, r);
+			if (isinf(w[k])) {
+				(void)snprintf(say[k], NAME_LEN,
+					       "a solid pour or plane");
+			} else {
+				(void)snprintf(say[k], NAME_LEN,
+					       "%s %.3f mm wide",
+					       r >= t ? "a spoke" : "a track",
+					       w[k]);
+			}
+		}
+		if (w[0] > 0 && w[1] > 0 && fabs(w[0] - w[1]) > SLACK &&
+		    !(isinf(w[0]) && isinf(w[1]))) {
+			size_t a = ck->cu.padbase[q];
+
+			note(ck, p->line, ck->cu.it[a].ax, ck->cu.it[a].ay,
+			     "the widest copper joining %s is %s, joining %s "
+			     "%s: a small part of two pins joined unevenly",
+			     item_name(ck, a, n[0]), say[0],
+			     item_name(ck, a + 1, n[1]), say[1]);
 		}
 	}
 }
@@ -3167,8 +3333,10 @@ int main(int argc, char **argv)
 	shapes(&ck);
 	decaps(&ck);
 	probes(&ck);
+	ground_probes(&ck);
 	rails(&ck);
 	heat(&ck);
+	even_joins(&ck);
 	fiducials(&ck);
 	connectors(&ck);
 	hot_pads(&ck);

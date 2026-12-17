@@ -1390,7 +1390,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"zonegap",   "fillwidth", "thermalgap", "spokewidth",
 		"refsize",   "silkwidth", "silktext",	"silkgap",
 		"neck",	     "decap",	  "probe",	"railtrack",
-		"fidedge",   "conngap",	  "hotpitch",
+		"fidedge",   "conngap",	  "hotpitch",	"gndprobe",
 	};
 	double *const at[] = {
 		&b->clearance, &b->track,     &b->trackmin,   &b->edge,
@@ -1399,7 +1399,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->zonegap,   &b->fillwidth, &b->thermalgap, &b->spokewidth,
 		&b->refsize,   &b->silkwidth, &b->silktext,   &b->silkgap,
 		&b->neck,      &b->decap,     &b->probe,      &b->railtrack,
-		&b->fidedge,   &b->conngap,   &b->hotpitch,
+		&b->fidedge,   &b->conngap,   &b->hotpitch,   &b->gndprobe,
 	};
 	double v[2];
 
@@ -2188,6 +2188,7 @@ static void defaults(struct pcb *b)
 	b->fiducials = 3;
 	b->conngap = 1;
 	b->hotpitch = 1.2;
+	b->gndprobe = 50;
 }
 
 // Reads statement st of pass; *pins gets the pins of the netlist's

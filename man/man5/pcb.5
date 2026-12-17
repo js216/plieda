@@ -103,6 +103,8 @@ conngap 1.0     the courtyard of a part on the surface to that
 hotpitch 1.2    the side of the square of a hot pad's area
                 that needs a via under it, of a part of no
                 hotvias, sch(5)
+gndprobe 50     the farthest a point of the board lies from
+                a test point on a ground
 .fi
 .RE
 .PP
@@ -158,6 +160,14 @@ aside), has one.
 A small part of two pins (each pad 1 mm2 or less, no hole) with one
 pad on a net that has a plane and the other on a net that has none is
 joined at the first by no track wider than the widest at the other.
+Of any other small part of two pins (no net tie), the widest copper
+joining each pad, its pad reached, is as wide as the other's: a track,
+or a spoke of a pour or plane of its layer as a track as wide; a pour
+or plane joining it solid is wider than any track.
+Every point of the board within its outline, out of its cutouts, on
+a grid of 1 mm from the outline's lower left corner, lies within rule
+gndprobe of the middle of a pad of a test point on a ground; on a
+board with a test point, one is on a ground.
 .SS Parts
 part puts the part of the netlist named PART (its name, as
 fp.power.r) on the board with the origin of its footprint at X Y.

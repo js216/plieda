@@ -277,6 +277,7 @@ struct pcb {
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe, railtrack;
 	double fidedge, conngap, hotpitch;
+	double gndprobe; // The farthest a point is from a ground test point.
 	int fiducials; // The fewest fiducials the board may have.
 	struct pcb_decap *decaps; // The decap statements.
 	size_t ndecap;
