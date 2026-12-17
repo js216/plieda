@@ -283,7 +283,8 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 			      e ? n1 : n2, h, e ? n2 : n1, w->line,
 			      w->kind == PCB_VIA ? "viaholegap" : "holegap", r);
 		} else if (w->kind == PCB_PAD && o->kind == PCB_SEG &&
-			   h < ck->b.holenote - SLACK) {
+			   h < ck->b.holenote - SLACK &&
+			   !pcb_pad_via(&ck->b.part[w->part], w->pad)) {
 			note(ck, o->line, at[0], at[1],
 			     "%s is %.3f mm from %s (line %d) hole to track, "
 			     "under rule holenote %.3f",
@@ -692,6 +693,12 @@ static void holes_and_edge(struct check *ck)
 	}
 }
 
+// Whether drill d is a via's or a via of its footprint's (pcb_pad_via).
+static int via_like(const struct pcb *b, const struct pcb_drill *d)
+{
+	return d->via >= 0 || (!d->npth && pcb_pad_via(&b->part[d->q], d->k));
+}
+
 // Tells drills under the fab's least, rings too narrow, a via of a net
 // at the point of another of it, and drills nearer than rule drillgap
 // (two vias', rule viadrillgap); notes rings under rule ringnote or
@@ -739,25 +746,28 @@ static void drills(struct check *ck)
 
 		if (d[i].via < 0 && !d[i].npth) {
 			struct pcb_spot s;
+			int pv = pcb_pad_via(p, d[i].k);
+			double rf = pv ? b->viaring : b->ring;
+			double rn = pv ? b->viaringnote : b->ringnote;
 
 			pcb_spot(b, p, d[i].k, &s);
 			if (s.drill < b->drillmin - SLACK ||
-			    (fmin(s.w, s.h) - s.drill) / 2 < b->ring - SLACK) {
+			    (fmin(s.w, s.h) - s.drill) / 2 < rf - SLACK) {
 				fault(ck, "drill", line, s.x, s.y,
 				      "the hole of pad %s.%s (%s), drilled "
 				      "%.3f in %.3f, under rule drill %.3f or "
-				      "ring %.3f",
+				      "%s %.3f",
 				      p->name, p->fp->pad[d[i].k].name,
 				      pcb_ref(p), s.drill, fmin(s.w, s.h),
-				      b->drillmin, b->ring);
+				      b->drillmin, pv ? "viaring" : "ring", rf);
 			} else if ((fmin(s.w, s.h) - s.drill) / 2 <
-				   b->ringnote - SLACK) {
+				   rn - SLACK) {
 				note(ck, line, s.x, s.y,
 				     "the hole of pad %s.%s (%s), drilled %.3f "
-				     "in %.3f, under rule ringnote %.3f",
+				     "in %.3f, under rule %s %.3f",
 				     p->name, p->fp->pad[d[i].k].name,
 				     pcb_ref(p), s.drill, fmin(s.w, s.h),
-				     b->ringnote);
+				     pv ? "viaringnote" : "ringnote", rn);
 			}
 		}
 		if (d[i].npth && d[i].d < b->unplated - SLACK) {
@@ -771,7 +781,7 @@ static void drills(struct check *ck)
 				   (d[i].d / 2) - (d[j].d / 2);
 			int lj = d[j].via >= 0 ? b->via[d[j].via].line :
 						 b->part[d[j].q].line;
-			int vv = d[i].via >= 0 && d[j].via >= 0;
+			int vv = via_like(b, &d[i]) && via_like(b, &d[j]);
 			double r = vv ? b->viadrillgap : b->drillgap;
 
 			if (w < r - SLACK) {

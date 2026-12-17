@@ -2560,6 +2560,28 @@ int pcb_soldered(const struct pcb_part *q, size_t k)
 	return q->fp->pad[k].hole || !q->fp->pad[k].nopaste;
 }
 
+int pcb_pad_via(const struct pcb_part *q, size_t k)
+{
+	const struct fp_pad *h = &q->fp->pad[k];
+
+	for (size_t j = 0; h->hole && j < q->fp->npad; j++) {
+		const struct fp_pad *s = &q->fp->pad[j];
+
+		if (!s->hole && !strcmp(s->name, h->name) &&
+		    fabs(h->x - s->x) <= s->w / 2 &&
+		    fabs(h->y - s->y) <= s->h / 2) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+double pcb_pad_hole_rule(const struct pcb *b, const struct pcb_part *q,
+			 size_t k)
+{
+	return pcb_pad_via(q, k) ? b->viaholegap : b->holegap;
+}
+
 int pcb_has_plane(const struct pcb *b, int n)
 {
 	for (size_t r = 0; r < b->npour; r++) {

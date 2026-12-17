@@ -319,7 +319,8 @@ static void clear_set(const struct plotter *pl, const struct pg_set *s)
 }
 
 // Clears the plane r of box t round the pads of other nets on its
-// layer, by the clearance and round a plated hole by rule holegap, and
+// layer, by the clearance and round a plated hole by its rule
+// (pcb_pad_hole_rule), and
 // the thermal relief of each pad it joins by spokes.
 static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 		       const double t[4])
@@ -350,12 +351,15 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 			if ((s.layer == r->layer || s.layer < 0) &&
 			    n != r->net && in_plane(t, c, g)) {
 				pad(pl, &s, g);
+				double hg =
+					pcb_pad_hole_rule(b, &b->part[q], k);
+
 				if (s.layer < 0 &&
-				    (s.drill / 2) + b->holegap >
+				    (s.drill / 2) + hg >
 					    (fmin(s.w, s.h) / 2) + g) {
 					struct plot_flash f = {
-						0, s.x, s.y,
-						s.drill + (2 * b->holegap), 0
+						0, s.x, s.y, s.drill + (2 * hg),
+						0
 					};
 
 					pl->p->flash(pl->ctx, f);

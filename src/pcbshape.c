@@ -272,7 +272,7 @@ static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
 
 // Takes into s the pads and holes of part q near box c that pour r
 // keeps clear of: the pads of other nets on its layer by the clearance
-// (a plated hole's drill by rule holegap, where that reaches past),
+// (a plated hole's drill by pcb_pad_hole_rule, where that reaches past),
 // the unplated holes by rule viaholegap, and of a pour on an outer layer
 // the keep-out of each screw hole of another net or unplated.
 static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
@@ -302,13 +302,15 @@ static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
 		t[2] = sp.x + (sp.w / 2);
 		t[3] = sp.y + (sp.h / 2);
 		if ((sp.layer >= 0 && sp.layer != r->layer) || n == r->net ||
-		    !boxes_meet(t, g + b->holegap, c)) {
+		    !boxes_meet(t, g + fmax(b->holegap, b->viaholegap), c)) {
 			continue;
 		}
 		pad_grown(s, &sp, g);
 		if (sp.layer < 0 &&
-		    (sp.drill / 2) + b->holegap > (fmin(sp.w, sp.h) / 2) + g) {
-			pg_disk(s, sp.x, sp.y, (sp.drill / 2) + b->holegap);
+		    (sp.drill / 2) + pcb_pad_hole_rule(b, p, k) >
+			    (fmin(sp.w, sp.h) / 2) + g) {
+			pg_disk(s, sp.x, sp.y,
+				(sp.drill / 2) + pcb_pad_hole_rule(b, p, k));
 		}
 	}
 	for (size_t k = 0; k < p->fp->nnpth; k++) {

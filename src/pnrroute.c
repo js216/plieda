@@ -497,7 +497,11 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 
 			if (hypot(e->x - x->ax, e->y - x->ay) - (e->d / 2) -
 				    (x->drill / 2) <
-			    (e->via >= 0 ? b->viadrillgap : b->drillgap) + m) {
+			    (e->via >= 0 || (!e->npth &&
+					     pcb_pad_via(&b->part[e->q], e->k)) ?
+				     b->viadrillgap :
+				     b->drillgap) +
+				    m) {
 				return 0;
 			}
 		}
