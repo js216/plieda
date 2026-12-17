@@ -10,7 +10,10 @@ hole 7 1.27 -0.635 1 0.65
 hole 8 1.27 0.635 1 0.65
 hole 9 2.54 -0.635 1 0.65
 hole 10 2.54 0.635 1 0.65
-# pin 1: a bar below it
-silk 0.15 -3.0 -1.45 -2.1 -1.45
-court -3.29 -1.385 3.29 1.385
+# the shroud, 12.7 long (Samtec: pins per row x 1.27 + 6.35); its
+# width, 5.6, scaled from Samtec's end view, which gives no figure
+silk 0.15 -6.45 -2.9 6.45 -2.9 6.45 2.9 -6.45 2.9 -6.45 -2.9
+# pin 1: a bar below the shroud under it
+silk 0.15 -3.0 -3.15 -2.1 -3.15
+court -6.6 -3.05 6.6 3.05
 assembly at 0 0 rot 0
