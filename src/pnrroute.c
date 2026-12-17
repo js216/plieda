@@ -34,6 +34,7 @@
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
 #define VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
+#define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
@@ -2112,26 +2113,18 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	return way_shape_ok(w);
 }
 
-// Searches the way from pad item src to the goals; whether found, into
-// w; via_out as via_hinted gives it.  Each step taken counts against
-// the budget.
-static int search(struct lat *a, size_t src, int via_out, struct way *w)
+// Seeds h with the stubs out of pad s, the source of the search, at
+// their cells: their cost into g and their way into how.
+static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
+		  struct heap *h)
 {
 	struct pnr *p = a->p;
-	struct pcb_spot s = pcb_spot_of(&p->cu, src);
+	struct pcb_spot s = *sp;
 	size_t LC = a->W * a->H;
-	struct heap h = { NULL, 0, 0 };
 	int ways = pad_ways(&s, a->w);
 	long mx = a->ax;
 	long my = a->ay;
-	size_t found = SIZE_MAX;
-	long limit = a->N * 4 < 30000000 ? (long)(a->N * 4) + 100000 : 30000000;
 
-	for (size_t k = 0; k < a->N; k++) {
-		a->g[k] = INFINITY;
-		a->how[k] = HOW_NONE;
-	}
-	// The stubs out of the pad.
 	for (int d = 0; d < NDIR; d += 2) {
 		long len = stub_len(&s, d, a->w);
 
@@ -2198,9 +2191,134 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			a->g[k] = (float)((double)len * UM * layer_cost(a, m));
 			a->how[k] =
 				(uint8_t)(HOW_STUB | d | (via_out ? 16 : 0));
-			push(&h, a->g[k] + h_of(a, k % LC), k);
+			push(h, a->g[k] + h_of(a, k % LC), k);
 		}
 	}
+}
+
+// The distance in mm from cell k to (x, y), octile.
+static float cell_dist(const struct lat *a, size_t k, double x, double y)
+{
+	double dx = fabs(cx(a, k % a->W) - x);
+	double dy = fabs(cy(a, k / a->W) - y);
+
+	return (float)(fmax(dx, dy) + ((M_SQRT2 - 1) * fmin(dx, dy)));
+}
+
+// The goal cells a way from pad s, the source, may reach: those whose
+// cells joined by steps to a free neighbour on a layer and by vias, each
+// on a layer the search may take there or a stub's, which hold every
+// way's cells, take in a stub or more than LIVE_MOST cells.  Each is
+// worked out nearest the source first, to meet a stub soon.
+static size_t goals_live(struct lat *a, const struct pcb_spot *s, int via_out)
+{
+	enum { NOW = 1, STUB, LIVE, DEAD };
+	size_t LC = a->W * a->H;
+	uint8_t *in = pcb_alloc(a->N + 1);
+	struct heap st = { NULL, 0, 0 };
+	size_t *got = NULL;
+	size_t live = 0;
+	struct heap h = { NULL, 0, 0 };
+
+	stubs(a, s, via_out, &h);
+	for (size_t q = 0; q < h.n; q++) {
+		in[h.v[q].s] = STUB;
+	}
+	for (size_t z = 0; z < a->N; z++) {
+		size_t ngot = 0;
+		int ok = 0;
+
+		if (!a->goal[z] || in[z] == LIVE || in[z] == DEAD) {
+			live += a->goal[z] && in[z] == LIVE;
+			continue;
+		}
+		ok = in[z] == STUB;
+		st.n = 0;
+		push(&st, 0, z);
+		got = pcb_grow(got, ngot, sizeof *got);
+		got[ngot++] = z;
+		in[z] = NOW;
+		while (st.n && !ok) {
+			size_t c = pop(&st).s;
+			size_t m = c / LC;
+			size_t k = c % LC;
+			long i = (long)(k % a->W);
+			long j = (long)(k / a->W);
+
+			for (int d = 0; d <= NDIR && !ok; d++) {
+				for (size_t l = 0;
+				     l < (d < NDIR ? 1 : a->L) && !ok; l++) {
+					size_t e = 0;
+
+					if (d < NDIR &&
+					    (i + DX[d] < 0 || j + DY[d] < 0 ||
+					     i + DX[d] >= (long)a->W ||
+					     j + DY[d] >= (long)a->H)) {
+						continue;
+					}
+					e = d < NDIR ?
+						    (m * LC) +
+							    ((size_t)(j +
+								      DY[d]) *
+							     a->W) +
+							    (size_t)(i +
+								     DX[d]) :
+						    (l * LC) + k;
+					if (in[e] == NOW || in[e] == DEAD ||
+					    (d == NDIR &&
+					     (l == m || !via_fits(a, k))) ||
+					    blocked(a, e / LC, e % LC) ||
+					    (in[e] != STUB &&
+					     !layer_ok(a, e / LC, e % LC, s->x,
+						       s->y))) {
+						continue;
+					}
+					if (in[e] == STUB || in[e] == LIVE ||
+					    ngot >= LIVE_MOST) {
+						ok = 1;
+						break;
+					}
+					in[e] = NOW;
+					push(&st,
+					     cell_dist(a, e % LC, s->x, s->y),
+					     e);
+					got = pcb_grow(got, ngot, sizeof *got);
+					got[ngot++] = e;
+				}
+			}
+		}
+		for (size_t q = 0; q < ngot; q++) {
+			in[got[q]] = ok ? LIVE : DEAD;
+		}
+		// z; the goals after it among its cells count in turn.
+		live += ok ? 1 : 0;
+	}
+	free(h.v);
+	free(st.v);
+	free(got);
+	free(in);
+	return live;
+}
+
+// Searches the way from pad item src to the goals; whether found, into
+// w; via_out as via_hinted gives it.  Each step taken counts against
+// the budget.
+static int search(struct lat *a, size_t src, int via_out, struct way *w)
+{
+	struct pnr *p = a->p;
+	struct pcb_spot s = pcb_spot_of(&p->cu, src);
+	size_t LC = a->W * a->H;
+	struct heap h = { NULL, 0, 0 };
+	long mx = a->ax;
+	long my = a->ay;
+	size_t found = SIZE_MAX;
+	long limit = a->N * 4 < 30000000 ? (long)(a->N * 4) + 100000 : 30000000;
+
+	for (size_t k = 0; k < a->N; k++) {
+		a->g[k] = INFINITY;
+		a->how[k] = HOW_NONE;
+	}
+	stubs(a, &s, via_out, &h);
 	corridor(a, mx, my, s.layer);
 	while (h.n && found == SIZE_MAX) {
 		struct node nd = pop(&h);
@@ -2758,10 +2876,14 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				 sizeof *a.dt);
 		a.g = pcb_alloc((a.N + 1) * sizeof *a.g);
 		goals(&a);
-		for (size_t z = 0; z < a.N; z++) {
+		distances(&a);
+		// With pours the search ends only when it runs out.
+		for (size_t z = 0; a.npours && z < a.N; z++) {
 			a.live += a.goal[z] != 0;
 		}
-		distances(&a);
+		if (!a.npours) {
+			a.live = goals_live(&a, &s, via_out);
+		}
 		for (int k = 0; k < TRIES && !ok; k++) {
 			struct way w = { NULL, NULL, NULL, 0, 0 };
 			int r = search(&a, src, via_out, &w);
