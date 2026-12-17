@@ -2931,14 +2931,62 @@ static void fiducials(struct check *ck)
 	}
 }
 
+// Whether word w (lower case) is of filling, plugging or capping:
+// fill, plug or cap, then nothing or an ending (filled, capping).
+static int closing(const char *w)
+{
+	static const char *const stem[] = { "fill", "plug", "cap" };
+	static const char *const end[] = { "",	  "s",	  "ed",	 "ing",
+					   "ped", "ping", "ged", "ging" };
+
+	for (size_t i = 0; i < sizeof stem / sizeof stem[0]; i++) {
+		size_t n = strlen(stem[i]);
+
+		for (size_t k = 0;
+		     !strncmp(w, stem[i], n) && k < sizeof end / sizeof end[0];
+		     k++) {
+			if (!strcmp(w + n, end[k])) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
 // Whether the board's fab Vias says the vias are filled, plugged or
-// capped (pcb(5)).
+// capped (pcb(5)): a word of closing, with no not or no before it in
+// its clause (up to a comma, semicolon or period); unfilled and the
+// like are not closing.
 static int vias_closed(const struct pcb *b)
 {
 	const char *t = b->fab[FAB_VIAS];
+	int neg = 0; // A not or no before, in the clause.
 
-	return t &&
-	       (strstr(t, "fill") || strstr(t, "plug") || strstr(t, "cap"));
+	while (t && *t) {
+		char w[NAME_LEN];
+		size_t n = 0;
+
+		if (strchr(",;.", *t)) {
+			neg = 0;
+		}
+		if (!isalpha((unsigned char)*t)) {
+			t++;
+			continue;
+		}
+		while (isalpha((unsigned char)*t)) {
+			if (n + 1 < sizeof w) {
+				w[n++] = (char)tolower((unsigned char)*t);
+			}
+			t++;
+		}
+		w[n] = 0;
+		if (!strcmp(w, "not") || !strcmp(w, "no")) {
+			neg = 1;
+		} else if (closing(w) && !neg) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
 // Whether hole k of part p takes a lead: a plated hole, but a via of
