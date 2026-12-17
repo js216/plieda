@@ -56,6 +56,7 @@
 // the view and scale, and a scale bar, unless the template has $Scale;
 // each page is bookmarked by its layer.
 
+#include "pcbsheet.h"
 #include "stroke.h"
 #include "util.h"
 #include "version.h"
@@ -92,16 +93,12 @@
 #define LETTER_H 612.0
 #define PAGE_EDGE 36.0 // and the margins of both its sides.
 #define GROW_SHARE 5.0 // The window of -p: the parts grown by a fifth.
-#define MM_PT (72.0 / 25.4) // A millimetre of a board, in points.
-#define CAPTION_H 24.0 // The band atop the room of a board's page,
-#define CAPTION_PT 9.0 // the capitals of the layer's name in it,
+#define CAPTION_PT 9.0 // The capitals of the layer's name in the caption,
 #define NOTE_PT 4.536 // and of the note after it, in points.
 #define BAR_MM 10.0 // The scale bar, in mm,
 #define BAR_LW 0.5 // its width and its ticks' height, in points.
 #define TICK_PT 3.0
-#define SHEET_LW 0.5 // The lines of a sheet template, in points.
 #define PAPER_LIGHT 0.5 // The brightest color of a layer on paper.
-#define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
 #define RGB_MAX 255.0 // A component of a color, at full.
 #define HELV_CAP 0.718 // The capital height of Helvetica, by its size.
 #define FAULT_RING 6.0 // A fault's ring, its radius, in points of the
@@ -326,91 +323,16 @@ static void page_mark(const char *path, int k)
 	free(buf);
 }
 
-// Grows e by the box of the strokes of the text t of a text record
-// (size, angle, align, x, y), its pen counted.
-static void text_extent(const double v[5], int align, const char *t,
-			double e[4])
-{
-	double h = fabs(v[0]);
-	double w = stroke_width(t, h);
-	double pen = STROKE_PEN * h / 2;
-	double x0 = (align == 1 ? -w / 2 : align == 2 ? -w : 0) - pen;
-	const double c[4] = { x0, -stroke_descent(t, h) - pen,
-			      x0 + w + (2 * pen), h + pen };
-	double a = v[1] * PI / HALF_TURN;
-
-	for (int k = 0; k < 4; k++) {
-		double x = c[(k & 1) * 2] * (v[0] < 0 ? -1 : 1);
-		double y = c[(k & 2) ? 3 : 1];
-		double px = v[3] + (x * cos(a)) - (y * sin(a));
-		double py = v[4] + (x * sin(a)) + (y * cos(a));
-
-		e[0] = fmin(e[0], px);
-		e[1] = fmin(e[1], py);
-		e[2] = fmax(e[2], px);
-		e[3] = fmax(e[3], py);
-	}
-}
-
-// Grows e by the extent of a file: of its drawing records alone, each
-// line by its half width and each disk by its radius; with texts, its
-// texts' strokes too.
+// Grows e by the extent of the file at path (pcb_extent).
 static void extent_of(const char *path, double e[4], int texts)
 {
 	FILE *f = fopen(path, "r");
-	char *buf = malloc(LINE);
 
-	if (!f || !buf) {
+	if (!f) {
 		fail(path, "cannot read");
 	}
-	while (fgets(buf, LINE, f)) {
-		char *s = buf + strlen("line ");
-		char *end = NULL;
-		const char *r = buf;
-		double v[3];
-		double h = 0;
-		int k = 0;
-
-		double tv[TEXT_FIELDS];
-		int align = 0;
-		int at = 0;
-
-		if (texts &&
-		    scan(&r, "text %lf %lf %d %lf %lf %n", &tv[0], &tv[1],
-			 &align, &tv[3], &tv[4], &at) == TEXT_FIELDS &&
-		    at > 0) {
-			buf[strcspn(buf, "\r\n")] = 0;
-			text_extent(tv, align, buf + at, e);
-			continue;
-		}
-		r = buf;
-		if (scan(&r, "disk %lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
-			e[0] = fmin(e[0], v[0] - v[2]);
-			e[1] = fmin(e[1], v[1] - v[2]);
-			e[2] = fmax(e[2], v[0] + v[2]);
-			e[3] = fmax(e[3], v[1] + v[2]);
-			continue;
-		}
-		if (!starts(buf, "line ") && !starts(buf, "poly ")) {
-			continue;
-		}
-		if (buf[0] == 'l') {
-			h = strtod(s, &end) / 2;
-			s = end;
-		}
-		for (;; k++) {
-			double x = strtod(s, &end);
-
-			if (end == s) {
-				break;
-			}
-			e[k % 2] = fmin(e[k % 2], x - h);
-			e[(k % 2) + 2] = fmax(e[(k % 2) + 2], x + h);
-			s = end;
-		}
-	}
+	pcb_extent(f, e, texts);
 	(void)fclose(f);
-	free(buf);
 }
 
 // Grows e by the extent of a file, its drawing records alone.
@@ -1422,67 +1344,15 @@ struct sheet_file {
 	const char *fields;
 };
 
-// A page of a board: its paper, the room of the template, the records
-// of its template and whether it fills $Scale (then no caption), the
-// files of the outline and the holes, and the number of pages; and as
-// every page draws the board: in what room, at what enlargement and
-// its ratio, and whether turned a quarter counterclockwise.
+// A page of a board: its template, the files of the outline and the
+// holes, and the number of pages; and how every page draws the board
+// (pcbsheet.h).
 struct board_page {
-	double paper[2], room[4];
-	char **rec;
-	size_t nrec;
-	int own_scale;
+	struct pcb_sheet sh;
 	struct sheet_file *edge, *drill;
 	size_t nedge, ndrill, npages;
-	double drawn[4], grow;
-	char ratio[FIELD_LEN];
-	int turned;
+	struct pcb_fit fit;
 };
-
-// Reads the sheet template: its paper, room, and line, poly, text and
-// logo records.
-static void read_sheet(const char *path, struct board_page *bp)
-{
-	FILE *f = fopen(path, "r");
-	char *buf = NULL;
-	size_t cap = 0;
-
-	if (!f) {
-		fail(path, "cannot read");
-	}
-	bp->paper[0] = bp->paper[1] = 0;
-	bp->room[0] = bp->room[2] = 0;
-	while (get_line(&buf, &cap, f) > 0) {
-		const char *r = buf;
-
-		buf[strcspn(buf, "\n")] = 0;
-		if (scan(&r, "paper %lf %lf", &bp->paper[0], &bp->paper[1]) ==
-		    2) {
-			continue;
-		}
-		r = buf;
-		if (scan(&r, "room %lf %lf %lf %lf", &bp->room[0], &bp->room[1],
-			 &bp->room[2], &bp->room[3]) == 4) {
-			continue;
-		}
-		if (starts(buf, "line ") || starts(buf, "poly ") ||
-		    starts(buf, "text ") || starts(buf, "logo ")) {
-			add_arg(&bp->rec, &bp->nrec, xstrdup(buf));
-		}
-		if (starts(buf, "text ")) {
-			size_t n = strlen(buf);
-
-			bp->own_scale |=
-				n >= strlen(" $Scale") &&
-				!strcmp(buf + n - strlen(" $Scale"), " $Scale");
-		}
-	}
-	(void)fclose(f);
-	free(buf);
-	if (!(bp->paper[0] > 0) || !(bp->room[2] > bp->room[0])) {
-		fail(path, "no paper or room");
-	}
-}
 
 // The value of the field NAME of -f, the last given; else dflt.
 static const char *field_of(const struct opts *o, const char *name,
@@ -1498,202 +1368,83 @@ static const char *field_of(const struct opts *o, const char *name,
 	return dflt;
 }
 
-// The value of the field NAME of a page, the last of its fields (NAME=
-// VALUE, colon apart) that gives it, into v; else of -f, else dflt.
-static const char *page_field(const char *fields, const struct opts *o,
-			      const char *name, const char *dflt, char *v,
-			      size_t size)
+// Draws a record of a template filled (pcb_sheet_fill): a line, a
+// poly, clear and dark between a poly and its holes, a text.
+static void sheet_record(const char *rec)
 {
-	size_t n = strlen(name);
-	const char *found = NULL;
-	size_t len = 0;
+	const char *r = rec;
+	double v[TEXT_FIELDS];
+	int align = 0;
+	int at = 0;
 
-	for (const char *f = fields; f; f = strchr(f, ':')) {
-		f += *f == ':';
-		if (!strncmp(f, name, n) && f[n] == '=') {
-			found = f + n + 1;
-			len = strcspn(found, ":");
-		}
-	}
-	if (!found) {
-		return field_of(o, name, dflt);
-	}
-	copy_prefix(v, size, found, len);
-	return v;
-}
-
-// Draws a poly record of a sheet from s, after its word: its first ring
-// filled, each ring after a hole painted white, the paper showing
-// through.
-static void sheet_poly(const char *s)
-{
-	int holes = 0;
-
-	for (;;) {
-		printf("newpath");
-		s = put_points(s);
-		printf(" closepath fill\n");
-		s += strspn(s, " \t");
-		if (!starts(s, "hole")) {
-			break;
-		}
-		s += strlen("hole");
-		if (!holes++) {
-			printf("1 setgray\n");
-		}
-	}
-	if (holes) {
-		printf("0 setgray\n");
-	}
-}
-
-// Draws the 10 mm scale bar of a text $Bar at (x, y), turned a
-// degrees, flush as align, its ticks size high, at the scale.
-static void put_bar(double size, double a, int align, struct pt at,
-		    double scale)
-{
-	double bar = BAR_MM * scale;
-
-	printf("gsave %.3f %.3f translate %.3f rotate %.2f setlinewidth "
-	       "newpath %.3f %.3f moveto 0 %.3f rlineto %.3f 0 rlineto "
-	       "0 %.3f rlineto stroke grestore\n",
-	       at.x, at.y, a, BAR_LW, -bar * align / 2, size, -size, bar, size);
-}
-
-// Draws a line or poly record of a sheet or its logo.
-static void sheet_shape(const char *rec)
-{
 	if (starts(rec, "line ")) {
-		printf("%.2f setlinewidth newpath", SHEET_LW);
-		put_points(rec + strlen("line "));
+		char *end = NULL;
+		double w = strtod(rec + strlen("line "), &end);
+
+		printf("%.2f setlinewidth newpath", w);
+		put_points(end);
 		printf(" stroke\n");
 	} else if (starts(rec, "poly ")) {
-		sheet_poly(rec + strlen("poly"));
+		printf("newpath");
+		put_points(rec + strlen("poly"));
+		printf(" closepath fill\n");
+	} else if (!strcmp(rec, "clear")) {
+		printf("1 setgray\n");
+	} else if (!strcmp(rec, "dark")) {
+		printf("0 setgray\n");
+	} else if (scan(&r, "text %lf %lf %d %lf %lf %n", &v[0], &v[1], &align,
+			&v[2], &v[3], &at) == TEXT_FIELDS &&
+		   at > 0) {
+		strokes(rec + at, v[0], v[1], align, v[2], v[3]);
 	}
 }
 
-// Draws the logo the field Logo names, from sheets/ of the first -L
-// library that has it, into the slot of the logo record rec; nothing if
-// the field is empty.
-static void put_logo(const struct opts *o, const char *fields, const char *rec)
-{
-	char own[NAME_LEN];
-	const char *v = page_field(fields, o, "Logo", "", own, sizeof own);
-	const char *r = rec;
-	double slot[4];
-	char **lr = NULL;
-	size_t n = 0;
-	size_t i = 0;
-
-	if (!*v) {
-		return;
-	}
-	if (scan(&r, "logo %lf %lf %lf %lf", &slot[0], &slot[1], &slot[2],
-		 &slot[3]) != 4 ||
-	    !(slot[2] > slot[0]) || !(slot[3] > slot[1])) {
-		fail(o->sheet, "a logo record is logo X0 Y0 X1 Y1");
-	}
-	for (; i < o->nlib; i++) {
-		char path[PATH_LEN];
-		FILE *f = NULL;
-
-		if (snprintf(path, sizeof path, "%s/sheets/%s.logo", o->lib[i],
-			     v) >= (int)sizeof path) {
-			fail(v, "logo name too long");
-		}
-		f = fopen(path, "r");
-		if (f) {
-			(void)fclose(f);
-			lr = logo_place(path, slot, &n);
-			break;
-		}
-	}
-	if (i == o->nlib) {
-		fail(v, "no such logo in the libraries");
-	}
-	for (i = 0; i < n; i++) {
-		sheet_shape(lr[i]);
-		free(lr[i]);
-	}
-	free((void *)lr);
-}
-
-// What a page of a board's fills its template with: its number and the
-// fields of its file.
-struct page_fill {
-	int pg;
-	const struct sheet_file *sf;
-};
-
-// Draws the template of a page, its fields filled.
+// Draws the template of page pg of file sf, its fields filled.
 static void put_sheet(const struct board_page *bp, const struct opts *o,
-		      const struct page_fill *pf)
+		      const struct sheet_file *sf, int pg)
 {
 	char page[FIELD_LEN];
 	char pages[FIELD_LEN];
-	char own[NAME_LEN];
-	const char *file = pf->sf->path;
-	const char *base = strrchr(file, '/');
+	char why[PCB_WHY_LEN];
+	const char *base = strrchr(sf->path, '/');
+	struct pcb_fields fl = { .own = sf->fields,
+				 .field = o->field,
+				 .nfield = o->nfield,
+				 .lib = o->lib,
+				 .nlib = o->nlib,
+				 .page = page,
+				 .pages = pages,
+				 .file = base ? base + 1 : sf->path };
+	char **rec = NULL;
+	size_t n = 0;
 
-	(void)snprintf(page, sizeof page, "%d", pf->pg);
+	(void)snprintf(page, sizeof page, "%d", pg);
 	(void)snprintf(pages, sizeof pages, "%zu", bp->npages);
-	printf("0 setgray\n");
-	for (size_t i = 0; i < bp->nrec; i++) {
-		char *rec = bp->rec[i];
-		const char *r = rec;
-		double v[4];
-		int align = 0;
-		int at = 0;
-
-		if (starts(rec, "line ") || starts(rec, "poly ")) {
-			sheet_shape(rec);
-		} else if (starts(rec, "logo ")) {
-			put_logo(o, pf->sf->fields, rec);
-		} else if (scan(&r, "text %lf %lf %d %lf %lf %n", &v[0], &v[1],
-				&align, &v[2], &v[3], &at) == TEXT_FIELDS &&
-			   at > 0) {
-			const char *t = rec + at;
-			const char *dflt = "";
-
-			if (!strcmp(t, "$Bar")) {
-				put_bar(v[0], v[1], align,
-					(struct pt){ v[2], v[3] },
-					MM_PT * bp->grow);
-				continue;
-			}
-			if (!strcmp(t, "$Page")) {
-				dflt = page;
-			} else if (!strcmp(t, "$Pages")) {
-				dflt = pages;
-			} else if (!strcmp(t, "$Scale")) {
-				dflt = bp->ratio;
-			} else if (!strcmp(t, "$Turn")) {
-				dflt = bp->turned ? "90" : "0";
-			} else if (!strcmp(t, "$File")) {
-				dflt = base ? base + 1 : file;
-			}
-			if (*t == '$') {
-				t = page_field(pf->sf->fields, o, t + 1, dflt,
-					       own, sizeof own);
-			}
-			if (*t) {
-				strokes(t, v[0], v[1], align, v[2], v[3]);
-			}
-		}
+	*why = 0;
+	rec = pcb_sheet_fill(&bp->sh, &bp->fit, &fl, &n, why);
+	if (!rec && *why) {
+		fail(o->sheet, why);
 	}
+	printf("0 setgray\n");
+	for (size_t i = 0; i < n; i++) {
+		sheet_record(rec[i]);
+		free(rec[i]);
+	}
+	free((void *)rec);
 }
 
 // Writes the caption atop the room: the layer's name in its color, the
 // note of the view and scale, and a scale bar at the right.
 static void caption(const struct board_page *bp, const struct sheet_file *sf)
 {
-	double x = bp->room[0];
-	double y = bp->room[3] - CAPTION_PT;
-	double bar = BAR_MM * MM_PT * bp->grow;
+	double x = bp->sh.room[0];
+	double y = bp->sh.room[3] - CAPTION_PT;
+	double bar = BAR_MM * PCB_MM_PT * bp->fit.grow;
 	char note[NAME_LEN];
 
 	(void)snprintf(note, sizeof note, "seen from the top, %sscale %s",
-		       bp->turned ? "turned 90 degrees, " : "", bp->ratio);
+		       bp->fit.turned ? "turned 90 degrees, " : "",
+		       bp->fit.ratio);
 	printf("%.3f %.3f %.3f setrgbcolor\n", sf->rgb[0], sf->rgb[1],
 	       sf->rgb[2]);
 	strokes(sf->layer, CAPTION_PT, 0, 0, x, y);
@@ -1702,8 +1453,9 @@ static void caption(const struct board_page *bp, const struct sheet_file *sf)
 		x + stroke_width(sf->layer, CAPTION_PT) + CAPTION_PT, y);
 	printf("%.2f setlinewidth newpath %.3f %.3f moveto 0 %.3f rlineto "
 	       "%.3f 0 rlineto 0 %.3f rlineto stroke\n",
-	       BAR_LW, bp->room[2] - bar, y + TICK_PT, -TICK_PT, bar, TICK_PT);
-	strokes("10 mm", NOTE_PT, 0, 2, bp->room[2] - bar - NOTE_PT, y);
+	       BAR_LW, bp->sh.room[2] - bar, y + TICK_PT, -TICK_PT, bar,
+	       TICK_PT);
+	strokes("10 mm", NOTE_PT, 0, 2, bp->sh.room[2] - bar - NOTE_PT, y);
 }
 
 // Whether a layer is of copper.
@@ -1726,60 +1478,28 @@ static void draw_set(const struct sheet_file *fs, size_t n, int paper)
 	}
 }
 
-// The enlargement at which w by h mm fits the room: the largest whole
-// one, else the reduction that fits, rounded up to a tenth.
-static double fit(double w, double h, const double room[4])
-{
-	double need = fmax(w * MM_PT / (room[2] - room[0]),
-			   h * MM_PT / (room[3] - room[1]));
-
-	return need > 1 ? REDUCE_STEP / ceil(need * REDUCE_STEP) :
-			  floor(1 / need);
-}
-
-// Fits the window of the board to the room below the caption, turned a
-// quarter if that enlarges it (or as -t and -u have it), for every page.
-static void fit_board(struct board_page *bp, const struct opts *o)
-{
-	double w = o->win[2] - o->win[0];
-	double h = o->win[3] - o->win[1];
-	double grow = NAN;
-
-	memcpy(bp->drawn, bp->room, sizeof bp->drawn);
-	bp->drawn[3] -= bp->own_scale ? 0 : CAPTION_H;
-	grow = fit(w, h, bp->drawn);
-	bp->grow = fit(h, w, bp->drawn);
-	bp->turned = o->turn > 0 || (!o->turn && bp->grow > grow);
-	if (!bp->turned) {
-		bp->grow = grow;
-	}
-	(void)snprintf(bp->ratio, sizeof bp->ratio,
-		       bp->grow < 1 ? "1:%g" : "%g:1",
-		       bp->grow < 1 ? 1 / bp->grow : bp->grow);
-}
-
 // Draws page pg of a board: the template, the caption, and in the room
 // below it the layer's file, the holes on copper and the outline.
 static void board_page(const struct board_page *bp, const struct opts *o,
 		       const struct sheet_file *sf, int pg)
 {
-	const double *room = bp->drawn;
-	struct page_fill pf = { pg, sf };
+	const double *room = bp->fit.drawn;
+	const double *win = bp->fit.win;
 
 	printf("%%%%Page: %d %d\n", pg, pg);
-	printf("<< /PageSize [ %.0f %.0f ] >> setpagedevice\n", bp->paper[0],
-	       bp->paper[1]);
+	printf("<< /PageSize [ %.0f %.0f ] >> setpagedevice\n", bp->sh.paper[0],
+	       bp->sh.paper[1]);
 	printf("1 setlinecap 1 setlinejoin\n");
-	put_sheet(bp, o, &pf);
-	if (!bp->own_scale) {
+	put_sheet(bp, o, sf, pg);
+	if (!bp->sh.own_scale) {
 		caption(bp, sf);
 	}
 	printf("gsave newpath %.3f %.3f %.3f %.3f rectclip\n", room[0], room[1],
 	       room[2] - room[0], room[3] - room[1]);
 	printf("%.4f %.4f translate %.6f dup scale%s %.4f %.4f translate\n",
 	       (room[0] + room[2]) / 2, (room[1] + room[3]) / 2,
-	       MM_PT * bp->grow, bp->turned ? " 90 rotate" : "",
-	       -(o->win[0] + o->win[2]) / 2, -(o->win[1] + o->win[3]) / 2);
+	       PCB_MM_PT * bp->fit.grow, bp->fit.turned ? " 90 rotate" : "",
+	       -(win[0] + win[2]) / 2, -(win[1] + win[3]) / 2);
 	draw_set(sf, 1, 1);
 	if (copper(sf->layer)) {
 		draw_set(bp->drill, bp->ndrill, 0);
@@ -1791,22 +1511,24 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 // Draws a board's layers a page each (-b).
 static void board_pages(int argc, char **argv, struct opts *o)
 {
-	struct board_page bp = {
-		.paper = { LETTER_W, LETTER_H },
-		.room = { PAGE_EDGE, PAGE_EDGE, LETTER_W - PAGE_EDGE,
-			  LETTER_H - PAGE_EDGE },
-	};
+	struct board_page bp;
 	struct sheet_file *pages = calloc((size_t)argc, sizeof *pages);
 	const char *title = field_of(o, "Title", NULL);
 	size_t np = 0;
 
+	memset(&bp, 0, sizeof bp);
+	pcb_sheet_letter(&bp.sh);
 	bp.edge = calloc((size_t)argc, sizeof *bp.edge);
 	bp.drill = calloc((size_t)argc, sizeof *bp.drill);
 	if (!pages || !bp.edge || !bp.drill) {
 		fail("vecps", "out of memory");
 	}
 	if (o->sheet) {
-		read_sheet(o->sheet, &bp);
+		const char *why = pcb_sheet_read(o->sheet, &bp.sh);
+
+		if (why) {
+			fail(o->sheet, why);
+		}
 	}
 	if (!o->have) {
 		o->win[0] = o->win[1] = NONE_YET;
@@ -1842,11 +1564,11 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		fail("vecps", "no layer to draw a page of");
 	}
 	bp.npages = np;
-	fit_board(&bp, o);
+	pcb_sheet_fit(&bp.sh, o->win, o->turn, &bp.fit);
 	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
 	       "%%%%EndComments\n",
-	       CREATOR, bp.paper[0], bp.paper[1], np);
+	       CREATOR, bp.sh.paper[0], bp.sh.paper[1], np);
 	prolog();
 	printf("[ /Creator (%s)", CREATOR);
 	if (title) {
@@ -1862,22 +1584,18 @@ static void board_pages(int argc, char **argv, struct opts *o)
 	for (size_t i = 0; i < np; i++) {
 		if (!o->have && !strcmp(pages[i].layer, DRAWING)) {
 			struct board_page own = bp;
-			struct opts ow = *o;
+			double win[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					  -NONE_YET };
 
-			ow.win[0] = ow.win[1] = NONE_YET;
-			ow.win[2] = ow.win[3] = -NONE_YET;
-			extent_of(pages[i].path, ow.win, 1);
-			fit_board(&own, &ow);
-			board_page(&own, &ow, &pages[i], (int)i + 1);
+			extent_of(pages[i].path, win, 1);
+			pcb_sheet_fit(&own.sh, win, o->turn, &own.fit);
+			board_page(&own, o, &pages[i], (int)i + 1);
 		} else {
 			board_page(&bp, o, &pages[i], (int)i + 1);
 		}
 	}
 	printf("%%%%EOF\n");
-	for (size_t i = 0; i < bp.nrec; i++) {
-		free(bp.rec[i]);
-	}
-	free((void *)bp.rec);
+	pcb_sheet_free(&bp.sh);
 	free(bp.edge);
 	free(bp.drill);
 	free(pages);
