@@ -1621,6 +1621,126 @@ static void check_dielectric(const struct check *ck, const struct part *q)
 	printf("%s: %s\n", ck->file, msg);
 }
 
+// Whether part q has a pin on a net that holds a pin of another part.
+static int joins_another(const struct check *ck, const struct part *q)
+{
+	for (size_t i = 0; i < ck->npins; i++) {
+		const struct pin *p = &ck->pins[i];
+
+		if (!p->net || strcmp(p->ref, q->ref) != 0) {
+			continue;
+		}
+		for (size_t j = 0; j < ck->npins; j++) {
+			if (ck->pins[j].net && ck->pins[j].at == p->at &&
+			    strcmp(ck->pins[j].ref, q->ref) != 0) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Warns of each fitted part (not dnp yes) with pins, none of them on a
+// net that reaches another part.
+static void check_stray(const struct check *ck)
+{
+	char msg[MSG_LEN];
+
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+		int pins = 0;
+
+		for (size_t j = 0; !pins && j < ck->npins; j++) {
+			pins = !strcmp(ck->pins[j].ref, q->ref);
+		}
+		if (pins && !q->dnp && !joins_another(ck, q)) {
+			xsnprintf(msg,
+				  "%.400s is fitted, and no pin of it reaches "
+				  "another part",
+				  q->ref);
+			caution(ck, msg);
+		}
+	}
+}
+
+// Warns of each net of class power or power.NAME, named by a label or
+// flag (not by a pin), but a ground (its name holding GND), with no
+// volt record.
+static void check_volt_given(const struct check *ck)
+{
+	char *pinned = xmalloc(ck->nnets + 1);
+	char msg[MSG_LEN];
+	double v = 0;
+
+	auto_named(ck, pinned);
+	for (size_t t = 0; t < ck->nnets; t++) {
+		if (ck->power[t] && !pinned[t] && !strstr(ck->nets[t], "GND") &&
+		    !net_volts(ck, t, &v)) {
+			xsnprintf(msg, "power net %.1000s has no volt",
+				  ck->nets[t]);
+			caution(ck, msg);
+		}
+	}
+	free(pinned);
+}
+
+// Whether an mpn record of mpns names a part number: a first word with
+// a letter or digit, not none.
+static int numbered(const char *mpns)
+{
+	const char *m = mpns;
+
+	while (m && *m) {
+		size_t k = strcspn(m, " ");
+		const char *v = m + k + strspn(m + k, " ");
+		size_t n = strcspn(v, " ");
+
+		if (!strncmp(m, "mpn", k) && k == strlen("mpn") &&
+		    !(n == 4 && !strncmp(v, "none", 4))) {
+			for (size_t i = 0; i < n; i++) {
+				if (isalnum((unsigned char)v[i])) {
+					return 1;
+				}
+			}
+		}
+		m = v + n + strspn(v + n, " ");
+	}
+	return 0;
+}
+
+// Warns if no part is the bare board (of the symbol pcb), and of each
+// such part off the bill of materials or of no part number.
+static void check_bare_board(const struct check *ck)
+{
+	char msg[MSG_LEN];
+	int seen = 0;
+
+	for (size_t i = 0; i < ck->nparts; i++) {
+		const struct part *q = &ck->parts[i];
+
+		if (strcmp(q->type, "pcb") != 0) {
+			continue;
+		}
+		seen = 1;
+		if (!q->listed) {
+			xsnprintf(msg,
+				  "%.400s, the bare board, is off the bill of "
+				  "materials",
+				  q->ref);
+			caution(ck, msg);
+		} else if (!numbered(q->mpns)) {
+			xsnprintf(msg,
+				  "%.400s, the bare board, has no part number "
+				  "(mpn)",
+				  q->ref);
+			caution(ck, msg);
+		}
+	}
+	if (!seen) {
+		caution(ck, "no part is the bare board (symbol pcb)");
+	}
+}
+
 // Tells what the values and texts write otherwise than as they should.
 static void check_texts(const struct check *ck)
 {
@@ -1664,6 +1784,9 @@ int main(int argc, char **argv)
 	check_ratings(&ck);
 	check_names(&ck);
 	check_texts(&ck);
+	check_stray(&ck);
+	check_volt_given(&ck);
+	check_bare_board(&ck);
 	note_untested(&ck);
 	for (size_t i = 0; i < ck.nparts; i++) {
 		free(ck.parts[i].ref);

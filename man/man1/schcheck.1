@@ -73,6 +73,14 @@ rule rpower or more, a capacitor of tantalum or electrolyte.
 .PP
 A net named by a pin (NAME.PIN, of a part with a pin on it) that
 reaches a pwrin pin is a warning, once a net.
+A net of class power or power.NAME, named by a label or flag, with no
+volt is a warning, but a ground (a net whose name holds GND).
+.SS Parts
+A part with pins, not dnp yes, none of whose pins is on a net with a
+pin of another part, is a warning.
+The bare board is a part of the symbol pcb: none is a warning, and so
+is one dnp yes or bom no, or with no mpn whose part number has a
+letter or digit and is not none.
 .SS Names
 Two nets named by labels or flags (not by a pin) are a warning if one
 name is the other with one edit: two neighbouring characters swapped,
@@ -158,6 +166,10 @@ sheet.nl: C401 has 15 V across it, not below capderate 0.5 of its rating, 25 V
 sheet.nl: C402 has no rating in volts (field rating)
 sheet.nl: warning: net ch1.amp.c.1 is named by a pin, and reaches power input U401.7
 sheet.nl: warning: nets DCKLP and DCLKP are one edit apart
+sheet.nl: warning: power net +5V has no volt
+sheet.nl: warning: R405 is fitted, and no pin of it reaches another part
+sheet.nl: warning: no part is the bare board (symbol pcb)
+sheet.nl: warning: PCB401, the bare board, has no part number (mpn)
 sheet.nl: warning: C403 value 0.01uF: write 10nF
 sheet.nl: warning: R402 value 4K7: write 4.7K
 sheet.nl: warning: R403 value 4.7k\(*W: write 4.7K
