@@ -446,8 +446,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		if (o->net == x->net && x->net >= 0) {
 			if (via && o->kind == PCB_PAD &&
 			    pcb_soldered(&b->part[o->part], o->pad) &&
-			    !(b->part[o->part].fp->pad[o->pad].hot &&
-			      pcb_disk_gap(o, x->ax, x->ay, 0) < PCB_TOUCH) &&
+			    !pcb_in_hot_pin(b, o, x->ax, x->ay) &&
 			    g < b->viagap + m) {
 				return 0;
 			}

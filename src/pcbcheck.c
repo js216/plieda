@@ -203,7 +203,8 @@ static const char *item_name(const struct check *ck, size_t i, char *buf)
 
 // Checks items a and c of one net against each other (pcb_pair has
 // joined them): a via keeps rule viagap from a soldered pad, but one
-// with its middle in a hot pad (pcbfp(5)), which is where it belongs.
+// with its middle in a hot pad (pcbfp(5)) of the pad's pin, which is
+// where it belongs.
 static void same_net(struct check *ck, size_t a, size_t c, double g,
 		     const double at[2])
 {
@@ -220,9 +221,8 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 	}
 	if (x->kind == PCB_VIA && y->kind == PCB_PAD &&
 	    pcb_soldered(&ck->b.part[y->part], y->pad) &&
-	    !(ck->b.part[y->part].fp->pad[y->pad].hot &&
-	      pcb_disk_gap(y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2, 0) <
-		      PCB_TOUCH) &&
+	    !pcb_in_hot_pin(&ck->b, y, (x->ax + x->bx) / 2,
+			    (x->ay + x->by) / 2) &&
 	    g < ck->b.viagap - SLACK) {
 		ck->with = y->line;
 		fault(ck, "viagap", x->line, at[0], at[1],

@@ -91,6 +91,10 @@ int pcb_in_poly(const double *xy, size_t n, double x, double y);
 void pcb_item_box(struct pcb_item *t);
 // The item of pad k of part q.
 struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k);
+// Whether (x, y) lies in a hot pad (pcbfp(5)) of the pin of pad item c:
+// c itself or another pad of that pin, as a paste window's big pad.
+int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
+		   double y);
 // The item of segment j (from point j - 1 to j) of track i.
 struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j);
 // The item of via i.

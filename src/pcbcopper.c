@@ -248,6 +248,27 @@ struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k)
 	return t;
 }
 
+int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
+		   double y)
+{
+	const struct fp *f = b->part[c->part].fp;
+
+	for (size_t k = 0; k < f->npad; k++) {
+		struct pcb_item h;
+
+		if (!f->pad[k].hot ||
+		    strcmp(f->pad[k].name, f->pad[c->pad].name) != 0) {
+			continue;
+		}
+		h = pcb_pad_item(b, c->part, k);
+		pcb_item_box(&h);
+		if (pcb_disk_gap(&h, x, y, 0) < PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j)
 {
 	const struct pcb_track *t = &b->track_[i];
