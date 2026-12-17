@@ -119,7 +119,9 @@ HISTCHECK = ! git rev-parse --git-dir >/dev/null 2>&1 || \
 
 # Each item of PliEDA's REVIEW.md reviewed, review(5): its latest
 # record in the board's review log neither fail nor older than the
-# board's sources.
+# board's sources, but an item tagged [auto: CHECK], which the checks
+# of fab cover. The check, during design, holds only a fail
+# or a bad record a fault; fab holds the whole.
 REVIEWLOG ?= notes/review.log
 REVCHECK = sh $(PLIEDA)/tools/review.sh $(1) $(PLIEDA)/REVIEW.md \
 	$(REVIEWLOG) $(SCH) $(BOARD) symbols tables footprints sheets
@@ -131,7 +133,7 @@ review-status: FORCE
 
 out/check: out/$(NAME).nl out/datasheets.done $(P)/schcheck FORCE
 	$(P)/schcheck out/$(NAME).nl && ($(NOTECHECK)) && ($(HISTCHECK)) && \
-	$(call REVCHECK) && touch $@
+	$(call REVCHECK,-c) && touch $@
 
 # git refuses a commit that breaks the status records.
 hooks:
@@ -176,15 +178,19 @@ pcbview: layers
 	    [ -f $$f.vec ] && echo $$f.vec; done)
 
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
-# schematic change, and only when the board's check passes; it is built
+# schematic change, and only when the board's checks and its whole
+# review pass; it is built
 # aside in out/fab and swapped in whole, the dated bills of materials of
 # builds ordered kept.
 fab: out/fab.done
 out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
-		out/datasheets.done \
+		out/datasheets.done $(PLIEDA)/REVIEW.md $(PLIEDA)/tools/review.sh \
+		$(P)/schcheck \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(NOTECHECK)
+	$(P)/schcheck out/$(NAME).nl
 	$(PCBCHECK)
+	$(call REVCHECK)
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev
 	touch $@

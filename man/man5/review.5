@@ -48,11 +48,24 @@ at the place it concerns, so that
 .B make notes
 fails until it is resolved.
 .PP
+An item whose text ends in
+.BI "[auto: " CHECK ]
+is one PliEDA's checks cover whole, CHECK naming them (a program and
+the kinds of its faults, as
+.BR "[auto: pcbcheck fiducial]" ;
+.B make
+and a target).
+A board need not record such an item; a record of it counts as any
+other.
+.PP
 .B make review
+and
+.B make fab
 .RI ( plieda-project (7))
-is a fault, by file and line, for each item of
+are a fault, by file and line, for each item of
 .I REVIEW.md
-with no record; each line that is neither a record, evidence of one
+with no record, but an item tagged auto;
+each line that is neither a record, evidence of one
 nor blank; each record with no evidence; each record of an item not in
 .IR REVIEW.md ;
 and each item whose latest record is
@@ -67,6 +80,10 @@ differ, in the working tree, from its board commit, or the repository
 does not have that commit.
 A board in no git repository is checked for no staleness, and a note
 says so.
+.B make check
+faults all but an item with no record and a stale one, which a note
+counts: a review must be whole and current for fabrication, not
+during design.
 .SH EXAMPLES
 .nf
 item 101 2026-12-17 board 3f2a91c plieda a896ee3 pass

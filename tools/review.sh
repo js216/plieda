@@ -3,24 +3,51 @@
 # review.sh -- Check a board's review log against REVIEW.md
 # Copyright (c) 2026 Jakob Kastelic
 #
-# usage: sh review.sh [-s] REVIEW LOG SOURCE...
+# usage: sh review.sh [-c | -s] REVIEW LOG SOURCE...
 # review(5) is the log's manual. A fault, by file and line, for each
-# item of REVIEW with no record in LOG, each record that is malformed
-# or has no evidence, and each item whose latest record is fail or
-# stale: the board's SOURCEs differ now from its board commit. With
+# item of REVIEW with no record in LOG (but an item tagged [auto: ...]),
+# each record that is malformed or has no
+# evidence, and each item whose latest record is fail or stale: the
+# board's SOURCEs differ now from its board commit. With -c, items
+# with no record and stale ones are a note, counted, not a fault. With
 # -s, a table of the items' latest records instead, no faults.
-usage="usage: sh review.sh [-s] REVIEW LOG SOURCE..."
+usage="usage: sh review.sh [-c | -s] REVIEW LOG SOURCE..."
 table=0
-[ "$1" = -s ] && { table=1; shift; }
+lax=0
+case $1 in
+-s) table=1; shift ;;
+-c) lax=1; shift ;;
+esac
 rev=${1:?$usage}
 log=${2:?$usage}
 shift 2
 [ -r "$rev" ] || { echo "$rev: cannot read the checklist" >&2; exit 1; }
 s=0
 tab=$(printf '\t')
+missing=0
+old=0
 
-# The items of the checklist: number, line.
-items=$(awk '/^[0-9]+\. / { sub(/\..*/, ""); print $0 "\t" FNR }' "$rev")
+# The items of the checklist: number, line, and what covers it, of an
+# item whose text ends in [auto: CHECK].
+items=$(awk '
+function flush() {
+	if (n != "")
+		print n "\t" line "\t" a
+	n = ""
+}
+/^[0-9]+\. / {
+	flush()
+	n = $0
+	sub(/\..*/, "", n)
+	line = FNR
+	a = ""
+}
+/^[ \t]*$/ { flush() }
+n != "" && match($0, /\[auto: [^]]*\][ \t]*$/) {
+	a = substr($0, RSTART + 7)
+	sub(/\][ \t]*$/, "", a)
+}
+END { flush() }' "$rev")
 
 # From the log: F and a fault, or R and the latest record of an item
 # (number, line, date, board commit, verdict).
@@ -100,13 +127,18 @@ stale() {
 
 [ "$table" = 0 ] || printf '%-6s %-8s %-10s %-12s %s\n' \
 	item verdict date board state
-while IFS=$tab read -r n rline; do
+while IFS=$tab read -r n rline a; do
 	[ -n "$n" ] || continue
 	r=$(printf '%s\n' "$parsed" | awk -F '\t' -v n="$n" \
 		'$1 == "R" && $2 == n { print; exit }')
 	if [ -z "$r" ]; then
-		if [ "$table" = 1 ]; then
+		if [ -n "$a" ]; then
+			[ "$table" = 0 ] || printf '%-6s %-8s %-10s %-12s %s\n' \
+				"$n" - - - "auto ($a)"
+		elif [ "$table" = 1 ]; then
 			printf '%-6s %-8s %-10s %-12s %s\n' "$n" - - - missing
+		elif [ "$lax" = 1 ]; then
+			missing=$((missing + 1))
 		else
 			echo "$rev:$rline: item $n has no record in $log"
 			s=1
@@ -133,13 +165,14 @@ EOF
 		echo "$log:$line: item $n failed (the latest record)"
 		s=1
 	fi
-	case $st in
-	yes)
+	case $lax$st in
+	1yes | 1unknown) old=$((old + 1)) ;;
+	0yes)
 		echo "$log:$line: item $n is stale: the board's sources" \
 			"changed since $commit"
 		s=1
 		;;
-	unknown)
+	0unknown)
 		echo "$log:$line: item $n names board commit $commit," \
 			"which the repository does not have"
 		s=1
@@ -148,4 +181,6 @@ EOF
 done <<EOF
 $items
 EOF
+[ "$missing$old" = 00 ] || echo "$log: note: $missing items with no" \
+	"record, $old stale; make review-status lists them"
 exit $s

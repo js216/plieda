@@ -68,7 +68,9 @@ change, and, if the directory is in a git repository, the status
 records of its history (as the hook of
 .B hooks
 checks each commit), and
-.BR review ;
+.B review
+as during design: an item with no record or a stale one is not a
+fault but counted in a note;
 .I out/check
 touched when all pass.
 .TP
@@ -88,15 +90,21 @@ not reviewed in the board's review log,
 .BR REVIEWLOG ,
 as
 .IR review (5)
-says: no record, a record with no evidence, or a latest record
-that failed or is stale.
+says: no record (but an item tagged auto, which the checks of
+.B fab
+cover), a record with no evidence, or a latest record that failed or
+is stale; what
+.B fab
+demands.
 .TP
 .B review-status
 a table of the items of
 .IR REVIEW.md :
 each one's latest verdict, date and board commit in
 .BR REVIEWLOG ,
-and whether it is current, stale or missing.
+and whether it is current, stale or missing, or of an item tagged auto with no record,
+.B auto
+and what covers it.
 .TP
 .B datasheets
 a fault, by the netlist's line, for each file an mpn's datasheet
@@ -168,9 +176,11 @@ outline and the holes; its notes in
 remade when the board, its footprints, the netlist or the schematic
 drawing change, and only when
 .BR notes ,
-.B datasheets
-and
+.BR datasheets ,
+.IR schcheck (1),
 .B pcbcheck
+and
+.B review
 pass and
 the netlist's rev record,
 .IR netlist (5),
