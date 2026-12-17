@@ -76,14 +76,12 @@ static void net_copper(const struct pcb *b, int t, double g, struct pg_set *s)
 		if (g > 0 || sp.shape == PAD_CIRCLE || sp.shape == PAD_OVAL) {
 			pad_grown(s, &sp, g);
 		} else {
-			const double xy[8] = { sp.x - (sp.w / 2),
-					       sp.y - (sp.h / 2),
-					       sp.x + (sp.w / 2),
-					       sp.y - (sp.h / 2),
-					       sp.x + (sp.w / 2),
-					       sp.y + (sp.h / 2),
-					       sp.x - (sp.w / 2),
-					       sp.y + (sp.h / 2) };
+			const double xy[8] = {
+				sp.x - (sp.w / 2), sp.y - (sp.h / 2),
+				sp.x + (sp.w / 2), sp.y - (sp.h / 2),
+				sp.x + (sp.w / 2), sp.y + (sp.h / 2),
+				sp.x - (sp.w / 2), sp.y + (sp.h / 2)
+			};
 
 			pg_poly(s, xy, BOX_PTS);
 		}
