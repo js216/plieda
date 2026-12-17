@@ -166,7 +166,7 @@ cpl:
 layers:
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
-	$(P)/pcbvec $(L) -n "" -o out/vec $(BOARD)
+	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 # The layers in pcbview, the first underneath: the bottom's, the
 # copper from the bottom up, the top's, the outline, the holes and
 # the fabrication drawing (hidden at first, f).
@@ -206,7 +206,7 @@ fabset:
 	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
-	$(P)/pcbvec $(L) -n "" -o out/vec $(BOARD)
+	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
 	    $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
 	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \

@@ -60,31 +60,49 @@ struct pcb_plot {
 // p with ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
-// The column of the text of a line of the fabrication notes, after the
-// key.
-#define PLOT_NOTE_KEY 15
+// The columns of the drill table's symbol column, before its size.
+#define PLOT_SYM_COLS 5
 
 // The name of a file of a board: ours, of the extension ext, or with a
 // name (pcbgerber -n) KiCad's, NAME-KIND.ext, or KIND.ext if name is
 // empty; into file of size len.
 void plot_file_name(const char *name, const char *ours, const char *kind,
 		    const char *ext, char *file, size_t len);
-// The lines of the fabrication drawing of b, its files named as name
-// has them (plot_file_name): the title and revision, a blank line, the
-// line of each key of the fab statement (pcb(5)) that has a text, the
-// key, then from column PLOT_NOTE_KEY the text wrapped at column 72;
-// then a blank line and the drill table: a heading, and a row of each
-// finished hole size, plated and unplated apart, by size, its count
-// and whether of vias or parts.  *n their number; plot_free_lines
-// frees them.
-char **plot_fab_lines(const struct pcb *b, const char *name, size_t *n);
+// A row of the drill table: a finished hole size d in mm, whether
+// plated, and the number of its holes of vias and of parts.
+struct plot_drill {
+	double d;
+	int plated;
+	size_t vias, parts;
+};
+// A hole of the drill files: its center and its row of the drill table.
+struct plot_hole {
+	double x, y;
+	size_t row;
+};
+// The rows of the drill table of b, a row of each finished hole size,
+// plated and unplated apart, by size, the plated first of a size; *nrow
+// their number; each hole into *hole, *nhole their number.  The caller
+// frees both.
+struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
+			       struct plot_hole **hole, size_t *nhole);
+// The lines of the fabrication drawing of b: the numbered notes, of
+// each key of the fab statement (pcb(5)) that has a text, its number,
+// a period, the key, a colon and the text, wrapped at column 72 under
+// the key; then a blank line and the drill table: a heading, and the
+// rows of plot_drills, each from column PLOT_SYM_COLS (the columns
+// before it left for its symbol), its size, plating, count and whether
+// of vias or parts.  *n their number, *row the line of the first row;
+// plot_free_lines frees them.
+char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row);
 void plot_free_lines(char **s, size_t n);
 // Draws the fabrication drawing of b (the file fab, FabricationDrawing):
-// the outline as pcb_plot draws it, and right of it the lines of
+// the outline as pcb_plot draws it, at each hole the symbol of its row
+// of the drill table, and right of the outline the lines of
 // plot_fab_lines in the stroke font, each run of text between two
-// blanks or more at its column, by the primitives of p with ctx; as
-// texts if p writes them, else as their strokes.
-void pcb_plot_fab(const struct pcb *b, const char *name,
-		  const struct pcb_plot *p, void *ctx);
+// blanks or more at its column, and each row's symbol before it, by
+// the primitives of p with ctx; the texts as texts if p writes them,
+// else as their strokes, the symbols as strokes.
+void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
 #endif

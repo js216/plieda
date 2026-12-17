@@ -20,8 +20,8 @@
 // NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect;
 // an empty NAME leaves it and its dash off (F_Cu.gbr, PTH.drl).
 // It also writes the fabrication drawing (fab.gbr, or NAME-Dwgs_User.gbr;
-// pcb_plot_fab): the outline, and beside it the fabrication notes and
-// the drill table.
+// pcb_plot_fab): the outline, a symbol at each hole, and beside it
+// the fabrication notes and the drill table.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
@@ -417,7 +417,7 @@ int main(int argc, char **argv)
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
 	npth_drill(&g);
-	pcb_plot_fab(&b, g.name, &gerber, &g);
+	pcb_plot_fab(&b, &gerber, &g);
 	free(g.aps);
 	i = b.failed;
 	pcb_free(&b);

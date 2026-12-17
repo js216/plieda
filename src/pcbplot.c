@@ -17,6 +17,8 @@
 #define FAB_H 2.5 // The capital height of the fabrication drawing, mm,
 #define FAB_PITCH 1.6 // its lines' pitch and its gap right of the board,
 #define FAB_GAP 4.0 // by the capital height.
+#define FAB_SYM 1.0 // The least size of a hole's symbol, mm,
+#define FAB_SYM_W 0.1 // and its strokes' width.
 #define WEB_SLACK 1e-6 // What rule maskweb lets go of rounding, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
@@ -24,6 +26,19 @@ enum {
 	HULL_PTS = 4 * END_PTS, // Room for the corners of two openings.
 	FN_LEN = 300, // Room for the function of a copper layer.
 	PIN_LEN = 1200 // Room for a pin, REF.PIN.
+};
+
+// The strokes of the symbols of the drill table, each a bit of a
+// symbol's mask.
+enum {
+	SYM_X = 1,
+	SYM_PLUS = 2,
+	SYM_CIRCLE = 4,
+	SYM_SQUARE = 8,
+	SYM_DIAMOND = 16,
+	SYM_TRIANGLE = 32,
+	SYM_ALL = 63, // The masks there are, all but 0.
+	SYM_RING_PTS = 33 // The points of a circle, closed.
 };
 
 // A plot under way: of the board b, by the primitives p with ctx.
@@ -907,23 +922,131 @@ static void fab_text(const struct plotter *pl, const char *t, double x,
 	free(seg);
 }
 
-void pcb_plot_fab(const struct pcb *b, const char *name,
-		  const struct pcb_plot *p, void *ctx)
+// The mask of the symbol of row k of the drill table: first each
+// stroke alone (x, +, diamond, square, circle, triangle), then the
+// masks of two strokes, of three, ..., each by its value; past them
+// all over again, with *rings small circles inside.
+static unsigned sym_mask(size_t k, size_t *rings)
+{
+	static const unsigned one[] = { SYM_X,	    SYM_PLUS,	SYM_DIAMOND,
+					SYM_SQUARE, SYM_CIRCLE, SYM_TRIANGLE };
+	size_t i = k % SYM_ALL;
+
+	*rings = k / SYM_ALL;
+	if (i < sizeof one / sizeof *one) {
+		return one[i];
+	}
+	i -= sizeof one / sizeof *one;
+	for (int bits = 2;; bits++) {
+		for (unsigned m = 1; m <= SYM_ALL; m++) {
+			int c = 0;
+
+			for (unsigned t = m; t; t >>= 1) {
+				c += (int)(t & 1);
+			}
+			if (c == bits && i-- == 0) {
+				return m;
+			}
+		}
+	}
+}
+
+// A circle of radius r round (x, y), of strokes of width w.
+static void sym_ring(const struct plotter *pl, double x, double y, double r,
+		     double w)
+{
+	double xy[2 * SYM_RING_PTS];
+
+	for (int i = 0; i < SYM_RING_PTS; i++) {
+		double a = 2 * PI * i / (SYM_RING_PTS - 1);
+
+		xy[2 * i] = x + (r * cos(a));
+		xy[(2 * i) + 1] = y + (r * sin(a));
+	}
+	pl->p->line(pl->ctx, w, xy, SYM_RING_PTS);
+}
+
+// Draws the symbol of row k of the drill table, size s, round (x, y),
+// of strokes of width w.
+static void fab_symbol(const struct plotter *pl, size_t k, double x, double y,
+		       double s, double w)
+{
+	size_t rings = 0;
+	unsigned m = sym_mask(k, &rings);
+	double r = s / 2;
+	double d = r * 0.7; // The arms of x, and the square, so x fits.
+
+	if (m & SYM_X) {
+		double a[4] = { x - d, y - d, x + d, y + d };
+		double c[4] = { x - d, y + d, x + d, y - d };
+
+		pl->p->line(pl->ctx, w, a, 2);
+		pl->p->line(pl->ctx, w, c, 2);
+	}
+	if (m & SYM_PLUS) {
+		double a[4] = { x - r, y, x + r, y };
+		double c[4] = { x, y - r, x, y + r };
+
+		pl->p->line(pl->ctx, w, a, 2);
+		pl->p->line(pl->ctx, w, c, 2);
+	}
+	if (m & SYM_CIRCLE) {
+		sym_ring(pl, x, y, r, w);
+	}
+	if (m & SYM_SQUARE) {
+		double a[10] = { x - d, y - d, x + d, y - d, x + d,
+				 y + d, x - d, y + d, x - d, y - d };
+
+		pl->p->line(pl->ctx, w, a, 5);
+	}
+	if (m & SYM_DIAMOND) {
+		double a[10] = { x + r, y, x,	  y + r, x - r,
+				 y,	x, y - r, x + r, y };
+
+		pl->p->line(pl->ctx, w, a, 5);
+	}
+	if (m & SYM_TRIANGLE) {
+		double t = r * 0.866;
+		double a[8] = { x,     y + r,	    x - t, y - (r / 2),
+				x + t, y - (r / 2), x,	   y + r };
+
+		pl->p->line(pl->ctx, w, a, 4);
+	}
+	for (size_t i = 1; i <= rings; i++) {
+		sym_ring(pl, x, y, r * 0.3 * (double)i / (double)rings, w);
+	}
+}
+
+void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 {
 	struct plotter pl = { b, p, ctx, NULL };
 	size_t n = 0;
-	char **line = plot_fab_lines(b, name, &n);
+	size_t row = 0;
+	char **line = plot_fab_lines(b, &n, &row);
+	struct plot_hole *h = NULL;
+	size_t nh = 0;
+	size_t nrow = 0;
+	struct plot_drill *r = plot_drills(b, &nrow, &h, &nh);
 	double adv = FAB_H * STROKE_ADVANCE / STROKE_HEIGHT;
 	double x0 = b->board[2] + (FAB_GAP * FAB_H);
 
 	p->begin(ctx, (struct plot_file){ "fab", "FabricationDrawing" });
 	outline(&pl);
+	for (size_t i = 0; i < nh; i++) {
+		fab_symbol(&pl, h[i].row, h[i].x, h[i].y,
+			   fmax(FAB_SYM, r[h[i].row].d), FAB_SYM_W);
+	}
 	for (size_t i = 0; i < n; i++) {
 		double y =
 			b->board[3] - FAB_H - ((double)i * FAB_PITCH * FAB_H);
 		char *s = line[i];
 		size_t at = 0;
 
+		if (i >= row && i - row < nrow) {
+			fab_symbol(&pl, i - row,
+				   x0 + (adv * (PLOT_SYM_COLS - 2) / 2),
+				   y + (FAB_H / 2), FAB_H, STROKE_PEN * FAB_H);
+		}
 		while (s[at]) {
 			size_t len = 0;
 
@@ -947,6 +1070,8 @@ void pcb_plot_fab(const struct pcb *b, const char *name,
 		}
 	}
 	plot_free_lines(line, n);
+	free(h);
+	free(r);
 	p->end(ctx);
 }
 

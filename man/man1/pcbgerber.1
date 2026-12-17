@@ -47,32 +47,36 @@ topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
 drill.drl, of the vias and plated holes, and npth.drl, of the unplated
 holes, written only if there are any.
 It writes fab.gbr too, the fabrication drawing (file function
-FabricationDrawing): the outline as edge.gbr draws it, and right of it,
-its top line level with the board's top edge, the fabrication notes and
-the drill table, in the stroke font, capitals 2.5 mm high, a line every
-4 mm, each character advancing 2.083 mm.
-The notes are a line of the board's title (the netlist's title record
-Board, else Title,
-.IR netlist (5))
-and revision (Rev, then the netlist's rev record) and
-"\-\- fabrication notes", then a blank line, then a line
-of each key of the
+FabricationDrawing): the outline as edge.gbr draws it, at each hole of
+the drill files the symbol of its row of the drill table, and right of
+the outline, its top line level with the board's top edge, the
+fabrication notes and the drill table, in the stroke font, capitals
+2.5 mm high, a line every 4 mm, each character advancing 2.083 mm.
+The notes are a line of each key of the
 .IR pcb (5)
-fab statement that has a text, in its order: the key, blanks to
-column 16, and the text, wrapped at column 72, each line it goes on
-starting at column 16.
+fab statement that has a text, in its order, numbered from 1: the
+number, right-aligned to the width of the last, a period, a blank,
+the key, a colon, a blank and the text, wrapped at column 72, each line
+it goes on starting under the key.
 The text of Layers, Vias, Holes, Outline and Assembly is what the board
-says (the layer and file names as the files are named), and the fab
-statements' after it;
+says, and the fab statements' after it;
 .IR pcb (5)
 says which.
 After a blank line the drill table: a heading, then a row of each
 finished hole size of the drill files, plated (PTH) and unplated (NPTH)
-apart, by size, the plated first of a size: the size in mm (to
-0.001 mm, at least two decimals) from column 1, PTH or NPTH from
-column 16, the number of its holes ending at column 29, and from
-column 32 vias, parts, or vias, parts: whose holes they are.
+apart, by size, the plated first of a size: its symbol under the
+heading Sym, the size in mm (to 0.001 mm, at least two decimals) from
+column 6, PTH or NPTH from column 18, the number of its holes ending at
+column 31, and from column 34 vias, parts, or vias, parts: whose holes
+they are.
 A board of no holes has the row no holes.
+The symbols are strokes, each row's its own, by the rows' order: x, +,
+diamond, square, circle, triangle, then two of these drawn over each
+other, then three, and so on (x and +, circle and x, circle and +,
+square and x, ...); past the 63 there are, the same again with small
+circles inside, one more for each round.
+At a hole a symbol is 1 mm across, or as wide as the hole if that is
+wider, its strokes 0.1 mm wide; in the table, 2.5 mm across.
 With
 .B \-n
 .I name
@@ -201,32 +205,29 @@ C101,12.500000,-30.250000,Top,90.000000
 U101,20.000000,-25.000000,Bottom,-90.000000
 .fi
 .PP
-The lines of the fabrication drawing of a two-layer board, with -n "":
+The lines of the fabrication drawing of a two-layer board, the
+symbols of its drill table drawn here as x, +, <> and []:
 .PP
 .nf
-Front Panel, Rev A -- fabrication notes
+ 1. Layers: 2
+ 2. Material: FR-4, TG 130-140
+ 3. Thickness: 1.6 mm finished
+ 4. Copper: 1 oz (35 um) outer layers
+ 5. Finish: lead-free HASL
+ 6. Solder mask: green, both sides
+ 7. Silkscreen: white, both sides
+ 8. Impedance: not controlled
+ 9. Vias: none
+10. Holes: plated and unplated; the 2.1 mm light holes under the
+    bottom-side LEDs must stay unplated and unmasked
+11. Outline: 11.43 x 73.66 mm, routed
+12. Assembly: SMT bottom, THT both sides
 
-Layers         2 copper layers (F_Cu, B_Cu), no inner layers
-Material       FR-4, TG 130-140
-Thickness      1.6 mm finished
-Copper         1 oz (35 um) outer layers
-Finish         lead-free HASL
-Solder mask    green, both sides
-Silkscreen     white, both sides
-Impedance      not controlled
-Vias           none
-Holes          plated holes in PTH.drl; unplated holes in NPTH.drl; the
-               2.1 mm light holes under the bottom-side LEDs must stay
-               unplated and unmasked
-Outline        Edge_Cuts.gbr, 11.43 x 73.66 mm, routed
-Assembly       surface-mount parts on the bottom; through-hole parts on
-               both sides
-
-Drill (mm)     Plating  Count  Holes of
-0.80           PTH          2  parts
-1.00           PTH         22  parts
-2.10           NPTH         5  parts
-3.175          PTH          2  parts
+Sym  Drill (mm)  Plating  Count  Holes of
+ x   0.80        PTH          2  parts
+ +   1.00        PTH         22  parts
+ <>  2.10        NPTH         5  parts
+ []  3.175       PTH          2  parts
 .fi
 .SH SEE ALSO
 pcb(5), gbrvec(1), netlist(5), sch(5), pcbfp(5)
