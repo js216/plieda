@@ -136,6 +136,7 @@ static const char *const help[] = {
 	"n N             the next, the previous part found",
 	"o               a note here, for the notes file; on a note, it again",
 	"l               the bar of the layers, on and off",
+	"w               the sheet (-S) on and off, in the view showing",
 	"bar             click a key: as the key; the pointer names it",
 	"?               this help, on and off",
 	"q               quit",
@@ -355,6 +356,7 @@ struct pcbv {
 	double win[2][4];
 	struct vg_file sheet_f;
 	int sheet_as;
+	int sheet_on[2]; // The sheet shown (w), in the layers' view and the realistic.
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 // Amber (#FFB000) for the segment clicked of a track selected.
@@ -1063,7 +1065,7 @@ static void sheet_draw(struct pcbv *pv, const double ink[4], double depth)
 {
 	struct layer z;
 
-	if (!pv->sheet_f.nrun) {
+	if (!pv->sheet_f.nrun || !pv->sheet_on[pv->real != 0]) {
 		return;
 	}
 	memset(&z, 0, sizeof z);
@@ -2328,13 +2330,16 @@ static int layer_key(struct vg *vg, KeySym k)
 	if (k == 'l') {
 		pv->bar_on = !pv->bar_on;
 	}
+	if (k == 'w') { // The sheet, in the view showing.
+		pv->sheet_on[pv->real != 0] = !pv->sheet_on[pv->real != 0];
+	}
 	for (size_t i = 0; i < pv->nls; i++) {
 		if (pv->ls[i].key && pv->ls[i].key == (int)k) {
 			pv->ls[i].shown = !pv->ls[i].shown;
 			any = 1;
 		}
 	}
-	return any || k == 'l';
+	return any || k == 'l' || k == 'w';
 }
 
 // A key, and the box Space fits again, the fabrication drawing in it
@@ -2364,7 +2369,8 @@ static int command(struct vg *vg, const char *s)
 		{ "layer paste", "p" },	     { "layer edge", "e" },
 		{ "layer drill", "d" },	     { "layer fab", "f" },
 		{ "courtyard", "y" },	     { "bar", "l" },
-		{ "layer all", "a" },	     { "layer none", "A" },
+		{ "layer sheet", "w" },	     { "layer all", "a" },
+		{ "layer none", "A" },
 	};
 	if (starts(s, "layer ")) {
 		const char *n = s + strlen("layer ");
@@ -3779,6 +3785,7 @@ int main(int argc, char **argv)
 	argc = sheet_opts(&ctx, argc, argv);
 	vg_setup(&ctx.vg, &ctx);
 	ctx.bar_on = 1;
+	ctx.sheet_on[0] = ctx.sheet_on[1] = 1;
 	ctx.outline = 1; // The layers' view: zones outlined.
 	ctx.ooutline = 0; // The realistic view: filled, as made.
 	a = vg_start(&ctx.vg, argc, argv, &v);
