@@ -107,6 +107,9 @@ struct pnr {
 		int keep, net;
 	} *dk;
 	size_t ndk;
+	// While a part is placed, the box of each other placed part's
+	// courtyard and keep-outs (pnr_reach), else NULL.
+	double (*reach)[4];
 };
 
 // pnr.c
@@ -129,5 +132,7 @@ size_t pnr_find(const struct pnr *p, size_t i);
 // Whether the courtyard, pads and holes of part q, placed, clear what
 // stands (place).
 int pnr_part_fits(struct pnr *p, size_t q);
+// Sets reach for the placing of part q, the others standing still.
+void pnr_reach(struct pnr *p, size_t q);
 
 #endif

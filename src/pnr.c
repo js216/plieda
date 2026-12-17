@@ -719,10 +719,89 @@ static int stroke_far(const struct pcb_stroke *s, const double c[4], double d)
 	       fmin(s->y0, s->y1) > c[3] + d || fmax(s->y0, s->y1) < c[1] - d;
 }
 
+// The ink of the others while part q is placed: its strokes, in runs
+// of one part each with the box of their ends and their widest; and of
+// each other placed part, the box of its pads' mask openings, either
+// side (empty, x0 > x1, if none).
+struct ink {
+	struct pcb_strokes ss;
+	struct ink_run {
+		size_t i0, i1;
+		double box[4], w;
+	} *run;
+	size_t nrun;
+	double (*open)[4];
+};
+
+static void ink_begin(const struct pnr *p, size_t q, struct ink *k)
+{
+	const struct pcb *b = &p->b;
+
+	k->ss = pcb_silk(b);
+	k->run = NULL;
+	k->nrun = 0;
+	for (size_t i = 0; i < k->ss.n; i++) {
+		const struct pcb_stroke *s = &k->ss.s[i];
+		struct ink_run *r = k->nrun ? &k->run[k->nrun - 1] : NULL;
+
+		if (!r || k->ss.s[r->i0].part != s->part) {
+			k->run = pcb_grow(k->run, k->nrun, sizeof *k->run);
+			r = &k->run[k->nrun++];
+			r->i0 = i;
+			r->box[0] = r->box[1] = HUGE_VAL;
+			r->box[2] = r->box[3] = -HUGE_VAL;
+			r->w = 0;
+		}
+		r->i1 = i + 1;
+		r->box[0] = fmin(r->box[0], fmin(s->x0, s->x1));
+		r->box[1] = fmin(r->box[1], fmin(s->y0, s->y1));
+		r->box[2] = fmax(r->box[2], fmax(s->x0, s->x1));
+		r->box[3] = fmax(r->box[3], fmax(s->y0, s->y1));
+		r->w = fmax(r->w, s->w);
+	}
+	k->open = pcb_alloc((b->npart + 1) * sizeof *k->open);
+	for (size_t o = 0; o < b->npart; o++) {
+		const struct pcb_part *pt = &b->part[o];
+		double *c = k->open[o];
+
+		c[0] = c[1] = HUGE_VAL;
+		c[2] = c[3] = -HUGE_VAL;
+		for (size_t j = 0; o != q && pt->placed && j < pt->fp->npad;
+		     j++) {
+			for (int side = 0; side < 2; side++) {
+				struct pcb_end e = { o, j };
+				double m[4];
+
+				if (pcb_opening(b, e, side, m)) {
+					c[0] = fmin(c[0], m[0]);
+					c[1] = fmin(c[1], m[1]);
+					c[2] = fmax(c[2], m[2]);
+					c[3] = fmax(c[3], m[3]);
+				}
+			}
+		}
+	}
+}
+
+static void ink_end(struct ink *k)
+{
+	pcb_free_silk(&k->ss);
+	free(k->run);
+	free((void *)k->open);
+}
+
+// Whether the box of run r lies farther than d from box c.
+static int run_far(const struct ink_run *r, const double c[4], double d)
+{
+	return r->box[0] > c[2] + d || r->box[2] < c[0] - d ||
+	       r->box[1] > c[3] + d || r->box[3] < c[1] - d;
+}
+
 // Whether the ink of placed part q and its mask openings clear the ink
-// of the others: its openings by rule silkgap, its own ink their
-// designators.
-static int ink_fits(const struct pnr *p, size_t q, const struct pcb_strokes *ss)
+// of the others, ik (q's own from stroke n0 of ss on): its openings by
+// rule silkgap, its own ink their designators.
+static int ink_fits(const struct pnr *p, size_t q, const struct ink *ik,
+		    const struct pcb_strokes *ss, size_t n0)
 {
 	const struct pcb *b = &p->b;
 	const struct pcb_part *pt = &b->part[q];
@@ -732,39 +811,48 @@ static int ink_fits(const struct pnr *p, size_t q, const struct pcb_strokes *ss)
 	size_t nown = 0;
 
 	pcb_court(pt, c);
-	for (size_t j = 0; j < ss->n; j++) {
+	for (size_t j = n0; j < ss->n; j++) {
 		if (ss->s[j].part == q && !ss->s[j].ref) {
 			own = pcb_grow(own, nown, sizeof *own);
 			own[nown++] = j;
 		}
 	}
-	for (size_t i = 0; ok && i < ss->n; i++) {
-		const struct pcb_stroke *s = &ss->s[i];
-		const double a0[2] = { s->x0, s->y0 };
-		const double a1[2] = { s->x1, s->y1 };
-		double at[2];
+	for (size_t ri = 0; ok && ri < ik->nrun; ri++) {
+		const struct ink_run *r = &ik->run[ri];
 
-		if (s->part == q || stroke_far(s, c, INK_NEAR) ||
-		    pcb_seg_box(a0, a1, c, at) > INK_NEAR) {
+		if (run_far(r, c, INK_NEAR)) {
 			continue;
 		}
-		for (size_t k = 0; ok && k < pt->fp->npad; k++) {
-			struct pcb_end e = { q, k };
-			double m[4];
+		for (size_t i = r->i0; ok && i < r->i1; i++) {
+			const struct pcb_stroke *s = &ss->s[i];
+			const double a0[2] = { s->x0, s->y0 };
+			const double a1[2] = { s->x1, s->y1 };
+			double at[2];
 
-			if (pcb_opening(b, e, s->bottom, m)) {
-				ok = pcb_seg_box(a0, a1, m, at) >=
-				     (s->w / 2) + b->silkgap;
+			if (s->part == q || stroke_far(s, c, INK_NEAR) ||
+			    pcb_seg_box(a0, a1, c, at) > INK_NEAR) {
+				continue;
 			}
-		}
-		for (size_t j = 0; s->ref && ok && j < nown; j++) {
-			const struct pcb_stroke *t = &ss->s[own[j]];
-			const double c0[2] = { t->x0, t->y0 };
-			const double c1[2] = { t->x1, t->y1 };
+			for (size_t k = 0; ok && k < pt->fp->npad; k++) {
+				struct pcb_end e = { q, k };
+				double m[4];
 
-			if (t->bottom == s->bottom) {
-				ok = pcb_seg_seg(a0, a1, c0, c1, at) >=
-				     ((s->w + t->w) / 2) + INK;
+				if (pcb_opening(b, e, s->bottom, m) &&
+				    !stroke_far(s, m,
+						(s->w / 2) + b->silkgap)) {
+					ok = pcb_seg_box(a0, a1, m, at) >=
+					     (s->w / 2) + b->silkgap;
+				}
+			}
+			for (size_t j = 0; s->ref && ok && j < nown; j++) {
+				const struct pcb_stroke *t = &ss->s[own[j]];
+				const double c0[2] = { t->x0, t->y0 };
+				const double c1[2] = { t->x1, t->y1 };
+
+				if (t->bottom == s->bottom) {
+					ok = pcb_seg_seg(a0, a1, c0, c1, at) >=
+					     ((s->w + t->w) / 2) + INK;
+				}
 			}
 		}
 	}
@@ -775,10 +863,11 @@ static int ink_fits(const struct pnr *p, size_t q, const struct pcb_strokes *ss)
 // Whether the designator of placed part q, by rule, clears the other
 // ink of its side, the mask openings there, and the edge; and the ink
 // and openings of q the ink of the others (ink_fits).  The ink of the
-// others is *others; q's own is added for the test and taken off again.
-static int ref_fits(struct pnr *p, size_t q, struct pcb_strokes *others)
+// others is ik; q's own is added for the test and taken off again.
+static int ref_fits(struct pnr *p, size_t q, struct ink *ik)
 {
 	const struct pcb *b = &p->b;
+	struct pcb_strokes *others = &ik->ss;
 	size_t n0 = others->n;
 	size_t nt0 = others->nt;
 	struct pcb_strokes ss;
@@ -789,27 +878,46 @@ static int ref_fits(struct pnr *p, size_t q, struct pcb_strokes *others)
 	ss = *others;
 	others->n = n0;
 	others->nt = nt0;
-	ok = ink_fits(p, q, &ss);
+	ok = ink_fits(p, q, ik, &ss, n0);
 	if (!ok || !pcb_ref_box(&ss, q, box)) {
 		return ok;
 	}
 	ok = box[0] >= b->board[0] && box[1] >= b->board[1] &&
 	     box[2] <= b->board[2] && box[3] <= b->board[3];
-	for (size_t i = 0; ok && i < ss.n; i++) {
-		const struct pcb_stroke *s = &ss.s[i];
-		const double a[2] = { s->x0, s->y0 };
-		const double c[2] = { s->x1, s->y1 };
-		double at[2];
+	// The others' ink, by runs, then q's own.
+	for (size_t ri = 0; ok && ri <= ik->nrun; ri++) {
+		size_t i0 = ri < ik->nrun ? ik->run[ri].i0 : n0;
+		size_t i1 = ri < ik->nrun ? ik->run[ri].i1 : ss.n;
 
-		if ((s->part == q && s->ref) ||
-		    s->bottom != b->part[q].bottom ||
-		    stroke_far(s, box, (s->w / 2) + INK)) {
+		if (ri < ik->nrun &&
+		    run_far(&ik->run[ri], box, (ik->run[ri].w / 2) + INK)) {
 			continue;
 		}
-		ok = pcb_seg_box(a, c, box, at) >= (s->w / 2) + INK;
+		for (size_t i = i0; ok && i < i1; i++) {
+			const struct pcb_stroke *s = &ss.s[i];
+			const double a[2] = { s->x0, s->y0 };
+			const double c[2] = { s->x1, s->y1 };
+			double at[2];
+
+			if ((s->part == q && s->ref) ||
+			    s->bottom != b->part[q].bottom ||
+			    stroke_far(s, box, (s->w / 2) + INK)) {
+				continue;
+			}
+			ok = pcb_seg_box(a, c, box, at) >= (s->w / 2) + INK;
+		}
 	}
 	for (size_t o = 0; ok && o < b->npart; o++) {
 		const struct pcb_part *pt = &b->part[o];
+		const double *u = ik->open[o];
+
+		// A part whose openings all clear the box.
+		if (o != q && (u[2] + b->silkgap <= box[0] ||
+			       u[0] - b->silkgap >= box[2] ||
+			       u[3] + b->silkgap <= box[1] ||
+			       u[1] - b->silkgap >= box[3])) {
+			continue;
+		}
 
 		for (size_t k = 0; pt->placed && ok && k < pt->fp->npad; k++) {
 			struct pcb_end e = { o, k };
@@ -944,13 +1052,14 @@ static int place_one(struct pnr *p, size_t q)
 	int brot = 0;
 	long found = -1;
 	long rings = (long)(PLACE_FAR / PLACE_STEP);
-	struct pcb_strokes ss;
+	struct ink ink;
 
 	anchor(p, q, h, a);
 	a[0] = round(a[0] / PLACE_STEP) * PLACE_STEP;
 	a[1] = round(a[1] / PLACE_STEP) * PLACE_STEP;
 	pt->bottom = h ? h->bottom : 0;
-	ss = pcb_silk(b); // The ink of the others, q not yet placed.
+	ink_begin(p, q, &ink); // The ink of the others, q not yet placed.
+	pnr_reach(p, q);
 	pt->placed = 1;
 	pt->line = ++p->lines;
 	for (long r = 0; r <= rings; r++) {
@@ -988,7 +1097,7 @@ static int place_one(struct pnr *p, size_t q)
 					continue;
 				}
 				c = place_cost(p, q, h);
-				if (c < best - 1e-9 && ref_fits(p, q, &ss)) {
+				if (c < best - 1e-9 && ref_fits(p, q, &ink)) {
 					best = c;
 					bx = pt->x;
 					by = pt->y;
@@ -998,7 +1107,9 @@ static int place_one(struct pnr *p, size_t q)
 			}
 		}
 	}
-	pcb_free_silk(&ss);
+	ink_end(&ink);
+	free((void *)p->reach);
+	p->reach = NULL;
 	if (found < 0) {
 		pt->placed = 0;
 		pt->line = 0;

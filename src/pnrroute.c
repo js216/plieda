@@ -2971,6 +2971,38 @@ static int overlap_ok(const struct pcb *b, size_t q, size_t o)
 	return 0;
 }
 
+// The box of part q's courtyard and of the keep-outs of its holes.
+static void reach_box(const struct pcb *b, const struct pcb_part *q,
+		      double c[4])
+{
+	pcb_court(q, c);
+	for (size_t m = 0; m < q->fp->npad + q->fp->nnpth; m++) {
+		struct pcb_disk d;
+
+		if (m < q->fp->npad ?
+			    pcb_keepout(b, q, m, &d) :
+			    pcb_npth_keepout(q, m - q->fp->npad, &d)) {
+			c[0] = fmin(c[0], d.x - d.r);
+			c[1] = fmin(c[1], d.y - d.r);
+			c[2] = fmax(c[2], d.x + d.r);
+			c[3] = fmax(c[3], d.y + d.r);
+		}
+	}
+}
+
+void pnr_reach(struct pnr *p, size_t q)
+{
+	const struct pcb *b = &p->b;
+
+	free((void *)p->reach);
+	p->reach = pcb_alloc((b->npart + 1) * sizeof *p->reach);
+	for (size_t o = 0; o < b->npart; o++) {
+		if (o != q && b->part[o].placed) {
+			reach_box(b, &b->part[o], p->reach[o]);
+		}
+	}
+}
+
 int pnr_part_fits(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
@@ -2978,8 +3010,10 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	struct query qy = { NULL, 0, NULL, 0, 0 };
 	int ok = 1;
 	double cq[4];
+	double rq[4];
 
 	pcb_court(pt, cq);
+	reach_box(b, pt, rq);
 	for (size_t i = 0; !pt->overedge && i < pcb_ncourt(pt); i++) {
 		struct fp_court c = pcb_court_piece(pt, i);
 		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
@@ -2995,6 +3029,13 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		double cr[4];
 
 		if (o == q || !r->placed) {
+			continue;
+		}
+		// Parts whose courtyards and keep-outs are apart clear.
+		if (p->reach && (p->reach[o][0] > rq[2] + 2e-6 ||
+				 p->reach[o][2] < rq[0] - 2e-6 ||
+				 p->reach[o][1] > rq[3] + 2e-6 ||
+				 p->reach[o][3] < rq[1] - 2e-6)) {
 			continue;
 		}
 		pcb_court(r, cr);
