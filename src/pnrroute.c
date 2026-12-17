@@ -981,6 +981,7 @@ struct lat {
 	} *ray;
 	size_t nray;
 	size_t target; // The root of the target piece, or the target pad.
+	size_t live; // The goal cells not yet tried and failed.
 	int single;
 	size_t *pours; // The pours of the target's net.
 	// Per pour and row, where the kept pieces of the target cross the
@@ -2201,6 +2202,10 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		if (++p->steps > p->budget || limit-- < 0) {
 			break;
 		}
+		// Every goal tried and failed: none is left to find.
+		if (!a->live && !a->npours) {
+			break;
+		}
 		if (!must_via && a->goal[st] == 2) {
 			if (finish(a, st, SIZE_MAX, 0, src, w)) {
 				found = st;
@@ -2208,6 +2213,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			}
 			way_free(w);
 			a->goal[st] = 0;
+			a->live--;
 		}
 		if (!must_via && a->goal[st] == 1) {
 			size_t r = ray_at(a, k, (int)m);
@@ -2230,6 +2236,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			}
 			way_free(w);
 			a->goal[st] = 0;
+			a->live--;
 		}
 		if (!must_via && pour_goal(a, k)) {
 			if (finish(a, st, SIZE_MAX, 0, src, w)) {
@@ -2553,6 +2560,9 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				 sizeof *a.dt);
 		a.g = pcb_alloc((a.N + 1) * sizeof *a.g);
 		goals(&a);
+		for (size_t z = 0; z < a.N; z++) {
+			a.live += a.goal[z] != 0;
+		}
 		distances(&a);
 		for (int k = 0; k < TRIES && !ok; k++) {
 			struct way w = { NULL, NULL, NULL, 0, 0 };
