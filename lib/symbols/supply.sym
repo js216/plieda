@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# supply.sym -- The supply flag: the name of the rail alone
+# supply.sym -- The supply flag as a power port: a bar across the end
+# of the wire, the name of the rail beyond it
 # Copyright (c) 2026 Jakob Kastelic
 
 status untested
+# The bar is 4.32 pt long, as KiCad's power symbols are wide.
 flag supply
 pin 1 0 0 d
-box 0 0 0 0
-
+box -0.3 0 0.3 0
+line -2.16 0 2.16 0

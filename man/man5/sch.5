@@ -197,8 +197,9 @@ label puts NAME on the wire or pin at X Y: its text starts there and
 runs the way rot says (0 right, 180 left, 90 up, 270 down), above the
 wire (left of it, turned), its lowest stroke as far off the wire as
 its top stroke is off a wire a unit of the grid over.
-flag puts a flag symbol (ground, earth, common, chassis, frame, supply,
-port, global) with its pin's end at X Y, the symbol turned by rot
+flag puts a flag symbol (ground, earth, common, chassis, frame, supply
+(a bar across the wire's end), supply_label (the name alone, where the
+bar would crowd), port, global) with its pin's end at X Y, the symbol turned by rot
 (ground points down at 0, supply up, port and global left); it draws
 NAME but for ground and chassis, out past the flag the way it points,
 3 points off it; of a port or global turned (rot not 0) to point up
