@@ -244,10 +244,10 @@ Start the review only when the board's `make check` passes.
      colour and finish.
 
 812. Check that every through-hole lead fits its finished hole after the
-     fabricator's hole tolerance; use the diagonal of a square lead.
+     fabricator's hole tolerance; use the diagonal of a square lead. [auto: pcbcheck lead]
 
 813. Check that open vias in reflowed pads do not wick solder away from the
-     joint.
+     joint. [auto: pcbcheck openvia]
 
 ### 9. Verification and documentation
 
