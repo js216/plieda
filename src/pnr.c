@@ -1032,24 +1032,78 @@ static int by_place(const struct pnr *p, size_t a, size_t c)
 	       (p->b.part[a].seq < p->b.part[c].seq);
 }
 
+// The part of the thing of part q's near hint, or npart if none.
+static size_t near_part(const struct pnr *p, size_t q)
+{
+	const struct pnr_hint *h = near_of(p, q);
+
+	if (!h) {
+		return p->b.npart;
+	}
+	return h->thing_pin ? h->pin[0].part : h->thing;
+}
+
+// Whether part q is one to place still.
+static int to_place(const struct pnr *p, size_t q)
+{
+	const struct pcb_part *pt = &p->b.part[q];
+
+	return !pt->placed && pt->fp && pt->line >= 0 &&
+	       (!p->partin || p->partin[q]);
+}
+
 // Places each part to place, in turn: those near a thing first, in hint
-// order; then by pins shared with placed parts; then netlist order.
+// order; then by pins shared with placed parts; then netlist order.  A
+// part near a thing not placed waits for it; one whose thing is not
+// to be placed, or waits for it in a ring, is a fault.
 static void place(struct pnr *p)
 {
 	struct pcb *b = &p->b;
 
 	for (;;) {
 		size_t q = b->npart;
+		int waits = 0;
 
 		for (size_t i = 0; i < b->npart; i++) {
-			if (b->part[i].placed || !b->part[i].fp ||
-			    b->part[i].line < 0 ||
-			    (p->partin && !p->partin[i])) {
+			size_t t = 0;
+
+			if (!to_place(p, i)) {
+				continue;
+			}
+			t = near_part(p, i);
+			if (t < b->npart && !b->part[t].placed) {
+				if (t != i && to_place(p, t)) {
+					waits = 1;
+					continue;
+				}
+				hint_fault(p, near_of(p, i)->line,
+					   "near: %s is not placed, and %s "
+					   "near it not placed",
+					   b->part[t].name, b->part[i].name);
+				b->part[i].line = -1; // Tried.
 				continue;
 			}
 			if (q == b->npart || by_place(p, i, q) < 0) {
 				q = i;
 			}
+		}
+		if (q == b->npart && waits) {
+			// Parts that wait for each other.
+			for (size_t i = 0; i < b->npart; i++) {
+				size_t t = to_place(p, i) ? near_part(p, i) :
+							    b->npart;
+
+				if (t < b->npart && !b->part[t].placed) {
+					hint_fault(p, near_of(p, i)->line,
+						   "near: %s and the parts "
+						   "near it wait for each "
+						   "other; %s not placed",
+						   b->part[t].name,
+						   b->part[i].name);
+					b->part[i].line = -1;
+				}
+			}
+			continue;
 		}
 		if (q == b->npart) {
 			break;

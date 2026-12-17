@@ -198,7 +198,8 @@ places only the parts to place in the groups so given, and joins only
 the nets with a pin of a part in them (all of their pieces); a part is
 in group G, a dotted prefix of names as
 .IR sch (5)
-groups them, if its name is G or begins with G and a dot.
+groups them, if its name is G or begins with G and a dot; so a part's
+full name is a group of that part alone.
 A group naming no part of the netlist is a fault.
 Faults of the result that lie outside the groups are not the run's:
 a part not placed (unplaced) outside them, and a net in pieces
@@ -210,6 +211,7 @@ Placement in the groups is the same whatever lies outside them.
 pnr reg5.pcb
 pnr \-h reg5.try.pnr \-o reg5.try.pcb reg5.pcb
 pnr \-g input.jack \-g input.bpf mb.pcb
+pnr \-g input.sel.rmon \-g input.sel.rdir mb.pcb
 sed '/^track +5V /d' reg5.pcb > t.pcb && pnr t.pcb
 .fi
 .PP

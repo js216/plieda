@@ -43,6 +43,10 @@ places PART as near THING (a part, its courtyard; or a pin, its pad) as
 it fits, on side WAY of it if said, GAP (0) off, turned R, on the
 bottom if said.
 Of a capacitor and a pin, it names the pin the capacitor decouples.
+PART is placed after THING's part when that is placed in the same run;
+a THING whose part is not placed, nor placed in the run, is a fault of
+.IR pnr (1)
+for PART, named by the line, and PART is not placed.
 .TP
 .B skip
 leaves the nets of the pins as they are.
@@ -80,7 +84,7 @@ chains, or a first and a chain, of one net disagreeing), a statement
 naming pins of two nets where one is meant, or malformed words is a
 fault.
 A statement about a part already placed, or a net already joined, does
-nothing.
+nothing; no other statement is passed over.
 A hint that keeps the only way of a connection shut is a fault of
 .IR pnr (1),
 named by its line.
