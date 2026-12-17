@@ -32,6 +32,12 @@ Start the review only when the board's `make check` passes.
 108. Verify that no schematic elements are drawn on top of each other in a way
      that hinders readability.
 
+109. Check every board-to-board, cable and harness connection against the
+     mating part as assembled: with the boards or cable in their final
+     positions, pin 1 meets pin 1, the keying matches, and the connector faces
+     the right way, including after any mirroring when a board mates face to
+     face.
+
 ### 2. Schematic: power and supplies
 
 201. Verify each device is powered at the correct supply and voltage level:
@@ -379,9 +385,3 @@ Start the review only when the board's `make check` passes.
 1021. Check that the polarity or orientation of all parts (for example, all
       integrated circuits, diodes, polarized capacitors) is marked on
       silkscreen, except when it does not matter (e.g. resistors).
-
-1022. Check every board-to-board, cable and harness connection against the
-      mating part as assembled: with the boards or cable in their final
-      positions, pin 1 meets pin 1, the keying matches, and the connector faces
-      the right way, including after any mirroring when a board mates face to
-      face.
