@@ -755,18 +755,32 @@ static void vg_title(Display *dp, Window w, const char *path, int dir)
 	free(t);
 }
 
-// Writes the picture of the window to the shot asked for, as PPM, and
-// asks for none more.
-static void take_shot(struct vg *vg)
+// Writes the frame just drawn to the shot asked for, as PPM, and asks
+// for none more: the frame of the buffers of the picture if off
+// (shot_buffers), else of the window.
+static void take_shot(struct vg *vg, int off)
 {
 	FILE *f = fopen(vg->shot, "wb");
 	size_t row = (size_t)vg->w * 3;
 	unsigned char *px = malloc(row * (size_t)vg->h);
 	int bad = !f || !px;
 
+	if (off) {
+		// The samples resolved as make_picture does.
+		glDisable(GL_FRAMEBUFFER_SRGB);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, vg->rfbo);
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vg->fbo);
+		glBlitFramebuffer(0, 0, vg->w, vg->h, 0, 0, vg->w, vg->h,
+				  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, vg->fbo);
+	}
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	if (px) {
 		glReadPixels(0, 0, vg->w, vg->h, GL_RGB, GL_UNSIGNED_BYTE, px);
+	}
+	if (off) {
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		vg->scene_ok = 0; // The picture's buffers hold the shot.
 	}
 	if (f && px) {
 		bad = fprintf(f, "P6\n%d %d\n255\n", vg->w, vg->h) < 0;
@@ -1025,6 +1039,19 @@ static void size_picture(struct vg *vg, int tw, int th)
 	vg->th = th;
 }
 
+// Makes the buffers of the picture once; returns whether there are.
+static int picture_buffers(struct vg *vg)
+{
+	if (!vg->fbo) {
+		glGenFramebuffers(1, &vg->fbo);
+		glGenFramebuffers(1, &vg->rfbo);
+		glGenTextures(1, &vg->tex);
+		glGenRenderbuffers(1, &vg->rcol);
+		glGenRenderbuffers(1, &vg->rdep);
+	}
+	return vg->fbo && vg->rfbo && vg->tex && vg->rcol && vg->rdep;
+}
+
 // Draws the picture at the view now: the drawing of the window and a
 // quarter of it more on each side, as far as the buffers may grow, so a
 // pan uncovers drawing, not blank.  Returns whether it could.
@@ -1034,14 +1061,7 @@ static int make_picture(struct vg *vg)
 	int w = vg->w;
 	int h = vg->h;
 
-	if (!vg->fbo) {
-		glGenFramebuffers(1, &vg->fbo);
-		glGenFramebuffers(1, &vg->rfbo);
-		glGenTextures(1, &vg->tex);
-		glGenRenderbuffers(1, &vg->rcol);
-		glGenRenderbuffers(1, &vg->rdep);
-	}
-	if (!vg->fbo || !vg->rfbo || !vg->tex || !vg->rcol || !vg->rdep) {
+	if (!picture_buffers(vg)) {
 		return 0;
 	}
 	glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &most);
@@ -1110,6 +1130,11 @@ static void draw_scene(struct vg *vg)
 	int sx = (int)lround((vg->cx - vg->x) * vg->zoom * across(vg));
 	int sy = (int)lround((vg->cy - vg->y) * vg->zoom);
 
+	// A shot is of the drawing: the picture's buffers hold it.
+	if (*vg->shot) {
+		vg->viewer->draw(vg);
+		return;
+	}
 	if (vg->down && vg->moved &&
 	    (!vg->scene_ok || abs(sx) > vg->mx || abs(sy) > vg->my)) {
 		vg->scene_ok = make_picture(vg);
@@ -2624,7 +2649,7 @@ static void notes_draw(struct vg *vg)
 	}
 }
 
-static void frame(struct vg *vg)
+static void draw_frame(struct vg *vg)
 {
 	// The help's lines, as the note of schview: a capital and two thirds
 	// apart, in a box of margins 8 wide, at the lower left; one too tall
@@ -2708,9 +2733,43 @@ static void frame(struct vg *vg)
 			  vg->viewer->help[k]);
 	}
 	notes_draw(vg);
-	if (*vg->shot) {
-		take_shot(vg);
+}
+
+// Binds the buffers of the picture, of the size of the window, to draw
+// a shot in, as the window would show it; returns whether it could.
+static int shot_buffers(struct vg *vg)
+{
+	if (!picture_buffers(vg)) {
+		return 0;
 	}
+	if (vg->tw != vg->w || vg->th != vg->h) {
+		size_picture(vg, vg->w, vg->h);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) !=
+	    GL_FRAMEBUFFER_COMPLETE) {
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		return 0;
+	}
+	return 1;
+}
+
+// A frame in the window.  A shot asked for is drawn apart first, in
+// buffers of its own, so it is the frame whatever the window is let
+// show: on a tag not shown, off the screen, covered.
+static void frame(struct vg *vg)
+{
+	if (*vg->shot) {
+		int off = shot_buffers(vg);
+
+		draw_frame(vg);
+		take_shot(vg, off);
+		if (!off) {
+			glXSwapBuffers(vg->dpy, vg->win);
+			return;
+		}
+	}
+	draw_frame(vg);
 	glXSwapBuffers(vg->dpy, vg->win);
 }
 
