@@ -42,7 +42,9 @@
 // of the view, the layers of a side or of copper in the reverse of the
 // files' order among their places (the holes and the edge in theirs),
 // the names of the copper read from below, and "bottom" right of the
-// bar.  The
+// bar.  R turns the view a quarter counterclockwise ("rotate"; "rotate
+// 0", 90, 180 or 270 turns it so far from as read), the names of the
+// copper upright still.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
@@ -70,7 +72,8 @@
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
 // "layer topsilk", "layer bottomsilk", "layer edge", "layer drill",
 // "layer fab", "layer all", "layer none", "courtyard", "zones fill",
-// "zones outline", "bar", "view top" and "view bottom".
+// "zones outline", "bar", "view top", "view bottom", "rotate" and
+// "rotate 0|90|180|270".
 // The selection is kept in LAYER.vec.sel of the first file, or FILE
 // (- none), as vecgl.h says: "view top" or "view bottom", then its
 // lines.  The notes (o) are kept in LAYER.vec.notes, or -n FILE (-
@@ -128,6 +131,7 @@ static const char *const help[] = {
 	"0               the layer on top alone; again, as before",
 	"PageDown PageUp the board from below, from above",
 	"r               realistic view: the side seen as made; again, back",
+	"R               the view turned 90 degrees counterclockwise",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
 	"F               fit the view to the selection",
@@ -168,7 +172,10 @@ enum {
 	ASCII_END = 128,
 	SHEET_TEXT = 5, // The numbers of a text record.
 	HALF_TURN = 180, // Degrees.
-	QUARTER_TURN = 90
+	QUARTER_TURN = 90,
+	// The ways the board is seen, each with names of its own: from
+	// above or below (4 apart), turned 0 to 3 quarter turns.
+	VIEWS = 8
 };
 #define NONE_YET 1e300 // Beyond any box.
 #define READ 5.0 // The capital height, in pixels, of text that can be read.
@@ -250,7 +257,7 @@ struct zone {
 };
 
 struct names {
-	struct vg_file pad[2][NAMES], track[2][NAMES]; // From above, below.
+	struct vg_file pad[VIEWS][NAMES], track[VIEWS][NAMES]; // seen_as.
 	struct track *tracks;
 	size_t ntracks;
 	struct pad *pads;
@@ -331,7 +338,7 @@ struct pcbv {
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
-	struct vg_file via_names[2][NAMES];
+	struct vg_file via_names[VIEWS][NAMES];
 	int solo;
 	unsigned char *lit;
 	size_t nlit;
@@ -566,6 +573,12 @@ static void draw_names(struct pcbv *pv, const struct vg_file *f)
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 }
 
+// The way the board is seen, as the names are made for it (VIEWS).
+static int seen_as(const struct pcbv *pv)
+{
+	return (pv->vg.flip * 4) + (pv->vg.turn & 3);
+}
+
 // The rank of layer i as the board is seen: from below, one of the
 // files' order is that of its place reversed (mirror); one raised by a
 // layer key with Shift is its own.
@@ -620,9 +633,9 @@ static void names_of(struct pcbv *pv, const struct layer *l, double depth)
 			continue;
 		}
 		pv->name_color = pad_ink;
-		draw_names(pv, &l->names->pad[pv->vg.flip][b]);
+		draw_names(pv, &l->names->pad[seen_as(pv)][b]);
 		pv->name_color = track_ink;
-		draw_names(pv, &l->names->track[pv->vg.flip][b]);
+		draw_names(pv, &l->names->track[seen_as(pv)][b]);
 	}
 }
 
@@ -653,7 +666,7 @@ static void via_names_of(struct pcbv *pv)
 	pv->name_color = pad_ink;
 	for (int b = 0; b < NAMES; b++) {
 		if (legible(pv, b)) {
-			draw_names(pv, &pv->via_names[pv->vg.flip][b]);
+			draw_names(pv, &pv->via_names[seen_as(pv)][b]);
 		}
 	}
 }
@@ -1682,14 +1695,18 @@ struct sizes {
 	FILE *out[NAMES];
 };
 
-// The text of a name, centered at (x, y), turned a degrees and upright,
-// of the size s, into the stream of its size; with flip, as it reads from
-// below, mirrored on the board.
+// The text of a name, centered at (x, y), turned a degrees on the
+// window and upright, of the size s, into the stream of its size, as it
+// reads seen as view says (seen_as): from below mirrored on the board.
 static void name(struct sizes *o, const char *text, double x, double y,
-		 double a, double s, int flip)
+		 double a, double s, int view)
 {
 	int b = 0;
-	double r = (flip ? -a : a) * PI / HALF_TURN;
+	int flip = view / 4;
+	double r = 0;
+
+	a -= (view % 4) * QUARTER_TURN;
+	r = (flip ? -a : a) * PI / HALF_TURN;
 
 	while (b < NAMES && ldexp(1, b + 1 - NAME_EXP) <= s) {
 		b++; // The file of sizes from 2^(b - NAME_EXP) mm.
@@ -1711,9 +1728,8 @@ static void name(struct sizes *o, const char *text, double x, double y,
 }
 
 // The names of a pad as KiCad lays them out: its number over its net,
-// along its longer side, each as large as fits; with flip, as seen from
-// below.
-static void pad_names(struct sizes *o, const struct pad *p, int flip)
+// along its longer side, each as large as fits, as seen as view says.
+static void pad_names(struct sizes *o, const struct pad *p, int view)
 {
 	double w = p->b[2] - p->b[0];
 	double h = p->b[3] - p->b[1];
@@ -1722,12 +1738,20 @@ static void pad_names(struct sizes *o, const struct pad *p, int flip)
 	int up = h > TALL * w;
 	double along = up ? h : w;
 	double across = up ? w : h;
-	double a = up ? QUARTER_TURN : 0;
-	double ux = up ? (flip ? 1 : -1) : 0;
-	double uy = up ? 0 : 1; // Across, the upper side.
+	int high = (up + view) % 2; // Upright on the window.
+	double a = high ? QUARTER_TURN : 0;
+	double ux = high ? -1 : 0; // Across, the upper side, on the window;
+	double uy = high ? 0 : 1;
 	double tn = stroke_width(p->num, 1);
 	double tw = stroke_width(p->net, 1);
 
+	for (int t = 0; t < view % 4; t++) { // on the board.
+		double v = ux;
+
+		ux = uy;
+		uy = -v;
+	}
+	ux *= view / 4 ? -1 : 1;
 	if (*p->num && *p->net) {
 		double sn = fmin(across * NUM_HEIGHT,
 				 ALONG_FILL * along / fmax(tn, TEXT_LEAST));
@@ -1735,9 +1759,9 @@ static void pad_names(struct sizes *o, const struct pad *p, int flip)
 				 ALONG_FILL * along / fmax(tw, TEXT_LEAST));
 
 		name(o, p->num, x + (ux * across * NUM_OFF),
-		     y + (uy * across * NUM_OFF), a, sn, flip);
+		     y + (uy * across * NUM_OFF), a, sn, view);
 		name(o, p->net, x - (ux * across * NET_OFF),
-		     y - (uy * across * NET_OFF), a, sw, flip);
+		     y - (uy * across * NET_OFF), a, sw, view);
 	} else if (*p->num || *p->net) {
 		const char *t = *p->num ? p->num : p->net;
 		double tt = *p->num ? tn : tw;
@@ -1745,15 +1769,15 @@ static void pad_names(struct sizes *o, const struct pad *p, int flip)
 		name(o, t, x, y, a,
 		     fmin(across * ONE_HEIGHT,
 			  ALONG_FILL * along / fmax(tt, TEXT_LEAST)),
-		     flip);
+		     view);
 	}
 }
 
 // The names of a track: its net along each of its segments long enough
-// for it, its capitals half its width high, upright (with flip, as seen
-// from below).
+// for it, its capitals half its width high, upright as seen as view
+// says.
 static void track_names(struct sizes *o, const char *net, const double *v,
-			int n, int flip)
+			int n, int view)
 {
 	double s = v[0] / 2;
 	double tw = stroke_width(net, s);
@@ -1761,29 +1785,32 @@ static void track_names(struct sizes *o, const char *net, const double *v,
 	for (int k = 1; k + 3 < n; k += 2) {
 		double dx = v[k + 2] - v[k];
 		double dy = v[k + 3] - v[k + 1];
-		double a = atan2(dy, flip ? -dx : dx) * HALF_TURN / PI;
+		double a = (atan2(dy, view / 4 ? -dx : dx) * HALF_TURN / PI) +
+			   ((view % 4) * QUARTER_TURN);
 
 		if (hypot(dx, dy) < tw * TRACK_ROOM || s <= 0) {
 			continue;
+		}
+		if (a > HALF_TURN) {
+			a -= 2 * HALF_TURN;
 		}
 		if (a > UPRIGHT_MOST || a < UPRIGHT_LEAST) {
 			a += a > 0 ? -HALF_TURN : HALF_TURN; // Upright.
 		}
 		name(o, net, (v[k] + v[k + 2]) / 2, (v[k + 1] + v[k + 3]) / 2,
-		     a, s, flip);
+		     a, s, view);
 	}
 }
 
 // The name of a via: its net, centered, level, as large as its box fits
 // in the via's ring, its diagonal ALONG_FILL of the diameter, its
-// capitals no higher than a pad's name alone (with flip, as seen from
-// below).
-static void via_name(struct sizes *o, const struct via *v, int flip)
+// capitals no higher than a pad's name alone, as seen as view says.
+static void via_name(struct sizes *o, const struct via *v, int view)
 {
 	double tw = fmax(stroke_width(v->net, 1), TEXT_LEAST);
 
 	name(o, v->net, v->x, v->y, 0,
-	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)), flip);
+	     fmin(v->d * ONE_HEIGHT, ALONG_FILL * v->d / hypot(tw, 1)), view);
 }
 
 // The pad of the layer (x, y) is in, NULL for none.
@@ -1807,7 +1834,7 @@ static const struct pad *pad_at(const struct names *nm, double x, double y)
 // zone's, and whether they are dark.
 struct reader {
 	struct names *nm;
-	struct sizes out[2][2]; // [flip][a track's]
+	struct sizes out[VIEWS][2]; // [seen_as][a track's]
 	char net[NET_NAME_LEN], klass[CLASS_LEN];
 	struct pad *pads;
 	size_t npad;
@@ -1872,7 +1899,7 @@ static void track_record(struct reader *rd, const double *v, int n)
 	struct names *nm = rd->nm;
 	struct track *t = NULL;
 
-	for (int f = 0; f < 2; f++) {
+	for (int f = 0; f < VIEWS; f++) {
 		track_names(&rd->out[f][1], rd->net, v, n, f);
 	}
 	if (n < TRACK_LEAST) {
@@ -2079,9 +2106,9 @@ static void record(struct reader *rd, char *line)
 
 // Reads the streams of the names into their files.
 static void load_names(struct pcbv *pv, struct names *nm,
-		       struct sizes out[2][2])
+		       struct sizes out[VIEWS][2])
 {
-	for (int fl = 0; fl < 2; fl++) {
+	for (int fl = 0; fl < VIEWS; fl++) {
 		for (int k = 0; k < 2; k++) {
 			for (int b = 0; b < NAMES; b++) {
 				FILE *f = out[fl][k].out[b];
@@ -2120,8 +2147,9 @@ static struct names *make_names(struct pcbv *pv, FILE *in)
 		record(&rd, line);
 	}
 	for (size_t i = 0; i < rd.npad; i++) {
-		pad_names(&rd.out[0][0], &rd.pads[i], 0);
-		pad_names(&rd.out[1][0], &rd.pads[i], 1);
+		for (int f = 0; f < VIEWS; f++) {
+			pad_names(&rd.out[f][0], &rd.pads[i], f);
+		}
 	}
 	rd.nm->pads = rd.pads;
 	rd.nm->npads = rd.npad;
@@ -2151,7 +2179,7 @@ static int by_place(const void *a, const void *b)
 // its name.
 static void make_via_names(struct pcbv *pv)
 {
-	struct sizes o[2];
+	struct sizes o[VIEWS];
 	struct via *all = NULL;
 	size_t n = 0;
 
@@ -2183,12 +2211,13 @@ static void make_via_names(struct pcbv *pv)
 		       !strcmp(all[j].net, v.net)) {
 			v.d = fmin(v.d, all[j++].d);
 		}
-		via_name(&o[0], &v, 0);
-		via_name(&o[1], &v, 1);
+		for (int f = 0; f < VIEWS; f++) {
+			via_name(&o[f], &v, f);
+		}
 		i = j;
 	}
 	free(all);
-	for (int f = 0; f < 2; f++) {
+	for (int f = 0; f < VIEWS; f++) {
 		for (int b = 0; b < NAMES; b++) {
 			if (!o[f].out[b]) {
 				continue;
@@ -2308,6 +2337,11 @@ static int layer_key(struct vg *vg, KeySym k)
 		pv->vg.flip = k == XK_Next;
 		return 1;
 	}
+	// R: the view turned a quarter counterclockwise.
+	if (k == 'R') {
+		pv->vg.turn = (pv->vg.turn + 1) % 4;
+		return 1;
+	}
 	// Esc: the selection is cleared (vgview's).
 	if (k == XK_Escape) {
 		return 1;
@@ -2397,6 +2431,12 @@ static int command(struct vg *vg, const char *s)
 		pv->outline = s[strlen("zones ")] == 'o';
 	} else if (!strcmp(s, "view top") || !strcmp(s, "view bottom")) {
 		pv->vg.flip = s[strlen("view ")] == 'b';
+	} else if (!strcmp(s, "rotate")) {
+		key(&pv->vg, 'R');
+	} else if (!strcmp(s, "rotate 0") || !strcmp(s, "rotate 90") ||
+		   !strcmp(s, "rotate 180") || !strcmp(s, "rotate 270")) {
+		pv->vg.turn = (int)strtol(s + strlen("rotate "), NULL, 10) /
+			      QUARTER_TURN;
 	}
 	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
 		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
@@ -3682,7 +3722,7 @@ static void reload(struct vg *vg)
 		if (pv->ls[i].names) {
 			struct names *nm = pv->ls[i].names;
 
-			for (int b = 0; b < 2 * NAMES; b++) {
+			for (int b = 0; b < VIEWS * NAMES; b++) {
 				vg_free(&pv->vg,
 					&nm->pad[b / NAMES][b % NAMES]);
 				vg_free(&pv->vg,
@@ -3708,7 +3748,7 @@ static void reload(struct vg *vg)
 	}
 	free((void *)in);
 	free((void *)buf);
-	for (int b = 0; b < 2 * NAMES; b++) {
+	for (int b = 0; b < VIEWS * NAMES; b++) {
 		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
 	}
 	make_via_names(pv);
