@@ -199,6 +199,9 @@ struct vg {
 	// The drawing seen from behind: mirrored left for right about the
 	// center of the view (a board from below).
 	int flip;
+	// The drawing turned counterclockwise on the window by so many
+	// quarter turns (0 to 3), after flip (a board's R).
+	int turn;
 	int w, h, sel, top;
 	// A line thinner than a pixel is drawn a pixel wide at full
 	// strength, not fainter (a board's outline).

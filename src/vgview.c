@@ -799,6 +799,72 @@ static void take_shot(struct vg *vg, int off)
 	*vg->shot = 0;
 }
 
+// The way of the drawing's x along the window's: -1 seen from behind.
+static double across(const struct vg *vg)
+{
+	return vg->flip ? -1 : 1;
+}
+
+// The offset (dx, dy) of the drawing as the window shows it, y up, in
+// the drawing's units: mirrored with flip, then turned.
+static void seen(const struct vg *vg, double dx, double dy, double v[2])
+{
+	double x = across(vg) * dx;
+	double y = dy;
+
+	for (int t = 0; t < (vg->turn & 3); t++) {
+		double s = x;
+
+		x = -y;
+		y = s;
+	}
+	v[0] = x;
+	v[1] = y;
+}
+
+// The offset of the drawing the window shows as (sx, sy), y up.
+static void unseen(const struct vg *vg, double sx, double sy, double d[2])
+{
+	for (int t = 0; t < (vg->turn & 3); t++) {
+		double s = sx;
+
+		sx = sy;
+		sy = -s;
+	}
+	d[0] = across(vg) * sx;
+	d[1] = sy;
+}
+
+// The projection of the view on a window w by h pixels.
+static void view_matrix(const struct vg *vg, int w, int h)
+{
+	double ex[2];
+	double ey[2];
+	double kx = 2 * vg->zoom / w;
+	double ky = 2 * vg->zoom / h;
+	double m[16] = { 0 };
+
+	if (!vg->turn) { // As glOrtho rounds it, so as not turned it is as was.
+		glLoadIdentity();
+		glOrtho(vg->x - (across(vg) * w / (2 * vg->zoom)),
+			vg->x + (across(vg) * w / (2 * vg->zoom)),
+			vg->y - (h / (2 * vg->zoom)),
+			vg->y + (h / (2 * vg->zoom)), -1, 1);
+		return;
+	}
+	seen(vg, 1, 0, ex);
+	seen(vg, 0, 1, ey);
+	m[0] = ex[0] * kx;
+	m[1] = ex[1] * ky;
+	m[4] = ey[0] * kx;
+	m[5] = ey[1] * ky;
+	m[10] = -1;
+	m[12] = -((m[0] * vg->x) + (m[4] * vg->y));
+	m[13] = -((m[1] * vg->x) + (m[5] * vg->y));
+	m[15] = 1;
+	glLoadMatrixd(m);
+}
+
 // Whether a left drag selects by crossing: it goes from right to left.
 // One straight up or down is a window, as one to the right.
 static int crossing(const struct vg *vg, int px)
@@ -847,8 +913,8 @@ static int measuring(const struct vg *vg)
 // units, and the angle in degrees counterclockwise from x.
 static void measure(const struct vg *vg, int px, int py, double m[4])
 {
-	m[0] = (px - vg->ax) / vg->zoom;
-	m[1] = (vg->ay - py) / vg->zoom;
+	unseen(vg, (px - vg->ax) / vg->zoom, (vg->ay - py) / vg->zoom, m);
+	m[0] *= across(vg);
 	m[2] = hypot(m[0], m[1]);
 	m[3] = atan2(m[1], m[0]) * HALF_TURN / PI;
 }
@@ -968,12 +1034,6 @@ static void find_ink(struct vg *vg, const struct vg_run *r)
 	vg_color(vg, vg->light ? green : lime, 1);
 }
 
-// The way of the drawing's x along the window's: -1 seen from behind.
-static double across(const struct vg *vg)
-{
-	return vg->flip ? -1 : 1;
-}
-
 // A frame: the viewer's drawing in linear light, multisampled, over its
 // ground; its overlay and the help as they are; the picture asked for.
 // The picture, moved by (sx, sy) pixels, over the window cleared.
@@ -1087,11 +1147,7 @@ static int make_picture(struct vg *vg)
 		GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
 	glPushMatrix();
-	glLoadIdentity();
-	glOrtho(vg->x - (across(vg) * vg->tw / (2 * vg->zoom)),
-		vg->x + (across(vg) * vg->tw / (2 * vg->zoom)),
-		vg->y - (vg->th / (2 * vg->zoom)),
-		vg->y + (vg->th / (2 * vg->zoom)), -1, 1);
+	view_matrix(vg, vg->tw, vg->th);
 	vg->w = vg->tw;
 	vg->h = vg->th;
 	vg->viewer->draw(vg);
@@ -1127,8 +1183,13 @@ static int make_picture(struct vg *vg)
 // the window's are and come back as they were.
 static void draw_scene(struct vg *vg)
 {
-	int sx = (int)lround((vg->cx - vg->x) * vg->zoom * across(vg));
-	int sy = (int)lround((vg->cy - vg->y) * vg->zoom);
+	double v[2];
+	int sx = 0;
+	int sy = 0;
+
+	seen(vg, vg->cx - vg->x, vg->cy - vg->y, v);
+	sx = (int)lround(v[0] * vg->zoom);
+	sy = (int)lround(v[1] * vg->zoom);
 
 	// A shot is of the drawing: the picture's buffers hold it.
 	if (*vg->shot) {
@@ -1597,8 +1658,11 @@ static char *note_sel(struct vg *vg, int px, int py)
 static void pixel_of(const struct vg *vg, double x, double y, double *px,
 		     double *py)
 {
-	*px = (vg->w / 2) + ((x - vg->x) * vg->zoom * across(vg));
-	*py = (vg->h / 2) - ((y - vg->y) * vg->zoom);
+	double v[2];
+
+	seen(vg, x - vg->x, y - vg->y, v);
+	*px = (vg->w / 2) + (v[0] * vg->zoom);
+	*py = (vg->h / 2) - (v[1] * vg->zoom);
 }
 
 // What the viewer shows, as the notes name it (where), into s.
@@ -2673,11 +2737,7 @@ static void draw_frame(struct vg *vg)
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
 		GL_DEPTH_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
-	glLoadIdentity();
-	glOrtho(vg->x - (across(vg) * vg->w / (2 * vg->zoom)),
-		vg->x + (across(vg) * vg->w / (2 * vg->zoom)),
-		vg->y - (vg->h / (2 * vg->zoom)),
-		vg->y + (vg->h / (2 * vg->zoom)), -1, 1);
+	view_matrix(vg, vg->w, vg->h);
 	draw_scene(vg);
 	if (vg->searching && vg->find_file.nrun) {
 		vg_draw(vg, &vg->find_file, dark_run, find_ink);
@@ -3051,10 +3111,12 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 // Fits the view to box b.
 static void fit_to(struct vg *vg, const double b[4])
 {
+	int odd = vg->turn & 1;
+
 	vg->x = (b[0] + b[2]) / 2;
 	vg->y = (b[1] + b[3]) / 2;
-	vg->zoom = fmin(vg->w / (b[2] - b[0] + FIT_SLACK),
-			vg->h / (b[3] - b[1] + FIT_SLACK)) *
+	vg->zoom = fmin(vg->w / (b[odd ? 3 : 2] - b[odd] + FIT_SLACK),
+			vg->h / (b[odd ? 2 : 3] - b[!odd] + FIT_SLACK)) *
 		   vg->fill;
 }
 
@@ -3081,28 +3143,39 @@ static struct pixel from_middle(const struct vg *vg, int px, int py)
 struct vg_point vg_point_at(const struct vg *vg, int px, int py)
 {
 	struct pixel p = from_middle(vg, px, py);
-	struct vg_point w = { vg->x + (across(vg) * p.x / vg->zoom),
-			      vg->y - (p.y / vg->zoom) };
+	double d[2];
+	struct vg_point w;
 
+	unseen(vg, p.x / vg->zoom, -p.y / vg->zoom, d);
+	w.x = vg->x + d[0];
+	w.y = vg->y + d[1];
 	return w;
 }
 
 // Zooms n steps of the wheel about the pixel p from the middle.
 static void wheel(struct vg *vg, struct pixel p, int n)
 {
-	double x = vg->x + (across(vg) * p.x / vg->zoom);
-	double y = vg->y - (p.y / vg->zoom);
+	double d[2];
+	double x = 0;
+	double y = 0;
 
+	unseen(vg, p.x / vg->zoom, -p.y / vg->zoom, d);
+	x = vg->x + d[0];
+	y = vg->y + d[1];
 	vg->zoom *= pow(WHEEL_ZOOM, n);
-	vg->x = x - (across(vg) * p.x / vg->zoom);
-	vg->y = y + p.y / vg->zoom;
+	unseen(vg, p.x / vg->zoom, -p.y / vg->zoom, d);
+	vg->x = x - d[0];
+	vg->y = y - d[1];
 	vg->fresh = 0;
 }
 
 static void drag(struct vg *vg, int dx, int dy)
 {
-	vg->x -= across(vg) * dx / vg->zoom;
-	vg->y += dy / vg->zoom;
+	double d[2];
+
+	unseen(vg, dx / vg->zoom, -dy / vg->zoom, d);
+	vg->x -= d[0];
+	vg->y -= d[1];
 	vg->fresh = vg->fresh && !dx && !dy;
 }
 
