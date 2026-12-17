@@ -18,6 +18,7 @@
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
 // The first note: the unit of the sizes of the notes and the table.
 #define UNITS_NOTE "All dimensions are in millimeters (mm)."
+#define UNIT_LETTERS 3 // A unit after a number has no more letters.
 enum {
 	NAME_LEN = 300, // Room for the name of a file.
 	NOTE_WIDTH = 72, // The last column of a note.
@@ -338,8 +339,20 @@ static int word_char(unsigned char c)
 	return isalpha(c) || c >= 0x80;
 }
 
-// Puts s in capitals, but each word that follows a number, after a
-// blank or at once (35 um, 100kHz): a unit keeps its case.
+// The letters of the word at s, a character past ASCII one letter.
+static size_t letters(const char *s)
+{
+	size_t n = 0;
+
+	for (; word_char((unsigned char)*s); s++) {
+		n += ((unsigned char)*s & 0xC0) != 0x80;
+	}
+	return n;
+}
+
+// Puts s in capitals, but each word of at most UNIT_LETTERS letters
+// that follows a number, after a blank or at once (35 um, 100kHz): a
+// unit keeps its case.
 static void capitals(char *s)
 {
 	int keep = 0;
@@ -351,9 +364,10 @@ static void capitals(char *s)
 			continue;
 		}
 		if (!i || !word_char((unsigned char)s[i - 1])) {
-			keep = (i && isdigit((unsigned char)s[i - 1])) ||
-			       (i > 1 && s[i - 1] == ' ' &&
-				isdigit((unsigned char)s[i - 2]));
+			keep = ((i && isdigit((unsigned char)s[i - 1])) ||
+				(i > 1 && s[i - 1] == ' ' &&
+				 isdigit((unsigned char)s[i - 2]))) &&
+			       letters(s + i) <= UNIT_LETTERS;
 		}
 		if (!keep) {
 			s[i] = (char)toupper(c);
