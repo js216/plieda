@@ -1223,6 +1223,23 @@ static long um(double v)
 	return lround(v / UM);
 }
 
+// Whether pour r has a kept piece in the target.
+static int pour_in_target(const struct lat *a, size_t r)
+{
+	const struct pnr *p = a->p;
+	const struct pcb_area *ar = &p->cu.pours[r];
+
+	for (size_t i = 0; i < ar->cut.n; i++) {
+		size_t piece = ar->cut.r[i].piece;
+
+		if (ar->kept[piece] &&
+		    pnr_find(p, p->cu.pbase[r] + piece) == a->target) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Marks the goals of the search: the rays into each target pad, the
 // cells inside its tracks and vias, and the pours of the target.
 static void goals(struct lat *a)
@@ -1385,9 +1402,10 @@ static void goals(struct lat *a)
 			}
 		}
 	}
-	// The pours of the target's net, for pour_goal.
+	// The pours of the target's net with a kept piece in the target,
+	// for pour_goal.
 	for (size_t r = 0; !a->single && r < b->npour; r++) {
-		if (b->pour[r].net == a->net) {
+		if (b->pour[r].net == a->net && pour_in_target(a, r)) {
 			a->pours =
 				pcb_grow(a->pours, a->npours, sizeof *a->pours);
 			a->pours[a->npours++] = r;
