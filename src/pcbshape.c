@@ -649,7 +649,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	struct pg_set edge = { NULL, 0, 0 };
 	struct pg_set less = { NULL, 0, 0 };
 	struct pg_set on;
-	double e = r->plane ? PCB_PLANE_INSET : b->edge;
+	double e = b->edge;
 	const double in[4] = { b->board[0] + e, b->board[1] + e,
 			       b->board[2] - e, b->board[3] - e };
 	double c[4];

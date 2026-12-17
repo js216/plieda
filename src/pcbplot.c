@@ -401,14 +401,14 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 	}
 }
 
-// The whole plane r, of its net: the board PCB_PLANE_INSET in, dark,
+// The whole plane r, of its net: the board rule edge in, dark,
 // then cleared round the cutouts by as much, the rule areas forbidding
 // pours on its layer, and round what is not of its net (pcb_pours).
 static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
-	const double in = PCB_PLANE_INSET;
+	const double in = b->edge;
 	const double t[4] = { b->board[0] + in, b->board[1] + in,
 			      b->board[2] - in, b->board[3] - in };
 	struct pg_set less = { NULL, 0, 0 };

@@ -275,11 +275,11 @@ a layer is pour GND bottom X0 Y0 X1 Y0 X1 Y1 X0 Y1, the board's
 corners.
 .PP
 plane fills LAYER with copper of NET: the whole layer, or the polygon
-given (three corners or more, its edges not crossing), 0.3 mm in from
-the outline and the cutouts, less the net's clearance round the pads,
-tracks and vias of other nets on the layer (rule holegap round their
-drills and round unplated holes), less the keepout areas forbidding
-pours.
+given (three corners or more, its edges not crossing), rule edge in
+from the outline and the cutouts, less the net's clearance round the
+pads, tracks and vias of other nets on the layer (rule holegap round
+their drills and round unplated holes), less the keepout areas
+forbidding pours.
 Its pads join it by thermal reliefs as a pour's (the spokes never
 dropped for rule fillwidth; with a part's solid, whole).
 All of it is copper: no piece is dropped, none opened by rule

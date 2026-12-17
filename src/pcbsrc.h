@@ -221,7 +221,6 @@ struct pcb_pour {
 	size_t n;
 	double box[4];
 };
-#define PCB_PLANE_INSET 0.3 // How far a plane keeps in from the edge, mm.
 
 // An allowance (overlap PART PART): the courtyards of the two parts may
 // overlap.
@@ -436,7 +435,7 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // round each pour before it of another net there, less the rule areas
 // forbidding pours, then opened by rule fillwidth; a piece holding no
 // pad or via of its net is dropped.  A plane is its polygon (whole, the
-// board), PCB_PLANE_INSET in from the outline and the cutouts, less the
+// board), rule edge in from the outline and the cutouts, less the
 // same clearances and reliefs (its spokes never too narrow) and the
 // rule areas; every piece of it is kept, nothing opened or dropped, and
 // no zonegap cut from it; a pour is cut round a plane before it too.
