@@ -22,9 +22,8 @@
 //   or power.NAME, a supply flag's, is driven as by a power output,
 //   but meets no pin;
 //   a pin typed nc on no net needs no nc of the source;
-//   a part, but one marked dnp yes or bom no, without a field the
-//   require record names, or with it empty, or without an mpn if it
-//   names mpn;
+//   a part, but one marked dnp yes or bom no, without an mpn, or
+//   without a field the require record names, or with it empty;
 //   a part of other mpns than the first of its line of the bill of
 //   materials (of one type, value, footprint and fields, both dnp yes
 //   or neither; a part of bom no on none).
@@ -467,12 +466,19 @@ static void check_parts(struct check *ck)
 	free(done);
 }
 
-// Each part of the bill of materials without a field required.
+// Each part of the bill of materials without an mpn, or without a
+// field required.
 static void check_fields(struct check *ck)
 {
 	for (size_t i = 0; i < ck->nparts; i++) {
 		const struct part *q = &ck->parts[i];
 
+		if (q->listed && !q->mpns) {
+			char msg[MSG_LEN];
+
+			xsnprintf(msg, "%.1000s has no mpn", q->ref);
+			fault(ck, msg);
+		}
 		for (size_t r = 0; q->listed && r < ck->nrequire; r++) {
 			const char *name = ck->require[r];
 			size_t len = strlen(name);
@@ -484,7 +490,7 @@ static void check_fields(struct check *ck)
 				       q->fields[f][len] == '=');
 			}
 			if (!strcmp(name, "mpn")) {
-				has = q->mpns != NULL;
+				has = 1; // Told above, of every part.
 			}
 			if (!has) {
 				char msg[MSG_LEN];
