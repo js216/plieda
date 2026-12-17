@@ -114,16 +114,6 @@ static void note_holes(const struct pcb *b, char **s)
 	}
 }
 
-// The outline of b, into *s: its size the drawing dimensions.
-static void note_outline(const struct pcb *b, char **s)
-{
-	add(s, NULL, "routed");
-	if (b->ncut) {
-		add(s, NULL, ", with %zu cutout%s", b->ncut,
-		    b->ncut > 1 ? "s" : "");
-	}
-}
-
 // Appends the text of fmt to ls as a line of its own.
 static void put(struct lines *ls, const char *fmt, ...)
 {
@@ -392,8 +382,6 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 			note_vias(b, &s[k]);
 		} else if (k == FAB_HOLES) {
 			note_holes(b, &s[k]);
-		} else if (k == FAB_OUTLINE) {
-			note_outline(b, &s[k]);
 		}
 		for (char *c = s[k]; c && *c; c++) {
 			*c = (char)toupper((unsigned char)*c);
