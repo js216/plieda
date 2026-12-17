@@ -45,7 +45,8 @@
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
 // layers, y the courtyards, s and k the top and bottom silkscreen, m the
 // solder mask, p the
-// paste, e the edge, d the holes;
+// paste, e the edge, d the holes, f the fabrication drawing (hidden at
+// first, and of the box Space fits only while shown);
 // a shows all and A hides all; 0 shows the layer on top alone, the
 // edge and the holes aside and kept as they were, and again the layers
 // as they were before it, whatever was shown or hidden between; a layer
@@ -115,6 +116,7 @@ static const char *const help[] = {
 	"s k             top, bottom silkscreen on and off",
 	"y e d           courtyards, edge, holes on and off",
 	"m p             solder mask, paste on and off",
+	"f               fabrication drawing on and off (at first off)",
 	"z               zones filled or outlined (at first outlined; realistic filled)",
 	"a A             all layers on, all off",
 	"0               the layer on top alone; again, as before",
@@ -152,7 +154,7 @@ enum {
 	KEY_NAME_LEN = 64,
 	NUMS = 512, // The numbers of a record read, the most.
 	TRACK_LEAST = 5, // A track's numbers, the least: its width, two points.
-	BAR_MAX = 16, // The keys of the bar, the most.
+	BAR_MAX = 20, // The keys of the bar, the most.
 	KEY_MARGIN = 5, // The margin of a key's character, either side,
 	KEY_TOP = 6, // and above its capital.
 	NAME_MARGIN = 8, // The margin of a key's name in its box.
@@ -372,6 +374,7 @@ static void style(FILE *in, struct layer *l)
 		{ "B.Cu", 'b', 77, 127, 196, 1 },
 		{ "Edge.Cuts", 'e', 208, 210, 205, 1 },
 		{ "Drill", 'd', 194, 194, 0, 1 },
+		{ "Dwgs.User", 'f', 194, 194, 194, 1 },
 	};
 	char name[LAYER_LEN];
 	size_t i = 0;
@@ -395,6 +398,9 @@ static void style(FILE *in, struct layer *l)
 	l->rgba[1] = t[i].g / RGB_MAX;
 	l->rgba[2] = t[i].b / RGB_MAX;
 	l->rgba[3] = t[i].a;
+	if (l->key == 'f') { // The fabrication drawing: hidden at first.
+		l->shown = 0;
+	}
 }
 
 // The runs drawn: those from r0 up to r1; a zone's outline only when
@@ -1233,7 +1239,7 @@ static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 {
 	int n = 0;
 
-	for (const char *o = "t123456789bskmpyed"; *o; o++) {
+	for (const char *o = "t123456789bskmpyedf"; *o; o++) {
 		long best = -1;
 
 		for (size_t i = 0; i < pv->nls; i++) {
@@ -1313,8 +1319,8 @@ static void overlay(struct vg *vg)
 		"s top silkscreen",    "k bottom silkscreen",
 		"m solder mask",       "p solder paste",
 		"y courtyards",	       "e board edge",
-		"d drill holes",       "z zones: filled",
-		"Z zones: outlines",
+		"d drill holes",       "f fabrication drawing",
+		"z zones: filled",     "Z zones: outlines",
 	};
 	const struct layer *of[BAR_MAX];
 	int keys[BAR_MAX];
@@ -1993,9 +1999,26 @@ static int pick(const struct vg *vg, double x, double y, double tol)
 	return best;
 }
 
+// The box Space fits: of all the layers, the fabrication drawing only
+// while it is shown.
+static void layers_box(const struct pcbv *pv, double box[4])
+{
+	box[0] = box[1] = NONE_YET;
+	box[2] = box[3] = -NONE_YET;
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (pv->ls[i].key == 'f' && !pv->ls[i].shown) {
+			continue;
+		}
+		for (int j = 0; j < 4; j++) {
+			box[j] = j < 2 ? fmin(box[j], pv->ls[i].f.box[j]) :
+					 fmax(box[j], pv->ls[i].f.box[j]);
+		}
+	}
+}
+
 // Shows or hides the layers of a key, or all (a) or none (A), or draws
 // the zones the other way.
-static int key(struct vg *vg, KeySym k)
+static int layer_key(struct vg *vg, KeySym k)
 {
 	struct pcbv *pv = vg->user;
 
@@ -2053,6 +2076,19 @@ static int key(struct vg *vg, KeySym k)
 		}
 	}
 	return any || k == 'l';
+}
+
+// A key, and the box Space fits again, the fabrication drawing in it
+// only while it is shown.
+static int key(struct vg *vg, KeySym k)
+{
+	const struct pcbv *pv = vg->user;
+	double box[4];
+	int r = layer_key(vg, k);
+
+	layers_box(pv, box);
+	vg_box(vg, box);
+	return r;
 }
 
 static int command(struct vg *vg, const char *s)
@@ -3321,19 +3357,6 @@ static void mirror(struct pcbv *pv)
 }
 
 // F5: every layer read again, shown and ordered as it was.
-// The box of all the layers.
-static void layers_box(const struct pcbv *pv, double box[4])
-{
-	box[0] = box[1] = NONE_YET;
-	box[2] = box[3] = -NONE_YET;
-	for (size_t i = 0; i < pv->nls; i++) {
-		for (int j = 0; j < 4; j++) {
-			box[j] = j < 2 ? fmin(box[j], pv->ls[i].f.box[j]) :
-					 fmax(box[j], pv->ls[i].f.box[j]);
-		}
-	}
-}
-
 // Reads the files anew; if one cannot be read (gone, unreadable or
 // empty), none is, the layers stay as they were, and the window says
 // why.

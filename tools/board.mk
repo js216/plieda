@@ -168,13 +168,14 @@ layers:
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -n "" -o out/vec $(BOARD)
 # The layers in pcbview, the first underneath: the bottom's, the
-# copper from the bottom up, the top's, the outline and the holes.
+# copper from the bottom up, the top's, the outline, the holes and
+# the fabrication drawing (hidden at first, f).
 pcbview: layers
 	mkdir -p notes
 	cd out/vec && $(P)/pcbview -n $(abspath notes/$(NAME).pcb.notes) \
 	    $$(for f in bottompaste bottommask \
 	    bottomcourt bottomsilk bottom in9 in8 in7 in6 in5 in4 in3 in2 in1 \
-	    top topsilk topcourt topmask toppaste edge drill; do \
+	    top topsilk topcourt topmask toppaste edge drill fab; do \
 	    [ -f $$f.vec ] && echo $$f.vec; done)
 
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
