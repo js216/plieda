@@ -64,8 +64,8 @@
 // "add net NAME" (the net brightened whole: its pads, tracks, vias and
 // zones), and
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
-// "layer topsilk", "layer bottomsilk", "layer edge",
-// "layer drill", "layer all", "layer none", "courtyard", "zones fill",
+// "layer topsilk", "layer bottomsilk", "layer edge", "layer drill",
+// "layer fab", "layer all", "layer none", "courtyard", "zones fill",
 // "zones outline", "bar", "view top" and "view bottom".
 // The selection is kept in LAYER.vec.sel of the first file, or FILE
 // (- none), as vecgl.h says: "view top" or "view bottom", then its
@@ -2098,19 +2098,15 @@ static int command(struct vg *vg, const char *s)
 	// A command and the keys it does as.
 	static const struct {
 		const char *s, *keys;
-	} t[] = { { "layer top", "t" },
-		  { "layer bottom", "b" },
-		  { "layer silk", "sk" },
-		  { "layer topsilk", "s" },
-		  { "layer bottomsilk", "k" },
-		  { "layer mask", "m" },
-		  { "layer paste", "p" },
-		  { "layer edge", "e" },
-		  { "layer drill", "d" },
-		  { "courtyard", "y" },
-		  { "bar", "l" },
-		  { "layer all", "a" },
-		  { "layer none", "A" } };
+	} t[] = {
+		{ "layer top", "t" },	     { "layer bottom", "b" },
+		{ "layer silk", "sk" },	     { "layer topsilk", "s" },
+		{ "layer bottomsilk", "k" }, { "layer mask", "m" },
+		{ "layer paste", "p" },	     { "layer edge", "e" },
+		{ "layer drill", "d" },	     { "layer fab", "f" },
+		{ "courtyard", "y" },	     { "bar", "l" },
+		{ "layer all", "a" },	     { "layer none", "A" },
+	};
 	if (starts(s, "layer ")) {
 		const char *n = s + strlen("layer ");
 
