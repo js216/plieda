@@ -212,6 +212,21 @@ pnr \-h reg5.try.pnr \-o reg5.try.pcb reg5.pcb
 pnr \-g input.jack \-g input.bpf mb.pcb
 sed '/^track +5V /d' reg5.pcb > t.pcb && pnr t.pcb
 .fi
+.PP
+One block of a board, end to end: its brief; the jack the panel holds,
+placed by hand; the hints; the run; the check of the block:
+.PP
+.nf
+pnr \-n \-g input.jack \-g input.bpf mb.pcb
+echo 'part input.jack.j 47.8536 \-141.2587 overedge' >> mb.pcb
+cat > mb.pnr <<EOF
+near input.jack.d input.jack.j.C left 0.2
+chain input.jack.j.C input.jack.d.1 input.bpf.c1.1 input.bpf.c2.1
+via input.jack.d.2
+EOF
+pnr \-g input.jack \-g input.bpf mb.pcb
+pcbcheck \-g input.jack \-g input.bpf mb.pcb
+.fi
 .SH DIAGNOSTICS
 Faults of the source are told as
 .IR pcb (5)
