@@ -1,0 +1,13 @@
+# conn_pot_01x03 -- a 3-pin socket for a potentiometer on its own board:
+# its pins stand where the pot's would, the two ends up and down, the wiper right
+status untested
+prefix J
+pin end1 0 1.5 u passive number 1
+pin wiper 1.5 0 r passive number 2
+pin end3 0 -1.5 d passive number 3
+box -0.5 -1 0.5 1
+numbers
+loop -3.6 7.2 3.6 7.2 3.6 -7.2 -3.6 -7.2
+line 0 10.8 0 7.2
+line 10.8 0 3.6 0
+line 0 -10.8 0 -7.2
