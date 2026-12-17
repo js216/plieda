@@ -106,8 +106,8 @@ struct pin {
 };
 
 // The check under way: the parts, the pins and the nets so far, whether
-// each net is of class power, the file and its line, and whether a
-// fault has come.
+// each net is of class power, the labels and flags that name it, the
+// file and its line, and whether a fault has come.
 struct check {
 	struct part *parts;
 	size_t nparts;
@@ -117,6 +117,7 @@ struct check {
 	size_t npins;
 	char **nets;
 	char *power;
+	size_t *labels;
 	size_t nnets;
 	const char *file;
 	int line;
@@ -346,6 +347,8 @@ static void read_net(struct check *ck, char **w, size_t n)
 				     (ck->nnets + 1) * sizeof *ck->nets);
 	ck->power = xrealloc(ck->power, ck->nnets + 1);
 	ck->power[ck->nnets] = power;
+	ck->labels = xrealloc(ck->labels, (ck->nnets + 1) * sizeof *ck->labels);
+	ck->labels[ck->nnets] = 0;
 	ck->nets[ck->nnets++] = name;
 	if (n - first == 1) {
 		char msg[MSG_LEN];
@@ -410,6 +413,12 @@ static void read_netlist(struct check *ck, FILE *in)
 					    (ck->nvolt + 1) * sizeof *ck->volt);
 			ck->volt_net[ck->nvolt] = xstrdup(w[1]);
 			ck->volt[ck->nvolt++] = strtod(w[2], NULL);
+		} else if (n == 3 && !strcmp(w[0], "labels")) {
+			for (size_t t = 0; t < ck->nnets; t++) {
+				if (!strcmp(ck->nets[t], w[1])) {
+					ck->labels[t] = strtoul(w[2], NULL, 10);
+				}
+			}
 		} else if (n == 3 && !strcmp(w[0], "rule") &&
 			   !strcmp(w[1], "capderate")) {
 			ck->capderate = strtod(w[2], NULL);
@@ -1348,8 +1357,23 @@ static int one_edit(const char *a, const char *b)
 		 isdigit((unsigned char)a[i + 1]));
 }
 
-// Tells each two nets named by labels or flags one edit apart, and each
-// net named by a pin that reaches a power input.
+// Whether names a and b, of one length, differ in one character alone.
+static int one_other(const char *a, const char *b)
+{
+	size_t differ = 0;
+
+	if (strlen(a) != strlen(b)) {
+		return 0;
+	}
+	for (; *a; a++, b++) {
+		differ += *a != *b;
+	}
+	return differ == 1;
+}
+
+// Tells each two nets named by labels or flags one edit apart, or one
+// character apart with one name written once and the other more often,
+// and each net named by a pin that reaches a power input.
 static void check_names(const struct check *ck)
 {
 	char *pinned = xmalloc(ck->nnets + 1);
@@ -1363,6 +1387,17 @@ static void check_names(const struct check *ck)
 					  "nets %.1000s and %.1000s are one "
 					  "edit apart",
 					  ck->nets[a], ck->nets[b]);
+				caution(ck, 0, msg);
+			} else if (!pinned[b] &&
+				   one_other(ck->nets[a], ck->nets[b]) &&
+				   ((ck->labels[a] == 1 && ck->labels[b] > 1) ||
+				    (ck->labels[b] == 1 && ck->labels[a] > 1))) {
+				xsnprintf(msg,
+					  "nets %.1000s and %.1000s are one "
+					  "character apart, and %.1000s is "
+					  "written once",
+					  ck->nets[a], ck->nets[b],
+					  ck->nets[ck->labels[a] == 1 ? a : b]);
 				caution(ck, 0, msg);
 			}
 		}

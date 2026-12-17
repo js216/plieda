@@ -521,9 +521,10 @@ static size_t read_records(struct list *l, FILE *f, struct net_rec **recs)
 			// A layout note, or a note: no difference here.
 		} else if (!strcmp(w[0], "text")) {
 			// A text of the drawing: schcheck's.
-		} else if ((!strcmp(w[0], "rule") || !strcmp(w[0], "volt")) &&
+		} else if ((!strcmp(w[0], "rule") || !strcmp(w[0], "volt") ||
+			    !strcmp(w[0], "labels")) &&
 			   n == 3) {
-			// A rule, or a net's voltage: schcheck's.
+			// A rule, a net's voltage or its labels: schcheck's.
 		} else if (!strcmp(w[0], "class") && n == 4) {
 			// A class's width: the board's.
 		} else if (!strcmp(w[0], "require")) {

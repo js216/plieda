@@ -15,6 +15,7 @@ class CLASS width W
 rule NAME VALUE
 net NAME [global] [class CLASS] REF.PIN...
 volt NAME V
+labels NAME N
 pin REF.PIN nc|\-
 group GROUP
 rev TEXT
@@ -106,8 +107,11 @@ A volt record, after the nets, gives the net NAME its voltage V, in
 volts, as
 .IR sch (5)
 says it.
+A labels record, after the volt records, gives the net NAME, named by
+a label or a flag, the number N of the labels and flags that name it,
+on all pages.
 Pin records, after the
-volt records, list pins on no net, nc if on purpose, \- if not, and the package
+labels records, list pins on no net, nc if on purpose, \- if not, and the package
 pins a pin table leaves on no pin of the shape, nc.
 Group records, after the pins, list the groups of the parts on the
 board (a group is a prefix of a part's name past its first word and

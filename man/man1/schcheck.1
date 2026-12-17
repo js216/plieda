@@ -90,7 +90,10 @@ not both digits; a character not a digit left out; a letter in the
 other case; or \- for _.
 A digit for another, a digit left out, or any other character for
 another makes a name of a family (D9, D10; IN+, IN\-; RX, TX), and is
-no warning.
+no warning, unless one name is written on one label or flag alone and
+the other on two or more
+.RI ( netlist (5),
+labels records).
 .SS Values and texts
 The value of a part whose designator's letters are R, C or L, if it
 starts with a digit, is a warning unless its first word is a number,

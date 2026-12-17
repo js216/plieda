@@ -8,7 +8,8 @@
 // a part record for each part, by its designator, a class record for
 // each class of a width, a rule record for each rule, and a net record
 // for each net with pins, by their numbers, with its class, then a volt
-// record for each net of a voltage; a pin record
+// record for each net of a voltage and a labels record of the labels
+// and flags that name each net named so; a pin record
 // for each pin on no net, nc if an nc mark says so, and for each number
 // a pin table has nc; a group record for each group in the order of
 // layout, then board, a rev record of the pages' Rev and a title
@@ -310,6 +311,18 @@ int main(int argc, char **argv)
 
 		if (v->volt && v->nend) {
 			printf("volt %s %s\n", v->name, v->volt);
+		}
+	}
+	for (size_t t = 0; t < s.nnet; t++) {
+		const struct sch_net *v = &s.net[net[t]];
+		size_t n = 0;
+
+		for (size_t m = 0; m < s.nmark; m++) {
+			n += s.mark[m].kind <= SCH_FLAG &&
+			     s.mark[m].net == net[t];
+		}
+		if (n && v->nend) {
+			printf("labels %s %zu\n", v->name, n);
 		}
 	}
 	for (size_t j = 0; j < s.npart; j++) {
