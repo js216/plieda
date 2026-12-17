@@ -2,7 +2,8 @@
 // pcbview.c -- Show the layers of a board in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbview [-s FILE] [-n FILE] LAYER.vec...
+// Usage: pcbview [-s FILE] [-n FILE] [-S SHEET] [-L DIR]... [-f NAME=VALUE]...
+//                LAYER.vec...
 //
 // Shows the vec(5) files in an X11 window by OpenGL (vecgl.h), the
 // first underneath, in the colors of KiCad's default theme; each file's
@@ -60,7 +61,10 @@
 // and hidden and its own zones filled or outlined; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
-// are vecgl's.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" and
+// are vecgl's.  With -S the sheet of the board's drawing stands round
+// it, as vecps -b -s SHEET prints a page, its logo from -L, its fields
+// from -f (sheet_make); Space still fits the layers, Shift+Space (and
+// "fit sheet") the sheet.  The window's title is the directory of the files.  Commands come on stdin, a line each: those of vecgl, "net NAME" and
 // "add net NAME" (the net brightened whole: its pads, tracks, vias and
 // zones), and
 // "layer top", "layer bottom", "layer N", "layer silk" (both),
@@ -79,6 +83,7 @@
 // record erases what came before it alone (a plane's clearances cut it
 // and the zones before it, not the pads after).
 
+#include "pcbsheet.h"
 #include "stroke.h"
 #include "util.h"
 #include "vecgl.h"
@@ -107,6 +112,7 @@ static const char *const help[] = {
 	"Shift click cu  select the net of a pad, track, via or zone",
 	"click a zone    select it, print its net (filled; tracks, parts first)",
 	"space           fit all",
+	"Shift+space     fit the sheet (-S)",
 	"F5              read the files again",
 	"Esc             deselect parts, tracks, zones; hide this help",
 	"t b             top, bottom copper on and off",
@@ -159,6 +165,7 @@ enum {
 	KEY_TOP = 6, // and above its capital.
 	NAME_MARGIN = 8, // The margin of a key's name in its box.
 	ASCII_END = 128,
+	SHEET_TEXT = 5, // The numbers of a text record.
 	HALF_TURN = 180, // Degrees.
 	QUARTER_TURN = 90
 };
@@ -337,6 +344,17 @@ struct pcbv {
 	// Whether the other view shows the layer on top alone (solo), and
 	// its zones as outlines (outline).
 	int osolo, ooutline;
+	// The sheet (-S, NULL none): its template, the libraries of its
+	// logo (-L) and its fields (-f); the windows it is laid round, of
+	// the board and of the fabrication drawing; the sheet laid, and as
+	// what (sheet_make; 0 none).
+	const char *sheet_path;
+	struct pcb_sheet sheet;
+	char **lib, **field;
+	size_t nlib, nfield;
+	double win[2][4];
+	struct vg_file sheet_f;
+	int sheet_as;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 // Amber (#FFB000) for the segment clicked of a track selected.
@@ -821,6 +839,237 @@ static void draw_selected(struct pcbv *pv)
 	}
 }
 
+static void out_of_memory(void);
+
+// The sheet (-S): the template round the board as vecps -b prints its
+// page (pcbsheet.h), in board mm.  The window is of the layers of the
+// board as made (all but the courtyards and the fabrication drawing),
+// or while the fabrication drawing is shown, of it alone, its texts
+// counted, as vecps's page of it.  Seen from below the sheet is laid
+// mirrored, its texts too, so the view's mirror shows it as printed.
+
+// KiCad's color of the drawing sheet, on the layers' dark ground; on
+// the realistic view's light one, black, as the fabrication drawing.
+static const double sheet_ink[4] = { 200 / 255.0, 114 / 255.0, 171 / 255.0, 1 };
+static const double sheet_black[4] = { 0, 0, 0, 1 };
+
+// The windows of the sheet from the files: of the board (0) and of the
+// fabrication drawing (1; empty if none).
+static void sheet_windows(struct pcbv *pv)
+{
+	for (int w = 0; w < 2; w++) {
+		pv->win[w][0] = pv->win[w][1] = NONE_YET;
+		pv->win[w][2] = pv->win[w][3] = -NONE_YET;
+	}
+	for (size_t i = 0; pv->sheet_path && i < pv->nls; i++) {
+		int k = pv->ls[i].key;
+		FILE *f = NULL;
+
+		if (!k || k == 'y') {
+			continue;
+		}
+		f = fopen(pv->paths[i], "r");
+		if (f) {
+			pcb_extent(f, pv->win[k == 'f'], k == 'f');
+			(void)fclose(f);
+		}
+	}
+	pv->sheet_as = 0;
+}
+
+// Which window the sheet is laid round: the fabrication drawing's (1)
+// while it is shown, else the board's (0).
+static int sheet_which(const struct pcbv *pv)
+{
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (pv->ls[i].key == 'f' && pv->ls[i].shown &&
+		    pv->win[1][2] > pv->win[1][0]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The point q of the sheet (points) on the board (mm), as fit lays it,
+// mirrored about the middle of the window if flip.
+static void sheet_point(const struct pcb_fit *f, int flip, const double q[2],
+			double p[2])
+{
+	double k = PCB_MM_PT * f->grow;
+	double dx = (q[0] - ((f->drawn[0] + f->drawn[2]) / 2)) / k;
+	double dy = (q[1] - ((f->drawn[1] + f->drawn[3]) / 2)) / k;
+	double cx = (f->win[0] + f->win[2]) / 2;
+	double cy = (f->win[1] + f->win[3]) / 2;
+
+	p[0] = cx + (f->turned ? dy : dx);
+	p[1] = cy + (f->turned ? -dx : dy);
+	if (flip) {
+		p[0] = (2 * cx) - p[0];
+	}
+}
+
+// The sheet's fit and the box of its paper on the board, into
+// vg.sheet_box; whether there is a sheet.
+static int sheet_fit(struct pcbv *pv, struct pcb_fit *f)
+{
+	const double *win = pv->win[sheet_which(pv)];
+	double *b = pv->vg.sheet_box;
+
+	pv->vg.has_sheet = pv->sheet_path && win[2] > win[0];
+	if (!pv->vg.has_sheet) {
+		return 0;
+	}
+	pcb_sheet_fit(&pv->sheet, win, 0, f);
+	b[0] = b[1] = NONE_YET;
+	b[2] = b[3] = -NONE_YET;
+	for (int c = 0; c < 4; c++) {
+		const double q[2] = { (c & 1) ? pv->sheet.paper[0] : 0,
+				      (c & 2) ? pv->sheet.paper[1] : 0 };
+		double p[2];
+
+		sheet_point(f, pv->vg.flip, q, p);
+		b[0] = fmin(b[0], p[0]);
+		b[1] = fmin(b[1], p[1]);
+		b[2] = fmax(b[2], p[0]);
+		b[3] = fmax(b[3], p[1]);
+	}
+	return 1;
+}
+
+// Writes the points of s (x y ...) laid on the board to out.
+static void sheet_points(FILE *out, const struct pcb_fit *f, int flip,
+			 const char *s)
+{
+	char *end = NULL;
+
+	for (;;) {
+		double q[2];
+		double p[2];
+
+		q[0] = strtod(s, &end);
+		if (end == s) {
+			break;
+		}
+		s = end;
+		q[1] = strtod(s, &end);
+		s = end;
+		sheet_point(f, flip, q, p);
+		(void)fprintf(out, " %.4f %.4f", p[0], p[1]);
+	}
+	(void)fputc('\n', out);
+}
+
+// Writes record r of the sheet filled (points) laid on the board.
+static void sheet_record(FILE *out, const struct pcb_fit *f, int flip,
+			 const char *r)
+{
+	double k = PCB_MM_PT * f->grow;
+	const char *s = r;
+	double v[SHEET_TEXT];
+	int align = 0;
+	int at = 0;
+
+	if (starts(r, "line ")) {
+		char *end = NULL;
+		double w = strtod(r + strlen("line "), &end);
+
+		(void)fprintf(out, "line %.4f", w / k);
+		sheet_points(out, f, flip, end);
+	} else if (starts(r, "poly ")) {
+		(void)fprintf(out, "poly");
+		sheet_points(out, f, flip, r + strlen("poly"));
+	} else if (!strcmp(r, "clear") || !strcmp(r, "dark")) {
+		(void)fprintf(out, "%s\n", r);
+	} else if (scan(&s, "text %lf %lf %d %lf %lf %n", &v[0], &v[1], &align,
+			&v[3], &v[4], &at) == SHEET_TEXT &&
+		   at > 0) {
+		double a = v[1] - (f->turned ? QUARTER_TURN : 0);
+		double p[2];
+
+		sheet_point(f, flip, v + 3, p);
+		(void)fprintf(out, "text %.4f %.4f %d %.4f %.4f %s\n",
+			      (flip ? -v[0] : v[0]) / k, flip ? -a : a, align,
+			      p[0], p[1], r + at);
+	}
+}
+
+// The sheet as the view wants it, made anew if it wants it otherwise
+// (the fabrication drawing shown or not, the side seen).
+static void sheet_make(struct pcbv *pv)
+{
+	struct pcb_fit f;
+	int as = 0;
+	char why[PCB_WHY_LEN] = "";
+	char own[NET_LEN];
+	struct pcb_fields fl = { .field = pv->field,
+				 .nfield = pv->nfield,
+				 .lib = pv->lib,
+				 .nlib = pv->nlib,
+				 .page = "",
+				 .pages = "",
+				 .file = "" };
+	char **rec = NULL;
+	size_t n = 0;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *out = NULL;
+	FILE *in = NULL;
+
+	if (!sheet_fit(pv, &f)) {
+		vg_free(&pv->vg, &pv->sheet_f);
+		pv->sheet_as = 0;
+		return;
+	}
+	as = 1 + (2 * sheet_which(pv)) + pv->vg.flip;
+	if (as == pv->sheet_as) {
+		return;
+	}
+	vg_free(&pv->vg, &pv->sheet_f);
+	pv->sheet_as = as;
+	(void)snprintf(own, sizeof own, "View=%s",
+		       pv->vg.flip ? "bottom" : "top");
+	fl.own = own;
+	rec = pcb_sheet_fill(&pv->sheet, &f, &fl, &n, why);
+	if (!rec && *why) {
+		(void)fprintf(stderr, "pcbview: %s: %s\n", pv->sheet_path, why);
+		exit(2);
+	}
+	out = open_memstream(&buf, &len);
+	if (!out) {
+		out_of_memory();
+	}
+	(void)fprintf(out, "dark\n");
+	for (size_t i = 0; i < n; i++) {
+		sheet_record(out, &f, pv->vg.flip, rec[i]);
+		free(rec[i]);
+	}
+	free((void *)rec);
+	if (fclose(out) != 0) {
+		out_of_memory();
+	}
+	in = fmemopen(buf, len, "r");
+	if (!in) {
+		out_of_memory();
+	}
+	vg_load_stream(&pv->vg, &pv->sheet_f, in, -1);
+	(void)fclose(in);
+	free(buf);
+}
+
+// Draws the sheet in ink at depth (the layers' view: behind them all).
+static void sheet_draw(struct pcbv *pv, const double ink[4], double depth)
+{
+	struct layer z;
+
+	if (!pv->sheet_f.nrun) {
+		return;
+	}
+	memset(&z, 0, sizeof z);
+	z.f = pv->sheet_f;
+	memcpy(z.rgba, ink, sizeof z.rgba);
+	draw_layer(pv, &z, depth);
+}
+
 // The realistic view (r): the side seen as the board is made, flat, in
 // the colors of KiCad's 3D viewer: its ground from light at the top of
 // the window to dark at the bottom; the board's body, the solder mask
@@ -1058,6 +1307,7 @@ static void real_others(struct pcbv *pv)
 {
 	glEnable(GL_STENCIL_TEST);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	sheet_draw(pv, sheet_black, 1);
 	for (int opaque = 1; opaque >= 0; opaque--) {
 		if (opaque) {
 			glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -1184,6 +1434,7 @@ static void draw(struct vg *vg)
 			pv->lit[n] = 1;
 		}
 	}
+	sheet_make(pv);
 	if (pv->real) {
 		real_draw(pv);
 		return;
@@ -1207,6 +1458,7 @@ static void draw(struct vg *vg)
 			draw_layer(pv, &pv->ls[i], depth_of(pv, i, 1));
 		}
 	}
+	sheet_draw(pv, sheet_ink, 1);
 	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 	for (size_t o = 0; o < pv->nls; o++) {
@@ -3437,8 +3689,51 @@ static void reload(struct vg *vg)
 		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
 	}
 	make_via_names(pv);
+	sheet_windows(pv);
 	layers_box(pv, box);
 	vg_box(&pv->vg, box);
+}
+
+// Takes the options of the sheet out of argv, before the files: -S
+// SHEET, -L DIR and -f NAME=VALUE, as vecps -b's -s, -L and -f; the
+// template read.  Returns the arguments left.
+static int sheet_opts(struct pcbv *pv, int argc, char **argv)
+{
+	int to = 1;
+	int a = 1;
+	size_t lcap = 0;
+	size_t fcap = 0;
+
+	for (; a < argc && argv[a][0] == '-'; a++) {
+		if (a + 1 < argc && !strcmp(argv[a], "-S")) {
+			pv->sheet_path = argv[++a];
+		} else if (a + 1 < argc && !strcmp(argv[a], "-L")) {
+			PUSH(pv->lib, pv->nlib, lcap, argv[++a]);
+		} else if (a + 1 < argc && !strcmp(argv[a], "-f") &&
+			   strchr(argv[a + 1], '=')) {
+			PUSH(pv->field, pv->nfield, fcap, argv[++a]);
+		} else {
+			argv[to++] = argv[a];
+			if (a + 1 < argc && (!strcmp(argv[a], "-s") ||
+					     !strcmp(argv[a], "-n"))) {
+				argv[to++] = argv[++a];
+			}
+		}
+	}
+	while (a < argc) {
+		argv[to++] = argv[a++];
+	}
+	argv[to] = NULL;
+	if (pv->sheet_path) {
+		const char *why = pcb_sheet_read(pv->sheet_path, &pv->sheet);
+
+		if (why) {
+			(void)fprintf(stderr, "pcbview: %s: %s\n",
+				      pv->sheet_path, why);
+			exit(2);
+		}
+	}
+	return to;
 }
 
 int main(int argc, char **argv)
@@ -3479,6 +3774,7 @@ int main(int argc, char **argv)
 	double box[4] = { 0 };
 
 	memset(&ctx, 0, sizeof ctx);
+	argc = sheet_opts(&ctx, argc, argv);
 	vg_setup(&ctx.vg, &ctx);
 	ctx.bar_on = 1;
 	ctx.outline = 1; // The layers' view: zones outlined.
@@ -3527,6 +3823,9 @@ int main(int argc, char **argv)
 		real_defaults(&ctx);
 	}
 	make_via_names(&ctx);
+	if (!ctx.vg.waiting) {
+		sheet_windows(&ctx);
+	}
 	layers_box(&ctx, box);
 	vg_loop(&ctx.vg, ctx.vg.waiting ? nothing : box);
 	return 0;

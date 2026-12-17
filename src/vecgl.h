@@ -250,6 +250,10 @@ struct vg {
 	size_t unknown;
 	char unknown_word[VG_WORD_LEN];
 	double fit_box[4];
+	// The box Shift+Space and "fit sheet" fit, if has_sheet (a board's
+	// sheet), else they fit as Space.
+	double sheet_box[4];
+	int has_sheet;
 	// The parts selected: a flag a part, for nchosen parts, and how
 	// many are set; the viewer's own items selected, in the order they
 	// came, nitem of them; while the selection is said, whether it is

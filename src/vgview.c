@@ -4173,6 +4173,8 @@ static void command(struct vg *vg, const char *s)
 		frame(vg);
 	} else if (!strcmp(s, "fit")) {
 		fit(vg);
+	} else if (!strcmp(s, "fit sheet")) {
+		fit_to(vg, vg->has_sheet ? vg->sheet_box : vg->fit_box);
 	} else if (!strcmp(s, "reload") && vg->viewer->reload) {
 		reload(vg);
 	} else if (vg->viewer->command) {
@@ -4369,6 +4371,9 @@ static void event(struct vg *vg, XEvent *e)
 		vg->want_y = e->xkey.y < 0	? 0 :
 			     e->xkey.y >= vg->h ? vg->h - 1 :
 						  e->xkey.y;
+	} else if (k == XK_space && vg->has_sheet && !vg->searching &&
+		   (e->xkey.state & (unsigned)ShiftMask)) {
+		fit_to(vg, vg->sheet_box);
 	} else if (!mouse(vg, e, asked)) {
 		common_key(vg, k);
 	}

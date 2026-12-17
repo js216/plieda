@@ -11,6 +11,12 @@ pcbview \- show the layers of a board
 .RB [ \-n
 .IR file ]
 .RB [ \-l ]
+.RB [ \-S
+.IR sheet ]
+.RB [ \-L
+.IR dir ]...
+.RB [ \-f
+.IR name = value ]...
 .I layer.vec
 \&...
 .br
@@ -33,6 +39,25 @@ F.Silkscreen, B.Silkscreen, F.Courtyard, B.Courtyard, F.Mask at 40%, F.Paste at 
 Edge.Cuts, Drill, Fab; others gray).
 The title is the first file's directory.
 The wheel zooms, the right button pans.
+.PP
+With
+.BR \-S ,
+the sheet round the board is drawn as
+.B vecps \-b \-s
+.I sheet
+draws the page of a layer, at the same place and scale to the board
+and with the same fields (its title block filled from
+.BR \-f ,
+its logo found by
+.BR \-L ,
+SEEN FROM the side seen; no page number): the window it is laid round
+is that of every layer but the courtyards and the fabrication drawing.
+While the fabrication drawing is shown, the sheet is laid round it as
+on its page.
+Seen from below, the sheet reads as printed, the board mirrored inside
+it.
+It is drawn in KiCad's color of the drawing sheet, in the realistic
+view in black.
 .PP
 A middle drag measures from where it starts to the pointer: while the
 button is held a line joins them, and dx, dy, the length r (each in mm,
@@ -169,7 +194,10 @@ layers; / find a part by designator
 or name, each key selecting the best match (Enter keeps it, Esc goes
 back), n and N the next and
 previous match; Alt+BackSpace back to the view before the last search
-jump; l the layer bar; Space fit; F5 reload; Esc
+jump; l the layer bar; Space fit (the layers, not the sheet); Shift+Space
+fit the sheet (with
+.BR \-S ;
+else as Space); F5 reload; Esc
 deselect; o a note (below); ? help; q quit.
 The search finds nets too, by name.
 Past the designators and names (and nets), it finds a part by its
@@ -268,6 +296,8 @@ top|bottom,
 .B zones
 fill|outline,
 .BR fit ,
+.B fit sheet
+(as Shift+Space),
 .BR reload ,
 and
 .B shot
@@ -304,6 +334,22 @@ rather than in
 .IB layer.vec .notes\fR;
 .B \-n \-
 keeps none, and o does nothing.
+.TP
+.BI "\-S " sheet
+draw the sheet template
+.I sheet
+round the board (above).
+.TP
+.BI "\-L " dir
+a library whose
+.I sheets/
+holds the sheet's logo, searched in the order given.
+.TP
+.BI "\-f " name = value
+the field
+.I name
+of the sheet, the last given of a name; as
+.IR vecps (1).
 .TP
 .B \-l
 list the notes open, as the file of the notes leaves them, on stdout,
@@ -503,4 +549,4 @@ pcbview bottom.vec in1.vec top.vec drill.vec < b > a &
 echo "layer 1" > b
 .fi
 .SH SEE ALSO
-plieda-view(7), schview(1), gbrvec(1), vec(5)
+plieda-view(7), schview(1), gbrvec(1), vecps(1), vec(5)

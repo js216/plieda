@@ -61,6 +61,11 @@ PCBPAGES ?= edge.vec drill.vec \
 	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
 	fab.vec:Layer=Fab
 FAB_CPL ?= yes
+# The libraries and fields of the board's sheet, $(1) its revision.
+SHEETOPTS = $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
+	-f "Title=$(TITLE)" -f Rev=$(1) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
+	$(foreach k,$(FIELDS),-f "$(k)=$(call field,field $(k))") \
+	-f View=top -f File=$(BOARD)
 
 .SILENT:
 
@@ -169,10 +174,14 @@ layers:
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 # The layers in pcbview, the first underneath: the bottom's, the
 # copper from the bottom up, the top's, the outline, the holes and
-# the fabrication drawing (hidden at first, f).
+# the fabrication drawing (hidden at first, f); round them the sheet of
+# the board's drawing, its revision the netlist's if there is one.
 pcbview: layers
 	mkdir -p notes
+	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl 2>/dev/null); \
 	cd out/vec && $(P)/pcbview -n $(abspath notes/$(NAME).pcb.notes) \
+	    $(if $(PCBSHEET),-S $(abspath $(PCBSHEET)) \
+	    $(call SHEETOPTS,$$rev)) \
 	    $$(for f in bottompaste bottommask \
 	    bottomcourt bottomsilk bottom in9 in8 in7 in6 in5 in4 in3 in2 in1 \
 	    top topsilk topcourt topmask toppaste edge drill fab; do \
@@ -208,11 +217,7 @@ fabset:
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
-	    $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
-	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
-	    $(foreach k,$(FIELDS),-f "$(k)=$(call field,field $(k))") \
-	    -f View=top -f File=$(BOARD) \
-	    $(PCBPAGES) > ../pcb.ps
+	    $(call SHEETOPTS,$(REV)) $(PCBPAGES) > ../pcb.ps
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
 	cd out/fab/gerber && touch -d "$(DATE)" * && \
 	    zip -q -X ../$(F)-gerber.zip *
