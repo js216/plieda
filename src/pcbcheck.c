@@ -94,13 +94,15 @@
 enum { MSG_LEN = 2048, NAME_LEN = 600, UNTESTED_LEN = 1024 };
 
 // The check under way: the board, its copper (pcbcopper.h), and the
-// faults told.
+// faults and warnings told.
 struct check {
 	struct pcb b;
 	struct pcb_copper cu;
 	char **told;
 	size_t ntold;
 	int faults;
+	int warned; // A warning was told.
+	int strict; // With -w, a warning counts as a fault in the exit status.
 	int kinds; // Each line of a fault, note or warning begins with its kind.
 	// With -g, what each line of the source is (enum below); else NULL.
 	char *scope;
@@ -1313,7 +1315,7 @@ static void fills(struct check *ck, const struct pcb_strokes *ss)
 
 // Warns of each character of text t, of the thing named what, of line,
 // that the font draws as ? (stroke_missing): not a fault.
-static void glyph_warn(const struct check *ck, int line, const char *what,
+static void glyph_warn(struct check *ck, int line, const char *what,
 		       const char *t)
 {
 	char lack[NAME_LEN];
@@ -1323,13 +1325,14 @@ static void glyph_warn(const struct check *ck, int line, const char *what,
 		printf("%s%s:%d: warning: %s has %s; drawn as ?\n",
 		       ck->kinds ? "warning " : "", ck->b.file, line, what,
 		       lack);
+		ck->warned = 1;
 	}
 }
 
 // Warns of each designator drawn, by the line of the netlist statement,
 // and each text statement, by its line, with a character the font
 // draws as ?.
-static void glyphs(const struct check *ck, const struct pcb_strokes *ss)
+static void glyphs(struct check *ck, const struct pcb_strokes *ss)
 {
 	const struct pcb *b = &ck->b;
 	char what[NAME_LEN];
@@ -3282,7 +3285,7 @@ static void scope(struct check *ck, char **group, size_t ngroup)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbcheck [-g group]... [-k] [-l] [-L LIB]... board.pcb";
+		"usage: pcbcheck [-g group]... [-k] [-l] [-L LIB]... [-w] board.pcb";
 	struct check ck;
 	char **group = NULL;
 	size_t ngroup = 0;
@@ -3300,6 +3303,8 @@ int main(int argc, char **argv)
 			group[ngroup++] = argv[++i];
 		} else if (!strcmp(argv[i], "-l")) {
 			lens = 1;
+		} else if (!strcmp(argv[i], "-w")) {
+			ck.strict = 1;
 		} else if (!strcmp(argv[i], "-k")) {
 			ck.kinds = 1;
 			ck.b.kinds = 1;
@@ -3350,7 +3355,7 @@ int main(int argc, char **argv)
 	if (fflush(stdout) || ferror(stdout)) {
 		pcb_die("pcbcheck: cannot write");
 	}
-	i = ck.faults || ck.b.failed;
+	i = ck.faults || ck.b.failed || (ck.strict && ck.warned);
 	for (size_t k = 0; k < ck.ntold; k++) {
 		free(ck.told[k]);
 	}

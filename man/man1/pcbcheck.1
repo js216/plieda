@@ -16,7 +16,9 @@ pcbcheck \- check a board against its netlist and rules
 ] [
 .B \-L
 .I lib
-] ...
+] ... [
+.B \-w
+]
 .I board.pcb
 .SH DESCRIPTION
 .I Pcbcheck
@@ -299,6 +301,9 @@ length NET MM vias N
 looks for footprints in
 .IR lib /footprints
 too, after the source's own.
+.TP
+.B \-w
+makes a warning told change the exit status as a fault does.
 .SH EXAMPLES
 .nf
 pcbcheck reg5.pcb
@@ -313,6 +318,8 @@ reg5.pcb:19: the courtyard of reg5.led.d (D1) overlaps that of
 reg5.pcb:18: note: untested footprint r0603: R1 R2
 .fi
 .SH DIAGNOSTICS
-Exit status 1 on a fault of the board or of the source.
+Exit status 1 on a fault of the board or of the source, and with
+.BR \-w ,
+on a warning told.
 .SH SEE ALSO
 pcb(5), pcbfp(5), pcbgerber(1), pcbview(1), pnr(1)

@@ -146,11 +146,11 @@ view: out/$(NAME).vec
 	$(P)/schview -n notes/$(NAME).sch.notes out/$(NAME).vec
 
 # The board's check: its findings other than notes shown, all of them
-# in out/pcbcheck.out.
-PCBCHECK = $(P)/pcbcheck $(L) $(BOARD) > out/pcbcheck.out; \
+# in out/pcbcheck.out; $(1) its options (fab's -w).
+PCBCHECK = $(P)/pcbcheck $(1) $(L) $(BOARD) > out/pcbcheck.out; \
 	s=$$?; grep -v ': note:' out/pcbcheck.out; exit $$s
 pcbcheck: out/$(NAME).nl
-	$(PCBCHECK)
+	$(call PCBCHECK)
 
 gerbers:
 	rm -rf out/gerber
@@ -179,8 +179,8 @@ pcbview: layers
 	    [ -f $$f.vec ] && echo $$f.vec; done)
 
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
-# schematic change, and only when the board's checks and its whole
-# review pass; it is built
+# schematic change, and only when the board's checks pass with no
+# warning and its whole review passes; it is built
 # aside in out/fab and swapped in whole, the dated bills of materials of
 # builds ordered kept.
 fab: out/fab.done
@@ -189,8 +189,8 @@ out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
 		$(P)/schcheck \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(NOTECHECK)
-	$(P)/schcheck out/$(NAME).nl
-	$(PCBCHECK)
+	$(P)/schcheck -w out/$(NAME).nl
+	$(call PCBCHECK,-w)
 	$(call REVCHECK)
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
 	$(MAKE) --no-print-directory fabset REV=$$rev

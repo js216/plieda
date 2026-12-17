@@ -7,6 +7,8 @@ schcheck \- check a netlist for what a schematic leaves undone
 .SH SYNOPSIS
 .B schcheck
 [
+.B \-w
+] [
 .I file.nl
 ]
 .SH DESCRIPTION
@@ -136,6 +138,10 @@ if none does, but in a word (between blanks, less marks round it) that
 is the name of a net.
 In both, it is a warning if the unit is written with u for \(*m, or,
 of two letters or more, with a letter in the other case (100 KHZ).
+.SH OPTIONS
+.TP
+.B \-w
+makes a warning change the exit status as a fault does.
 .SH EXAMPLES
 .nf
 schnet sheet.sch | schcheck
@@ -181,5 +187,8 @@ sheet.nl:9: note: untested table lmh6609: U401 U402
 .fi
 .RE
 .PP
-Warnings and notes do not change the exit status: 1 on a fault, 2 if the file
-cannot be read.
+Notes do not change the exit status, nor do warnings but with
+.BR \-w :
+1 on a fault (with
+.BR \-w ,
+or a warning), 2 if the file cannot be read.

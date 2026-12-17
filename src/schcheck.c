@@ -294,9 +294,19 @@ static void fault(struct check *ck, const char *msg)
 	ck->faults = 1;
 }
 
-static void caution(const struct check *ck, const char *msg)
+// Set once a warning is told: with -w, the exit status is as for a
+// fault.
+static int warned;
+
+// Tells the warning msg, at line if it is not 0.
+static void caution(const struct check *ck, int line, const char *msg)
 {
-	printf("%s: warning: %s\n", ck->file, msg);
+	if (line) {
+		printf("%s:%d: warning: %s\n", ck->file, line, msg);
+	} else {
+		printf("%s: warning: %s\n", ck->file, msg);
+	}
+	warned = 1;
 }
 
 // The first pin of the net record w[0] .. w[n-1], past its words global
@@ -538,7 +548,7 @@ static void none_needed(const struct check *ck, const struct part *q)
 		if (m == q->mpns || m[-1] == ' ') {
 			xsnprintf(msg, "%.400s has datasheet none, but %s",
 				  q->ref, why);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 			return;
 		}
 		m++;
@@ -691,7 +701,7 @@ static void check_pairs(struct check *ck, size_t t, const size_t *p)
 			if (pin_map[a][b] == F) {
 				fault(ck, msg);
 			} else {
-				caution(ck, msg);
+				caution(ck, 0, msg);
 			}
 		}
 	}
@@ -1081,15 +1091,10 @@ static void check_units(const struct check *ck, const char *s, int blank,
 		if (why && !(blank && in_net_name(ck, s, i))) {
 			char msg[MSG_LEN];
 
-			xsnprintf(msg,
-				  "warning: %.400s: %.*s: write %.*s%s%s, %s",
-				  what, (int)(end - i), s + i, (int)num, s + i,
+			xsnprintf(msg, "%.400s: %.*s: write %.*s%s%s, %s", what,
+				  (int)(end - i), s + i, (int)num, s + i,
 				  blank ? " " : "", unit, why);
-			if (line) {
-				printf("%s:%d: %s\n", ck->file, line, msg);
-			} else {
-				printf("%s: %s\n", ck->file, msg);
-			}
+			caution(ck, line, msg);
 		}
 		i = end - 1;
 	}
@@ -1261,22 +1266,21 @@ static void check_value(const struct check *ck, const struct part *q)
 			m++;
 		}
 		if (k->power[m] == r.power) {
-			xsnprintf(msg, "warning: %.1000s: write %.*s%s%.*s%s%s",
-				  what, (int)r.num, v, r.tail ? "." : "",
-				  (int)r.tail, v + r.end, k->mult[m], k->unit);
+			xsnprintf(msg, "%.1000s: write %.*s%s%.*s%s%s", what,
+				  (int)r.num, v, r.tail ? "." : "", (int)r.tail,
+				  v + r.end, k->mult[m], k->unit);
 		} else {
-			xsnprintf(msg, "warning: %.1000s: write %.6g%s%s", what,
-				  x, k->mult[m], k->unit);
+			xsnprintf(msg, "%.1000s: write %.6g%s%s", what, x,
+				  k->mult[m], k->unit);
 		}
-		printf("%s: %s\n", ck->file, msg);
+		caution(ck, 0, msg);
 	} else {
 		char msg[MSG_LEN];
 
-		xsnprintf(msg, "warning: %.1000s: write a number, then %s",
-			  what,
+		xsnprintf(msg, "%.1000s: write a number, then %s", what,
 			  k->unit[0] ? "an SI prefix and the unit" :
 				       "R, K, M or G");
-		printf("%s: %s\n", ck->file, msg);
+		caution(ck, 0, msg);
 	}
 	check_units(ck, v + r.end + r.tail, 0, what, 0);
 }
@@ -1359,7 +1363,7 @@ static void check_names(const struct check *ck)
 					  "nets %.1000s and %.1000s are one "
 					  "edit apart",
 					  ck->nets[a], ck->nets[b]);
-				caution(ck, msg);
+				caution(ck, 0, msg);
 			}
 		}
 	}
@@ -1380,7 +1384,7 @@ static void check_names(const struct check *ck)
 				  "net %.1000s is named by a pin, and reaches "
 				  "power input %.400s.%.100s",
 				  ck->nets[p->at], p->ref, p->num);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 		}
 	}
 	free(pinned);
@@ -1527,11 +1531,11 @@ static void check_power(const struct check *ck, const struct part *q)
 		return;
 	}
 	xsnprintf(msg,
-		  "warning: %.400s value %.1000s: write %.*s %gW%s, its "
+		  "%.400s value %.1000s: write %.*s %gW%s, its "
 		  "rating %.400s",
 		  q->ref, q->value, (int)first, q->value, rated, rest,
 		  q->rating);
-	printf("%s: %s\n", ck->file, msg);
+	caution(ck, 0, msg);
 }
 
 // Whether the n bytes at d are NP0 or C0G, one dielectric, in any case.
@@ -1583,17 +1587,17 @@ static void check_dielectric(const struct check *ck, const struct part *q)
 		}
 		if (known) {
 			xsnprintf(msg,
-				  "warning: %.1000s: write %.*s%s%s, of a "
+				  "%.1000s: write %.*s%s%s, of a "
 				  "tantalum capacitor rated %.400s",
 				  what, (int)base, v, want, v + first,
 				  q->rating);
 		} else {
 			xsnprintf(msg,
-				  "warning: %.1000s: write %.*s-T and its "
+				  "%.1000s: write %.*s-T and its "
 				  "rating in volts, of a tantalum capacitor",
 				  what, (int)base, v);
 		}
-		printf("%s: %s\n", ck->file, msg);
+		caution(ck, 0, msg);
 		return;
 	}
 	if (same(d, strlen(d), "X7R", 1) || same(d, strlen(d), "X5R", 1)) {
@@ -1616,9 +1620,9 @@ static void check_dielectric(const struct check *ck, const struct part *q)
 		}
 		s += n;
 	}
-	xsnprintf(msg, "warning: %.1000s: write %.*s %.100s%s, its dielectric",
-		  what, (int)first, v, d, v + first);
-	printf("%s: %s\n", ck->file, msg);
+	xsnprintf(msg, "%.1000s: write %.*s %.100s%s, its dielectric", what,
+		  (int)first, v, d, v + first);
+	caution(ck, 0, msg);
 }
 
 // Whether part q has a pin on a net that holds a pin of another part.
@@ -1658,7 +1662,7 @@ static void check_stray(const struct check *ck)
 				  "%.400s is fitted, and no pin of it reaches "
 				  "another part",
 				  q->ref);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 		}
 	}
 }
@@ -1678,7 +1682,7 @@ static void check_volt_given(const struct check *ck)
 		    !net_volts(ck, t, &v)) {
 			xsnprintf(msg, "power net %.1000s has no volt",
 				  ck->nets[t]);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 		}
 	}
 	free(pinned);
@@ -1727,17 +1731,17 @@ static void check_bare_board(const struct check *ck)
 				  "%.400s, the bare board, is off the bill of "
 				  "materials",
 				  q->ref);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 		} else if (!numbered(q->mpns)) {
 			xsnprintf(msg,
 				  "%.400s, the bare board, has no part number "
 				  "(mpn)",
 				  q->ref);
-			caution(ck, msg);
+			caution(ck, 0, msg);
 		}
 	}
 	if (!seen) {
-		caution(ck, "no part is the bare board (symbol pcb)");
+		caution(ck, 0, "no part is the bare board (symbol pcb)");
 	}
 }
 
@@ -1758,9 +1762,12 @@ static void check_texts(const struct check *ck)
 int main(int argc, char **argv)
 {
 	struct check ck = { .file = "stdin", .capderate = 1, .rpower = 0.25 };
+	int strict = argc > 1 && !strcmp(argv[1], "-w");
 
+	argc -= strict;
+	argv += strict;
 	if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
-		(void)fprintf(stderr, "usage: schcheck [FILE.nl]\n");
+		(void)fprintf(stderr, "usage: schcheck [-w] [FILE.nl]\n");
 		return 2;
 	}
 	if (argc == 2) {
@@ -1832,5 +1839,5 @@ int main(int argc, char **argv)
 		free(ck.texts[i].text);
 	}
 	free(ck.texts);
-	return ck.faults;
+	return ck.faults || (strict && warned);
 }

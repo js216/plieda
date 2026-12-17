@@ -178,11 +178,13 @@ remade when the board, its footprints, the netlist or the schematic
 drawing change, and only when
 .BR notes ,
 .BR datasheets ,
-.IR schcheck (1),
-.B pcbcheck
+.IR schcheck (1)
 and
+.B pcbcheck
+pass with no warning (each with
+.BR \-w ),
 .B review
-pass and
+passes and
 the netlist's rev record,
 .IR netlist (5),
 gives the revision
