@@ -1394,13 +1394,13 @@ static int route(struct pnr *p)
 
 // ---- Writing
 
-// Writes v in mm, to 0.001, without trailing zeros.
+// Writes v in mm, to 0.000001, without trailing zeros.
 static void put_num(FILE *f, double v)
 {
 	char buf[64];
 	size_t n = 0;
 
-	(void)snprintf(buf, sizeof buf, "%.3f", fabs(v) < 5e-4 ? 0.0 : v);
+	(void)snprintf(buf, sizeof buf, "%.6f", fabs(v) < 5e-7 ? 0.0 : v);
 	n = strlen(buf);
 	while (n && buf[n - 1] == '0') {
 		buf[--n] = 0;

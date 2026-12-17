@@ -12,7 +12,6 @@
 
 #include "pnr.h"
 #include <math.h>
-#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,6 +32,7 @@
 #define LANE 2 // The corridor's half width beyond its way, coarse cells.
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
+#define SHORT 0.05 // The shortest run laid, mm.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
@@ -1611,18 +1611,18 @@ static struct node pop(struct heap *h)
 	return top;
 }
 
-// A way found: its points (um) and layers, a via where the layer
+// A way found: its points (mm) and layers, a via where the layer
 // changes; and how it ends: on a pad's middle through the ray, inside
 // copper, or on a via into a pour.
 struct way {
-	long *xy;
+	double *xy;
 	int *layer;
 	double *wd; // Of each point, the width of the run that ends there.
 	size_t n;
 	int via_end;
 };
 
-static void way_add(struct way *w, long x, long y, int l, double wd)
+static void way_add(struct way *w, double x, double y, int l, double wd)
 {
 	if (w->n && w->xy[(2 * w->n) - 2] == x && w->xy[(2 * w->n) - 1] == y &&
 	    w->layer[w->n - 1] == l) {
@@ -1699,53 +1699,135 @@ static size_t ray_at(const struct lat *a, size_t k, int l)
 	return a->nray;
 }
 
-// Ends the way at cell k of layer l on ray r: a run at 45 degrees onto
-// the pad's axis, if off it, and in to its middle.  Whether the runs fit.
-static int ray_end(struct lat *a, size_t k, int l, size_t r, double wd,
-		   struct way *w)
+static int way_fits(struct lat *a, const struct way *w, size_t from,
+		    double at[2], int *l);
+
+// Puts an end of way w (its last point if last, else its first) on
+// (x, y), entered along x if along_x, else along y: the lattice line
+// the way runs on into that end is moved onto the end's, and the first
+// corner off that line slid along its run to meet it.  The index of the
+// point before the slid run (counted from the start), or -1 if the end
+// cannot be so met.
+static long align_end(struct way *w, int last, double x, double y, int along_x)
+{
+	size_t n = w->n;
+	int c = along_x ? 1 : 0; // The coordinate fixed along the line.
+	double v = along_x ? y : x;
+	double line = 0;
+	size_t j = 1;
+	size_t at = 0;
+	double sh[2];
+
+#define IX(j) (last ? n - 1 - (j) : (j))
+	if (n < 2) {
+		return -1;
+	}
+	line = w->xy[(2 * IX(1)) + (size_t)c];
+	w->xy[2 * IX(0)] = x;
+	w->xy[(2 * IX(0)) + 1] = y;
+	if (fabs(v - line) < 1e-9) {
+		return last ? (long)n - 2 : 0;
+	}
+	while (j + 1 < n && w->xy[(2 * IX(j + 1)) + (size_t)c] == line) {
+		j++;
+	}
+	if (j + 1 >= n) {
+		return -1; // Straight to the other end, off its line.
+	}
+	// The corner IX(j) slides along its run from IX(j + 1).
+	at = IX(j);
+	{
+		const double *o = &w->xy[2 * IX(j + 1)];
+		const double *q = &w->xy[2 * at];
+		double t = (v - line) / (q[c] - o[c]);
+
+		sh[0] = t * (q[0] - o[0]);
+		sh[1] = t * (q[1] - o[1]);
+	}
+	{
+		double qx = w->xy[2 * at];
+		double qy = w->xy[(2 * at) + 1];
+
+		for (size_t i = 1; i <= j; i++) {
+			double *pt = &w->xy[2 * IX(i)];
+
+			if (pt[0] == qx && pt[1] == qy) {
+				pt[0] += sh[0];
+				pt[1] += sh[1];
+			} else {
+				pt[c] = v;
+			}
+		}
+	}
+	return last ? (long)IX(j + 1) : 0;
+#undef IX
+}
+
+// Whether way w has no run shorter than SHORT and no two runs meeting
+// at an acute angle.
+static int way_shape_ok(const struct way *w)
+{
+	size_t prev = SIZE_MAX; // The point before the last run, if any.
+	size_t i = 0;
+
+	while (i < w->n) {
+		size_t j = i + 1;
+		double ux = 0;
+		double uy = 0;
+
+		while (j < w->n && w->xy[2 * j] == w->xy[2 * i] &&
+		       w->xy[(2 * j) + 1] == w->xy[(2 * i) + 1]) {
+			j++;
+		}
+		if (j >= w->n) {
+			break;
+		}
+		ux = w->xy[2 * j] - w->xy[2 * i];
+		uy = w->xy[(2 * j) + 1] - w->xy[(2 * i) + 1];
+		if (hypot(ux, uy) < SHORT - 1e-9) {
+			return 0;
+		}
+		if (prev != SIZE_MAX &&
+		    (ux * (w->xy[2 * i] - w->xy[2 * prev])) +
+				    (uy * (w->xy[(2 * i) + 1] -
+					   w->xy[(2 * prev) + 1])) <
+			    -1e-9) {
+			return 0;
+		}
+		prev = i;
+		i = j;
+	}
+	return 1;
+}
+
+// Ends way w, which ends at a lattice point on ray r, in to the pad's
+// middle at width wd: the way's line moved onto the pad's axis
+// (align_end).  Whether it may so end and the runs moved fit.
+static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 {
 	const struct ray *y = &a->ray[r];
 	struct pcb_spot s = pcb_spot_of(&a->p->cu, y->item);
-	long mx = um(s.x);
-	long my = um(s.y);
-	long qx = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
-	long qy = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
-	long e = labs(y->e);
-	long px;
-	long py;
+	int along_x = y->dir == 0 || y->dir == 4;
+	double half = (along_x ? s.w : s.h) / 2;
+	double run = 0;
+	long from = 0;
 	double at[2];
+	int l = w->layer[w->n - 1];
 
-	if (y->dir == 0 || y->dir == 4) {
-		py = my;
-		px = qx + (y->dir == 0 ? -e : e);
-	} else {
-		px = mx;
-		py = qy + (y->dir == 2 ? -e : e);
+	way_add(w, s.x, s.y, l, wd);
+	from = align_end(w, 1, s.x, s.y, along_x);
+	if (from < 0) {
+		return 0;
 	}
-	if ((double)(labs(y->dir == 0 || y->dir == 4 ? qx - mx : qy - my) - e) *
-			    UM -
-		    ((y->dir == 0 || y->dir == 4 ? s.w : s.h) / 2) <
-	    wd - 1e-9) {
+	run = along_x ? fabs(w->xy[(2 * w->n) - 4] - s.x) :
+			fabs(w->xy[(2 * w->n) - 3] - s.y);
+	if (run - half < wd - 1e-9) {
 		return 0; // Straight past the pad's edge by its width.
 	}
-	if (wd < a->w - 1e-9 &&
-	    (double)(labs(y->dir == 0 || y->dir == 4 ? qx - mx : qy - my) + e) *
-				    UM -
-			    ((y->dir == 0 || y->dir == 4 ? s.w : s.h) / 2) >
-		    a->p->b.neck) {
+	if (wd < a->w - 1e-9 && run - half > a->p->b.neck) {
 		return 0; // A neck no longer than rule neck.
 	}
-	if (e && !run_fits(a, l, (double)qx * UM, (double)qy * UM,
-			   (double)px * UM, (double)py * UM, wd, at)) {
-		return 0;
-	}
-	if (!run_fits(a, l, (double)px * UM, (double)py * UM, (double)mx * UM,
-		      (double)my * UM, wd, at)) {
-		return 0;
-	}
-	way_add(w, px, py, l, wd);
-	way_add(w, mx, my, l, wd);
-	return 1;
+	return way_fits(a, w, (size_t)from, at, &l);
 }
 
 // The cell of point (x, y) um of the lattice, or SIZE_MAX.
@@ -1912,6 +1994,104 @@ static void corridor(struct lat *a, long x, long y, int l)
 	free(goal);
 }
 
+// The way from the source to state st of the search, its corners only,
+// into w.
+static void trace(const struct lat *a, size_t st, struct way *w)
+{
+	size_t LC = a->W * a->H;
+
+	{
+		long *px = NULL;
+		int *pl = NULL;
+		double *pw = NULL; // The width of the run on to the next.
+		size_t n = 0;
+
+		for (;;) {
+			size_t m = st / LC;
+			size_t k = st % LC;
+			int how = a->how[st];
+			long x = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
+			long y = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
+
+			px = pcb_grow(px, (2 * n) + 1, sizeof *px);
+			pl = pcb_grow(pl, n, sizeof *pl);
+			pw = pcb_grow(pw, n, sizeof *pw);
+			px[2 * n] = x;
+			px[(2 * n) + 1] = y;
+			pw[n] = (how & HOW_STUB) ?
+					a->stubw[((size_t)(how & 7) / 2 * a->L) +
+						 m] :
+					a->w;
+			pl[n++] = (int)m;
+			if (how & HOW_STUB) {
+				px = pcb_grow(px, (2 * n) + 1, sizeof *px);
+				pl = pcb_grow(pl, n, sizeof *pl);
+				pw = pcb_grow(pw, n, sizeof *pw);
+				px[2 * n] = a->ax;
+				px[(2 * n) + 1] = a->ay;
+				pw[n] = 0;
+				pl[n++] = (int)m;
+				break;
+			}
+			if (how >= HOW_VIA) {
+				st = ((size_t)(how - HOW_VIA) * LC) + k;
+			} else {
+				long i = (long)(k % a->W) - DX[how];
+				long j = (long)(k / a->W) - DY[how];
+
+				st = (m * LC) + ((size_t)j * a->W) + (size_t)i;
+			}
+		}
+		// Forward, keeping only the corners.
+		for (size_t i = n; i-- > 0;) {
+			int keep = i == 0 || i + 1 == n || pl[i] != pl[i - 1] ||
+				   pl[i] != pl[i + 1] || pw[i] != pw[i - 1];
+
+			if (!keep) {
+				long ux = px[2 * i] - px[(2 * i) + 2];
+				long uy = px[(2 * i) + 1] - px[(2 * i) + 3];
+				long vx = px[(2 * i) - 2] - px[2 * i];
+				long vy = px[(2 * i) - 1] - px[(2 * i) + 1];
+
+				keep = (ux * vy) - (uy * vx) != 0;
+			}
+			if (keep) {
+				way_add(w, (double)px[2 * i] * UM,
+					(double)px[(2 * i) + 1] * UM, pl[i],
+					pw[i]);
+			}
+		}
+		free(px);
+		free(pl);
+		free(pw);
+	}
+}
+
+// Makes w the way to state st of the search, in to the middle of ray
+// r's pad at width wd if r is not SIZE_MAX, out of the middle of pad
+// src; whether it keeps the rules of its shape and its ends fit.
+static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
+		  struct way *w)
+{
+	struct pcb_spot s = pcb_spot_of(&a->p->cu, src);
+	int along_x = 0;
+	double run = 0;
+
+	trace(a, st, w);
+	if (w->n < 2 || (r != SIZE_MAX && !ray_end(a, r, wd, w))) {
+		return 0;
+	}
+	along_x = w->xy[1] == w->xy[3];
+	if (align_end(w, 0, s.x, s.y, along_x) < 0) {
+		return 0;
+	}
+	run = along_x ? fabs(w->xy[2] - s.x) : fabs(w->xy[3] - s.y);
+	if (run - ((along_x ? s.w : s.h) / 2) < w->wd[1] - 1e-5) {
+		return 0; // Straight past the pad's edge by its width.
+	}
+	return way_shape_ok(w);
+}
+
 // Searches the way from pad item src to the goals; whether found, into
 // w.  Each step taken counts against the budget.
 static int search(struct lat *a, size_t src, int via_out, struct way *w)
@@ -1924,8 +2104,6 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	long mx = a->ax;
 	long my = a->ay;
 	size_t found = SIZE_MAX;
-	size_t fray = SIZE_MAX;
-	double fwd = a->w; // The width the way enters a pad at.
 	long limit = a->N * 4 < 30000000 ? (long)(a->N * 4) + 100000 : 30000000;
 
 	for (size_t k = 0; k < a->N; k++) {
@@ -2014,34 +2192,42 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			break;
 		}
 		if (!must_via && a->goal[st] == 2) {
-			found = st;
-			break;
+			if (finish(a, st, SIZE_MAX, 0, src, w)) {
+				found = st;
+				break;
+			}
+			way_free(w);
+			a->goal[st] = 0;
 		}
 		if (!must_via && a->goal[st] == 1) {
 			size_t r = ray_at(a, k, (int)m);
 			int ok = 0;
 
 			for (int t = 0; r < a->nray && t < NECKS && !ok; t++) {
-				struct way tmp = { NULL, NULL, NULL, 0, 0 };
+				double fwd =
+					t ? fmax(a->w / (1 << t), a->neck) :
+					    a->w;
 
-				fwd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
-				ok = ray_end(a, k, (int)m, r, fwd, &tmp);
-				way_free(&tmp);
+				way_free(w);
+				ok = finish(a, st, r, fwd, src, w);
 				if (t && fwd <= a->neck) {
 					break;
 				}
 			}
 			if (ok) {
 				found = st;
-				fray = r;
 				break;
 			}
+			way_free(w);
 			a->goal[st] = 0;
 		}
 		if (!must_via && pour_goal(a, k)) {
-			found = st;
-			w->via_end = 1;
-			break;
+			if (finish(a, st, SIZE_MAX, 0, src, w)) {
+				found = st;
+				w->via_end = 1;
+				break;
+			}
+			way_free(w);
 		}
 		for (int d = 0; d < NDIR && !must_via; d++) {
 			long i = (long)(k % a->W) + DX[d];
@@ -2102,91 +2288,21 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	if (found == SIZE_MAX) {
 		return 0;
 	}
-	// Back from the goal to the pad.
-	{
-		size_t st = found;
-		long *px = NULL;
-		int *pl = NULL;
-		double *pw = NULL; // The width of the run on to the next.
-		size_t n = 0;
-
-		for (;;) {
-			size_t m = st / LC;
-			size_t k = st % LC;
-			int how = a->how[st];
-			long x = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
-			long y = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
-
-			px = pcb_grow(px, (2 * n) + 1, sizeof *px);
-			pl = pcb_grow(pl, n, sizeof *pl);
-			pw = pcb_grow(pw, n, sizeof *pw);
-			px[2 * n] = x;
-			px[(2 * n) + 1] = y;
-			pw[n] = (how & HOW_STUB) ?
-					a->stubw[((size_t)(how & 7) / 2 * a->L) +
-						 m] :
-					a->w;
-			pl[n++] = (int)m;
-			if (how & HOW_STUB) {
-				px = pcb_grow(px, (2 * n) + 1, sizeof *px);
-				pl = pcb_grow(pl, n, sizeof *pl);
-				pw = pcb_grow(pw, n, sizeof *pw);
-				px[2 * n] = mx;
-				px[(2 * n) + 1] = my;
-				pw[n] = 0;
-				pl[n++] = (int)m;
-				break;
-			}
-			if (how >= HOW_VIA) {
-				st = ((size_t)(how - HOW_VIA) * LC) + k;
-			} else {
-				long i = (long)(k % a->W) - DX[how];
-				long j = (long)(k / a->W) - DY[how];
-
-				st = (m * LC) + ((size_t)j * a->W) + (size_t)i;
-			}
-		}
-		// Forward, keeping only the corners.
-		for (size_t i = n; i-- > 0;) {
-			int keep = i == 0 || i + 1 == n || pl[i] != pl[i - 1] ||
-				   pl[i] != pl[i + 1] || pw[i] != pw[i - 1];
-
-			if (!keep) {
-				long ux = px[2 * i] - px[(2 * i) + 2];
-				long uy = px[(2 * i) + 1] - px[(2 * i) + 3];
-				long vx = px[(2 * i) - 2] - px[2 * i];
-				long vy = px[(2 * i) - 1] - px[(2 * i) + 1];
-
-				keep = (ux * vy) - (uy * vx) != 0;
-			}
-			if (keep) {
-				way_add(w, px[2 * i], px[(2 * i) + 1], pl[i],
-					pw[i]);
-			}
-		}
-		free(px);
-		free(pl);
-		free(pw);
-	}
-	if (fray != SIZE_MAX &&
-	    !ray_end(a, found % LC, (int)(found / LC), fray, fwd, w)) {
-		a->goal[found] = 0;
-		return -1;
-	}
 	return 1;
 }
 
 // Whether every run and via of way w keeps the rules exactly; the place
 // of the first that does not into at, its layer into *l.
-static int way_fits(struct lat *a, const struct way *w, double at[2], int *l)
+static int way_fits(struct lat *a, const struct way *w, size_t from,
+		    double at[2], int *l)
 {
 	struct pnr *p = a->p;
 
-	for (size_t i = 0; i + 1 < w->n; i++) {
-		double x0 = (double)w->xy[2 * i] * UM;
-		double y0 = (double)w->xy[(2 * i) + 1] * UM;
-		double x1 = (double)w->xy[(2 * i) + 2] * UM;
-		double y1 = (double)w->xy[(2 * i) + 3] * UM;
+	for (size_t i = from; i + 1 < w->n; i++) {
+		double x0 = w->xy[2 * i];
+		double y0 = w->xy[(2 * i) + 1];
+		double x1 = w->xy[(2 * i) + 2];
+		double y1 = w->xy[(2 * i) + 3];
 
 		*l = w->layer[i];
 		if (w->layer[i] != w->layer[i + 1]) {
@@ -2212,11 +2328,10 @@ static int way_fits(struct lat *a, const struct way *w, double at[2], int *l)
 			// Two vias of the way keep rule drillgap.
 			for (size_t j = 0; j < i; j++) {
 				if (w->layer[j] != w->layer[j + 1] &&
-				    hypot(x0 - ((double)w->xy[2 * j] * UM),
-					  y0 - ((double)w->xy[(2 * j) + 1] *
-						UM)) < p->b.via_drill +
-							       p->b.drillgap +
-							       SLACK) {
+				    hypot(x0 - w->xy[2 * j],
+					  y0 - w->xy[(2 * j) + 1]) <
+					    p->b.via_drill + p->b.drillgap +
+						    SLACK) {
 					return 0;
 				}
 			}
@@ -2252,8 +2367,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 			memset(&v, 0, sizeof v);
 			v.net = n;
 			v.line = ++p->lines;
-			v.x = (double)w->xy[2 * i] * UM;
-			v.y = (double)w->xy[(2 * i) + 1] * UM;
+			v.x = w->xy[2 * i];
+			v.y = w->xy[(2 * i) + 1];
 			v.dia = b->via_dia;
 			v.drill = b->via_drill;
 			b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
@@ -2282,9 +2397,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 			t.n = j - i + 1;
 			t.xy = pcb_alloc(2 * t.n * sizeof *t.xy);
 			for (size_t k = 0; k < t.n; k++) {
-				t.xy[2 * k] = (double)w->xy[2 * (i + k)] * UM;
-				t.xy[(2 * k) + 1] =
-					(double)w->xy[(2 * (i + k)) + 1] * UM;
+				t.xy[2 * k] = w->xy[2 * (i + k)];
+				t.xy[(2 * k) + 1] = w->xy[(2 * (i + k)) + 1];
 			}
 			b->track_ = pcb_grow(b->track_, b->ntrack,
 					     sizeof *b->track_);
@@ -2303,8 +2417,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 		memset(&v, 0, sizeof v);
 		v.net = n;
 		v.line = ++p->lines;
-		v.x = (double)w->xy[(2 * w->n) - 2] * UM;
-		v.y = (double)w->xy[(2 * w->n) - 1] * UM;
+		v.x = w->xy[(2 * w->n) - 2];
+		v.y = w->xy[(2 * w->n) - 1];
 		v.dia = b->via_dia;
 		v.drill = b->via_drill;
 		b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
@@ -2435,7 +2549,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				way_free(&w);
 				continue;
 			}
-			if (way_fits(&a, &w, at, &l)) {
+			if (way_fits(&a, &w, 0, at, &l)) {
 				lay(p, &w, c->net, piece);
 				ok = 1;
 			} else {
@@ -2529,18 +2643,18 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	const struct pcb_item *y = &p->it[c->to];
 	struct pcb_spot sa = pcb_spot_of(&p->cu, c->from);
 	struct pcb_spot sc = pcb_spot_of(&p->cu, c->to);
-	long ax = um(sa.x);
-	long ay = um(sa.y);
-	long tx = um(sc.x);
-	long ty = um(sc.y);
-	long dx = tx - ax;
-	long dy = ty - ay;
-	long ux = dx < 0 ? -1 : 1;
-	long uy = dy < 0 ? -1 : 1;
-	long d = labs(dx) < labs(dy) ? labs(dx) : labs(dy);
-	// Corners of the ways tried, in turn; none for straight.
-	const long mid[5][2] = {
-		{ LONG_MIN, 0 },
+	double ax = sa.x;
+	double ay = sa.y;
+	double tx = sc.x;
+	double ty = sc.y;
+	double dx = tx - ax;
+	double dy = ty - ay;
+	double ux = dx < 0 ? -1 : 1;
+	double uy = dy < 0 ? -1 : 1;
+	double d = fmin(fabs(dx), fabs(dy));
+	// Corners of the ways tried, in turn; the first none, for straight.
+	const double mid[5][2] = {
+		{ 0, 0 },
 		{ tx - (ux * d), ty - (uy * d) },
 		{ ax + (ux * d), ay + (uy * d) },
 		{ tx, ay },
@@ -2551,7 +2665,7 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	int ok = 0;
 
 	if ((x->layer >= 0 && y->layer >= 0 && x->layer != y->layer) ||
-	    hypot((double)dx, (double)dy) * UM > c->most) {
+	    hypot(dx, dy) > c->most) {
 		return 0;
 	}
 	for (int k = 0; k < 5 && !ok; k++) {
@@ -2559,7 +2673,7 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 		double len = 0;
 
 		way_add(&w, ax, ay, l, 0);
-		if (mid[k][0] != LONG_MIN) {
+		if (k) {
 			way_add(&w, mid[k][0], mid[k][1], l, c->width);
 		}
 		way_add(&w, tx, ty, l, c->width);
@@ -2572,15 +2686,17 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 			t.kind = PCB_SEG;
 			t.net = c->net;
 			t.layer = l;
-			t.ax = (double)w.xy[2 * i] * UM;
-			t.ay = (double)w.xy[(2 * i) + 1] * UM;
-			t.bx = (double)w.xy[(2 * i) + 2] * UM;
-			t.by = (double)w.xy[(2 * i) + 3] * UM;
+			t.ax = w.xy[2 * i];
+			t.ay = w.xy[(2 * i) + 1];
+			t.bx = w.xy[(2 * i) + 2];
+			t.by = w.xy[(2 * i) + 3];
 			t.r = c->width / 2;
 			t.track = SIZE_MAX;
 			pcb_item_box(&t);
 			len += hypot(t.bx - t.ax, t.by - t.ay);
-			ok = fits(p, &qy, &t, SLACK, 0, at);
+			ok = pcb_square_run(t.bx - t.ax, t.by - t.ay) &&
+			     hypot(t.bx - t.ax, t.by - t.ay) >= SHORT - 1e-9 &&
+			     fits(p, &qy, &t, SLACK, 0, at);
 		}
 		ok = ok && len <= c->most && w.n >= 2;
 		if (ok) {
