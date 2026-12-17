@@ -129,7 +129,7 @@ Start the review only when the board's `make check` passes.
 507. Verify every footprint pad has a matching symbol pin, including
      No-Connects, so a missing power or signal pad is not buried in "no net for
      pad N" warnings; check that connector shield tabs and unused transformer or
-     balun terminals are tied explicitly.
+     balun terminals are tied explicitly. [auto: schcheck pcbcheck]
 
 508. Verify each SMT land pattern against the component manufacturer's
      recommended pattern and IPC-7351 principles: check toe, heel, and side
@@ -205,10 +205,10 @@ Start the review only when the board's `make check` passes.
 
 803. Measure decoupling distance pin-to-pad, not part-origin to part-origin.
      Make sure the decoupling capacitor is located as close to the IC as
-     possible.
+     possible. [auto: pcbcheck decap]
 
 804. Enable the isolated copper check (often left on "ignore") and flag floating
-     copper islands.
+     copper islands. [auto: pcbcheck unjoined]
 
 805. Check PCB geometry for routing collisions: interfering or overlapping
      tracks, tracks running under parts that should be clear, and any geometry
@@ -287,7 +287,7 @@ Start the review only when the board's `make check` passes.
       V-cuts, 1/4" for MLCCs oriented perpendicular to the cuts.
 
 1002. Check that the board has fiducial markers and that they are at least 5mm
-      from the edge of the board.
+      from the edge of the board. [auto: pcbcheck fiducial]
 
 1003. Check that the ground and power planes under the reference crystals are
       cut away and no traces pass under it, so it can produce a reliable clock.
@@ -324,7 +324,7 @@ Start the review only when the board's `make check` passes.
       the schematics and PCB design sheets.
 
 1012. Check that silkscreen is clear of pads, and that polarized parts and IC
-      pin 1 are marked.
+      pin 1 are marked. [auto: pcbcheck silk polarity]
 
 1013. For impedance-controlled boards, the design files should include a table
       of controlled impedance traces, including drawings of trace locations for
@@ -336,7 +336,7 @@ Start the review only when the board's `make check` passes.
       ENIG and gold thickness), and filling/capping of vias.
 
 1015. Make sure that manufacturing files, if present, are up to date with the
-      latest design files: Gerbers, XY file, BOM file.
+      latest design files: Gerbers, XY file, BOM file. [auto: make fab]
 
 1016. Make sure other parts do not block entrance to side-loading connectors,
       such as parts preventing the insertion of an SD card.
