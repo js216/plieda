@@ -833,7 +833,8 @@ static void draw_selected(struct pcbv *pv)
 // and the board's body bare, the finish still only in the openings;
 // with the edge hidden, the board uncut; with the holes hidden, none.
 // The layers not of the board as made (courtyards, paste, those not
-// known) show over it in their colors, if shown.  What is selected is
+// known) show over it in their colors, if shown; the fabrication
+// drawing in black.  What is selected is
 // drawn over all in HILITE.
 static const double real_top[3] = { 0.8, 0.8, 0.9 };
 static const double real_bottom[3] = { 0.4, 0.4, 0.5 };
@@ -1063,11 +1064,15 @@ static void real_others(struct pcbv *pv)
 			glEnable(GL_SAMPLE_ALPHA_TO_ONE);
 		}
 		for (size_t i = 0; i < pv->nls; i++) {
-			const struct layer *l = &pv->ls[i];
+			struct layer z = pv->ls[i];
 
-			if (l->shown && !physical(l) &&
-			    (l->rgba[3] >= 1) == opaque) {
-				draw_layer(pv, l, 1);
+			if (z.key == 'f') { // The fabrication drawing: black.
+				memset(z.rgba, 0, sizeof z.rgba);
+				z.rgba[3] = 1;
+			}
+			if (z.shown && !physical(&z) &&
+			    (z.rgba[3] >= 1) == opaque) {
+				draw_layer(pv, &z, 1);
 			}
 		}
 		glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
