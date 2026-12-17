@@ -41,3 +41,5 @@ assembly at 7.62 -17.78 rot 0
 silk 0.15 -1.27 3.81 16.51 3.81 16.51 -39.37 -1.27 -39.37 -1.27 3.81
 silk 0.15 3.81 -39.37 3.81 -33.6 11.43 -33.6 11.43 -39.37
 silk 0.15 -1.6 1.27 -1.6 -1.27
+# lead: 0.64 square, the Nano's header pins (no datasheet)
+lead 0.64 square

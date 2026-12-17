@@ -16,3 +16,6 @@ silk 0.15 -1.61 -0.55 -1.61 1.61
 silk 0.15 6.11 -3.95 6.11 -6.11
 silk 0.15 6.11 -6.11 -1.61 -6.11
 silk 0.15 -1.61 -6.11 -1.61 -3.95
+# lead: pins 0.5 round, as the can's drawing gives; the shield lugs 1.5 by 0.3, a usual 7 mm can's (not given)
+lead 0.5
+lead 1.5 rect 0.3 S

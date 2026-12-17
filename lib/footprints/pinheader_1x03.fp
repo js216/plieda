@@ -8,3 +8,5 @@ court -1.8 -6.85 1.8 1.8
 assembly at 0 -2.54 rot 0
 silk 0.15 -1.33 -1.27 -1.33 -6.41 1.33 -6.41 1.33 -1.27 -1.33 -1.27
 silk 0.15 0 1.33 -1.33 1.33 -1.33 0
+# lead: 0.64 square, the BOOMELE 2.54-1xNA drawing
+lead 0.64 square

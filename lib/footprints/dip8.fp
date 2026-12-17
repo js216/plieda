@@ -16,3 +16,5 @@ silk 0.15 1.2 -8.6 6.42 -8.6
 assembly at 3.81 -3.81 rot 0
 # pin 1 marked by a dot beside its land, as well as the notch
 silk 0.5 -1.20 1.10 -1.20 1.10
+# lead: 0.46 by 0.25, the usual DIP lead below its shoulder (no datasheet)
+lead 0.46 rect 0.25

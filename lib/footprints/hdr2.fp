@@ -15,3 +15,5 @@ silk 0.15 -1.27 2.5 3.81 2.5
 assembly at 1.27 0.32 rot 0
 # pin 1 marked by a dot outside the housing beside it
 silk 0.5 -1.90 0.00 -1.90 0.00
+# lead: .025 in (0.635) square post, TE's 640456 drawing
+lead 0.635 square

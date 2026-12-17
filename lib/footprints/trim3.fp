@@ -8,3 +8,5 @@ court -1.5 -2.6 6.58 2.6
 assembly at 2.54 0 rot 0
 # pin 1 marked by a dot beside its land
 silk 0.5 -1.20 -1.30 -1.20 -1.30
+# lead: 0.5 square, the usual single-turn trimmer's (no datasheet)
+lead 0.5 square

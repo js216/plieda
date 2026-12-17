@@ -7,3 +7,5 @@ court -1.3 -2.0 3.84 2.0
 assembly at 1.27 0 rot 0
 # pin 1 marked by a dot beside its land
 silk 0.5 -0.90 -1.30 -0.90 -1.30
+# lead: 0.45 square, the usual TO-92 lead (no datasheet)
+lead 0.45 square

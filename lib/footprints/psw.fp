@@ -12,3 +12,5 @@ court -4.2 -14.6 36.4 1.83
 assembly at 6 -6.275 rot 0
 # pin 1 marked by a dot beside its land
 silk 0.5 -2.20 1.00 -2.20 1.00
+# lead: PC pins 1.0 by 0.4, the NE18 drawing (NE1839EE)
+lead 1.0 rect 0.4

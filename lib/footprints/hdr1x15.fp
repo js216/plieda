@@ -21,3 +21,5 @@ court -1.52 -37.08 1.52 1.52
 silk 0.15 -1.27 1.27 1.27 1.27 1.27 -36.83 -1.27 -36.83 -1.27 1.27
 silk 0.15 -1.6 1.27 -1.6 -1.27
 assembly at 0 -17.78 rot 0
+# lead: 0.64 square, the usual 2.54 mm socket tail (Sullins gives none)
+lead 0.64 square

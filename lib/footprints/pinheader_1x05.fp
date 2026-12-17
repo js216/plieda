@@ -13,3 +13,5 @@ silk 0.15 -1.38 -1.27 -1.38 -11.54
 silk 0.15 -1.38 -1.27 1.38 -1.27
 silk 0.15 -1.38 -11.54 1.38 -11.54
 silk 0.15 1.38 -1.27 1.38 -11.54
+# lead: 0.64 square, the usual 2.54 mm header pin (no datasheet)
+lead 0.64 square

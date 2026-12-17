@@ -17,3 +17,5 @@ court -1.77 -29.71 1.77 1.77
 assembly at 0 -13.97 rot 0
 silk 0.15 1.33 -1.27 1.33 -29.27 -1.33 -29.27 -1.33 -1.27 1.33 -1.27
 silk 0.15 0 1.33 1.33 1.33 1.33 0
+# lead: 0.64 by 0.4, the Kinghelm KH-2.54FH drawing
+lead 0.64 rect 0.4

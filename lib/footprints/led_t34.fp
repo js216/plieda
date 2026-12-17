@@ -7,3 +7,5 @@ hole 2 1.27 0 1.8 0.9
 hole 1 -1.27 0 1.8 0.9
 court -2.42 -1.3 2.42 1.3
 silk 0.15 -1.27 1.5 -1.27 1.2
+# lead: 0.45 square, LiteOn LTL-709Y
+lead 0.45 square

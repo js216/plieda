@@ -14,3 +14,5 @@ court -1.8 -3.4 37.46 3.4
 assembly at 17.831 0 rot 0
 # pin 1 marked by a dot beside its land
 silk 0.5 -2.10 0.00 -2.10 0.00
+# lead: .045 in (1.14) square, the 0.156 in header's post, as TE's MTA-156 drawing (no datasheet of its own)
+lead 1.14 square
