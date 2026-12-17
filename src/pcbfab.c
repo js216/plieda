@@ -19,7 +19,7 @@
 enum {
 	NAME_LEN = 300, // Room for the name of a file.
 	NOTE_WIDTH = 72, // The last column of a note.
-	DRILL_COLS = 21 // The width of the drill table's column of sizes.
+	DRILL_COLS = 12 // The width of the drill table's column of sizes.
 };
 
 // The lines under way.
@@ -309,7 +309,7 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 
 	put(ls, "%s", "");
 	put(ls, "%-*s%-*s%-8s%6s  %s", PLOT_SYM_COLS, "Sym", DRILL_COLS,
-	    "Finished drill (mm)", "Plating", "Count", "Holes of");
+	    "Drill (mm)", "Plating", "Count", "Holes of");
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
 
@@ -323,6 +323,36 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 	}
 	free(h);
 	free(r);
+}
+
+// Whether c is of a word: a letter, or a byte of a character past
+// ASCII.
+static int word_char(unsigned char c)
+{
+	return isalpha(c) || c >= 0x80;
+}
+
+// Puts s in capitals, but each word that follows a number, after a
+// blank or at once (35 um, 100kHz): a unit keeps its case.
+static void capitals(char *s)
+{
+	int keep = 0;
+
+	for (size_t i = 0; s[i]; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (!word_char(c)) {
+			continue;
+		}
+		if (!i || !word_char((unsigned char)s[i - 1])) {
+			keep = (i && isdigit((unsigned char)s[i - 1])) ||
+			       (i > 1 && s[i - 1] == ' ' &&
+				isdigit((unsigned char)s[i - 2]));
+		}
+		if (!keep) {
+			s[i] = (char)toupper(c);
+		}
+	}
 }
 
 char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
@@ -363,9 +393,7 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 	*row = ls.n + 2;
 	drill_table(b, &ls);
 	for (size_t i = 0; i < ls.n; i++) {
-		for (char *c = ls.s[i]; *c; c++) {
-			*c = (char)toupper((unsigned char)*c);
-		}
+		capitals(ls.s[i]);
 	}
 	*n = ls.n;
 	return ls.s;

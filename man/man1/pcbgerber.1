@@ -50,7 +50,8 @@ It writes fab.gbr too, the fabrication drawing (file function
 FabricationDrawing): the outline as edge.gbr draws it, at each hole of
 the drill files the symbol of its row of the drill table, and right of
 the outline, its top line level with the board's top edge, the
-fabrication notes and the drill table, all in capitals, in the stroke
+fabrication notes and the drill table, in capitals but each word that
+follows a number (a unit: 35 \(*mm, 1.6 mm, 100kHz), in the stroke
 font, capitals 2.5 mm high, a line every 4 mm, each character advancing 2.083 mm.
 The notes are a line of each key of the
 .IR pcb (5)
@@ -66,8 +67,8 @@ After a blank line the drill table: a heading, then a row of each
 finished hole size of the drill files, plated (PTH) and unplated (NPTH)
 apart, by size, the plated first of a size: its symbol under the
 heading Sym, the size in mm (to 0.001 mm, at least two decimals) from
-column 6, PTH or NPTH from column 27, the number of its holes ending at
-column 40, and from column 43 vias, parts, or vias, parts: whose holes
+column 6, PTH or NPTH from column 18, the number of its holes ending at
+column 31, and from column 34 vias, parts, or vias, parts: whose holes
 they are.
 A board of no holes has the row no holes.
 The symbols are strokes, each row's its own, by the rows' order: x, +,
@@ -211,22 +212,22 @@ symbols of its drill table drawn here as x, +, <> and []:
 .nf
  1. LAYERS: 2
  2. MATERIAL: FR-4, TG 130-140
- 3. THICKNESS: 1.6 MM FINISHED
- 4. COPPER: 1 OZ (35 UM) OUTER LAYERS
+ 3. THICKNESS: 1.6 mm FINISHED
+ 4. COPPER: 1 oz (35 um) OUTER LAYERS
  5. FINISH: LEAD-FREE HASL
  6. SOLDER MASK: GREEN, BOTH SIDES
  7. SILKSCREEN: WHITE, BOTH SIDES
  8. IMPEDANCE CONTROL: NONE
  9. VIAS: NONE
-10. HOLES: PLATED AND UNPLATED; THE 2.1 MM LIGHT HOLES UNDER THE
+10. HOLES: PLATED AND UNPLATED; THE 2.1 mm LIGHT HOLES UNDER THE
     BOTTOM-SIDE LEDS MUST STAY UNPLATED AND UNMASKED
-11. OUTLINE: 11.43 X 73.66 MM, ROUTED
+11. OUTLINE: 11.43 x 73.66 mm, ROUTED
 
-SYM  FINISHED DRILL (MM)  PLATING  COUNT  HOLES OF
- x   0.80                 PTH          2  PARTS
- +   1.00                 PTH         22  PARTS
- <>  2.10                 NPTH         5  PARTS
- []  3.175                PTH          2  PARTS
+SYM  DRILL (MM)  PLATING  COUNT  HOLES OF
+ x   0.80        PTH          2  PARTS
+ +   1.00        PTH         22  PARTS
+ <>  2.10        NPTH         5  PARTS
+ []  3.175       PTH          2  PARTS
 .fi
 .SH SEE ALSO
 pcb(5), gbrvec(1), netlist(5), sch(5), pcbfp(5)

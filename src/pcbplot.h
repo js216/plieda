@@ -92,7 +92,8 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 // text, wrapped at column 72 under the key; then a blank line and the
 // drill table: a heading, and the rows of plot_drills, each from column
 // PLOT_SYM_COLS (the columns before it left for its symbol), its size,
-// plating, count and whether of vias or parts; all in capitals.  *n
+// plating, count and whether of vias or parts; in capitals but each
+// word that follows a number (a unit), after a blank or at once.  *n
 // their number, *row the line of the first row; plot_free_lines frees
 // them.
 char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row);
