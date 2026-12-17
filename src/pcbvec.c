@@ -2,12 +2,14 @@
 // pcbvec.c -- Write the layers of a board as plain vectors for a viewer
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbvec [-L LIB]... -o DIR board.pcb
+// Usage: pcbvec [-L LIB]... [-n NAME] -o DIR board.pcb
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // into DIR a vec(5) file for each layer that pcbgerber writes a Gerber
 // for, named alike (top.vec, ..., topsilk.vec), and drill.vec, the
-// holes as disks; what each layer draws is pcbplot's.  Each file says
+// holes as disks, and fab.vec, the fabrication drawing (layer
+// Dwgs.User), naming the files as pcbgerber -n NAME names them; what
+// each layer draws is pcbplot's.  Each file says
 // first what it is, by KiCad's name of the layer (layer F.Cu); a part's
 // records are bracketed by part, a net's by net (with its class, if the
 // netlist gives it one), and a pour is a zone of its net; each part's
@@ -54,7 +56,8 @@ static int starts(const char *s, const char *prefix)
 
 // KiCad's name of the layer of a file function of Gerber X2: F.Cu,
 // In1.Cu, ..., B.Cu, F.Mask, F.Paste, F.Silkscreen, F.Courtyard (B. on
-// the bottom), Edge.Cuts, and Drill for the holes.
+// the bottom), Edge.Cuts, Dwgs.User for the fabrication drawing, and
+// Drill for the holes.
 static void layer_name(const char *function, char *name, size_t size)
 {
 	static const char copper[] = "Copper,L";
@@ -81,6 +84,8 @@ static void layer_name(const char *function, char *name, size_t size)
 		(void)snprintf(name, size, "%s.Courtyard", side);
 	} else if (starts(function, "Profile")) {
 		(void)snprintf(name, size, "Edge.Cuts");
+	} else if (starts(function, "FabricationDrawing")) {
+		(void)snprintf(name, size, "Dwgs.User");
 	} else {
 		(void)snprintf(name, size, "Drill");
 	}
@@ -464,9 +469,10 @@ static void holes(struct vec_out *v)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbvec [-L LIB]... -o DIR board.pcb";
+		"usage: pcbvec [-L LIB]... [-n NAME] -o DIR board.pcb";
 	struct pcb b;
 	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
+	const char *name = NULL; // Of -n.
 	int i = 1;
 
 	memset(&b, 0, sizeof b);
@@ -475,6 +481,8 @@ int main(int argc, char **argv)
 			pcb_add_lib(&b, argv[++i]);
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
 			v.dir = argv[++i];
+		} else if (!strcmp(argv[i], "-n") && i + 1 < argc) {
+			name = argv[++i];
 		} else {
 			pcb_die("%s", usage);
 		}
@@ -484,6 +492,7 @@ int main(int argc, char **argv)
 	}
 	pcb_read(&b, argv[i]);
 	pcb_plot(&b, &vec, &v);
+	pcb_plot_fab(&b, name, &vec, &v);
 	holes(&v);
 	free((void *)v.box);
 	i = b.failed;

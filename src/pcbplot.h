@@ -60,4 +60,31 @@ struct pcb_plot {
 // p with ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
+// The column of the text of a line of the fabrication notes, after the
+// key.
+#define PLOT_NOTE_KEY 15
+
+// The name of a file of a board: ours, of the extension ext, or with a
+// name (pcbgerber -n) KiCad's, NAME-KIND.ext, or KIND.ext if name is
+// empty; into file of size len.
+void plot_file_name(const char *name, const char *ours, const char *kind,
+		    const char *ext, char *file, size_t len);
+// The lines of the fabrication drawing of b, its files named as name
+// has them (plot_file_name): the title and revision, a blank line, the
+// line of each key of the fab statement (pcb(5)) that has a text, the
+// key, then from column PLOT_NOTE_KEY the text wrapped at column 72;
+// then a blank line and the drill table: a heading, and a row of each
+// finished hole size, plated and unplated apart, by size, its count
+// and whether of vias or parts.  *n their number; plot_free_lines
+// frees them.
+char **plot_fab_lines(const struct pcb *b, const char *name, size_t *n);
+void plot_free_lines(char **s, size_t n);
+// Draws the fabrication drawing of b (the file fab, FabricationDrawing):
+// the outline as pcb_plot draws it, and right of it the lines of
+// plot_fab_lines in the stroke font, each run of text between two
+// blanks or more at its column, by the primitives of p with ctx; as
+// texts if p writes them, else as their strokes.
+void pcb_plot_fab(const struct pcb *b, const char *name,
+		  const struct pcb_plot *p, void *ctx);
+
 #endif

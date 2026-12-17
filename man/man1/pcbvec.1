@@ -10,6 +10,10 @@ pcbvec \- write the layers of a board as vectors
 .B \-L
 .I lib
 ] ...
+[
+.B \-n
+.I name
+]
 .B \-o
 .I dir
 .I board.pcb
@@ -21,8 +25,18 @@ a
 .IR vec (5)
 file for each layer
 .IR pcbgerber (1)
-writes, of the same name (top.vec, in1.vec, ..., topsilk.vec), and
-drill.vec, from the same description, each copper layer even if empty.
+writes, of the same name (top.vec, in1.vec, ..., topsilk.vec,
+fab.vec), and drill.vec, from the same description, each copper layer
+even if empty.
+fab.vec, the fabrication drawing, of layer Dwgs.User, has each run of
+its lines' text between two blanks or more as a text record; its files
+are named as
+.B pcbgerber \-n
+.I name
+names them, with
+.B \-n
+.IR name ,
+else as pcbgerber without it.
 Each begins with its KiCad layer record; parts, nets and zones are
 bracketed, part boxes named, designators text records of their part,
 and each part's value, symbol, footprint, side, rot, place (at, in mm)

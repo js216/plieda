@@ -19,17 +19,14 @@
 // board NAME (NAME-F_Cu.gbr, NAME-In1_Cu.gbr, NAME-Edge_Cuts.gbr,
 // NAME-PTH.drl, NAME-NPTH.drl, ...), as fabricators' importers expect;
 // an empty NAME leaves it and its dash off (F_Cu.gbr, PTH.drl).
-// It also writes the fabrication notes, fab_notes.txt: a title line
-// of the board and its revision, then a line of each key of pcb(5)'s
-// fab statement that has a text, the key, then the text wrapped, the
-// facts the board knows first, the fab statement's text after them.
+// It also writes the fabrication drawing (fab.gbr, or NAME-Dwgs_User.gbr;
+// pcb_plot_fab): the outline, and beside it the fabrication notes and
+// the drill table.
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
-#include "util.h"
 #include "version.h"
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,9 +41,7 @@
 enum {
 	D_FIRST = 10, // The number of the first aperture.
 	TOOLS_MAX = 64, // The most drill sizes.
-	NAME_LEN = 300, // Room for the name of a file.
-	NOTE_KEY = 15, // The column of the text of a note,
-	NOTE_WIDTH = 72 // and its last.
+	NAME_LEN = 300 // Room for the name of a file.
 };
 
 // An aperture: its shape (0 a circle, 1 a rectangle) and size.
@@ -106,7 +101,7 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 		{ "bottommask", "B_Mask" },	  { "toppaste", "F_Paste" },
 		{ "bottompaste", "B_Paste" },	  { "topsilk", "F_Silkscreen" },
 		{ "bottomsilk", "B_Silkscreen" }, { "topcourt", "F_Courtyard" },
-		{ "bottomcourt", "B_Courtyard" },
+		{ "bottomcourt", "B_Courtyard" }, { "fab", "Dwgs_User" },
 	};
 	int l = 0;
 	char pos[4] = "";
@@ -135,13 +130,7 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 static void file_name(const struct gerber_out *g, const char *ours,
 		      const char *kind, const char *ext, char *file, size_t len)
 {
-	int n = !g->name ? snprintf(file, len, "%s.%s", ours, ext) :
-		*g->name ? snprintf(file, len, "%s-%s.%s", g->name, kind, ext) :
-			   snprintf(file, len, "%s.%s", kind, ext);
-
-	if (n < 0 || (size_t)n >= len) {
-		pcb_die("%s: the name of a file is too long", ours);
-	}
+	plot_file_name(g->name, ours, kind, ext, file, len);
 }
 
 static void g_begin(void *ctx, struct plot_file f)
@@ -397,237 +386,6 @@ static void npth_drill(const struct gerber_out *g)
 	close_out(g, f);
 }
 
-// Appends the text of fmt to *s, after sep if *s has a text.
-static void add(char **s, const char *sep, const char *fmt, ...)
-{
-	size_t len = *s ? strlen(*s) : 0;
-	va_list ap;
-	int n = 0;
-
-	if (len && sep) {
-		*s = xrealloc(*s, len + strlen(sep) + 1);
-		memcpy(*s + len, sep, strlen(sep) + 1);
-		len += strlen(sep);
-	}
-	va_start(ap, fmt);
-	n = vsnprintf(NULL, 0, fmt, ap);
-	va_end(ap);
-	if (n < 0) {
-		pcb_die("fab_notes.txt: a bad text");
-	}
-	*s = xrealloc(*s, len + (size_t)n + 1);
-	va_start(ap, fmt);
-	(void)vsnprintf(*s + len, (size_t)n + 1, fmt, ap);
-	va_end(ap);
-}
-
-// A length in mm, to 0.01 mm, without trailing zeros, into buf.
-static const char *mm_text(double v, char *buf, size_t len)
-{
-	size_t n = 0;
-
-	(void)snprintf(buf, len, "%.2f", v);
-	n = strlen(buf);
-	while (n && buf[n - 1] == '0') {
-		buf[--n] = 0;
-	}
-	if (n && buf[n - 1] == '.') {
-		buf[--n] = 0;
-	}
-	return buf;
-}
-
-// The name of copper layer l as the files name it, into s.
-static void layer_label(const struct gerber_out *g, size_t l, char *s,
-			size_t len)
-{
-	if (!g->name) {
-		(void)snprintf(s, len, "%s", pcb_layer_name(g->b, (int)l));
-	} else if (l == 0) {
-		(void)snprintf(s, len, "F_Cu");
-	} else if (l + 1 == g->b->nlayer) {
-		(void)snprintf(s, len, "B_Cu");
-	} else {
-		(void)snprintf(s, len, "In%zu_Cu", l);
-	}
-}
-
-// The copper layers of g's board, into *s.
-static void note_layers(const struct gerber_out *g, char **s)
-{
-	char name[NAME_LEN];
-
-	add(s, NULL, "%zu copper layers (", g->b->nlayer);
-	for (size_t l = 0; l < g->b->nlayer; l++) {
-		layer_label(g, l, name, sizeof name);
-		add(s, NULL, "%s%s", l ? ", " : "", name);
-	}
-	add(s, NULL, ")%s", g->b->nlayer > 2 ? "" : ", no inner layers");
-}
-
-// The via sizes of b, into *s.
-static void note_vias(const struct pcb *b, char **s)
-{
-	char d[NAME_LEN];
-	char p[NAME_LEN];
-
-	for (size_t i = 0; i < b->nvia; i++) {
-		size_t k = 0;
-
-		while (k < i &&
-		       (fabs(b->via[k].drill - b->via[i].drill) > SAME ||
-			fabs(b->via[k].dia - b->via[i].dia) > SAME)) {
-			k++;
-		}
-		if (k == i) {
-			add(s, " and ", "%s mm drill, %s mm pad",
-			    mm_text(b->via[i].drill, d, sizeof d),
-			    mm_text(b->via[i].dia, p, sizeof p));
-		}
-	}
-	if (!*s) {
-		add(s, NULL, "none");
-	}
-}
-
-// The drill files of g's board, plated and unplated, into *s.
-static void note_holes(const struct gerber_out *g, char **s)
-{
-	char pth[NAME_LEN];
-	char npth[NAME_LEN];
-	struct tools t;
-
-	t.n = 0;
-	npth_holes(NULL, g->b, &t, 0);
-	file_name(g, "drill", "PTH", "drl", pth, sizeof pth);
-	file_name(g, "npth", "NPTH", "drl", npth, sizeof npth);
-	if (t.n) {
-		add(s, NULL, "plated holes in %s; unplated holes in %s", pth,
-		    npth);
-	} else {
-		add(s, NULL, "all holes plated, in %s", pth);
-	}
-}
-
-// The outline of g's board, into *s.
-static void note_outline(const struct gerber_out *g, char **s)
-{
-	const double *c = g->b->board;
-	char file[NAME_LEN];
-	char w[NAME_LEN];
-	char h[NAME_LEN];
-
-	file_name(g, "edge", "Edge_Cuts", "gbr", file, sizeof file);
-	add(s, NULL, "%s, %s x %s mm, routed", file,
-	    mm_text(c[2] - c[0], w, sizeof w),
-	    mm_text(c[3] - c[1], h, sizeof h));
-	if (g->b->ncut) {
-		add(s, NULL, ", with %zu cutout%s", g->b->ncut,
-		    g->b->ncut > 1 ? "s" : "");
-	}
-}
-
-// The sides of the parts of b to be assembled, surface-mount and
-// through-hole, into *s.
-static void note_assembly(const struct pcb *b, char **s)
-{
-	static const char *const side[] = { "", "the top", "the bottom",
-					    "both sides" };
-	int on[2] = { 0, 0 }; // Of each kind the sides, top 1, bottom 2.
-
-	for (size_t q = 0; q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
-		int th = 0;
-
-		if (!p->placed || !p->fp || p->dnp || p->nobom ||
-		    p->fp->nobom) {
-			continue;
-		}
-		for (size_t k = 0; k < p->fp->npad; k++) {
-			th |= p->fp->pad[k].hole;
-		}
-		on[th != 0] |= p->bottom ? 2 : 1;
-	}
-	if (on[0]) {
-		add(s, "; ", "surface-mount parts on %s", side[on[0]]);
-	}
-	if (on[1]) {
-		add(s, "; ", "through-hole parts on %s", side[on[1]]);
-	}
-	if (!*s) {
-		add(s, NULL, "no parts");
-	}
-}
-
-// The title record of the netlist of b of the key, NULL for none.
-static const char *title_of(const struct pcb *b, const char *key)
-{
-	for (size_t i = 0; i < b->ntitle; i++) {
-		if (!strcmp(b->title[2 * i], key)) {
-			return b->title[(2 * i) + 1];
-		}
-	}
-	return NULL;
-}
-
-// Writes the line of key, its text t wrapped, into f.
-static void note_line(FILE *f, const char *key, const char *t)
-{
-	int col = fprintf(f, "%-*s", NOTE_KEY, key);
-	int first = 1;
-
-	while (*t) {
-		size_t n = strcspn(t, " ");
-
-		if (!first && col + 1 + (int)n > NOTE_WIDTH) {
-			col = fprintf(f, "\n%*s", NOTE_KEY, "") - 1;
-		} else if (!first) {
-			col += fprintf(f, " ");
-		}
-		col += fprintf(f, "%.*s", (int)n, t);
-		first = 0;
-		t += n;
-		t += strspn(t, " ");
-	}
-	(void)fprintf(f, "\n");
-}
-
-// The fabrication notes, fab_notes.txt.
-static void notes(const struct gerber_out *g)
-{
-	const struct pcb *b = g->b;
-	const char *title = title_of(b, "Board");
-	FILE *f = open_out(g, "fab_notes.txt");
-
-	title = title ? title : title_of(b, "Title");
-	(void)fprintf(f, "%s%s%s%s -- fabrication notes\n\n",
-		      title ? title : "", title && b->rev ? ", " : "",
-		      b->rev ? "Rev " : "", b->rev ? b->rev : "");
-	for (size_t k = 0; k < FAB_KEYS; k++) {
-		char *s = NULL;
-
-		if (k == FAB_LAYERS) {
-			note_layers(g, &s);
-		} else if (k == FAB_VIAS) {
-			note_vias(b, &s);
-		} else if (k == FAB_HOLES) {
-			note_holes(g, &s);
-		} else if (k == FAB_OUTLINE) {
-			note_outline(g, &s);
-		} else if (k == FAB_ASSEMBLY) {
-			note_assembly(b, &s);
-		}
-		if (b->fab[k]) {
-			add(&s, "; ", "%s", b->fab[k]);
-		}
-		if (s) {
-			note_line(f, pcb_fab_key[k], s);
-		}
-		free(s);
-	}
-	close_out(g, f);
-}
-
 static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 					polarity, g_flash, g_line, g_region,
 					NULL,	  NULL,	   NULL };
@@ -659,7 +417,7 @@ int main(int argc, char **argv)
 	pcb_plot(&b, &gerber, &g);
 	drill(&g);
 	npth_drill(&g);
-	notes(&g);
+	pcb_plot_fab(&b, g.name, &gerber, &g);
 	free(g.aps);
 	i = b.failed;
 	pcb_free(&b);

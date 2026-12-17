@@ -132,7 +132,10 @@ from
 .B layers
 .IR out/vec/ ,
 the layers from
-.IR pcbvec (1).
+.IR pcbvec (1)
+with
+.B \-n
+"".
 .TP
 .B pcbview
 .B layers
@@ -158,8 +161,9 @@ gives the revision
 .I gerber/
 as
 .BR gerbers ,
-with the fabrication notes
-.I gerber/fab_notes.txt
+the fabrication drawing
+.I gerber/Dwgs_User.gbr
+among them
 .RI ( pcbgerber (1));
 .IB F -gerber.zip
 of it;
@@ -286,7 +290,11 @@ the pages of the board's drawing, as
 .IR vecps (1)
 .B \-b
 takes them: edge.vec drill.vec, then top and bottom copper,
-silkscreen and mask, each page naming its KiCad layer.
+silkscreen and mask, then fab.vec, the fabrication drawing, each page
+naming its KiCad layer.
+A board that sets
+.B PCBPAGES
+has the fabrication drawing's page only if it lists fab.vec.
 .TP
 .B FAB_CPL
 .BR yes .

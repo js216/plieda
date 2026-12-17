@@ -6,12 +6,16 @@
 
 #include "pcbplot.h"
 #include "pcbsrc.h"
+#include "stroke.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define PI 3.14159265358979323846
+#define FAB_H 2.5 // The capital height of the fabrication drawing, mm,
+#define FAB_PITCH 1.6 // its lines' pitch and its gap right of the board,
+#define FAB_GAP 4.0 // by the capital height.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
 	FN_LEN = 300, // Room for the function of a copper layer.
@@ -746,6 +750,89 @@ static void silk(const struct plotter *pl, int bottom)
 	p->end(pl->ctx);
 }
 
+// The outline of the board and its cutouts.
+static void outline(const struct plotter *pl)
+{
+	const struct pcb *b = pl->b;
+
+	rect(pl, 0, b->board);
+	for (size_t i = 0; i < b->ncut; i++) {
+		round_rect(pl, 0, b->cut[i], b->cutr[i]);
+	}
+}
+
+// Draws the text t, its left end of baseline at (x, y), of capital
+// height FAB_H: as a text, or its strokes.
+static void fab_text(const struct plotter *pl, const char *t, double x,
+		     double y)
+{
+	double *seg = NULL;
+	size_t n = stroke_text(t, FAB_H, &seg);
+	double box[4] = { x, y, x, y };
+
+	for (size_t i = 0; i < n; i++) {
+		double xy[4] = { x + seg[4 * i], y + seg[(4 * i) + 1],
+				 x + seg[(4 * i) + 2], y + seg[(4 * i) + 3] };
+
+		for (int k = 0; k < 4; k++) {
+			box[k & 1] = fmin(box[k & 1], xy[k]);
+			box[(k & 1) + 2] = fmax(box[(k & 1) + 2], xy[k]);
+		}
+		if (!pl->p->text) {
+			pl->p->line(pl->ctx, STROKE_PEN * FAB_H, xy, 2);
+		}
+	}
+	if (pl->p->text) {
+		struct pcb_text tx = { pl->b->npart, 0, 0, t, FAB_H, x, y, 0 };
+
+		pl->p->text(pl->ctx, &tx, box);
+	}
+	free(seg);
+}
+
+void pcb_plot_fab(const struct pcb *b, const char *name,
+		  const struct pcb_plot *p, void *ctx)
+{
+	struct plotter pl = { b, p, ctx, NULL };
+	size_t n = 0;
+	char **line = plot_fab_lines(b, name, &n);
+	double adv = FAB_H * STROKE_ADVANCE / STROKE_HEIGHT;
+	double x0 = b->board[2] + (FAB_GAP * FAB_H);
+
+	p->begin(ctx, (struct plot_file){ "fab", "FabricationDrawing" });
+	outline(&pl);
+	for (size_t i = 0; i < n; i++) {
+		double y =
+			b->board[3] - FAB_H - ((double)i * FAB_PITCH * FAB_H);
+		char *s = line[i];
+		size_t at = 0;
+
+		while (s[at]) {
+			size_t len = 0;
+
+			at += strspn(s + at, " ");
+			while (s[at + len] &&
+			       (s[at + len] != ' ' ||
+				(s[at + len + 1] && s[at + len + 1] != ' '))) {
+				len++;
+			}
+			if (len) {
+				char c = s[at + len];
+
+				s[at + len] = 0;
+				fab_text(&pl, s + at,
+					 x0 + ((double)stroke_count(s, at) *
+					       adv),
+					 y);
+				s[at + len] = c;
+			}
+			at += len;
+		}
+	}
+	plot_free_lines(line, n);
+	p->end(ctx);
+}
+
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 {
 	struct plotter pl = { b, p, ctx, pcb_pours(b) };
@@ -759,10 +846,7 @@ void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 	side_pads(&pl, &bottom_mask);
 	side_pads(&pl, &bottom_paste);
 	p->begin(ctx, (struct plot_file){ "edge", "Profile,NP" });
-	rect(&pl, 0, b->board);
-	for (size_t i = 0; i < b->ncut; i++) {
-		round_rect(&pl, 0, b->cut[i], b->cutr[i]);
-	}
+	outline(&pl);
 	p->end(ctx);
 	courtyards(&pl, 0);
 	courtyards(&pl, 1);

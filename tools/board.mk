@@ -57,7 +57,8 @@ PCBSHEET ?= $(firstword $(wildcard sheets/pcb_a.sheet \
 PCBPAGES ?= edge.vec drill.vec \
 	top.vec:Layer=F.Cu bottom.vec:Layer=B.Cu \
 	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
-	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask
+	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
+	fab.vec:Layer=Dwgs.User
 FAB_CPL ?= yes
 
 .SILENT:
@@ -150,7 +151,7 @@ cpl:
 layers:
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
-	$(P)/pcbvec $(L) -o out/vec $(BOARD)
+	$(P)/pcbvec $(L) -n "" -o out/vec $(BOARD)
 # The layers in pcbview, the first underneath: the bottom's, the
 # copper from the bottom up, the top's, the outline and the holes.
 pcbview: layers
@@ -185,7 +186,7 @@ fabset:
 	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
-	$(P)/pcbvec $(L) -o out/vec $(BOARD)
+	$(P)/pcbvec $(L) -n "" -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
 	    $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
 	    -f "Title=$(TITLE)" -f Rev=$(REV) -f "Date=$(DATE)" -f "Drawn=$(DRAWN)" \
