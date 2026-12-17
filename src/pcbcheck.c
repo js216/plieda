@@ -44,8 +44,9 @@
 //   two courtyards of one side overlapping; a courtyard, a via, or a
 //   track of an outer layer of another net, in the keep-out of a screw
 //   hole; a courtyard past the edge (but of a part overedge); a track
-//   or via in a footprint's keepout area that forbids it, but a track's
-//   way in to its own pad (way_in); a fiducial's pad nearer the edge
+//   or via in a footprint's keepout area or a keepout statement's that
+//   forbids it, but a track's way in to its own pad (way_in); a
+//   fiducial's pad nearer the edge
 //   than rule fidedge, fewer fiducials than rule fiducials
 //   (fiducials); a courtyard of a part on the surface nearer that of a
 //   through-hole connector than rule conngap
@@ -895,8 +896,9 @@ static void parts(struct check *ck)
 	}
 }
 
-// Tells each track or via in a footprint's keepout area forbidding it,
-// but a track's way in to its own pad (way_in).
+// Tells each track or via in a footprint's keepout area or a keepout
+// statement's forbidding it, but a track's way in to its own pad
+// (way_in).
 static void keepouts(struct check *ck)
 {
 	size_t n = 0;
@@ -904,7 +906,8 @@ static void keepouts(struct check *ck)
 	char nm[NAME_LEN];
 
 	for (size_t k = 0; k < n; k++) {
-		const struct pcb_part *p = &ck->b.part[a[k].part];
+		const struct pcb_part *p = a[k].fp ? &ck->b.part[a[k].part] :
+						     NULL;
 
 		for (size_t i = 0; i < ck->cu.nit; i++) {
 			const struct pcb_item *x = &ck->cu.it[i];
@@ -912,19 +915,26 @@ static void keepouts(struct check *ck)
 				     x->kind == PCB_VIA ? PCB_KEEP_VIAS :
 							  0;
 
-			if ((a[k].forbid & forbid) &&
-			    (a[k].layer < 0 || x->layer < 0 ||
-			     x->layer == a[k].layer) &&
-			    pcb_in_area(x, a[k].xy, a[k].n) &&
-			    !(x->kind == PCB_SEG &&
-			      pcb_way_in(&ck->cu, &a[k], x))) {
-				ck->with = p->line;
+			if (!(a[k].forbid & forbid) ||
+			    (a[k].layer >= 0 && x->layer >= 0 &&
+			     x->layer != a[k].layer) ||
+			    !pcb_in_area(x, a[k].xy, a[k].n) ||
+			    (x->kind == PCB_SEG &&
+			     pcb_way_in(&ck->cu, &a[k], x))) {
+				continue;
+			}
+			ck->with = p ? p->line : a[k].line;
+			if (p) {
 				fault(ck, "keepout", x->line, x->ax, x->ay,
 				      "%s is in the keepout of %s (%s), %s:%d",
 				      item_name(ck, i, nm), p->name, pcb_ref(p),
 				      a[k].fp->path, a[k].line);
-				ck->with = 0;
+			} else {
+				fault(ck, "keepout", x->line, x->ax, x->ay,
+				      "%s is in the keepout of line %d",
+				      item_name(ck, i, nm), a[k].line);
 			}
+			ck->with = 0;
 		}
 	}
 	pcb_free_ruleareas(a, n);

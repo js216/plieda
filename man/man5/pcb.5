@@ -31,6 +31,9 @@ track NET LAYER X Y X Y... [width W]
 via NET X Y [size DIA DRILL]
 pour NET LAYER X Y X Y X Y... [solid]
 plane NET LAYER [X Y X Y X Y...]
+keepout [tracks] [vias] [pours] [LAYER...] rect X0 Y0 X1 Y1
+keepout [tracks] [vias] [pours] [LAYER...] poly X Y X Y X Y...
+keepout pours [LAYER...] net NET D
 overlap PART PART
 text X Y TEXT [size H] [rot R] [bottom]
 silk X Y X Y... [width W] [bottom]
@@ -256,7 +259,7 @@ net's clearance round the pads, tracks and vias of other nets on the
 layer (rule holegap round their drills; round unplated holes too, and
 on the top and bottom the keep-out of a screw hole), less rule zonegap
 round each pour or plane before it of another net there (the one said
-first wins), less the footprints' keepout areas forbidding pours, then
+first wins), less the keepout areas forbidding pours, then
 opened so none of it is narrower than rule fillwidth.
 It joins each pad of its net it covers on its layer (and each hole)
 by a thermal relief: a gap of rule thermalgap round the pad, crossed
@@ -274,8 +277,8 @@ plane fills LAYER with copper of NET: the whole layer, or the polygon
 given (three corners or more, its edges not crossing), 0.3 mm in from
 the outline and the cutouts, less the net's clearance round the pads,
 tracks and vias of other nets on the layer (rule holegap round their
-drills and round unplated holes), less the footprints' keepout areas
-forbidding pours.
+drills and round unplated holes), less the keepout areas forbidding
+pours.
 Its pads join it by thermal reliefs as a pour's (the spokes never
 dropped for rule fillwidth; with a part's solid, whole).
 All of it is copper: no piece is dropped, none opened by rule
@@ -283,6 +286,25 @@ fillwidth, and no zonegap is cut from it.
 Planes of one net on a layer are one copper where they overlap; planes
 of two nets are kept apart by their polygons alone.
 A plane joins its net's pads, vias and tracks as a pour does.
+.PP
+keepout is a keepout area of the board, as a footprint's keepout
+record
+.RI ( pcbfp (5)):
+a box, or a polygon of three corners or more whose edges do not cross,
+where no track, via or pour of any net may come, of those it names
+(all three if it names none), on the layers named (every copper layer
+if it names none).
+A track of a net to its own pad that the area holds some of enters it
+by the way in, as a footprint's.
+With net, the area is each pad, track and via of NET, on whatever
+layer, grown by D (D 0 or more), on the layers named; it forbids
+pours only.
+.IR pcbcheck (1)
+faults a track or via in an area forbidding it, naming the statement's
+line; pours and planes leave the area bare.
+The keepout areas forbidding pours are the footprints' and the keepout
+statements'.
+.PP
 A piece of a pour or plane that no copper joins to a pad of its net
 is floating copper, a fault
 .RI ( pcbcheck (1)).

@@ -553,56 +553,76 @@ static void pins_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 	}
 }
 
-// Reads a keepout record (keepout [tracks] [vias] [pours] [top|bottom]
-// rect X0 Y0 X1 Y1, or poly X Y X Y X Y...), of the n words w, line at
-// of the file, into f; returns 0 if it is not one.
-static int keep_record(struct fp *f, char **w, int n, int at)
+// Reads the words of what a keepout forbids (tracks, vias, pours, in
+// that order, all for none) of the n words w from w[*i] into k, *i past
+// them.
+static void keep_forbid(char **w, int n, int *i, struct fp_keep *k)
 {
 	static const char *const what[] = { "tracks", "vias", "pours" };
-	struct fp_keep k = { NULL, 0, 0, 0, at };
-	int i = 1;
-	int m = 0;
 
-	for (int j = 0; i < n && j < 3; j++) {
-		if (!strcmp(w[i], what[j])) {
-			k.forbid |= 1 << j;
-			i++;
+	for (int j = 0; *i < n && j < 3; j++) {
+		if (!strcmp(w[*i], what[j])) {
+			k->forbid |= 1 << j;
+			(*i)++;
 		}
 	}
-	if (!k.forbid) {
-		k.forbid = PCB_KEEP_TRACKS | PCB_KEEP_VIAS | PCB_KEEP_POURS;
+	if (!k->forbid) {
+		k->forbid = PCB_KEEP_TRACKS | PCB_KEEP_VIAS | PCB_KEEP_POURS;
 	}
-	if (i < n && (!strcmp(w[i], "top") || !strcmp(w[i], "bottom"))) {
-		k.side = !strcmp(w[i++], "top") ? 1 : 2;
-	}
-	m = n - i - 1;
+}
+
+// Reads the outline of a keepout (rect X0 Y0 X1 Y1, or poly X Y X Y X
+// Y...), the n words w from w[i] to the last, into k; returns 0 if it
+// is not one.
+static int keep_shape(char **w, int n, int i, struct fp_keep *k)
+{
+	int m = n - i - 1;
+
 	if (i >= n || (strcmp(w[i], "rect") != 0 && strcmp(w[i], "poly")) ||
 	    (!strcmp(w[i], "rect") && m != 4) ||
 	    (!strcmp(w[i], "poly") && (m < 2 * POLY_LEAST || m % 2))) {
 		return 0;
 	}
-	k.xy = pcb_alloc(((size_t)m + 4) * sizeof *k.xy);
-	if (!numbers(&w[i + 1], m, k.xy)) {
-		free(k.xy);
+	k->xy = pcb_alloc(((size_t)m + 4) * sizeof *k->xy);
+	if (!numbers(&w[i + 1], m, k->xy)) {
+		free(k->xy);
 		return 0;
 	}
-	k.n = (size_t)m / 2;
+	k->n = (size_t)m / 2;
 	if (!strcmp(w[i], "rect")) {
-		const double c[4] = { fmin(k.xy[0], k.xy[2]),
-				      fmin(k.xy[1], k.xy[3]),
-				      fmax(k.xy[0], k.xy[2]),
-				      fmax(k.xy[1], k.xy[3]) };
+		const double c[4] = { fmin(k->xy[0], k->xy[2]),
+				      fmin(k->xy[1], k->xy[3]),
+				      fmax(k->xy[0], k->xy[2]),
+				      fmax(k->xy[1], k->xy[3]) };
 		const double xy[8] = { c[0], c[1], c[2], c[1],
 				       c[2], c[3], c[0], c[3] };
 
 		if (!(c[2] > c[0]) || !(c[3] > c[1])) {
-			free(k.xy);
+			free(k->xy);
 			return 0;
 		}
-		memcpy(k.xy, xy, sizeof xy);
-		k.n = 4;
-	} else if (poly_crosses(k.xy, k.n)) {
-		free(k.xy);
+		memcpy(k->xy, xy, sizeof xy);
+		k->n = 4;
+	} else if (poly_crosses(k->xy, k->n)) {
+		free(k->xy);
+		return 0;
+	}
+	return 1;
+}
+
+// Reads a keepout record (keepout [tracks] [vias] [pours] [top|bottom]
+// rect X0 Y0 X1 Y1, or poly X Y X Y X Y...), of the n words w, line at
+// of the file, into f; returns 0 if it is not one.
+static int keep_record(struct fp *f, char **w, int n, int at)
+{
+	struct fp_keep k = { NULL, 0, 0, 0, at };
+	int i = 1;
+
+	keep_forbid(w, n, &i, &k);
+	if (i < n && (!strcmp(w[i], "top") || !strcmp(w[i], "bottom"))) {
+		k.side = !strcmp(w[i++], "top") ? 1 : 2;
+	}
+	if (!keep_shape(w, n, i, &k)) {
 		return 0;
 	}
 	f->keep = pcb_grow(f->keep, f->nkeep, sizeof *f->keep);
@@ -1774,6 +1794,48 @@ static void st_plane(struct pcb *b, const struct stmt *st)
 	b->pour[b->npour++] = r;
 }
 
+// keepout [tracks] [vias] [pours] [LAYER...] rect X0 Y0 X1 Y1 | poly X
+// Y X Y X Y... | net NET D; the net form forbids pours only.
+static void st_keepout(struct pcb *b, const struct stmt *st)
+{
+	static const char *form = "keepout [tracks] [vias] [pours] [LAYER...] "
+				  "rect X0 Y0 X1 Y1 | poly X Y X Y X Y... | "
+				  "net NET D";
+	struct fp_keep k = { NULL, 0, 0, 0, st->line };
+	struct pcb_keep e = { NULL, 0, 0, 0, -1, 0, st->line };
+	int i = 1;
+
+	keep_forbid(st->w, st->n, &i, &k);
+	e.forbid = k.forbid;
+	while (i < st->n && layer_of(b, st->w[i]) >= 0) {
+		e.layers |= 1UL << layer_of(b, st->w[i++]);
+	}
+	if (i < st->n && !strcmp(st->w[i], "net")) {
+		if (i + 3 != st->n || !number(st->w[i + 2], &e.margin) ||
+		    !(e.margin >= 0)) {
+			bad(b, st, form);
+			return;
+		}
+		if (e.forbid != PCB_KEEP_POURS) {
+			pcb_fault(b, NULL, st->line,
+				  "keepout: the net form forbids pours only");
+			return;
+		}
+		e.net = net_word(b, st, st->w[i + 1]);
+		if (e.net < 0) {
+			return;
+		}
+	} else if (keep_shape(st->w, st->n, i, &k)) {
+		e.xy = k.xy;
+		e.n = k.n;
+	} else {
+		bad(b, st, form);
+		return;
+	}
+	b->keep = pcb_grow(b->keep, b->nkeep, sizeof *b->keep);
+	b->keep[b->nkeep++] = e;
+}
+
 static void st_overlap(struct pcb *b, const struct stmt *st)
 {
 	long q[2] = { -1, -1 };
@@ -1942,7 +2004,7 @@ static const struct kind kinds[] = {
 	{ "pour", 2, st_pour },	    { "overlap", 2, st_overlap },
 	{ "text", 2, st_text },	    { "silk", 2, st_silk },
 	{ "plane", 2, st_plane },   { "width", 1, st_width },
-	{ "decap", 2, st_decap },
+	{ "decap", 2, st_decap },   { "keepout", 2, st_keepout },
 };
 
 // The widths and clearance of each net: of its class, else the rules;
@@ -2248,6 +2310,10 @@ void pcb_free(struct pcb *b)
 	free(b->via);
 	free(b->pour);
 	free(b->overlap);
+	for (size_t i = 0; i < b->nkeep; i++) {
+		free(b->keep[i].xy);
+	}
+	free(b->keep);
 	free(b->silk);
 	free(b->label);
 	free(b->rev);

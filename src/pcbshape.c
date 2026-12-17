@@ -5,7 +5,7 @@
 // The shapes the programs of a board share, made from the source as
 // pcbsrc reads it: the copper of each pour as filled, the strokes and
 // filled polygons of the silkscreen, the drills and the rule areas of
-// the footprints.  See
+// the footprints and the keepout statements.  See
 // pcbsrc.h and pcb(5).
 
 #include "pcbsrc.h"
@@ -21,6 +21,87 @@ enum { BOX_PTS = 4, QUARTER = 90 };
 #define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 
 // ---- Rule areas and drills
+
+static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g);
+
+// Adds to a, of *n areas, the area of the n corners xy of keepout
+// statement e, one for each of its layers.
+static struct pcb_rulearea *board_area(const struct pcb *b,
+				       struct pcb_rulearea *a, size_t *n,
+				       const struct pcb_keep *e,
+				       const double *xy, size_t m)
+{
+	for (int l = e->layers ? 0 : -1; l < (int)b->nlayer; l++) {
+		struct pcb_rulearea r;
+
+		if (l >= 0 && !(e->layers & (1UL << l))) {
+			continue;
+		}
+		memset(&r, 0, sizeof r);
+		r.forbid = e->forbid;
+		r.layer = l;
+		r.line = e->line;
+		r.n = m;
+		r.xy = pcb_alloc(2 * m * sizeof *r.xy);
+		memcpy(r.xy, xy, 2 * m * sizeof *r.xy);
+		r.box[0] = r.box[1] = FAR;
+		r.box[2] = r.box[3] = -FAR;
+		for (size_t j = 0; j < m; j++) {
+			r.box[0] = fmin(r.box[0], xy[2 * j]);
+			r.box[1] = fmin(r.box[1], xy[(2 * j) + 1]);
+			r.box[2] = fmax(r.box[2], xy[2 * j]);
+			r.box[3] = fmax(r.box[3], xy[(2 * j) + 1]);
+		}
+		a = pcb_grow(a, *n, sizeof *a);
+		a[(*n)++] = r;
+		if (l < 0) {
+			break;
+		}
+	}
+	return a;
+}
+
+// Takes into s, one ring each, the pads, tracks and vias of net t of
+// any layer grown by g.
+static void net_copper(const struct pcb *b, int t, double g, struct pg_set *s)
+{
+	for (size_t j = 0; j < b->net[t].nend; j++) {
+		const struct pcb_end *e = &b->net[t].end[j];
+		struct pcb_spot sp;
+
+		if (!b->part[e->part].placed) {
+			continue;
+		}
+		pcb_spot(b, &b->part[e->part], e->pad, &sp);
+		if (g > 0 || sp.shape == PAD_CIRCLE || sp.shape == PAD_OVAL) {
+			pad_grown(s, &sp, g);
+		} else {
+			const double xy[8] = { sp.x - (sp.w / 2),
+					       sp.y - (sp.h / 2),
+					       sp.x + (sp.w / 2),
+					       sp.y - (sp.h / 2),
+					       sp.x + (sp.w / 2),
+					       sp.y + (sp.h / 2),
+					       sp.x - (sp.w / 2),
+					       sp.y + (sp.h / 2) };
+
+			pg_poly(s, xy, BOX_PTS);
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *k = &b->track_[i];
+
+		for (size_t j = 1; k->net == t && j < k->n; j++) {
+			pg_stadium(s, &k->xy[(2 * j) - 2], (k->w / 2) + g);
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (b->via[i].net == t) {
+			pg_disk(s, b->via[i].x, b->via[i].y,
+				(b->via[i].dia / 2) + g);
+		}
+	}
+}
 
 struct pcb_rulearea *pcb_ruleareas(const struct pcb *b, size_t *n)
 {
@@ -61,6 +142,23 @@ struct pcb_rulearea *pcb_ruleareas(const struct pcb *b, size_t *n)
 			a = pcb_grow(a, *n, sizeof *a);
 			a[(*n)++] = r;
 		}
+	}
+	for (size_t i = 0; i < b->nkeep; i++) {
+		const struct pcb_keep *e = &b->keep[i];
+		struct pg_set s = { NULL, 0, 0 };
+
+		if (e->net < 0) {
+			a = board_area(b, a, n, e, e->xy, e->n);
+			continue;
+		}
+		net_copper(b, e->net, e->margin, &s);
+		for (size_t k = 0; k < s.n; k++) {
+			double *xy = pg_ring_xy(&s.r[k]);
+
+			a = board_area(b, a, n, e, xy, s.r[k].n);
+			free(xy);
+		}
+		pg_free(&s);
 	}
 	return a;
 }

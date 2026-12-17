@@ -212,6 +212,20 @@ struct pcb_overlap {
 	int line;
 };
 
+// A keepout statement: what it forbids (PCB_KEEP_*), its layers (bit
+// l layer l, 0 every one), and its outline of n corners xy, or, net at
+// or above 0, the pads, tracks and vias of that net grown by margin;
+// the line of the statement.
+struct pcb_keep {
+	double *xy;
+	size_t n;
+	int forbid;
+	unsigned long layers;
+	int net;
+	double margin;
+	int line;
+};
+
 // A silk statement's line, and a text statement.
 struct pcb_silkline {
 	double w, *xy;
@@ -263,6 +277,8 @@ struct pcb {
 	size_t npour;
 	struct pcb_overlap *overlap;
 	size_t noverlap;
+	struct pcb_keep *keep; // The keepout statements.
+	size_t nkeep;
 	struct pcb_silkline *silk;
 	size_t nsilk;
 	struct pcb_label *label;
@@ -369,7 +385,8 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		     double at[2]);
 
 // A rule area where it stands: of the keepout record line of the
-// footprint fp of part part, what it forbids, on layer (-1 every one).
+// footprint fp of part part, or, fp NULL, of the keepout statement of
+// the board at line line; what it forbids, on layer (-1 every one).
 struct pcb_rulearea {
 	double *xy, box[4];
 	size_t n;
