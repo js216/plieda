@@ -156,11 +156,72 @@ static int pin_named(const struct pcb *b, const char *w, struct pnr_pin *k)
 	return 0;
 }
 
-// Resolves pin word w of hint h; whether it is a pin of the netlist.
+// The pads pin word w (PART.PIN) names by the symbol's pin name, by the
+// part's netlist key pins: their number into *n (each pad once), the
+// first into *k.
+static void pin_by_name(const struct pcb *b, const char *w, struct pnr_pin *k,
+			int *n)
+{
+	const char *dot = strrchr(w, '.');
+	char *name = pcb_strdup(w);
+	long q = -1;
+
+	*n = 0;
+	if (dot) {
+		name[dot - w] = 0;
+		q = part_named(b, name);
+	}
+	if (q >= 0 && b->part[q].pins) {
+		char *pins = pcb_strdup(b->part[q].pins);
+		char *save = NULL;
+
+		for (char *t = strtok_r(pins, ",", &save); t;
+		     t = strtok_r(NULL, ",", &save)) {
+			char *colon = strrchr(t, ':');
+			char *pin = NULL;
+			struct pnr_pin x;
+
+			if (!colon) {
+				continue;
+			}
+			*colon = 0;
+			if (strcmp(t, dot + 1) != 0) {
+				continue;
+			}
+			pin = pcb_alloc(strlen(name) + strlen(colon + 1) + 2);
+			(void)sprintf(pin, "%s.%s", name, colon + 1);
+			if (pin_named(b, pin, &x) && (!*n || x.pad != k->pad)) {
+				if (!*n) {
+					*k = x;
+				}
+				++*n;
+			}
+			free(pin);
+		}
+		free(pins);
+	}
+	free(name);
+}
+
+// Resolves pin word w of hint h, by the pin's number or name; whether it
+// is one pin of the netlist.
 static int pin_word(struct pnr *p, struct pnr_hint *h, const char *w,
 		    struct pnr_pin *k)
 {
-	if (pin_named(&p->b, w, k)) {
+	struct pnr_pin x;
+	int num = pin_named(&p->b, w, k);
+	int n = 0;
+
+	pin_by_name(&p->b, w, &x, &n);
+	if (n > 1 || (num && n && x.pad != k->pad)) {
+		hint_fault(p, h->line, "%s: pin %s names more than one pad",
+			   h->w[0], w);
+		return 0;
+	}
+	if (num || n) {
+		if (!num) {
+			*k = x;
+		}
 		return 1;
 	}
 	hint_fault(p, h->line, "%s: no pin %s of the netlist", h->w[0], w);

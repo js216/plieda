@@ -123,6 +123,7 @@ struct pcb_part {
 	char *name, *ref, *type, *value, *fpname;
 	char *untested; // Its netlist key untested, or NULL.
 	char *swap; // Its netlist key swap, pins that may trade, or NULL.
+	char *pins; // Its netlist key pins, NAME:NUM of its pins, or NULL.
 	char **field;
 	size_t nfield;
 	struct mpn *mpn; // Its mpns, in order of preference.

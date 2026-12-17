@@ -27,7 +27,12 @@ keepout LAYER|all X0 Y0 X1 Y1 [PIN...]
 .RE
 .PP
 A part is named by its name in the netlist (fp.power.r); a pin
-PART.PIN by the symbol's pin name or number (fp.power.r.2).
+PART.PIN by its number (fp.power.r.2) or by the symbol's pin name, as
+the part's
+.B pins
+key in the netlist
+.RI ( netlist (5))
+pairs names with numbers (input.jack.j.C).
 A net is named by any pin on it: the hints name no net.
 LAYER is top, in1, ..., bottom; WAY right, up, left or down; lengths
 mm; R 0, 90, 180 or 270.
@@ -68,7 +73,9 @@ keeps tracks and vias
 lays out of the box on LAYER (all: every layer), but those of the
 nets of the pins.
 .PP
-A pin or part not of the netlist, a net named twice in conflict (two
+A pin or part not of the netlist, a pin naming more than one pad (a
+name of several pins, or a name that is another pin's number), a net
+named twice in conflict (two
 chains, or a first and a chain, of one net disagreeing), a statement
 naming pins of two nets where one is meant, or malformed words is a
 fault.
