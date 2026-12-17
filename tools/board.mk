@@ -23,8 +23,14 @@ endif
 
 SCH ?= $(NAME).sch
 BOARD ?= $(wildcard $(NAME).pcb)
-SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/sch_*.sheet)
-PCBSRC ?= $(BOARD) $(wildcard footprints/*)
+# The board's own parts, then the libraries': a change in either remakes
+# what uses them.
+LIBDIRS := $(LIBS) $(PLIEDA)/lib
+SYM ?= $(wildcard symbols/*.sym symbols/*/* sheets/*) \
+	$(foreach d,$(LIBDIRS),$(wildcard $(d)/symbols/*.sym \
+	$(d)/symbols/*/* $(d)/sheets/*))
+PCBSRC ?= $(BOARD) $(wildcard footprints/*) \
+	$(foreach d,$(LIBDIRS),$(wildcard $(d)/footprints/*))
 DATASHEETS ?= datasheets
 
 # The fields of the drawings, from the schematic.
@@ -149,7 +155,7 @@ pcbview: layers
 # aside in out/fab and swapped in whole, the dated bills of materials of
 # builds ordered kept.
 fab: out/fab.done
-out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf \
+out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
 		out/datasheets.done \
 		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
 	$(NOTECHECK)
