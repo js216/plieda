@@ -894,6 +894,9 @@ static void write_fields(const struct sch *s, const struct sch_place *pl)
 	if (q->nobom) {
 		printf("field %s bom no\n", q->name);
 	}
+	if (q->sym->offboard) {
+		printf("field %s board no\n", q->name);
+	}
 	if (q->sym->untested) {
 		char what[LINE_LEN];
 

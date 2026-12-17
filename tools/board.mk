@@ -145,10 +145,12 @@ hooks:
 	git config core.hooksPath $(PLIEDA)/tools/hooks
 
 # The viewers' notes are kept with the board, not in out/: they are the
-# log of its review, committed with it.
+# log of its review, committed with it.  The board, if there is one,
+# shows which parts it does not place yet.
 view: out/$(NAME).vec
 	mkdir -p notes
-	$(P)/schview -n notes/$(NAME).sch.notes out/$(NAME).vec
+	$(P)/schview -n notes/$(NAME).sch.notes $(if $(BOARD),-p $(BOARD)) \
+	    out/$(NAME).vec
 
 # The board's check: its findings other than notes shown, all of them
 # in out/pcbcheck.out; $(1) its options (fab's -w).

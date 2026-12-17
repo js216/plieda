@@ -2,7 +2,7 @@
 // schview.c -- Show a schematic sheet in a window
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: schview [-s FILE] [-n FILE] SHEET.vec
+// Usage: schview [-s FILE] [-n FILE] [-p BOARD.pcb] SHEET.vec
 //
 // Shows the pages of a schematic as vec(5), from schdraw, one at a time
 // (each starts at its page record; PgDn and PgUp turn them, g and a page
@@ -57,7 +57,9 @@
 // stdin.  The selection is kept in SHEET.vec.sel, or FILE (- none), as
 // vecgl.h says: "page N" of the page shown, then its lines.  The notes
 // (o) are kept in SHEET.vec.notes, or -n FILE (- none), at a point of
-// a page ("page N").
+// a page ("page N").  With -p, the parts no part statement of
+// the board places (board no aside) are drawn azure while u marks what
+// is untested, over its amber.
 
 #include "schsrc.h"
 #include "stroke.h"
@@ -130,6 +132,10 @@ static const double dark_red[3] = { 0x90 / 255.0, 0, 0 };
 // A warning ring amber, dark amber (#A06000) in a light view.
 static const double dark_amber[3] = { 0xa0 / 255.0, 0x60 / 255.0, 0 };
 static const double blue[3] = { 0, 0x50 / 255.0, 0xe0 / 255.0 };
+// A part the board does not place azure (#40A0FF), teal (#00808C) in a
+// light view.
+static const double azure[3] = { 0x40 / 255.0, 0xa0 / 255.0, 1 };
+static const double teal[3] = { 0, 0x80 / 255.0, 0x8c / 255.0 };
 
 static const char *const help[] = {
 	"right drag      move",
@@ -150,7 +156,7 @@ static const char *const help[] = {
 	"click N or L    select its parts and those it speaks of; Shift adds",
 	"F5              read the file again",
 	"i               light view (dark on white), on and off",
-	"u               untested parts and sheet marked, on and off",
+	"u               untested (amber), unplaced (blue) marked, on and off",
 	"Esc             deselect the parts and the net, hide this help",
 	"c               center the parts selected; centered: zoom in",
 	"C               center the parts selected; centered: zoom out",
@@ -275,6 +281,12 @@ struct schv {
 	struct vg_file *open_file;
 	long badge_of;
 	int shown;
+	// The board of -p (NULL none), whether it was read, and the names
+	// its part statements place, sorted.
+	const char *board;
+	int board_read;
+	char **placed;
+	size_t nplaced;
 };
 
 // Whether part k is of the group of note i (-1 none): its name the
@@ -325,16 +337,48 @@ static int about_hover(struct schv *sv, int k)
 	return about_of(sv, sv->hover, k);
 }
 
+static int by_name(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// Whether part k is one the board of -p does not place: a part of the
+// sheet (of a designator), not of board no, that no part statement of
+// the board names.
+static int unplaced(struct schv *sv, int k)
+{
+	const char *ref = NULL;
+	const char *fields = NULL;
+	const char *name = NULL;
+
+	if (!sv->board_read || k < 0) {
+		return 0;
+	}
+	vg_about(&sv->vg, k, &ref, &fields);
+	for (const char *a = fields; a && *a; a += strcspn(a, "\n")) {
+		a += *a == '\n';
+		if (!strncmp(a, "board no", strlen("board no")) &&
+		    (!a[strlen("board no")] || a[strlen("board no")] == '\n')) {
+			return 0;
+		}
+	}
+	name = vg_part_name(&sv->vg, k);
+	return ref && !bsearch(&name, sv->placed, sv->nplaced,
+			       sizeof *sv->placed, by_name);
+}
+
 // The parts of the group of the note under the pointer magenta
 // (#FF80FF), those it speaks of outside it orange (#FFB060); else the
 // text and the frame khaki, the rest of the drawing a whiter gray
 // (#D4D4D0), light cyan (#A0FFFF) for the part or the net selected (its
-// wires, dots and flags), amber as a warning for a part of something
+// wires, dots and flags), azure for a part the board does not place
+// while untested parts are marked, amber as a warning for a part of something
 // untested (its field untested) and for the frame of an untested sheet,
 // a mark over the drawing (gray, vec(5))
 // mid-gray (#808080), or black for what clears.  In a light view, as on
 // paper (vecps(1)): the drawing, its text and frame black, what clears
-// white, and purple, dark orange and blue for magenta, orange and cyan.
+// white, and purple, dark orange, blue and teal for magenta, orange,
+// cyan and azure.
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct schv *sv = vg->user;
@@ -360,6 +404,8 @@ static void color(struct vg *vg, const struct vg_run *r)
 		c = lt ? blue : cyan;
 	} else if (r->fault == VG_FAULT) {
 		c = red;
+	} else if (!vg->untested_off && unplaced(sv, r->part)) {
+		c = lt ? teal : azure;
 	} else if (r->fault == VG_WARNING ||
 		   (!vg->untested_off &&
 		    ((r->part >= 0 && vg_untested(vg, r->part)) ||
@@ -2095,6 +2141,100 @@ static int shows(struct vg *vg, const struct vg_file *f)
 	return f == sv->pages[sv->now];
 }
 
+// The name a part statement of the board places, in st (a statement,
+// its lines joined), into the names placed.
+static void part_statement(struct schv *sv, const char *st)
+{
+	char *name = NULL;
+	size_t n = 0;
+
+	st += strspn(st, " \t");
+	if (strncmp(st, "part", strlen("part")) != 0 ||
+	    (st[strlen("part")] != ' ' && st[strlen("part")] != '\t')) {
+		return;
+	}
+	st += strlen("part");
+	st += strspn(st, " \t");
+	name = grow(NULL, strlen(st) + 1);
+	if (*st == '"') {
+		// A quote in a quoted word doubled.
+		for (st++; *st && (*st != '"' || st[1] == '"'); st++) {
+			st += *st == '"';
+			name[n++] = *st;
+		}
+	} else {
+		n = strcspn(st, " \t\r\n#");
+		memcpy(name, st, n);
+	}
+	name[n] = 0;
+	if (!n) {
+		free(name);
+		return;
+	}
+	sv->placed = grow(sv->placed, (sv->nplaced + 1) * sizeof *sv->placed);
+	sv->placed[sv->nplaced++] = name;
+}
+
+// The names the part statements of the board of -p place, read anew
+// (pcb(5): a line that ends in a backslash goes on on the next); a
+// board that cannot be read is told, and no part is unplaced.
+static void read_board(struct schv *sv)
+{
+	FILE *in = NULL;
+	char *line = NULL;
+	char *st = NULL;
+	size_t cap = 0;
+	size_t len = 0;
+	long n = 0;
+
+	for (size_t i = 0; i < sv->nplaced; i++) {
+		free(sv->placed[i]);
+	}
+	sv->nplaced = 0;
+	sv->board_read = 0;
+	if (!sv->board) {
+		return;
+	}
+	in = fopen(sv->board, "r");
+	if (!in) {
+		int e = errno;
+		char what[SRC_LEN];
+
+		(void)snprintf(what, sizeof what, "cannot read %s", sv->board);
+		failed(what, e);
+		return;
+	}
+	while ((n = get_line(&line, &cap, in)) >= 0) {
+		size_t k = (size_t)n;
+		int more = 0;
+
+		while (k && (line[k - 1] == '\n' || line[k - 1] == '\r')) {
+			k--;
+		}
+		more = k && line[k - 1] == '\\';
+		k -= (size_t)more;
+		st = grow(st, len + k + 2);
+		memcpy(st + len, line, k);
+		len += k;
+		st[len] = 0;
+		if (more) {
+			st[len++] = ' ';
+			st[len] = 0;
+			continue;
+		}
+		part_statement(sv, st);
+		len = 0;
+	}
+	if (len) {
+		part_statement(sv, st);
+	}
+	free(st);
+	free(line);
+	(void)fclose(in);
+	qsort(sv->placed, sv->nplaced, sizeof *sv->placed, by_name);
+	sv->board_read = 1;
+}
+
 // Reads the file anew; one that cannot be read (gone, unreadable or
 // empty) leaves the pages as they were, and says why in the window.
 static void reload(struct vg *vg)
@@ -2116,6 +2256,7 @@ static void reload(struct vg *vg)
 		}
 	}
 	sv->badge_of = -2; // The notes are new: the badge open is made anew.
+	read_board(sv);
 	load(sv, in);
 	(void)fclose(in);
 	free(buf);
@@ -2168,6 +2309,27 @@ int main(int argc, char **argv)
 	ctx.py = -1;
 	ctx.badge_of = -1;
 	ctx.shown = -1;
+	// -p BOARD taken out of the options, before vg_start reads the rest.
+	i = 1;
+	for (int a = 1; a < argc; a++) {
+		if (argv[a][0] == '-' && a + 1 < argc &&
+		    !strcmp(argv[a], "-p")) {
+			ctx.board = argv[++a];
+			continue;
+		}
+		argv[i++] = argv[a];
+		if (argv[a][0] != '-') {
+			while (++a < argc) {
+				argv[i++] = argv[a];
+			}
+		} else if (a + 1 < argc &&
+			   (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n"))) {
+			argv[i++] = argv[++a];
+		}
+	}
+	argv[i] = NULL;
+	argc = i;
+	read_board(&ctx);
 	i = vg_start(&ctx.vg, argc, argv, &v);
 
 	ctx.vg.solid = 1; // A line thinner than a pixel stays a pixel, whole,

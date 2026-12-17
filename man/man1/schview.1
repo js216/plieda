@@ -10,6 +10,8 @@ schview \- show the pages of a schematic
 .IR file ]
 .RB [ \-n
 .IR file ]
+.RB [ \-p
+.IR board.pcb ]
 .RB [ \-l ]
 .I sheet.vec
 .br
@@ -33,6 +35,13 @@ A part of something untested (its field untested,
 .IR schsym (5))
 is drawn in that amber, and so is the frame of a page whose sheet is
 untested (its untested record), on the screen alone.
+With
+.BR \-p ,
+a part that the board does not place (no part statement of
+.IR pcb (5)
+names it; a part of board no aside) is drawn in blue, azure on the
+dark view and teal on the light one, over the amber of an untested
+part.
 The wheel zooms, the right button pans; PgDn, PgUp and g N
 turn pages.
 .PP
@@ -150,9 +159,9 @@ reload, Alt+BackSpace back to the page and view before the last jump
 (a port, a search kept, page or net from stdin), Esc deselect, i the
 light view (the drawing black on white, as printed) on and off, u the
 marking of what is untested (the amber and the box's untested line)
-off and on, o a
+and of what the board does not place (the blue) off and on, o a
 note (below), ? help, q quit.
-The view starts dark, what is untested marked.
+The view starts dark, what is untested or unplaced marked.
 The search finds nets too, by name or by the text of a flag or label.
 Past the designators and names (and nets), it finds a part by its
 value, its symbol or any field but where it is (page, side, rot, at),
@@ -247,6 +256,12 @@ rather than in
 .IB sheet.vec .notes\fR;
 .B \-n \-
 keeps none, and o does nothing.
+.TP
+.BI "\-p " board.pcb
+mark the parts the board does not place, as above; the board is read
+again with the sheet (F5,
+.BR reload ).
+A board that cannot be read is said on stderr, and no part is marked.
 .TP
 .B \-l
 list the notes open, as the file of the notes leaves them, on stdout,
