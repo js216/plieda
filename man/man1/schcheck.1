@@ -18,13 +18,13 @@ marked nc or typed nc, each net of one pin, each part with all pins on
 one net, each net of two classes, each part, but one dnp yes or
 bom no, without an mpn, or without a field its require record names,
 or with it empty, and each part of a line of the
-bill of materials (of one type, value, footprint and fields, both dnp
+bill of materials (of one type, table, value, footprint and fields, both dnp
 yes or neither; a part of bom no is of none) with other mpns,
 .IR sch (5),
 than the first part of the line, by its line; and what the sections
 below tell.
 .PP
-Of a part with a pin table of pins (its key table) it tells each pin
+Of a part with a pin table of pins (its key tablepins) it tells each pin
 of the table that no pin of its units draws, each number two pins
 draw, and each pin drawn that is no pin of the table.
 .PP
@@ -151,9 +151,9 @@ sheet.nl: net N joins out U401.6 and out U402.6
 sheet.nl: warning: net N joins tri U401.6 and out U402.6
 sheet.nl: net N: input U401.3, and no driver
 sheet.nl: net N: power input U401.4, and no power output or class power
-sheet.nl: U401: pin V+ (7) of pin table ti/lmh6609 is on no unit
+sheet.nl: U401: pin V+ (7) of pin table lmh6609 is on no unit
 sheet.nl: U401: pin 4 is drawn twice, as V- and GND
-sheet.nl: U401: pin NC (5) is no pin of pin table ti/lmh6609
+sheet.nl: U401: pin NC (5) is no pin of pin table lmh6609
 sheet.nl: C401 has 15 V across it, not below capderate 0.5 of its rating, 25 V
 sheet.nl: C402 has no rating in volts (field rating)
 sheet.nl: warning: net ch1.amp.c.1 is named by a pin, and reaches power input U401.7
@@ -165,7 +165,7 @@ sheet.nl: warning: R404 value 18R: write 18R 5W, its rating 5 W
 sheet.nl: warning: C404 value 4.7\(*mF: write 4.7\(*mF\-T35, of a tantalum capacitor rated 35 V
 sheet.nl: warning: C405 value 1nF: write 1nF C0G, its dielectric
 sheet.nl:31: warning: note ch1: 10MHz: write 10 MHz, a blank between number and unit
-sheet.nl:9: note: untested table ti/lmh6609: U401 U402
+sheet.nl:9: note: untested table lmh6609: U401 U402
 .fi
 .RE
 .PP

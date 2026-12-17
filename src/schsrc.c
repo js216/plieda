@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define NEAR 1e-6 // Grid units within which two points are one.
 #define KEY_SCALE 1e4 // Points are keyed in these parts of a unit.
@@ -443,9 +444,6 @@ static int sym_record(struct sch_sym *y, const struct line *l, long *u,
 	} else if (!strcmp(k, "status") && l->n == 2 && y->untested < 0) {
 		y->untested = status_word(l->w[1]);
 		return y->untested >= 0;
-	} else if (!strcmp(k, "table") && l->n == 2 && !y->mpn) {
-		y->mpn = xstrdup(l->w[1]);
-		return 1;
 	}
 	return sym_draw(y, l, *u, *w);
 }
@@ -471,7 +469,11 @@ static struct sch_sym *read_sym(struct sch *s, const char *path,
 		return y;
 	}
 	while ((r = next_line(f, &l, &no)) != 0) {
-		if (r < 0 || !sym_record(y, &l, &u, &w, &whole)) {
+		if (r >= 0 && !strcmp(l.w[0], "table")) {
+			lib_fault(s, path, l.no,
+				  "a symbol names no pin table: a part does, "
+				  "by table NAME (sch(5))");
+		} else if (r < 0 || !sym_record(y, &l, &u, &w, &whole)) {
 			lib_fault(s, path, l.no, "what is this record?");
 		}
 	}
@@ -492,66 +494,6 @@ static struct sch_sym *read_sym(struct sch *s, const char *path,
 	return y;
 }
 
-// Lower-cases s into buf of n bytes; returns 0 if it does not fit or
-// holds a slash.
-static int lower(const char *s, char *buf, size_t n)
-{
-	size_t i = 0;
-
-	for (; s[i]; i++) {
-		if (i + 1 >= n || s[i] == '/') {
-			return 0;
-		}
-		buf[i] = (char)tolower((unsigned char)s[i]);
-	}
-	buf[i] = 0;
-	return 1;
-}
-
-// Finds the pin table of part number value, symbols/MAKER/value in
-// lower case in a library; its name, MAKER/value, a new string; or
-// NULL.  *path is set to its file.
-static char *find_table(const struct sch *s, const char *value, char **path)
-{
-	char low[PATH_LEN / 4];
-
-	if (!lower(value, low, sizeof low)) {
-		return NULL;
-	}
-	for (size_t i = 0; i < s->nroot; i++) {
-		char dir[PATH_LEN];
-		DIR *d = NULL;
-		const struct dirent *e = NULL;
-
-		xsnprintf(dir, "%s/symbols", s->root[i]);
-		d = opendir(dir);
-		while (d && (e = readdir(d)) != NULL) {
-			char p[PATH_LEN];
-			char name[PATH_LEN];
-			FILE *f = NULL;
-
-			if (e->d_name[0] == '.' ||
-			    strlen(dir) + strlen(e->d_name) + strlen(low) + 3 >
-				    sizeof p) {
-				continue;
-			}
-			xsnprintf(p, "%s/%s/%s", dir, e->d_name, low);
-			f = fopen(p, "r");
-			if (f) {
-				(void)fclose(f);
-				xsnprintf(name, "%s/%s", e->d_name, low);
-				(void)closedir(d);
-				*path = xstrdup(p);
-				return xstrdup(name);
-			}
-		}
-		if (d) {
-			(void)closedir(d);
-		}
-	}
-	return NULL;
-}
-
 // The symbol of name in the library, read once; NULL if there is none.
 static struct sch_sym *symbol(struct sch *s, const char *name)
 {
@@ -560,7 +502,7 @@ static struct sch_sym *symbol(struct sch *s, const char *name)
 	struct sch_sym *y = NULL;
 
 	for (size_t i = 0; i < s->nsym; i++) {
-		if (!strcmp(s->sym[i]->name, name)) {
+		if (!s->sym[i]->shape && !strcmp(s->sym[i]->name, name)) {
 			return s->sym[i];
 		}
 	}
@@ -587,13 +529,11 @@ static int status_of(struct sch *s, const char *path, int st, int what)
 	return st == 0 ? 0 : what;
 }
 
-// A pin table (schsym(5)): its name, MAKER/part, and file; its pins,
-// the package pins on no pin (blank-separated, or NULL), its status
-// (-1 until read); of a project's table, the symbol it is drawn as
-// and the letters of its designators (NULL for none).
+// A pin table (schsym(5)): its name and file; its pins, the package
+// pins on no pin (blank-separated, or NULL), its status (-1 until
+// read).
 struct sch_table {
-	char *name, *path, *nc, *prefix;
-	const struct sch_sym *shape;
+	char *name, *path, *nc;
 	struct sch_tpin *pin;
 	size_t npin;
 	int untested;
@@ -623,10 +563,8 @@ static int table_pin(struct sch_table *t, const struct line *l)
 	return 1;
 }
 
-// Reads a record of the pin table t; returns 0 if it is none.  Only a
-// project's table may name its shape and prefix.
-static int table_record(struct sch *s, struct sch_table *t,
-			const struct line *l)
+// Reads a record of the pin table t; returns 0 if it is none.
+static int table_record(struct sch_table *t, const struct line *l)
 {
 	const char *k = l->w[0];
 
@@ -638,52 +576,48 @@ static int table_record(struct sch *s, struct sch_table *t,
 	} else if (!strcmp(k, "status") && l->n == 2 && t->untested < 0) {
 		t->untested = status_word(l->w[1]);
 		return t->untested >= 0;
-	} else if (!of_project(s, t->path)) {
-		return 0;
-	} else if (!strcmp(k, "shape") && l->n == 2 && !t->shape) {
-		t->shape = symbol(s, l->w[1]);
-		return t->shape && !t->shape->flag;
-	} else if (!strcmp(k, "prefix") && l->n == 2 && !t->prefix) {
-		t->prefix = xstrdup(l->w[1]);
-		return 1;
 	}
 	return 0;
 }
 
-// The pin table of part number value, read once; NULL if there is
-// none.
-static struct sch_table *table(struct sch *s, const char *value)
+// The pin table name, tables/NAME.tab of the first library that has
+// it, read once; NULL if there is none.
+static struct sch_table *table(struct sch *s, const char *name)
 {
+	char file[PATH_LEN];
 	char *path = NULL;
-	char *name = find_table(s, value, &path);
 	struct sch_table *t = NULL;
 	struct line l = { NULL, NULL, NULL, NULL, 0, 0, 0, 0 };
 	FILE *f = NULL;
 	int no = 0;
 	int r = 0;
 
-	if (!name) {
-		return NULL;
-	}
 	for (size_t i = 0; i < s->ntable; i++) {
 		if (!strcmp(s->table[i]->name, name)) {
-			free(name);
-			free(path);
 			return s->table[i];
 		}
 	}
+	if (strchr(name, '/') ||
+	    snprintf(file, sizeof file, "%s.tab", name) >= (int)sizeof file) {
+		return NULL;
+	}
+	path = sch_lib_file(s, "tables", file);
+	if (!path) {
+		return NULL;
+	}
 	t = xcalloc(1, sizeof *t);
-	t->name = name;
+	t->name = xstrdup(name);
 	t->path = path;
 	t->untested = -1;
 	f = fopen(path, "r");
 	while (f && (r = next_line(f, &l, &no)) != 0) {
-		if (r >= 0 && !of_project(s, path) &&
+		if (r >= 0 &&
 		    (!strcmp(l.w[0], "shape") || !strcmp(l.w[0], "prefix"))) {
 			lib_fault(s, path, l.no,
-				  "a pin table of a library has no %s record",
+				  "a pin table has no %s record: the part's "
+				  "symbol draws it (schsym(5))",
 				  l.w[0]);
-		} else if (r < 0 || !table_record(s, t, &l)) {
+		} else if (r < 0 || !table_record(t, &l)) {
 			lib_fault(s, path, l.no, "what is this record?");
 		}
 	}
@@ -698,9 +632,9 @@ static struct sch_table *table(struct sch *s, const char *value)
 }
 
 // The symbol y drawing the part of pin table t, made once: y's pins
-// numbered and typed by the table's of their names, but those of a
-// number of their own.  A pin typed by both alike takes the table's;
-// typed otherwise, it is a fault of line no.
+// numbered and typed by the table's of their names.  A pin numbered or
+// typed by both alike takes the table's; otherwise it is a fault of
+// line no.
 static const struct sch_sym *with_table(struct sch *s, int no,
 					const struct sch_sym *y,
 					const struct sch_table *t)
@@ -708,16 +642,15 @@ static const struct sch_sym *with_table(struct sch *s, int no,
 	struct sch_sym *c = NULL;
 
 	for (size_t i = 0; i < s->nsym; i++) {
-		if (s->sym[i]->shape == y &&
-		    !strcmp(s->sym[i]->name, t->name)) {
+		if (s->sym[i]->shape == y && s->sym[i]->table == t->name) {
 			return s->sym[i];
 		}
 	}
 	c = xmalloc(sizeof *c);
 	*c = *y;
 	c->shape = y;
-	c->name = xstrdup(t->name);
-	c->prefix = t->prefix ? xstrdup(t->prefix) : y->prefix;
+	c->name = xstrdup(y->name);
+	c->table = t->name;
 	c->nc = t->nc ? xstrdup(t->nc) : y->nc ? xstrdup(y->nc) : NULL;
 	c->tpin = t->pin;
 	c->ntpin = t->npin;
@@ -738,6 +671,12 @@ static const struct sch_sym *with_table(struct sch *s, int no,
 			}
 			if (q->num == q->name) {
 				q->num = xstrdup(tp->num);
+			} else if (strcmp(q->num, tp->num) != 0) {
+				sch_fault(s, no, SIZE_MAX, 0, 0,
+					  "pin %s is %s in symbol %s and %s in "
+					  "pin table %s",
+					  q->name, q->num, y->name, tp->num,
+					  t->name);
 			}
 			if (q->type && tp->type && strcmp(q->type, tp->type)) {
 				sch_fault(s, no, SIZE_MAX, 0, 0,
@@ -1055,7 +994,7 @@ static void st_page(struct reader *rd)
 
 // The options of a part statement, read from its words past X Y.
 struct part_opts {
-	const char *value, *footprint, *unit;
+	const char *value, *footprint, *table, *unit;
 	int rot, mirror, dnp, nobom, side, has_ref, has_val, ref_just, val_just,
 		own, hotvias;
 	double ref[2], val[2];
@@ -1176,6 +1115,9 @@ static int part_options(struct reader *rd, struct part_opts *o,
 		} else if (!strcmp(w, "footprint")) {
 			o->footprint = a;
 			o->own++;
+		} else if (!strcmp(w, "table")) {
+			o->table = a;
+			o->own++;
 		} else if (!strcmp(w, "hotvias") && hot_vias(a, &o->hotvias)) {
 			o->own++;
 		} else if (!strcmp(w, "unit")) {
@@ -1232,60 +1174,32 @@ static int part_options(struct reader *rd, struct part_opts *o,
 	return 1;
 }
 
-// The symbol of a part of symbol name and value: with its pin table,
-// the symbol's table record's or else the value's, if there is one (a
-// value's table naming no shape is not of a symbol that numbers every
-// pin); NULL on a fault.
+// The symbol of a part of symbol name, with the pin table tab if it
+// names one (NULL for none); NULL on a fault.
 static const struct sch_sym *part_sym(struct reader *rd, const char *name,
-				      const char *value)
+				      const char *tab)
 {
 	const struct sch_sym *y = symbol(rd->s, name);
-	const struct sch_table *tv = value ? table(rd->s, value) : NULL;
-	const struct sch_table *ty = NULL;
+	const struct sch_table *t = NULL;
 
 	if (!y || y->flag) {
 		bad(rd, "%s is no symbol of a part", name);
 		return NULL;
 	}
-	ty = y->mpn ? table(rd->s, y->mpn) : NULL;
-	if (y->mpn && !ty) {
-		bad(rd, "symbol %s: no pin table of %s", name, y->mpn);
-		return NULL;
-	}
-	if (ty && tv && ty != tv) {
-		bad(rd, "%s is drawn by symbol %s, of %s", value, name, y->mpn);
-		return NULL;
-	}
-	if (!ty && tv && !tv->shape) {
-		// A symbol that numbers every pin itself draws its package
-		// already: the value's table is not of it.
-		size_t own = 0;
-
-		while (own < y->npin && y->pin[own].num != y->pin[own].name) {
-			own++;
+	if (tab) {
+		t = table(rd->s, tab);
+		if (!t) {
+			bad(rd, "no pin table %s", tab);
+			return NULL;
 		}
-		if (own == y->npin) {
-			tv = NULL;
-		}
-	}
-	if (!ty) {
-		ty = tv;
-	}
-	if (ty && ty->shape && ty->shape != y) {
-		bad(rd, "%s is drawn as %s, not %s", value, ty->shape->name,
-		    name);
-		return NULL;
-	}
-	if (ty) {
-		return with_table(rd->s, rd->l.no, y, ty);
+		return with_table(rd->s, rd->l.no, y, t);
 	}
 	for (size_t p = 0; p < y->npin; p++) {
 		if (y->pin[p].num != y->pin[p].name) {
 			continue; // Its own number, a pad's name.
 		}
 		if (!isdigit((unsigned char)y->pin[p].num[0])) {
-			bad(rd, "a %s needs a part number with a pin table",
-			    name);
+			bad(rd, "a %s needs a pin table, table NAME", name);
 			return NULL;
 		}
 	}
@@ -1345,7 +1259,7 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 	struct sch *s = rd->s;
 	const char *ref = rd->l.w[2];
 	const char *name = rd->l.w[3];
-	const struct sch_sym *y = part_sym(rd, rd->l.w[1], o->value);
+	const struct sch_sym *y = part_sym(rd, rd->l.w[1], o->table);
 
 	if (!y) {
 		return SIZE_MAX;
@@ -1386,12 +1300,13 @@ static size_t new_part(struct reader *rd, const struct part_opts *o,
 static void st_part(struct reader *rd)
 {
 	struct sch *s = rd->s;
-	struct part_opts o = { NULL, NULL, NULL, 0, 0, 0, 0,	    -1,
-			       0,    0,	   0,	 0, 0, 0, { 0, 0 }, { 0, 0 } };
+	struct part_opts o;
 	struct sch_part q;
 	struct sch_place pl;
 	size_t j = SIZE_MAX;
 
+	memset(&o, 0, sizeof o);
+	o.side = -1;
 	memset(&q, 0, sizeof q);
 	memset(&pl, 0, sizeof pl);
 	pl.page = cur_page(rd);
@@ -1410,9 +1325,7 @@ static void st_part(struct reader *rd)
 	if (j == SIZE_MAX) {
 		j = new_part(rd, &o, &q);
 	} else if (!o.unit || o.own || strcmp(s->part[j].name, rd->l.w[3]) ||
-		   strcmp(s->part[j].sym->shape ? s->part[j].sym->shape->name :
-						  s->part[j].sym->name,
-			  rd->l.w[1])) {
+		   strcmp(s->part[j].sym->name, rd->l.w[1])) {
 		bad(rd,
 		    "%s is placed already, on line %d: another unit of it "
 		    "needs its symbol, its name and unit, and nothing else",
@@ -2079,6 +1992,48 @@ static void page_defaults(struct sch *s, const struct reader *rd)
 	}
 }
 
+// Faults each file of a library in a place of no kind (schsym(5)): a
+// directory in symbols/, or a file in tables/ not NAME.tab.
+static void check_layout(struct sch *s)
+{
+	for (size_t i = 0; i < s->nroot; i++) {
+		static const char *const dirs[] = { "symbols", "tables" };
+
+		for (int k = 0; k < 2; k++) {
+			char dir[PATH_LEN];
+			DIR *d = NULL;
+			const struct dirent *e = NULL;
+
+			xsnprintf(dir, "%s/%s", s->root[i], dirs[k]);
+			d = opendir(dir);
+			while (d && (e = readdir(d)) != NULL) {
+				char p[PATH_LEN];
+				struct stat st;
+				size_t n = strlen(e->d_name);
+				int tab = n > 4 &&
+					  !strcmp(e->d_name + n - 4, ".tab");
+
+				if (e->d_name[0] == '.' ||
+				    snprintf(p, sizeof p, "%s/%s", dir,
+					     e->d_name) >= (int)sizeof p ||
+				    stat(p, &st) != 0) {
+					continue;
+				}
+				if (k ? !tab || S_ISDIR(st.st_mode) :
+					S_ISDIR(st.st_mode)) {
+					lib_fault(
+						s, p, 0,
+						"a pin table is "
+						"tables/NAME.tab (schsym(5))");
+				}
+			}
+			if (d) {
+				(void)closedir(d);
+			}
+		}
+	}
+}
+
 int sch_read(struct sch *s, const char *file)
 {
 	struct reader rd;
@@ -2094,6 +2049,7 @@ int sch_read(struct sch *s, const char *file)
 		s->nroot * sizeof *s->root);
 	s->root[0] = dir_of(file);
 	s->nroot++;
+	check_layout(s);
 	if (!f) {
 		sch_fault(s, 0, SIZE_MAX, 0, 0, "cannot read it");
 		return (int)s->nfault;
@@ -2272,16 +2228,15 @@ const char *sch_rev(struct sch *s)
 
 void sch_untested(const struct sch_sym *y, char *buf, size_t n)
 {
-	const char *sym = y->shape ? y->shape->name : y->name;
 	int both = y->untested == (SCH_UNTESTED_SYM | SCH_UNTESTED_TABLE);
 
 	(void)snprintf(buf, n, "%s%s%s%s",
 		       y->untested & SCH_UNTESTED_SYM ? "symbol:" : "",
-		       y->untested & SCH_UNTESTED_SYM ? sym : "",
+		       y->untested & SCH_UNTESTED_SYM ? y->name : "",
 		       both				? ",table:" :
 		       y->untested & SCH_UNTESTED_TABLE ? "table:" :
 							  "",
-		       y->untested & SCH_UNTESTED_TABLE ? y->name : "");
+		       y->untested & SCH_UNTESTED_TABLE ? y->table : "");
 }
 
 static void free_sym(struct sch_sym *y)
@@ -2303,9 +2258,6 @@ static void free_sym(struct sch_sym *y)
 	free(y->name);
 	free(y->nc);
 	if (sh) {
-		if (y->prefix != sh->prefix) {
-			free(y->prefix);
-		}
 		free(y);
 		return;
 	}
@@ -2320,7 +2272,6 @@ static void free_sym(struct sch_sym *y)
 	free(y->prefix);
 	free(y->flag);
 	free(y->swap);
-	free(y->mpn);
 	free(y);
 }
 
@@ -2383,7 +2334,6 @@ void sch_free(struct sch *s)
 		free(t->name);
 		free(t->path);
 		free(t->nc);
-		free(t->prefix);
 		free(t);
 	}
 	free((void *)s->table);

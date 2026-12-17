@@ -9,6 +9,7 @@
 #include "pcbsrc.h"
 #include "util.h"
 #include <ctype.h>
+#include <dirent.h>
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
@@ -762,11 +763,11 @@ static struct fp *footprint(struct pcb *b, const char *name, int line)
 	size_t lib = 0;
 
 	for (; !in && !strchr(name, '/') && lib < b->nlib; lib++) {
-		size_t room = strlen(b->lib[lib]) + strlen(name) + 2;
+		size_t room = strlen(b->lib[lib]) + strlen(name) + 5;
 
 		free(path);
 		path = pcb_alloc(room);
-		(void)snprintf(path, room, "%s/%s", b->lib[lib], name);
+		(void)snprintf(path, room, "%s/%s.fp", b->lib[lib], name);
 		in = fopen(path, "r");
 	}
 	if (!in) {
@@ -908,6 +909,8 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 			off = !strcmp(w[i + 1], "no");
 		} else if (!strcmp(w[i], "untested")) {
 			set_word(&q.untested, w[i + 1]);
+		} else if (!strcmp(w[i], "table")) {
+			set_word(&q.table, w[i + 1]);
 		} else if (!strcmp(w[i], "swap")) {
 			set_word(&q.swap, w[i + 1]);
 		} else if (!strcmp(w[i], "pins")) {
@@ -2219,6 +2222,30 @@ static void statement(struct pcb *b, const struct stmt *st, int pass,
 	}
 }
 
+// Faults each file of a footprint directory not NAME.fp (pcbfp(5)).
+static void check_layout(struct pcb *b)
+{
+	for (size_t i = 0; i < b->nlib; i++) {
+		DIR *d = opendir(b->lib[i]);
+		const struct dirent *e = NULL;
+
+		while (d && (e = readdir(d)) != NULL) {
+			size_t n = strlen(e->d_name);
+
+			if (e->d_name[0] != '.' &&
+			    (n < 4 || strcmp(e->d_name + n - 3, ".fp") != 0)) {
+				pcb_fault(b, b->lib[i], 0,
+					  "%s: a footprint is NAME.fp "
+					  "(pcbfp(5))",
+					  e->d_name);
+			}
+		}
+		if (d) {
+			(void)closedir(d);
+		}
+	}
+}
+
 void pcb_read(struct pcb *b, const char *file)
 {
 	FILE *f = fopen(file, "r");
@@ -2236,6 +2263,7 @@ void pcb_read(struct pcb *b, const char *file)
 	memmove((void *)(b->lib + 1), (void *)b->lib, b->nlib * sizeof *b->lib);
 	b->lib[0] = beside(b, "footprints");
 	b->nlib++;
+	check_layout(b);
 	st = read_lines(b, f, &n);
 	(void)fclose(f);
 	for (int pass = 0; pass < 3; pass++) {
@@ -2292,6 +2320,7 @@ static void free_part(struct pcb_part *q)
 	free(q->type);
 	free(q->value);
 	free(q->fpname);
+	free(q->table);
 	free(q->untested);
 	free(q->swap);
 	free(q->pins);

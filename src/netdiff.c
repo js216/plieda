@@ -405,7 +405,7 @@ static void read_part(struct part *p, char **w, size_t n, const char *file,
 
 			if (!strcmp(k, "name") || !strcmp(k, "pins") ||
 			    !strcmp(k, "types") || !strcmp(k, "table") ||
-			    !strcmp(k, "untested")) {
+			    !strcmp(k, "tablepins") || !strcmp(k, "untested")) {
 				i++;
 				continue;
 			}

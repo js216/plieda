@@ -42,6 +42,7 @@ rot R                   turned R degrees counterclockwise: 0, 90, 180, 270
 mirror                  mirrored left to right, before it is turned
 value VALUE             its value or part number
 footprint NAME          its footprint on the board, pcbfp(5)
+table NAME              its pin table, schsym(5)
 hotvias N               the vias under each hot pad of its footprint,
                         a whole number, 1 or more, pcb(5)
 field KEY VALUE         a field, as rating, carried to the netlist
@@ -142,16 +143,14 @@ the top (as a page or a board), each word after it but the last a
 group, the last the part's own (fixture.power.input.j: group
 fixture.power, and fixture.power.input in it).
 The board programs lay out a group as a block (schgroups(1)).
-The pin table of the symbol's table record, else of the VALUE
-(symbols/MAKER/VALUE in lower case), if it has one, gives the pins
-their package numbers and the part its type, MAKER/VALUE; a VALUE's
-table naming no shape is not of a symbol that numbers every pin
-itself; a symbol
-needs one if a pin of it has no number of its own and a name that does
-not start with a digit (opamp).
+The pin table its table option names, a file tables/NAME.tab beside
+the source or in a library (schsym(5)), gives the pins their package
+numbers and types by their names; without one the symbol's own
+numbers stand, and a symbol needs one if a pin of it has no number of
+its own and a name that does not start with a digit (opamp).
 A part of units is placed by one statement each unit, of one REF, NAME
-and SYMBOL; the first says its value, footprint, hotvias, fields, shows,
-dnp and nobom, and those after it only unit.
+and SYMBOL; the first says its value, footprint, table, hotvias,
+fields, shows, dnp and nobom, and those after it only unit.
 A pin common to all units is drawn on each and is one pin.
 Its designator is drawn on the side of the body the symbol says,
 turned with the part, unless side or ref says otherwise; its value and
@@ -233,7 +232,8 @@ out of its range or said twice, anything off the paper.
 sheet sch_a
 field Rev A
 page Inverting amplifier
-part opamp U1 amp.gain.u 50 40 value LMH6609 mirror rot 180
+part opamp U1 amp.gain.u 50 40 value LMH6609 table lmh6609 mirror \e
+    rot 180
 part resistor R1 amp.gain.rin 40 41 rot 90 value 1K \e
     mpn 0603WAF1001T5E maker UNI-ROYAL jlcpcb C21190 status tested \e
     mpn RC0603FR-071KL maker YAGEO
@@ -254,7 +254,8 @@ The op amp, mirrored and turned half round, has in\- above in+; R1
 lies flat with pin 1 left; the feedback wire runs from R2's pin 1 to
 the T at 46 41.
 R1 is bought as 0603WAF1001T5E, tested, else as RC0603FR-071KL.
-LMH6609 needs a pin table, symbols/ti/lmh6609, as in schsym(5).
+The op amp's pins take their numbers from the pin table
+tables/lmh6609.tab, as in schsym(5).
 .SH SEE ALSO
 schdraw(1), schnet(1), schgroups(1), schcheck(1), schsym(5),
 netlist(5), pcbfp(5), plieda-project(7)

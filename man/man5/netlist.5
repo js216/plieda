@@ -26,14 +26,17 @@ require NAME...
 .fi
 .RE
 .PP
-A part has its designator, type (symbol or pin table, as ti/lmh6609)
-and keys:
+A part has its designator, type (its symbol, as opamp) and keys:
 .B value
 (499, 0.1uF, escaped as a field's VALUE: 100nF%20C0G),
 .B footprint
 (its footprint,
 .IR pcbfp (5),
 escaped as a value: c0603),
+.B table
+(its pin table,
+.IR schsym (5):
+lmh6609),
 .B hotvias
 (the vias under each hot pad of its footprint, a whole number, 1 or
 more, as
@@ -70,7 +73,7 @@ by number, 3:in,6:out),
 .B board
 no (bill of materials alone, left off by the board programs but
 pcbbom),
-.B table
+.B tablepins
 (the pins of its pin table, names and numbers, V+:8,GND:4),
 .B untested
 (what of it is untested,
@@ -78,7 +81,7 @@ pcbbom),
 .B symbol:
 and its symbol,
 .B table:
-and its pin table, one or both, symbol:comp2,table:ti/lm393) and
+and its pin table, one or both, symbol:comp2,table:lm393) and
 .B name
 (its source name).
 A part may have no pins.
@@ -134,7 +137,7 @@ an mpn.
 .SH EXAMPLES
 .nf
 part R401 resistor value 249R field rating=0.1%20W mpn RC0603FR-07249RL maker YAGEO status tested mpn ERJ-3EKF2490V maker Panasonic footprint r0603 swap 1,2 name ch1.gain.rg
-part U401 ti/lmh6609 value LMH6609 footprint soic8 types 2:in,3:in,6:out,4:pwrin,7:pwrin untested table:ti/lmh6609 name ch1.gain.amp
+part U401 opamp value LMH6609 footprint soic8 table lmh6609 types 2:in,3:in,6:out,4:pwrin,7:pwrin untested table:lmh6609 name ch1.gain.amp
 class power width 0.5
 net GND global class power R401.2
 net ch1.gain.amp.in- R401.1 U401.2

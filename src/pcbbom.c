@@ -64,12 +64,13 @@ static const char *footprint_of(const struct pcb_part *q)
 	return q->fp ? q->fp->name : "";
 }
 
-// Whether p and q go in one row: of one symbol, value, footprint and
-// fields, both fitted or neither.
+// Whether p and q go in one row: of one symbol, pin table, value,
+// footprint and fields, both fitted or neither.
 static int same_row(const struct bom *m, const struct pcb_part *p,
 		    const struct pcb_part *q)
 {
 	if (p->dnp != q->dnp || strcmp(p->type, q->type) != 0 ||
+	    strcmp(p->table ? p->table : "", q->table ? q->table : "") != 0 ||
 	    strcmp(value_of(p), value_of(q)) != 0 ||
 	    strcmp(footprint_of(p), footprint_of(q)) != 0) {
 		return 0;

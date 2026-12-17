@@ -76,9 +76,9 @@ struct part {
 	char **fields;
 	size_t nfields;
 	int listed;
-	// Its type, its keys pins, table and untested (NULL for none), and
-	// the line of its record.
-	char *type, *pins, *table, *untested;
+	// Its type, its keys pins, table, tablepins and untested (NULL for
+	// none), and the line of its record.
+	char *type, *pins, *table, *tpins, *untested;
 	int line;
 	// Its value, its fields rating and dielectric, unescaped, and its
 	// key name (NULL for none).
@@ -220,10 +220,11 @@ static void read_part(struct check *ck, char **w, size_t n)
 		if (!strcmp(k, "types")) {
 			q->types = xstrdup(v);
 		} else if (!strcmp(k, "pins") || !strcmp(k, "table") ||
-			   !strcmp(k, "untested")) {
-			char **to = k[0] == 'p' ? &q->pins :
-				    k[0] == 't' ? &q->table :
-						  &q->untested;
+			   !strcmp(k, "tablepins") || !strcmp(k, "untested")) {
+			char **to = k[0] == 'p'		    ? &q->pins :
+				    !strcmp(k, "table")	    ? &q->table :
+				    !strcmp(k, "tablepins") ? &q->tpins :
+							      &q->untested;
 
 			free(*to);
 			*to = xstrdup(v);
@@ -610,11 +611,13 @@ static int same_text(const char *a, const char *b)
 }
 
 // Whether the parts p and q are of one line of the bill of materials:
-// of one type, value, footprint and fields, both dnp yes or neither.
+// of one type, table, value, footprint and fields, both dnp yes or
+// neither.
 static int same_line(const struct part *p, const struct part *q)
 {
 	if (p->dnp != q->dnp || p->nfields != q->nfields ||
-	    !same_text(p->type, q->type) || !same_text(p->value, q->value) ||
+	    !same_text(p->type, q->type) || !same_text(p->table, q->table) ||
+	    !same_text(p->value, q->value) ||
 	    !same_text(p->footprint, q->footprint)) {
 		return 0;
 	}
@@ -750,7 +753,7 @@ static void check_types(struct check *ck)
 	free(first);
 }
 
-// The pins of a key pins or table, NAME:NUMBER,...: their names and
+// The pins of a key pins or tablepins, NAME:NUMBER,...: their names and
 // numbers, into *name and *num, n of them.
 static size_t pin_list(const char *v, char ***name, char ***num)
 {
@@ -815,7 +818,7 @@ static void check_tables(struct check *ck)
 			continue;
 		}
 		nd = pin_list(q->pins, &dname, &dnum);
-		nt = pin_list(q->table, &tname, &tnum);
+		nt = pin_list(q->tpins, &tname, &tnum);
 		for (size_t a = 0; a < nd; a++) {
 			for (size_t b = 0; b < a; b++) {
 				if (!strcmp(dnum[a], dnum[b])) {
@@ -831,7 +834,7 @@ static void check_tables(struct check *ck)
 				xsnprintf(msg,
 					  "%.400s: pin %.400s (%.100s) is no "
 					  "pin of pin table %.400s",
-					  q->ref, dname[a], dnum[a], q->type);
+					  q->ref, dname[a], dnum[a], q->table);
 				fault(ck, msg);
 			}
 		}
@@ -840,7 +843,7 @@ static void check_tables(struct check *ck)
 				xsnprintf(msg,
 					  "%.400s: pin %.400s (%.100s) of pin "
 					  "table %.400s is on no unit",
-					  q->ref, tname[t], tnum[t], q->type);
+					  q->ref, tname[t], tnum[t], q->table);
 				fault(ck, msg);
 			}
 		}
@@ -1667,6 +1670,7 @@ int main(int argc, char **argv)
 		free(ck.parts[i].type);
 		free(ck.parts[i].pins);
 		free(ck.parts[i].table);
+		free(ck.parts[i].tpins);
 		free(ck.parts[i].untested);
 		free(ck.parts[i].types);
 		free(ck.parts[i].value);

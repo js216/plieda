@@ -59,16 +59,16 @@ struct sch_tpin {
 // table; or'ed.
 enum { SCH_UNTESTED_SYM = 1, SCH_UNTESTED_TABLE = 2 };
 
-// A symbol, or a symbol with a pin table: its name (the table's,
-// maker/part, for the netlist), its pins, drawing and units (one at
-// least), the letters of its designators, its flag kind (ground,
-// chassis, supply, port or global; NULL for a part), the pins that may
-// trade places and the package pins on no pin (blank-separated, or
-// NULL); the part number of its table record (NULL for none); what of
-// it is untested; of a pin table, the symbol it draws as and the
-// table's own pins.
+// A symbol, or a symbol with a pin table: its name, its pins, drawing
+// and units (one at least), the letters of its designators, its flag
+// kind (ground, chassis, supply, port or global; NULL for a part), the
+// pins that may trade places and the package pins on no pin
+// (blank-separated, or NULL); what of it is untested; with a pin
+// table, the table's name, the symbol it draws as and the table's own
+// pins.
 struct sch_sym {
-	char *name, *prefix, *flag, *swap, *nc, *mpn;
+	char *name, *prefix, *flag, *swap, *nc;
+	const char *table;
 	int untested;
 	const struct sch_sym *shape;
 	struct sch_tpin *tpin;
@@ -184,7 +184,7 @@ struct sch_fault {
 
 struct sch {
 	const char *file;
-	char **root; // The libraries, each of symbols/ and sheets/.
+	char **root; // The libraries, each of symbols/, tables/ and sheets/.
 	size_t nroot;
 	struct sch_page *page;
 	size_t npage;
@@ -260,7 +260,7 @@ char **sch_groups(const struct sch *s, size_t *count);
 // or, with a fault, if a page has none or another.
 const char *sch_rev(struct sch *s);
 
-// What of the symbol y is untested, as symbol:NAME,table:MAKER/PART
+// What of the symbol y is untested, as symbol:NAME,table:NAME
 // (either alone), into buf of n bytes; empty if nothing.
 void sch_untested(const struct sch_sym *y, char *buf, size_t n);
 

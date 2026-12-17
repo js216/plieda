@@ -47,7 +47,8 @@ A program reading or driving a viewer finds what it uses in
 the schematic source,
 .IR sch (5);
 its symbols, pin tables and sheets in
-.I symbols/
+.IR symbols/ ,
+.I tables/
 and
 .I sheets/
 beside it, then in the libraries,
@@ -63,7 +64,9 @@ writes it.
 .IB name .pcb
 the board source,
 .IR pcb (5),
-which names its netlist; the footprints its schematic names in
+which names its netlist; the footprints its schematic names,
+.IB name .fp
+in
 .I footprints/
 beside it, then in the libraries,
 .IR pcbfp (5).

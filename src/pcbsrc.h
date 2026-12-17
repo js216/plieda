@@ -139,6 +139,7 @@ struct fp {
 // part's side, 1 the top, 2 the bottom).
 struct pcb_part {
 	char *name, *ref, *type, *value, *fpname;
+	char *table; // Its netlist key table, its pin table, or NULL.
 	char *untested; // Its netlist key untested, or NULL.
 	char *swap; // Its netlist key swap, pins that may trade, or NULL.
 	char *pins; // Its netlist key pins, NAME:NUM of its pins, or NULL.
@@ -344,7 +345,7 @@ void pcb_free(struct pcb *b);
 // The name of copper layer l: top, in1, in2, ..., bottom.
 const char *pcb_layer_name(const struct pcb *b, int l);
 
-// What of part q is untested, as symbol:NAME,table:MAKER/PART,
+// What of part q is untested, as symbol:NAME,table:NAME,
 // footprint:NAME (those of them untested), into buf of n bytes; empty if
 // nothing.
 void pcb_untested(const struct pcb_part *q, char *buf, size_t n);

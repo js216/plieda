@@ -5,9 +5,25 @@
 .SH NAME
 schsym \- symbols, pin tables and sheets of schematics
 .SH DESCRIPTION
-The library holds three kinds of file, and logos.
-They are looked up in the project first (symbols and sheets next to
-the source), then in the libraries of the program.
+A library, PliEDA's, another named by \-L, or the project's own
+directory beside the source, holds each kind of file in a directory
+of its own, by name and extension:
+.PP
+.RS
+.nf
+symbols/NAME.sym        a symbol
+tables/NAME.tab         a pin table
+sheets/NAME.sheet       a sheet
+sheets/NAME.logo        a logo
+footprints/NAME.fp      a footprint, pcbfp(5)
+.fi
+.RE
+.PP
+A file is looked up in the project first, then in each library in
+the order given; a schematic or board names it without its directory
+or extension.
+A directory in symbols/, or a file in tables/ not NAME.tab, is a
+fault.
 .SS Shapes
 .IB symbols / KIND .sym
 draws one kind of symbol, a record a line, in points (72 to the inch)
@@ -17,7 +33,6 @@ in a backslash goes on on the next:
 .RS
 .nf
 status tested|untested
-table MPN
 prefix R
 pin NAME X Y WAY [TYPE] [number NUMBER]
 box X0 Y0 X1 Y1
@@ -66,10 +81,10 @@ TYPE is the pin's electrical type, for
 .B nc
 (joined to nothing); another word is a fault.
 NUMBER is the pin's package number, the name of its pad, of any
-characters (S, EP); it wins over a pin table's, and a pin with none
-takes the table's or, without a table, its name.
-A pin with no TYPE takes its pin table's; a TYPE other than the
-table's is a fault.
+characters (S, EP); a pin with none takes its part's pin table's or,
+without a table, its name.
+A pin with no TYPE takes its part's pin table's; a NUMBER or TYPE
+other than the table's is a fault.
 prefix starts designators; side is where the text goes, as the shape
 stands unturned (a two-pin part: right); swap pins may trade; nc lists
 the package pins of a symbol that numbers its pins that are on no pin
@@ -79,8 +94,8 @@ A flag names a net: a shape of one pin placed by a flag statement
 of ground or chassis (its name not drawn, class power), supply (class
 power), port or global.
 .B numbers
-draws pin numbers by the leads, as a part with a pin table or a shape
-that numbers a pin always has them;
+draws pin numbers by the leads, as a part with a pin table or of a
+shape that numbers a pin always has them;
 .B names
 draws pin names inside the box, each along its lead (of a pin up or
 down reading upward).
@@ -99,11 +114,6 @@ The units are named in order; a unit named again is a fault.
 marks a bill-of-materials-only part.
 .B status
 is the symbol's status (below).
-.B table
-names the pin table of the part the symbol draws, by its part number
-MPN: a part placed with the symbol has that table, whatever its value,
-and a value with a pin table of its own other than that one is a
-fault.
 .PP
 .nf
 # resistor.sym -- a resistor, IEEE 315 zigzag
@@ -116,8 +126,8 @@ swap 1 2
 line 0 14.4 0 7.08 -2.07 5.9 2.07 3.54 -2.07 1.18 2.07 -1.18 ...
 .fi
 .SS Pin tables
-.IB symbols / maker / part
-(lower case) holds what the part number part says of its package:
+.IB tables / NAME .tab
+holds the pins of a package, named for its pinout (lm393, ref3125):
 .PP
 .RS
 .nf
@@ -131,22 +141,15 @@ A pin record gives a pin's name, package number and electrical type
 (as a shape's TYPE; none, passive); a name or number said twice is a
 fault.
 nc lists package pins on no pin.
-A table draws nothing: the symbol of a part, its table record's or
-any whose pins bear the table's names (one that numbers every pin
-itself takes no table but its table record's or one naming it as its
-shape), draws it, split into units as
-the symbol has them, and its pins take the numbers and types of the
-table's pins of their names.
+A table draws nothing: a part names it by its table option
+.RI ( sch (5)),
+and its symbol draws it, split into units as the symbol has them; the
+symbol's pins take the numbers and types of the table's pins of their
+names.
+A part with no table option has its symbol's own numbers.
 The units of a part together draw each pin of its table once, and no
 pin it has not
 .RI ( schcheck (1)).
-A table of the project, not of a library, may also say
-.B shape
-.IR SYMBOL ,
-the one symbol that draws its part, and
-.B prefix
-.IR P ,
-the letters of its designators.
 .SS Sheets
 .IB sheets / NAME .sheet
 draws a paper's border and title block, in points from its lower left:

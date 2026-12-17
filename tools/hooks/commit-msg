@@ -52,7 +52,8 @@ check() {
 		case $st in R*) ;; *) b=$a ;; esac
 		case $st in D*) continue ;; esac
 		case $b in
-		"${LIB}"symbols/* | "${LIB}"footprints/* | "${LIB}"sheets/*) ;;
+		"${LIB}"symbols/* | "${LIB}"tables/* | "${LIB}"footprints/* | \
+			"${LIB}"sheets/*) ;;
 		*) continue ;;
 		esac
 		old=$(status "$1" "$a")

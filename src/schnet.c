@@ -126,6 +126,9 @@ static void write_part(const struct sch_part *q)
 		printf(" footprint ");
 		field_put(stdout, q->footprint);
 	}
+	if (y->table) {
+		printf(" table %s", y->table);
+	}
 	if (q->hotvias) {
 		printf(" hotvias %d", q->hotvias);
 	}
@@ -151,7 +154,7 @@ static void write_part(const struct sch_part *q)
 		}
 	}
 	for (size_t i = 0; i < y->ntpin; i++) {
-		printf("%s%s:%s", i ? "," : " table ", y->tpin[i].name,
+		printf("%s%s:%s", i ? "," : " tablepins ", y->tpin[i].name,
 		       y->tpin[i].num);
 	}
 	if (y->untested) {
