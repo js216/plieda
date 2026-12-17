@@ -2385,9 +2385,115 @@ static int keeps_stubs(const struct lat *a, const struct way *w, int l,
 	return 1;
 }
 
+// Whether run j of way w (from point j - 1 to j), between a run before
+// and one after on one layer and as wide, is a jog, shorter than the
+// width, with a way round it that fits, as pcbcheck tests it: the runs
+// either side met at one corner, forward on both and keeping the stubs,
+// else, those runs parallel, one straight run along x or y or at 45
+// degrees from the start of the one before to the end of the one after,
+// neither an end of the way, which keeps the line it ends on.  If so, the way with that way round into c.
+static int jog_round(struct lat *a, const struct way *w, size_t j,
+		     struct way *c)
+{
+	const double *p = NULL; // Points j - 2 to j + 1.
+	double u[2];
+	double v[2];
+	double m[2] = { 0, 0 };
+	double at[2];
+	double den = 0;
+	double wd = 0;
+	int l = 0;
+	int meet = 0;
+
+	if (j < 2 || j + 1 >= w->n) {
+		return 0;
+	}
+	p = &w->xy[(2 * j) - 4];
+	l = w->layer[j];
+	wd = w->wd[j];
+	if (w->layer[j - 2] != l || w->layer[j - 1] != l ||
+	    w->layer[j + 1] != l || w->wd[j - 1] != wd || w->wd[j + 1] != wd ||
+	    hypot(p[4] - p[2], p[5] - p[3]) >= wd - 1e-9) {
+		return 0;
+	}
+	u[0] = p[2] - p[0];
+	u[1] = p[3] - p[1];
+	v[0] = p[6] - p[4];
+	v[1] = p[7] - p[5];
+	den = (u[0] * v[1]) - (u[1] * v[0]);
+	meet = fabs(den) > PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1]);
+	if (meet) {
+		double s =
+			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
+		double r =
+			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
+
+		m[0] = p[0] + (s * u[0]);
+		m[1] = p[1] + (s * u[1]);
+		if (!(s > 0 && r < 1 && (u[0] * v[0]) + (u[1] * v[1]) >= 0 &&
+		      keeps_stubs(a, w, l, wd, m[0], m[1]) &&
+		      run_fits(a, l, p[0], p[1], m[0], m[1], wd, at) &&
+		      run_fits(a, l, m[0], m[1], p[6], p[7], wd, at))) {
+			return 0;
+		}
+	} else if (j == 2 || j + 2 == w->n ||
+		   !pcb_square_run(p[6] - p[0], p[7] - p[1]) ||
+		   !run_fits(a, l, p[0], p[1], p[6], p[7], wd, at)) {
+		return 0;
+	}
+	memset(c, 0, sizeof *c);
+	c->via_end = w->via_end;
+	for (size_t k = 0; k < w->n; k++) {
+		if (k == j - 1 && meet) {
+			way_add(c, m[0], m[1], l, wd);
+		} else if (k != j - 1 && k != j) {
+			way_add(c, w->xy[2 * k], w->xy[(2 * k) + 1],
+				w->layer[k], w->wd[k]);
+		}
+	}
+	return 1;
+}
+
+// The jogs of way w with a way round that fits (jog_round).
+static size_t jogs(struct lat *a, const struct way *w)
+{
+	size_t n = 0;
+
+	for (size_t j = 2; j + 1 < w->n; j++) {
+		struct way c;
+
+		if (jog_round(a, w, j, &c)) {
+			way_free(&c);
+			n++;
+		}
+	}
+	return n;
+}
+
+// Takes each jog of way w the way round it (jog_round), where that
+// leaves no run shorter than SHORT nor an acute angle.
+static void cut_jogs(struct lat *a, struct way *w)
+{
+	for (size_t j = 2; j + 1 < w->n; j++) {
+		struct way c;
+
+		if (!jog_round(a, w, j, &c)) {
+			continue;
+		}
+		if (way_shape_ok(&c)) {
+			way_free(w);
+			*w = c;
+			j = 1; // From the start again.
+		} else {
+			way_free(&c);
+		}
+	}
+}
+
 // Cuts each corner of way w of two runs at right angles, on one layer
 // and as wide, by a run at 45 degrees, its legs the width, where it
-// fits: the stubs kept, no run left shorter than SHORT, no acute angle.
+// fits: the stubs kept, no run left shorter than SHORT, no acute angle,
+// no jog more (jogs).
 static void cut_corners(struct lat *a, struct way *w)
 {
 	for (size_t i = 1; i + 1 < w->n; i++) {
@@ -2433,7 +2539,7 @@ static void cut_corners(struct lat *a, struct way *w)
 					w->layer[k], w->wd[k]);
 			}
 		}
-		if (way_shape_ok(&c)) {
+		if (way_shape_ok(&c) && jogs(a, &c) <= jogs(a, w)) {
 			i += c.n - w->n;
 			way_free(w);
 			*w = c;
@@ -2653,6 +2759,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				continue;
 			}
 			if (way_fits(&a, &w, 0, at, &l)) {
+				cut_jogs(&a, &w);
 				cut_corners(&a, &w);
 				lay(p, &w, c->net, piece);
 				ok = 1;
