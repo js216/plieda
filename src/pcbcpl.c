@@ -12,12 +12,12 @@
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
 // seen from the top), Layer (Top or Bottom) and Rotation (of the body's
 // zero, in degrees counterclockwise, in (-180, 180]), as KiCad's
-// position file gives them.  The body is the footprint's assembly record (pcbfp(5)), turned
-// and moved with the part as its pads are; on the bottom its rotation
-// counts the other way, so the rotation is the part's less the body's.
-// A footprint without an assembly record, or a part with no place, is a
-// fault, told on stderr: then nothing is written and the exit status
-// is 1.
+// position file gives them.  The body is the footprint's assembly
+// record (pcbfp(5)), else its origin and zero, turned and moved with
+// the part as its pads are; on the bottom its rotation counts the other
+// way, so the rotation is the part's less the body's.  A part with no
+// place is a fault, told on stderr: then nothing is written and the
+// exit status is 1.
 
 #include "pcbsrc.h"
 #include "util.h"
@@ -55,34 +55,17 @@ static int placed(const struct pcb_part *q)
 		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_JLCPCB] != NULL);
 }
 
-// Tells each footprint of a fitted part on the board without an
-// assembly record, once, and each such part with no place; returns
-// their number.
+// Tells each placed part with no place; returns their number.
 static int faults(const struct pcb *b)
 {
 	int n = 0;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
-		size_t o = 0;
 
-		if (!placed(p)) {
-			continue;
-		}
-		if (!p->placed) {
+		if (placed(p) && !p->placed) {
 			(void)fprintf(stderr, "%s: %s (%s) has no place\n",
 				      b->file, p->name, pcb_ref(p));
-			n++;
-		}
-		while (o < q &&
-		       (b->part[o].fp != p->fp || !placed(&b->part[o]))) {
-			o++;
-		}
-		if (o == q && !p->fp->has_asm) {
-			(void)fprintf(stderr,
-				      "%s: footprint %s has no assembly "
-				      "record\n",
-				      b->file, p->fp->name);
 			n++;
 		}
 	}

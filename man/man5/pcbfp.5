@@ -122,13 +122,13 @@ it are kept apart by their own; its extent, the box of its pads, silk
 lines and silk fills, places its designator.
 The assembly record gives the body for pick and place: its centre
 (DX, DY) and its zero, turned R degrees counterclockwise from the
-footprint's.
+footprint's; without one the body's centre is the origin and its zero
+the footprint's (assembly at 0 0 rot 0).
 On the board the centre is the point (DX, DY) of the part, turned and
 mirrored as a pad is; the rotation is ROT + R on the top and ROT \- R on
 the bottom (ROT the part's).
 bom no leaves the footprint's parts off the bill of materials, cpl no
-off the placement list, which needs no assembly record of it (bare
-copper such as a test point).
+off the placement list (bare copper such as a test point).
 maskbridge lets the solder mask web between the pads of two of the
 footprint's pins go, as KiCad's footprint attribute allow bridged solder
 mask apertures between pads: two of their openings nearer than rule
@@ -155,7 +155,6 @@ status untested
 pad 1 rrect -0.825 0 0.8 0.95
 pad 2 rrect 0.825 0 0.8 0.95
 court -1.48 -0.73 1.48 0.73
-assembly at 0 0 rot 0
 .fi
 .PP
 A radial electrolytic can, 10 mm across, its leads 5 mm apart, pin 1
@@ -165,6 +164,7 @@ on a square land:
 hole 1 0 0 2 1 rect
 hole 2 5 0 2 1
 court circle 2.5 0 5.25
+assembly at 2.5 0 rot 0
 .fi
 .PP
 A tactile switch, each pin two leads joined inside it:

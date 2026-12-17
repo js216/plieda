@@ -120,7 +120,7 @@ struct fp {
 	struct fp_fill *fill; // Its filled polygons of the silkscreen.
 	size_t nfill;
 	// The body for assembly (assembly at DX DY rot R); has_asm 0 for
-	// none.
+	// none, the origin and zero.
 	int has_asm;
 	double asm_x, asm_y, asm_rot;
 	int nobom, nocpl; // Left off the bill of materials, the placement.
