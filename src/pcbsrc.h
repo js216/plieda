@@ -455,6 +455,8 @@ struct pcb_strokes {
 	size_t nt;
 };
 struct pcb_strokes pcb_silk(const struct pcb *b);
+// The strokes and designator text of placed part q, added to *ss.
+void pcb_part_silk(const struct pcb *b, size_t q, struct pcb_strokes *ss);
 void pcb_free_silk(struct pcb_strokes *ss);
 // The box of the strokes of the designator of part q; 0 if none.
 int pcb_ref_box(const struct pcb_strokes *ss, size_t q, double box[4]);

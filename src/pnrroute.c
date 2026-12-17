@@ -2647,7 +2647,9 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	const struct pcb_part *pt = &b->part[q];
 	struct query qy = { NULL, 0, NULL, 0, 0 };
 	int ok = 1;
+	double cq[4];
 
+	pcb_court(pt, cq);
 	for (size_t i = 0; !pt->overedge && i < pcb_ncourt(pt); i++) {
 		struct fp_court c = pcb_court_piece(pt, i);
 		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
@@ -2660,12 +2662,17 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	}
 	for (size_t o = 0; o < b->npart; o++) {
 		const struct pcb_part *r = &b->part[o];
+		double cr[4];
 
 		if (o == q || !r->placed) {
 			continue;
 		}
-		if (r->bottom == pt->bottom && !overlap_ok(b, q, o) &&
-		    pcb_courts_meet(pt, r, 1e-6)) {
+		pcb_court(r, cr);
+		if (r->bottom == pt->bottom &&
+		    // Courtyards whose boxes are apart do not meet.
+		    cr[0] <= cq[2] + 2e-6 && cr[2] >= cq[0] - 2e-6 &&
+		    cr[1] <= cq[3] + 2e-6 && cr[3] >= cq[1] - 2e-6 &&
+		    !overlap_ok(b, q, o) && pcb_courts_meet(pt, r, 1e-6)) {
 			return 0;
 		}
 		for (int k = 0; k < 2; k++) {

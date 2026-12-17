@@ -877,28 +877,33 @@ static void fp_strokes(struct pcb_strokes *ss, const struct pcb_part *q,
 	}
 }
 
+void pcb_part_silk(const struct pcb *b, size_t q, struct pcb_strokes *ss)
+{
+	const struct pcb_part *p = &b->part[q];
+	struct place at;
+	struct pcb_stroke pen = { 0, 0, 0, 0, 0, q, 1, 0, p->line };
+
+	if (!p->placed) {
+		return;
+	}
+	fp_strokes(ss, p, q);
+	if (p->refmode == 2) {
+		return;
+	}
+	at = ref_place(b, p);
+	pen.line = p->refline ? p->refline : p->line;
+	ss->t = pcb_grow(ss->t, ss->nt, sizeof *ss->t);
+	ss->t[ss->nt].part = q;
+	ss->t[ss->nt].text = pcb_ref(p);
+	text_strokes(ss, pcb_ref(p), &at, pen, &ss->t[ss->nt++]);
+}
+
 struct pcb_strokes pcb_silk(const struct pcb *b)
 {
 	struct pcb_strokes ss = { NULL, 0, NULL, 0 };
 
 	for (size_t q = 0; q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
-		struct place at;
-		struct pcb_stroke pen = { 0, 0, 0, 0, 0, q, 1, 0, p->line };
-
-		if (!p->placed) {
-			continue;
-		}
-		fp_strokes(&ss, p, q);
-		if (p->refmode == 2) {
-			continue;
-		}
-		at = ref_place(b, p);
-		pen.line = p->refline ? p->refline : p->line;
-		ss.t = pcb_grow(ss.t, ss.nt, sizeof *ss.t);
-		ss.t[ss.nt].part = q;
-		ss.t[ss.nt].text = pcb_ref(p);
-		text_strokes(&ss, pcb_ref(p), &at, pen, &ss.t[ss.nt++]);
+		pcb_part_silk(b, q, &ss);
 	}
 	for (size_t i = 0; i < b->nlabel; i++) {
 		const struct pcb_label *l = &b->label[i];
