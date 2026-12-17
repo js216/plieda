@@ -1919,6 +1919,214 @@ static int write_result(const struct pnr *p, FILE *f)
 	return !ferror(f);
 }
 
+// ---- The brief (-n)
+
+#define BRIEF_NEAR 5.0 // Parts this near what the groups hold are told, mm.
+
+// Whether net n has a pour or plane.
+static int poured(const struct pcb *b, int n)
+{
+	for (size_t i = 0; i < b->npour; i++) {
+		if (b->pour[i].net == n) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Prints the place of placed part q: at X Y and its words.
+static void brief_place(const struct pcb_part *q)
+{
+	(void)fputs(" at", stdout);
+	put_num(stdout, q->x);
+	put_num(stdout, q->y);
+	if (q->rot) {
+		printf(" rot %d", q->rot);
+	}
+	printf("%s%s%s", q->bottom ? " bottom" : "", q->solid ? " solid" : "",
+	       q->overedge ? " overedge" : "");
+}
+
+// The name of pin num of part q by its netlist key pins, or NULL; into
+// buf of n.
+static const char *pin_label(const struct pcb_part *q, const char *num,
+			     char *buf, size_t n)
+{
+	const char *s = q->pins;
+
+	while (s && *s) {
+		size_t len = strcspn(s, ",");
+		const char *colon = NULL;
+
+		for (const char *c = s; c < s + len; c++) {
+			colon = *c == ':' ? c : colon;
+		}
+		if (colon && strlen(num) == (size_t)(s + len - colon - 1) &&
+		    !strncmp(colon + 1, num, strlen(num)) &&
+		    (size_t)(colon - s) < n) {
+			memcpy(buf, s, (size_t)(colon - s));
+			buf[colon - s] = 0;
+			return buf;
+		}
+		s += len + (s[len] == ',');
+	}
+	return NULL;
+}
+
+// Prints the brief of the groups: their parts, layout notes, nets, and
+// the parts placed near them.
+static void brief(const struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	double(*box)[4] = NULL; // What the groups hold, placed.
+	size_t nbox = 0;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		if (!p->partin[q]) {
+			continue;
+		}
+		printf("part %s %s %s", pt->name, pcb_ref(pt),
+		       pt->fpname ? pt->fpname : "-");
+		if (pt->placed) {
+			brief_place(pt);
+		} else {
+			(void)fputs(" unplaced", stdout);
+		}
+		(void)fputc(':', stdout);
+		for (size_t k = 0; pt->fp && k < pt->fp->npad; k++) {
+			const char *num = pt->fp->pad[k].name;
+			int n = pcb_net_of(b, q, k);
+			char lb[256];
+			const char *name = pin_label(pt, num, lb, sizeof lb);
+			int first = 1;
+
+			for (size_t e = 0; e < k && first; e++) {
+				first = strcmp(pt->fp->pad[e].name, num) != 0;
+			}
+			if (!first || !*num) {
+				continue;
+			}
+			printf(" %s", num);
+			if (name && strcmp(name, num) != 0) {
+				printf(":%s", name);
+			}
+			printf("=%s", n >= 0 ? b->net[n].name : "-");
+		}
+		(void)fputc('\n', stdout);
+	}
+	for (size_t i = 0; i < b->nlayout; i++) {
+		const char *g = b->layout[2 * i];
+
+		for (size_t k = 0; k < p->ngroup; k++) {
+			if (pcb_in_group(g, p->group[k]) ||
+			    pcb_in_group(p->group[k], g)) {
+				printf("note %s %s\n", g,
+				       b->layout[(2 * i) + 1]);
+				break;
+			}
+		}
+	}
+	for (size_t n = 0; n < b->nnet; n++) {
+		const struct pcb_net *t = &b->net[n];
+		size_t out = 0;
+		size_t nt = 0;
+		size_t nv = 0;
+
+		if (!p->netin[n]) {
+			continue;
+		}
+		for (size_t j = 0; j < t->nend; j++) {
+			out += !p->partin[t->end[j].part] &&
+			       b->part[t->end[j].part].placed;
+		}
+		for (size_t i = 0; i < b->ntrack; i++) {
+			nt += b->track_[i].net == (int)n;
+		}
+		for (size_t i = 0; i < b->nvia; i++) {
+			nv += b->via[i].net == (int)n;
+		}
+		printf("net %s: %zu pads, %zu placed outside; %zu tracks, "
+		       "%zu vias",
+		       t->name, t->nend, out, nt, nv);
+		for (size_t i = 0; i < b->npour; i++) {
+			if (b->pour[i].net == (int)n) {
+				printf("; %s %s",
+				       b->pour[i].plane ? "plane" : "pour",
+				       pcb_layer_name(b, b->pour[i].layer));
+			}
+		}
+		(void)fputc('\n', stdout);
+	}
+	// What the groups hold: their parts placed, and the placed pads of
+	// their nets but those of a pour or plane.
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		if (!pt->placed) {
+			continue;
+		}
+		if (p->partin[q]) {
+			box = pcb_grow((void *)box, nbox, sizeof *box);
+			pcb_court(pt, box[nbox++]);
+			continue;
+		}
+		for (size_t k = 0; k < pt->fp->npad; k++) {
+			int n = pcb_net_of(b, q, k);
+			struct pcb_spot s;
+
+			if (n < 0 || !p->netin[n] || poured(b, n)) {
+				continue;
+			}
+			pcb_spot(b, pt, k, &s);
+			box = pcb_grow((void *)box, nbox, sizeof *box);
+			box[nbox][0] = s.x - (s.w / 2);
+			box[nbox][1] = s.y - (s.h / 2);
+			box[nbox][2] = s.x + (s.w / 2);
+			box[nbox++][3] = s.y + (s.h / 2);
+		}
+	}
+	if (!nbox) {
+		printf("near: nothing placed in the groups or on their nets\n");
+	}
+	for (size_t q = 0; nbox && q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+		double c[4];
+		int near = 0;
+		int any = 0;
+
+		if (!pt->placed || p->partin[q]) {
+			continue;
+		}
+		pcb_court(pt, c);
+		for (size_t i = 0; i < nbox && !near; i++) {
+			near = box_gap(c, box[i]) <= BRIEF_NEAR;
+		}
+		if (!near) {
+			continue;
+		}
+		printf("near %s %s %s", pt->name, pcb_ref(pt),
+		       pt->fpname ? pt->fpname : "-");
+		brief_place(pt);
+		for (size_t k = 0; k < pt->fp->npad; k++) {
+			int n = pcb_net_of(b, q, k);
+			int seen = 0;
+
+			for (size_t e = 0; e < k && n >= 0; e++) {
+				seen |= pcb_net_of(b, q, e) == n;
+			}
+			if (n >= 0 && p->netin[n] && !seen) {
+				printf("%s%s", any ? "," : " on ",
+				       b->net[n].name);
+				any = 1;
+			}
+		}
+		(void)fputc('\n', stdout);
+	}
+	free((void *)box);
+}
+
 // Reads the source's bytes.
 static void read_text(struct pnr *p)
 {
@@ -2015,10 +2223,11 @@ static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pnr [-h hints] [-o out.pcb] [-L lib]... [-g group]... "
-		"board.pcb";
+		"usage: pnr [-n] [-h hints] [-o out.pcb] [-L lib]... "
+		"[-g group]... board.pcb";
 	struct pnr p;
 	int given = 0;
+	int only_brief = 0;
 	int i = 1;
 	char **before = NULL;
 	size_t nb = 0;
@@ -2036,7 +2245,9 @@ int main(int argc, char **argv)
 	p.self = argv[0];
 	p.budget = BUDGET;
 	for (; i < argc && argv[i][0] == '-'; i++) {
-		if (!strcmp(argv[i], "-h") && i + 1 < argc) {
+		if (!strcmp(argv[i], "-n")) {
+			only_brief = 1;
+		} else if (!strcmp(argv[i], "-h") && i + 1 < argc) {
 			p.hints = argv[++i];
 			given = 1;
 		} else if (!strcmp(argv[i], "-o") && i + 1 < argc) {
@@ -2054,7 +2265,7 @@ int main(int argc, char **argv)
 			pcb_die("%s", usage);
 		}
 	}
-	if (i != argc - 1) {
+	if (i != argc - 1 || (only_brief && !p.ngroup)) {
 		pcb_die("%s", usage);
 	}
 	p.src = argv[i];
@@ -2095,6 +2306,12 @@ int main(int argc, char **argv)
 	resolve(&p);
 	if (!scope(&p)) {
 		p.failed = 1;
+	}
+	if (only_brief) {
+		if (!p.failed) {
+			brief(&p);
+		}
+		return p.failed ? EXIT_FAILURE : EXIT_SUCCESS;
 	}
 	for (size_t q = 0; q < p.b.npart; q++) {
 		if (!p.b.part[q].placed && !p.b.part[q].fp &&

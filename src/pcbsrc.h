@@ -273,6 +273,10 @@ struct pcb {
 	// the text title[2 * i + 1].
 	char **title;
 	size_t ntitle;
+	// Its layout records: of record i the group layout[2 * i] and the
+	// text layout[2 * i + 1].
+	char **layout;
+	size_t nlayout;
 	// The net of each pad (pcb_net_of): of part q's pad k netat[netbase[q]
 	// + k], -1 for none.
 	int *netat;

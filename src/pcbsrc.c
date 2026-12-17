@@ -986,6 +986,24 @@ static void netlist_title(struct pcb *b, const char *path, int at,
 	b->ntitle++;
 }
 
+// Reads a layout record of the netlist past its first word: GROUP and
+// TEXT to the end of the line.
+static void netlist_layout(struct pcb *b, const char *rec)
+{
+	size_t n = strcspn(rec, " \t\r\n");
+	const char *text = rec + n + (rec[n] == ' ' || rec[n] == '\t');
+	char *g = pcb_alloc(n + 1);
+
+	memcpy(g, rec, n);
+	g[n] = 0;
+	b->layout =
+		pcb_grow(b->layout, (2 * b->nlayout) + 1, sizeof *b->layout);
+	b->layout[2 * b->nlayout] = g;
+	b->layout[(2 * b->nlayout) + 1] = pcb_strdup(text);
+	b->layout[(2 * b->nlayout) + 1][strcspn(text, "\r\n")] = 0;
+	b->nlayout++;
+}
+
 // Reads the netlist of the path, named at line of the source: its parts
 // and nets, the pins of each net into (*pins)[net] and those of no net
 // into (*pins)[nnet].
@@ -1013,6 +1031,8 @@ static void read_netlist(struct pcb *b, const char *path, int line,
 			b->rev[strcspn(b->rev, "\r\n")] = 0;
 		} else if (!strncmp(buf, "title ", 6)) {
 			netlist_title(b, path, at + 1, buf + 6);
+		} else if (!strncmp(buf, "layout ", 7)) {
+			netlist_layout(b, buf + 7);
 		}
 		w = (char **)pcb_alloc(room * sizeof *w);
 		n = split(buf, w, (int)room, 0);
@@ -2235,6 +2255,10 @@ void pcb_free(struct pcb *b)
 		free(b->title[i]);
 	}
 	free((void *)b->title);
+	for (size_t i = 0; i < 2 * b->nlayout; i++) {
+		free(b->layout[i]);
+	}
+	free((void *)b->layout);
 	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);

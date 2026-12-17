@@ -7,6 +7,8 @@ pnr \- place the unplaced parts of a board and join its open nets
 .SH SYNOPSIS
 .B pnr
 [
+.B \-n
+] [
 .B \-h
 .I hints
 ] [
@@ -150,6 +152,32 @@ hints, then those sharing the most pins with parts placed, then in the
 order of the netlist.
 A part already placed is never moved.
 .SS Options
+.TP
+.B \-n
+writes nothing and prints a brief of the groups of
+.B \-g
+(at least one), one item a line:
+.RS
+.TP
+.B part
+NAME REF FOOTPRINT, at X Y and its words (rot, bottom, solid,
+overedge) if placed, else unplaced; then each pin NUM, :NAME where the
+symbol's pin name differs, =NET (\- none): each part of the groups;
+.TP
+.B note
+GROUP TEXT: each layout record of the netlist of a group that holds,
+or is held by, one of the groups;
+.TP
+.B net
+NET: its pads, those of placed parts outside the groups, its tracks
+and vias, its pours and planes: each net with a pin in the groups;
+.TP
+.B near
+NAME REF FOOTPRINT at X Y and its words, on the nets of the groups it
+has a pin on: each placed part outside the groups whose courtyard is
+within 5 mm of a placed part of the groups, or of a placed pad of
+their nets but of a net with a pour or plane.
+.RE
 .TP
 .BI \-h " hints"
 reads the hints from this file; it must exist.
