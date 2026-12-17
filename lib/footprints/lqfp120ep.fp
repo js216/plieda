@@ -1,5 +1,6 @@
 # lqfp120ep -- 120-lead LQFP, 14 x 14 mm, 0.4 mm pitch, exposed pad 121
 status untested
+maskbridge
 pad 1 rect -7.725 5.8 1.45 0.23
 pad 2 rect -7.725 5.4 1.45 0.23
 pad 3 rect -7.725 5 1.45 0.23
