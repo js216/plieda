@@ -96,11 +96,11 @@ static void note_vias(const struct pcb *b, char **s)
 	}
 }
 
-// The plating of the holes of b, into *s.
+// Of b's plated holes, if it has any, into *s: their sizes are as
+// finished, after plating.
 static void note_holes(const struct pcb *b, char **s)
 {
 	int plated = b->nvia > 0;
-	int unplated = 0;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
@@ -108,13 +108,10 @@ static void note_holes(const struct pcb *b, char **s)
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->npad; k++) {
 			plated |= p->fp->pad[k].hole != 0;
 		}
-		unplated |= p->placed && p->fp && p->fp->nnpth;
 	}
-	add(s, NULL, "%s",
-	    plated && unplated ? "plated and unplated" :
-	    plated	       ? "all plated" :
-	    unplated	       ? "all unplated" :
-				 "none");
+	if (plated) {
+		add(s, NULL, "PTH diam after plating");
+	}
 }
 
 // The outline of b, into *s: its size the drawing dimensions.
