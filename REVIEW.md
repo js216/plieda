@@ -223,9 +223,11 @@ Start the review only when the board's `make check` passes.
 
 808. Check plated holes and vias against the fabricator's capabilities:
      finished-hole size, drill size, annular ring after drill-position
-     tolerance, board-thickness-to-hole aspect ratio, and the number of vias
-     carrying high current. Do not judge annular ring from nominal CAD geometry
-     alone.
+     tolerance, hole-to-hole and hole-to-copper spacing,
+     board-thickness-to-hole aspect ratio, and the number of vias carrying
+     high current. Flag values under the fabricator's recommended limits, not
+     only under its minimums. Do not judge annular ring from nominal CAD
+     geometry alone.
 
 809. Check copper clearance to routed board edges, internal cutouts, slots,
      castellations, scoring lines, and non-plated holes. Include internal copper
@@ -236,6 +238,16 @@ Start the review only when the board's `make check` passes.
      material group, altitude, and the applicable product-safety standard. Slots
      increase creepage only when their dimensions and fabrication are
      controlled.
+
+811. Check that the design rules match the fabricator's current published
+     capabilities for the board's layer count, copper weight, solder-mask
+     colour and finish.
+
+812. Check that every through-hole lead fits its finished hole after the
+     fabricator's hole tolerance; use the diagonal of a square lead.
+
+813. Check that open vias in reflowed pads do not wick solder away from the
+     joint.
 
 ### 9. Verification and documentation
 
