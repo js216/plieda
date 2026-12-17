@@ -7,6 +7,9 @@ pcbcheck \- check a board against its netlist and rules
 .SH SYNOPSIS
 .B pcbcheck
 [
+.B \-g
+.I group
+] ... [
 .B \-k
 ] [
 .B \-l
@@ -157,6 +160,25 @@ code point alone), or UTF-8 not well formed, as its bytes in hex; each
 character once a text.
 .SS Options
 .TP
+.BI \-g " group"
+tells only the faults, notes and warnings that involve the groups so
+given; a part is in group G, as
+.IR pnr (1)
+\-g has it, if its name is G or begins with G and a dot.
+A finding involves the groups if what it is about is a part in them,
+a pad, courtyard, silkscreen or designator of such a part, or a track,
+via, pour or plane of a net with a pin of such a part; one about two
+things, if either does; a net in pieces or a rail, if the net has a
+pin of such a part.
+Findings of the board as a whole (its outline, rules, fiducials) are
+told too; those of other parts, nets, silk and text statements are
+not.
+Untested notes name only the parts in the groups.
+Of the faults of the source, a part no part statement places is told
+only in the groups.
+A group naming no part of the netlist is a fault.
+The exit status counts only the faults told.
+.TP
 .B \-k
 begins each line of a fault with a word for its kind and a blank,
 each note with note, each warning with warning; and on stderr each
@@ -261,6 +283,7 @@ too, after the source's own.
 .SH EXAMPLES
 .nf
 pcbcheck reg5.pcb
+pcbcheck \-g input.jack \-g input.bpf mb.pcb
 pcbcheck -l reg5.pcb | grep '^length' | sort -k3 -n
 .fi
 .PP
@@ -273,4 +296,4 @@ reg5.pcb:18: note: untested footprint r0603: R1 R2
 .SH DIAGNOSTICS
 Exit status 1 on a fault of the board or of the source.
 .SH SEE ALSO
-pcb(5), pcbfp(5), pcbgerber(1), pcbview(1)
+pcb(5), pcbfp(5), pcbgerber(1), pcbview(1), pnr(1)

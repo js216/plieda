@@ -2,7 +2,7 @@
 // pcbcheck.c -- Check a board: its copper against its netlist and rules
 // Copyright (c) 2026 Jakob Kastelic
 
-// Usage: pcbcheck [-k] [-l] [-L LIB]... board.pcb
+// Usage: pcbcheck [-g GROUP]... [-k] [-l] [-L LIB]... board.pcb
 //
 // Reads the source (pcb(5)), its netlist and footprints, and checks the
 // whole board from what it draws, as pcbgerber draws it.  Pads, track
@@ -66,8 +66,11 @@
 // With -k each line of a fault begins with a word for its kind, of a
 // note with note, of a warning with warning (and faults of the source
 // on stderr with source, or unplaced for a part not placed).  With -l
-// it prints each net's track length and vias.  The exit status
-// is 1 on a fault of the board or of the source.
+// it prints each net's track length and vias.  With -g it tells only
+// the findings that involve the groups' parts (pnr(1) -g), their pads
+// and the tracks, vias and pours of nets with a pin of one, besides
+// those of the board as a whole (shown).  The exit status is 1 on a
+// fault of the board or of the source, of those told.
 
 #include "pcbcopper.h"
 #include "pcbsrc.h"
@@ -94,7 +97,36 @@ struct check {
 	size_t ntold;
 	int faults;
 	int kinds; // Each line of a fault, note or warning begins with its kind.
+	// With -g, what each line of the source is (enum below); else NULL.
+	char *scope;
+	size_t nscope;
+	char *partin; // With -g, the parts in the groups.
+	char *netin; // With -g, the nets with a pin of a part in the groups.
+	int with; // The line of another item the finding is about, or 0.
+	int net; // The net the finding is of, or -1.
 };
+
+// What a line of the source is to the groups of -g: of the board as a
+// whole, an item in them, or an item outside them.
+enum { SCOPE_BOARD, SCOPE_IN, SCOPE_OUT };
+
+// Whether a finding about the item of line (and ck->with, ck->net) is
+// told: always without -g.
+static int shown(const struct check *ck, int line)
+{
+	if (!ck->scope) {
+		return 1;
+	}
+	if (ck->net >= 0) {
+		return ck->netin[ck->net];
+	}
+	if (ck->with > 0 && (size_t)ck->with < ck->nscope &&
+	    ck->scope[ck->with] == SCOPE_IN) {
+		return 1;
+	}
+	return line <= 0 || (size_t)line >= ck->nscope ||
+	       ck->scope[line] != SCOPE_OUT;
+}
 
 // Prints a fault of line at (x, y): of words said of that line before,
 // only the first place.
@@ -105,6 +137,9 @@ static void fault(struct check *ck, const char *kind, int line, double x,
 	char all[MSG_LEN + NAME_LEN];
 	va_list ap;
 
+	if (!shown(ck, line)) {
+		return;
+	}
 	va_start(ap, fmt);
 	(void)vsnprintf(msg, sizeof msg, fmt, ap);
 	va_end(ap);
@@ -172,12 +207,14 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 	      pcb_disk_gap(y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2, 0) <
 		      PCB_TOUCH) &&
 	    g < ck->b.viagap - SLACK) {
+		ck->with = y->line;
 		fault(ck, "viagap", x->line, at[0], at[1],
 		      "%s is %.3f mm from the soldered %s (line %d), under "
 		      "rule viagap %.3f",
 		      item_name(ck, (size_t)(x - ck->cu.it), n1), g,
 		      item_name(ck, (size_t)(y - ck->cu.it), n2), y->line,
 		      ck->b.viagap);
+		ck->with = 0;
 	}
 }
 
@@ -203,9 +240,11 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 	}
 	(void)item_name(ck, a, n1);
 	(void)item_name(ck, c, n2);
+	ck->with = x->line;
 	if (g <= PCB_TOUCH) {
 		fault(ck, "short", y->line, at[0], at[1],
 		      "%s touches %s (line %d)", n2, n1, x->line);
+		ck->with = 0;
 		return;
 	}
 	d = fmax(x->net >= 0 ? ck->b.net[x->net].clearance : ck->b.clearance,
@@ -223,6 +262,7 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 		      "rule holegap %.3f",
 		      n2, h, n1, x->line, ck->b.holegap);
 	}
+	ck->with = 0;
 }
 
 // What r is: a pour or a plane.
@@ -371,7 +411,9 @@ static void net_pieces(struct check *ck, const struct pcb_net *t)
 				       item_name(ck, i, nm), size[r] - 1);
 		}
 		graze_said(ck, r, msg, sizeof msg, at);
+		ck->net = (int)(t - ck->b.net);
 		fault(ck, "pieces", x->line, at[0], at[1], "%s", msg);
+		ck->net = -1;
 		size[r] = 0; // Told.
 	}
 	free(size);
@@ -567,12 +609,14 @@ static void holes_and_edge(struct check *ck)
 				pcb_npth_at(p, k, &h);
 				g = pcb_disk_gap(x, h.x, h.y, h.r);
 				if (g < b->holegap - SLACK) {
+					ck->with = p->line;
 					fault(ck, "holegap", x->line, h.x, h.y,
 					      "%s is %.3f mm from the unplated "
 					      "hole of %s (%s), under rule "
 					      "holegap %.3f",
 					      item_name(ck, i, nm), g, p->name,
 					      pcb_ref(p), b->holegap);
+					ck->with = 0;
 				}
 			}
 		}
@@ -631,10 +675,12 @@ static void drills(struct check *ck)
 						 b->part[d[j].q].line;
 
 			if (w < b->drillgap - SLACK) {
+				ck->with = line;
 				fault(ck, "drillgap", lj, d[j].x, d[j].y,
 				      "a drill %.3f mm from the drill at %.3f "
 				      "%.3f (line %d), under rule drillgap %.3f",
 				      w, d[i].x, d[i].y, line, b->drillgap);
+				ck->with = 0;
 			}
 		}
 	}
@@ -693,6 +739,7 @@ static void mask(struct check *ck)
 				if (g < b->maskweb - SLACK &&
 				    !(x->net == y->net && x->net >= 0 &&
 				      g <= 0)) {
+					ck->with = x->line;
 					fault(ck, "mask", y->line, y->ax, y->ay,
 					      "the mask web from %s to %s (line "
 					      "%d) is %.3f mm, under rule "
@@ -700,6 +747,7 @@ static void mask(struct check *ck)
 					      item_name(ck, j, n2),
 					      item_name(ck, i, n1), x->line, g,
 					      b->maskweb);
+					ck->with = 0;
 				}
 			}
 		}
@@ -716,6 +764,7 @@ static void keep_of(struct check *ck, size_t h, const struct pcb_disk *d, int n)
 	const struct pcb_part *p = &b->part[h];
 	char nm[NAME_LEN];
 
+	ck->with = p->line;
 	for (size_t o = 0; o < b->npart; o++) {
 		const struct pcb_part *q = &b->part[o];
 
@@ -740,6 +789,7 @@ static void keep_of(struct check *ck, size_t h, const struct pcb_disk *d, int n)
 			      item_name(ck, i, nm), p->name, pcb_ref(p));
 		}
 	}
+	ck->with = 0;
 }
 
 // Tells a pin of a net tie's tie record on no net, or on the net of
@@ -804,11 +854,13 @@ static void parts(struct check *ck)
 			if (r->placed && r->bottom == p->bottom &&
 			    !overlap_allowed(b, q, o) &&
 			    pcb_courts_meet(p, r, SLACK)) {
+				ck->with = r->line;
 				fault(ck, "court", p->line, p->x, p->y,
 				      "the courtyard of %s (%s) overlaps that "
 				      "of %s (%s, line %d)",
 				      p->name, pcb_ref(p), r->name, pcb_ref(r),
 				      r->line);
+				ck->with = 0;
 			}
 		}
 		for (size_t i = 0; !p->overedge && i < pcb_ncourt(p); i++) {
@@ -866,10 +918,12 @@ static void keepouts(struct check *ck)
 			    pcb_in_area(x, a[k].xy, a[k].n) &&
 			    !(x->kind == PCB_SEG &&
 			      pcb_way_in(&ck->cu, &a[k], x))) {
+				ck->with = p->line;
 				fault(ck, "keepout", x->line, x->ax, x->ay,
 				      "%s is in the keepout of %s (%s), %s:%d",
 				      item_name(ck, i, nm), p->name, pcb_ref(p),
 				      a[k].fp->path, a[k].line);
+				ck->with = 0;
 			}
 		}
 	}
@@ -1130,9 +1184,11 @@ static void fill_under_text(struct check *ck, size_t q, size_t i,
 		x.by = t->y1;
 		x.r = fmax((t->w / 2) - INK, 0);
 		if (fill_gap(s, &x, t->x0, t->y0, at) <= PCB_TOUCH) {
+			ck->with = b->part[q].line;
 			fault(ck, "silk", t->line, at[0], at[1],
 			      "%s overlaps %s (line %d)", ink_name(ck, t, n1),
 			      fill_name(&b->part[q], i, n2), b->part[q].line);
+			ck->with = 0;
 		}
 	}
 }
@@ -1235,7 +1291,7 @@ static void glyph_warn(const struct check *ck, int line, const char *what,
 	char lack[NAME_LEN];
 	size_t at = 0;
 
-	while (stroke_missing(t, &at, lack, sizeof lack)) {
+	while (shown(ck, line) && stroke_missing(t, &at, lack, sizeof lack)) {
 		printf("%s%s:%d: warning: %s has %s; drawn as ?\n",
 		       ck->kinds ? "warning " : "", ck->b.file, line, what,
 		       lack);
@@ -1325,10 +1381,12 @@ static void silk(struct check *ck)
 			}
 			if (pcb_seg_seg(a0, a1, c0, c1, at) <
 			    ((s->w + t->w) / 2) - INK) {
+				ck->with = t->line;
 				fault(ck, "silk", s->line, at[0], at[1],
 				      "%s overlaps %s (line %d)",
 				      ink_name(ck, s, n1), ink_name(ck, t, n2),
 				      t->line);
+				ck->with = 0;
 			}
 		}
 	}
@@ -1346,6 +1404,9 @@ static void note(const struct check *ck, int line, double x, double y,
 	char msg[MSG_LEN];
 	va_list ap;
 
+	if (!shown(ck, line)) {
+		return;
+	}
 	va_start(ap, fmt);
 	(void)vsnprintf(msg, sizeof msg, fmt, ap);
 	va_end(ap);
@@ -1632,6 +1693,7 @@ static void decaps(struct check *ck)
 		cap = ck->cu.padbase[q] + dc.pad;
 		x = &ck->cu.it[cap];
 		y = &ck->cu.it[dc.pin];
+		ck->with = y->line;
 		net_graph(ck, dc.net, &g);
 		src = node_of(&g, cap);
 		dst = node_of(&g, dc.pin);
@@ -1696,6 +1758,7 @@ static void decaps(struct check *ck)
 		}
 		free_graph(&g);
 	}
+	ck->with = 0;
 }
 
 // ---- The shape of tracks (pcb(5), Shape)
@@ -2263,11 +2326,13 @@ static void rails(struct check *ck)
 			}
 		}
 		if (pads > RAIL_PADS || span > b->railtrack + SLACK) {
+			ck->net = (int)(n - b->net);
 			fault(ck, "rail", b->netline, at[0], at[1],
 			      "net %s, a rail of %zu pads %.1f mm apart, has no "
 			      "pour: on a board with inner layers a rail is a "
 			      "pour",
 			      n->name, pads, span);
+			ck->net = -1;
 		}
 	}
 	free(told);
@@ -2510,12 +2575,14 @@ static void connectors(struct check *ck)
 				}
 			}
 			if (g < b->conngap - SLACK) {
+				ck->with = j->line;
 				fault(ck, "connector", p->line, at[0], at[1],
 				      "the courtyard of %s (%s) comes %.2f mm "
 				      "from that of connector %s (%s, line %d), "
 				      "under rule conngap %.2f",
 				      p->name, pcb_ref(p), g, j->name,
 				      pcb_ref(j), j->line, b->conngap);
+				ck->with = 0;
 			}
 		}
 	}
@@ -2607,8 +2674,12 @@ static void untested(const struct check *ck)
 	char(*what)[UNTESTED_LEN] = pcb_alloc((n + 1) * sizeof *what);
 
 	for (size_t i = 0; i < n; i++) {
-		pcb_untested(i < b->npart ? &b->part[i] : &b->off[i - b->npart],
-			     what[i], sizeof what[i]);
+		what[i][0] = 0;
+		if (!ck->partin || (i < b->npart && ck->partin[i])) {
+			pcb_untested(i < b->npart ? &b->part[i] :
+						    &b->off[i - b->npart],
+				     what[i], sizeof what[i]);
+		}
 	}
 	for (size_t i = 0; i < n; i++) {
 		for (const char *w = what[i]; *w; w += strcspn(w, ",")) {
@@ -2885,18 +2956,125 @@ static void polarity(struct check *ck)
 	}
 }
 
+// ---- Groups (-g)
+
+// Marks line as what it is to the groups, w (SCOPE_IN or SCOPE_OUT); an
+// item in them wins over one outside on the same line.
+static void scope_mark(struct check *ck, int line, int w)
+{
+	if (line <= 0) {
+		return;
+	}
+	while ((size_t)line >= ck->nscope) {
+		ck->scope = (char *)pcb_grow(ck->scope, ck->nscope++, 1);
+	}
+	if (ck->scope[line] != SCOPE_IN) {
+		ck->scope[line] = (char)w;
+	}
+}
+
+// Marks the lines of the source by the groups of -g: a part in a group,
+// a track, via or pour of a net with a pin of one, in; other parts,
+// tracks, vias, pours, silk and text statements, out.  Each group
+// naming no part is a fault, and so is each part in the groups that no
+// part statement places (the source is read with unplaced).
+static void scope(struct check *ck, char **group, size_t ngroup)
+{
+	const struct pcb *b = &ck->b;
+	char *partin = pcb_alloc(b->npart + 1);
+
+	memset(partin, 0, b->npart + 1);
+	ck->partin = partin;
+	ck->netin = pcb_alloc(b->nnet + 1);
+	memset(ck->netin, 0, b->nnet + 1);
+	for (size_t g = 0; g < ngroup; g++) {
+		int any = 0;
+
+		for (size_t q = 0; q < b->npart; q++) {
+			if (pcb_in_group(b->part[q].name, group[g])) {
+				partin[q] = 1;
+				any = 1;
+			}
+		}
+		if (!any) {
+			pcb_warn("%s: no part of the netlist in group %s",
+				 b->file, group[g]);
+			ck->faults = 1;
+		}
+	}
+	ck->scope = pcb_grow(NULL, 0, 1); // Line 0, of the board.
+	ck->nscope = 1;
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		int w = partin[q] ? SCOPE_IN : SCOPE_OUT;
+
+		scope_mark(ck, p->line, w);
+		scope_mark(ck, p->refline, w);
+		if (partin[q] && !p->line) {
+			(void)fflush(stdout);
+			(void)fprintf(stderr,
+				      "%s%s:%d: %s (%s): no part statement "
+				      "places it\n",
+				      ck->kinds ? "unplaced " : "", b->file,
+				      b->netline, p->name, pcb_ref(p));
+			ck->faults = 1;
+		}
+		for (size_t k = 0; partin[q] && p->fp && k < p->fp->npad; k++) {
+			int t = pcb_net_of(b, q, k);
+
+			if (t >= 0) {
+				ck->netin[t] = 1;
+			}
+		}
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		scope_mark(ck, t->line,
+			   t->net >= 0 && ck->netin[t->net] ? SCOPE_IN :
+							      SCOPE_OUT);
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+
+		scope_mark(ck, v->line,
+			   v->net >= 0 && ck->netin[v->net] ? SCOPE_IN :
+							      SCOPE_OUT);
+	}
+	for (size_t i = 0; i < b->npour; i++) {
+		const struct pcb_pour *r = &b->pour[i];
+
+		scope_mark(ck, r->line,
+			   r->net >= 0 && ck->netin[r->net] ? SCOPE_IN :
+							      SCOPE_OUT);
+	}
+	for (size_t i = 0; i < b->nsilk; i++) {
+		scope_mark(ck, b->silk[i].line, SCOPE_OUT);
+	}
+	for (size_t i = 0; i < b->nlabel; i++) {
+		scope_mark(ck, b->label[i].line, SCOPE_OUT);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbcheck [-k] [-l] [-L LIB]... board.pcb";
+		"usage: pcbcheck [-g group]... [-k] [-l] [-L LIB]... board.pcb";
 	struct check ck;
+	char **group = NULL;
+	size_t ngroup = 0;
 	int lens = 0;
 	int i = 1;
 
 	memset(&ck, 0, sizeof ck);
+	ck.net = -1;
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&ck.b, argv[++i]);
+		} else if (!strcmp(argv[i], "-g") && i + 1 < argc) {
+			group = (char **)pcb_grow((void *)group, ngroup,
+						  sizeof *group);
+			group[ngroup++] = argv[++i];
 		} else if (!strcmp(argv[i], "-l")) {
 			lens = 1;
 		} else if (!strcmp(argv[i], "-k")) {
@@ -2909,7 +3087,11 @@ int main(int argc, char **argv)
 	if (i != argc - 1) {
 		pcb_die("%s", usage);
 	}
+	ck.b.unplaced = ngroup > 0;
 	pcb_read(&ck.b, argv[i]);
+	if (ngroup) {
+		scope(&ck, group, ngroup);
+	}
 	pcb_gather(&ck.cu, &ck.b);
 	pours(&ck);
 	for (size_t k = 0; k < ck.b.npour; k++) {
@@ -2947,6 +3129,10 @@ int main(int argc, char **argv)
 		free(ck.told[k]);
 	}
 	free((void *)ck.told);
+	free(ck.scope);
+	free(ck.partin);
+	free(ck.netin);
+	free((void *)group);
 	pcb_cu_free(&ck.cu);
 	pcb_free(&ck.b);
 	return i;
