@@ -241,7 +241,7 @@ Start the review only when the board's `make check` passes.
 
 901. Run ERC and DRC and check that all warnings are resolved (floating pins,
      conflicting outputs, unconnected nets, clearance and geometry).
-     Suppressed warnings or DRC exclusions are intentional.
+     Suppressed warnings or DRC exclusions are intentional. [auto: schcheck pcbcheck]
 
 902. Check that critical rails and R&D-only nets are annotated with their
      abs-max or expected voltage and intended use.
@@ -250,7 +250,7 @@ Start the review only when the board's `make check` passes.
      reference designators, and component values in a consistent canonical
      format (for example 10nF rather than 0.01uF or 10000pF, and use uppercase
      R/K/M resistor suffixes)
-     .
+     . [auto: schnet schcheck]
 904. Check for cosmetic typos in text notes, comments, symbol names, and
      silkscreen strings that do not affect the netlist but look unprofessional
      when others read the schematic or board.
@@ -273,12 +273,12 @@ Start the review only when the board's `make check` passes.
      reserved for it on the PCB.
 
 909. Resistors shall use decimal point; thus "33.2R" and not "33R3". Resistors
-     with large power ratings shall be specified in the Value field: "18R 5W".
+     with large power ratings shall be specified in the Value field: "18R 5W". [auto: schcheck]
 
 910. Capacitors that require a specific dielectric, specify it in the value
      field, except for NP0 below 1nF, and any X7R or X5R. Tantalum shall be
      specified with the voltage rating, e.g. "4.7μF-T35". Component temperature
-     coefficient need not be recorded.
+     coefficient need not be recorded. [auto: schcheck]
 
 ### 10. Manufacturability
 
