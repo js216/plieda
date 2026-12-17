@@ -67,8 +67,7 @@ void plot_file_name(const char *name, const char *ours, const char *kind,
 	}
 }
 
-// A length in mm, to 0.01 mm, without trailing zeros, into buf.
-static const char *mm_text(double v, char *buf, size_t len)
+const char *plot_mm_text(double v, char *buf, size_t len)
 {
 	size_t n = 0;
 
@@ -106,8 +105,8 @@ static void note_vias(const struct pcb *b, char **s)
 		}
 		if (k == i) {
 			add(s, " and ", "%s drill, %s pad",
-			    mm_text(b->via[i].drill, d, sizeof d),
-			    mm_text(b->via[i].dia, p, sizeof p));
+			    plot_mm_text(b->via[i].drill, d, sizeof d),
+			    plot_mm_text(b->via[i].dia, p, sizeof p));
 		}
 	}
 	if (!*s) {
@@ -136,15 +135,10 @@ static void note_holes(const struct pcb *b, char **s)
 				 "none");
 }
 
-// The outline of b, into *s.
+// The outline of b, into *s: its size the drawing dimensions.
 static void note_outline(const struct pcb *b, char **s)
 {
-	const double *c = b->board;
-	char w[NAME_LEN];
-	char h[NAME_LEN];
-
-	add(s, NULL, "%s x %s, routed", mm_text(c[2] - c[0], w, sizeof w),
-	    mm_text(c[3] - c[1], h, sizeof h));
+	add(s, NULL, "routed");
 	if (b->ncut) {
 		add(s, NULL, ", with %zu cutout%s", b->ncut,
 		    b->ncut > 1 ? "s" : "");

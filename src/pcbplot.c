@@ -19,6 +19,11 @@
 #define FAB_GAP 4.0 // by the capital height.
 #define FAB_SYM 1.0 // The least size of a hole's symbol, mm,
 #define FAB_SYM_W 0.1 // and its strokes' width.
+#define FAB_DIM 3.0 // A dimension line's distance from the board, the
+#define FAB_DIM_GAP 0.5 // gap of its extension lines from the board,
+// their overshoot past it and its value's gap above it, by the capital
+// height; its arrowheads as long as the capital height,
+#define FAB_ARROW_W (1.0 / 3) // as wide as this of their length.
 #define WEB_SLACK 1e-6 // What rule maskweb lets go of rounding, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
@@ -899,18 +904,25 @@ static void outline(const struct plotter *pl)
 }
 
 // Draws the text t, its left end of baseline at (x, y), of capital
-// height FAB_H: as a text, or its strokes.
+// height FAB_H, reading along the unit vector (ux, uy): as a text, or
+// its strokes.
 static void fab_text(const struct plotter *pl, const char *t, double x,
-		     double y)
+		     double y, double ux, double uy)
 {
 	double *seg = NULL;
 	size_t n = stroke_text(t, FAB_H, &seg);
 	double box[4] = { x, y, x, y };
 
 	for (size_t i = 0; i < n; i++) {
-		double xy[4] = { x + seg[4 * i], y + seg[(4 * i) + 1],
-				 x + seg[(4 * i) + 2], y + seg[(4 * i) + 3] };
+		double xy[4];
 
+		for (size_t k = 0; k < 2; k++) {
+			double sx = seg[(4 * i) + (2 * k)];
+			double sy = seg[(4 * i) + (2 * k) + 1];
+
+			xy[2 * k] = x + (sx * ux) - (sy * uy);
+			xy[(2 * k) + 1] = y + (sx * uy) + (sy * ux);
+		}
 		for (int k = 0; k < 4; k++) {
 			box[k & 1] = fmin(box[k & 1], xy[k]);
 			box[(k & 1) + 2] = fmax(box[(k & 1) + 2], xy[k]);
@@ -920,11 +932,62 @@ static void fab_text(const struct plotter *pl, const char *t, double x,
 		}
 	}
 	if (pl->p->text) {
-		struct pcb_text tx = { pl->b->npart, 0, 0, t, FAB_H, x, y, 0 };
+		struct pcb_text tx = {
+			pl->b->npart, 0, 0, t,
+			FAB_H,	      x, y, atan2(uy, ux) * 180 / PI
+		};
 
 		pl->p->text(pl->ctx, &tx, box);
 	}
 	free(seg);
+}
+
+// Draws the dimension of the side of the board from (x0, y0) to (x1,
+// y1), a level or upright line: its extension lines out along the unit
+// vector (nx, ny), its dimension line FAB_DIM out with an arrowhead at
+// each end, and its length over it, centred, reading along the side,
+// up to the side's left as one reads.
+static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
+		    double y1, double nx, double ny)
+{
+	double len = hypot(x1 - x0, y1 - y0);
+	double ux = (x1 - x0) / len;
+	double uy = (y1 - y0) / len;
+	double d = FAB_DIM * FAB_H;
+	double g = FAB_DIM_GAP * FAB_H;
+	double a = FAB_H;
+	double w = FAB_ARROW_W * FAB_H / 2;
+	double ax = x0 + (d * nx);
+	double ay = y0 + (d * ny);
+	double ex = x1 + (d * nx);
+	double ey = y1 + (d * ny);
+	double dim[4] = { ax, ay, ex, ey };
+	char v[FN_LEN];
+	double half = stroke_width(plot_mm_text(len, v, sizeof v), FAB_H) / 2;
+
+	for (int k = 0; k < 2; k++) {
+		double px = k ? x1 : x0;
+		double py = k ? y1 : y0;
+		double xy[4] = { px + (g * nx), py + (g * ny),
+				 px + ((d + g) * nx), py + ((d + g) * ny) };
+		double s = k ? -1 : 1; // Into the line from its end.
+		double tx = k ? ex : ax;
+		double ty = k ? ey : ay;
+		double head[8] = { tx,
+				   ty,
+				   tx + (s * a * ux) + (w * nx),
+				   ty + (s * a * uy) + (w * ny),
+				   tx + (s * a * ux) - (w * nx),
+				   ty + (s * a * uy) - (w * ny),
+				   tx,
+				   ty };
+
+		pl->p->line(pl->ctx, FAB_SYM_W, xy, 2);
+		pl->p->region(pl->ctx, head, 4);
+	}
+	pl->p->line(pl->ctx, FAB_SYM_W, dim, 2);
+	fab_text(pl, v, ((ax + ex) / 2) - (half * ux) - (g * uy),
+		 ((ay + ey) / 2) - (half * uy) + (g * ux), ux, uy);
 }
 
 // The mask of the symbol of row k of the drill table: first each
@@ -1037,6 +1100,8 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 
 	p->begin(ctx, (struct plot_file){ "fab", "FabricationDrawing" });
 	outline(&pl);
+	fab_dim(&pl, b->board[0], b->board[1], b->board[2], b->board[1], 0, -1);
+	fab_dim(&pl, b->board[0], b->board[1], b->board[0], b->board[3], -1, 0);
 	for (size_t i = 0; i < nh; i++) {
 		fab_symbol(&pl, h[i].row, h[i].x, h[i].y,
 			   fmax(FAB_SYM, r[h[i].row].d), FAB_SYM_W);
@@ -1068,7 +1133,7 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 				fab_text(&pl, s + at,
 					 x0 + ((double)stroke_count(s, at) *
 					       adv),
-					 y);
+					 y, 1, 0);
 				s[at + len] = c;
 			}
 			at += len;

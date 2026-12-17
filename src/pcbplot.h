@@ -68,6 +68,9 @@ void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 // empty; into file of size len.
 void plot_file_name(const char *name, const char *ours, const char *kind,
 		    const char *ext, char *file, size_t len);
+// A length v in mm, to 0.01 mm, without trailing zeros (155.5), into
+// buf of size len; returns buf.
+const char *plot_mm_text(double v, char *buf, size_t len);
 // A row of the drill table: a finished hole size d in mm, whether
 // plated, and the number of its holes of vias and of parts.
 struct plot_drill {
