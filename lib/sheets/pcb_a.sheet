@@ -4,7 +4,8 @@
 
 # In points from the lower left corner: the frame, zoned, the title
 # block in the lower right corner (schsym(5)) and left of it the page's
-# layer, view, turn and scale; the scale bar at the upper right, and
+# layer, view, turn and scale; the scale bar at the upper right, its
+# label right of it, so the bar alone grows with the scale; and
 # the nets of a plane's fills beside the board.
 status untested
 paper 792 612
@@ -70,5 +71,5 @@ text 7.776 0 2 176 357 $NetLeft
 text 7.776 0 2 176 262 $NetLeftLow
 text 7.776 0 0 616 390 $NetRight
 text 7.776 0 0 616 267 $NetRightLow
-text 3.24 0 2 690 576 10 MM
-text 4.536 0 2 760 576 $Bar
+text 3.24 0 2 760 576 10 MM
+text 4.536 0 2 742 576 $Bar
