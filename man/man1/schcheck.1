@@ -98,21 +98,21 @@ labels records).
 The value of a part whose designator's letters are R, C or L, if it
 starts with a digit, is a warning unless its first word is a number,
 at least 1 and below 1000 (below 1 only of the least multiplier, 1000
-or more only of a resistor's G, a capacitor's \(*m or none, an
+or more only of a resistor's G, a capacitor's u or none, an
 inductor's none; or 0), with a point, not the letter, for its point,
 and right after it
 .PP
 .RS
 .nf
 R    R, K, M or G (IEC 60062)
-C    p, n, \(*m or none, then F
-L    p, n, \(*m, m or none, then H
+C    p, n, u or none, then F
+L    p, n, u, m or none, then H
 .fi
 .RE
 .PP
-then nothing or no letter nor digit (4.7\(*mF\-T35).
+then nothing or no letter nor digit (4.7uF\-T35).
 A value warned of is told as it should be written: 4K7 as 4.7K, 4n7
-as 4.7nF, 2.2mF as 2200\(*mF.
+as 4.7nF, 2.2mF as 2200uF.
 .PP
 The value of a resistor with a field rating in watts (a number, a
 blank or none, and W with a prefix or none) of rule rpower
@@ -122,16 +122,15 @@ first is that rating (18R 5W).
 .PP
 The value of a capacitor with a field dielectric is a warning unless
 it says it: of dielectric tantalum (in any case), its first word ends
-in \-T and the volts of its field rating in volts (4.7\(*mF\-T35), or
+in \-T and the volts of its field rating in volts (4.7uF\-T35), or
 of no such rating, in \-T and a number; of another dielectric, a word
 of it after its first is the dielectric, in any case, NP0 and C0G
 standing for each other (10nF C0G), but
 for X7R and X5R, and for NP0 and C0G of a value below 1 nF, which need
 not say it.
 .PP
-A unit is one of V, A, W, Hz, F, H, \(*W, s and m, after one of the
-prefixes p, n, \(*m, m, k, M and G or none, or one of dB, dBm and
-\(deC.
+A unit is one of V, A, W, Hz, F, H, Ohm, s and m, after one of the
+prefixes p, n, u, m, k, M and G or none, or one of dB, dBm and degC.
 A number (digits, then a point and digits; not right after a letter,
 a digit, _ or a point) then a unit, ending before a character that is
 no letter, digit nor _, is a warning in any value if a blank stands
@@ -139,8 +138,9 @@ between them, and in a text, note or layout note
 .RI ( netlist (5))
 if none does, but in a word (between blanks, less marks round it) that
 is the name of a net.
-In both, it is a warning if the unit is written with u for \(*m, or,
-of two letters or more, with a letter in the other case (100 KHZ).
+In both, it is a warning if the unit is written past ASCII (\(*m for u,
+\(*W for Ohm, \(de for deg), or, of two letters or more, with a letter
+in the other case (100 KHZ; not of Ohm, degC nor the prefix u).
 .SH OPTIONS
 .TP
 .B \-w
@@ -183,7 +183,7 @@ sheet.nl: warning: C403 value 0.01uF: write 10nF
 sheet.nl: warning: R402 value 4K7: write 4.7K
 sheet.nl: warning: R403 value 4.7k\(*W: write 4.7K
 sheet.nl: warning: R404 value 18R: write 18R 5W, its rating 5 W
-sheet.nl: warning: C404 value 4.7\(*mF: write 4.7\(*mF\-T35, of a tantalum capacitor rated 35 V
+sheet.nl: warning: C404 value 4.7uF: write 4.7uF\-T35, of a tantalum capacitor rated 35 V
 sheet.nl: warning: C405 value 1nF: write 1nF C0G, its dielectric
 sheet.nl:31: warning: note ch1: 10MHz: write 10 MHz, a blank between number and unit
 sheet.nl:9: note: untested table lmh6609: U401 U402

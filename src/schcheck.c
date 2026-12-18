@@ -934,28 +934,27 @@ static void note_untested(const struct check *ck)
 	free((void *)item);
 }
 
-// UTF-8: micro, Greek and as its own sign; omega, Greek and as the ohm
-// sign; the degree sign.
+// UTF-8, each told to be written in ASCII: micro, Greek and as its own
+// sign; omega, Greek and as the ohm sign; the degree sign.
 #define MU "\xce\xbc"
 #define MICRO "\xc2\xb5"
 #define OHM "\xce\xa9"
 #define OHM_SIGN "\xe2\x84\xa6"
 #define DEGREE "\xc2\xb0"
 
-// The prefixes of SI (micro in both its signs) by their powers of ten,
-// and the units told in texts and values, whether each takes a prefix.
+// The prefixes of SI (u for micro) by their powers of ten, and the
+// units told in texts and values, whether each takes a prefix.
 static const struct {
 	const char *sym;
 	int power;
-} prefixes[] = { { "p", -12 }, { "n", -9 }, { MU, -6 }, { MICRO, -6 },
-		 { "m", -3 },  { "k", 3 },  { "M", 6 }, { "G", 9 } };
+} prefixes[] = { { "p", -12 }, { "n", -9 }, { "u", -6 }, { "m", -3 },
+		 { "k", 3 },   { "M", 6 },  { "G", 9 } };
 static const struct {
 	const char *sym;
 	int prefixed;
-} units[] = { { "V", 1 },	{ "A", 1 }, { "W", 1 },	  { "Hz", 1 },
-	      { "F", 1 },	{ "H", 1 }, { OHM, 1 },	  { OHM_SIGN, 1 },
-	      { "s", 1 },	{ "m", 1 }, { "dBm", 0 }, { "dB", 0 },
-	      { DEGREE "C", 0 } };
+} units[] = { { "V", 1 }, { "A", 1 },	{ "W", 1 },   { "Hz", 1 },
+	      { "F", 1 }, { "H", 1 },	{ "Ohm", 1 }, { "s", 1 },
+	      { "m", 1 }, { "dBm", 0 }, { "dB", 0 },  { "degC", 0 } };
 
 // Whether the n bytes at a are b, its letters in either case if fold.
 static int same(const char *a, size_t n, const char *b, int fold)
@@ -977,15 +976,19 @@ static int same(const char *a, size_t n, const char *b, int fold)
 
 // Whether the n bytes at w are a unit, with a prefix or none: as
 // written (fold 0), its unit in either case (1), or its prefix too (2);
-// the unit as it is written right into out, of OUT_LEN bytes.
+// the unit as it is written right into out, of OUT_LEN bytes.  Ohm,
+// degC and the prefix u are no unit in another case: ohm and US are
+// words.
 enum { OUT_LEN = 64 };
 static int is_unit(const char *w, size_t n, int fold, char *out)
 {
 	for (size_t u = 0; u < sizeof units / sizeof *units; u++) {
 		const char *sym = units[u].sym;
 		size_t len = strlen(sym);
+		int ufold = fold > 0 && strcmp(sym, "Ohm") != 0 &&
+			    strcmp(sym, "degC") != 0;
 
-		if (same(w, n, sym, fold > 0)) {
+		if (same(w, n, sym, ufold)) {
 			(void)snprintf(out, OUT_LEN, "%s", sym);
 			return 1;
 		}
@@ -994,14 +997,52 @@ static int is_unit(const char *w, size_t n, int fold, char *out)
 		     k++) {
 			const char *p = prefixes[k].sym;
 
-			if (same(w, n - len, p, fold > 1) &&
-			    same(w + n - len, len, sym, fold > 0)) {
+			if (same(w, n - len, p, fold > 1 && *p != 'u') &&
+			    same(w + n - len, len, sym, ufold)) {
 				(void)snprintf(out, OUT_LEN, "%s%s", p, sym);
 				return 1;
 			}
 		}
 	}
 	return 0;
+}
+
+// Whether the n bytes at w are a unit written with a sign past ASCII;
+// the unit in ASCII into out, of OUT_LEN bytes.
+static int is_sign_unit(const char *w, size_t n, char *out)
+{
+	static const char *const ascii[][2] = { { MU, "u" },
+						{ MICRO, "u" },
+						{ OHM, "Ohm" },
+						{ OHM_SIGN, "Ohm" },
+						{ DEGREE, "deg" } };
+	char s[OUT_LEN] = "";
+	size_t len = 0;
+	int sign = 0;
+
+	for (size_t i = 0; i < n;) {
+		size_t k = 0;
+		size_t ns = sizeof ascii / sizeof *ascii;
+
+		while (k < ns && (strlen(ascii[k][0]) > n - i ||
+				  strncmp(w + i, ascii[k][0],
+					  strlen(ascii[k][0])) != 0)) {
+			k++;
+		}
+		if (len + 4 > sizeof s) {
+			return 0;
+		}
+		if (k < ns) {
+			(void)strcpy(s + len, ascii[k][1]);
+			len += strlen(ascii[k][1]);
+			i += strlen(ascii[k][0]);
+			sign = 1;
+		} else {
+			s[len++] = w[i++];
+			s[len] = '\0';
+		}
+	}
+	return sign && is_unit(s, len, 0, out);
 }
 
 // Whether c may stand in a word: a letter, a digit, _, or a byte of a
@@ -1050,8 +1091,8 @@ static int in_net_name(const struct check *ck, const char *s, size_t at)
 
 // Tells each number and unit of s that is not as SI writes it: in a
 // text (blank set), a blank between them; in a value, none; the unit's
-// letters in their case; micro as the Greek letter.  what says whose s
-// is, at line (0 for none).
+// letters in their case; all in ASCII.  what says whose s is, at line
+// (0 for none).
 static void check_units(const struct check *ck, const char *s, int blank,
 			const char *what, int line)
 {
@@ -1059,8 +1100,7 @@ static void check_units(const struct check *ck, const char *s, int blank,
 		size_t num = 0;
 		size_t gap = 0;
 		size_t end = 0;
-		char unit[OUT_LEN + 2];
-		char latin[OUT_LEN];
+		char unit[OUT_LEN];
 		const char *why = NULL;
 
 		if (!isdigit((unsigned char)s[i]) ||
@@ -1085,11 +1125,9 @@ static void check_units(const struct check *ck, const char *s, int blank,
 			if (!blank && gap) {
 				why = "no blank in a value";
 			}
-		} else if (s[i + num + gap] == 'u' &&
-			   is_unit(s + i + num + gap + 1,
-				   end - i - num - gap - 1, 0, latin)) {
-			(void)snprintf(unit, sizeof unit, MU "%s", latin);
-			why = "micro as the Greek letter";
+		} else if (is_sign_unit(s + i + num + gap, end - i - num - gap,
+					unit)) {
+			why = "the unit in ASCII";
 		} else if (end - i - num - gap >= 2 &&
 			   (is_unit(s + i + num + gap, end - i - num - gap, 1,
 				    unit) ||
@@ -1123,8 +1161,12 @@ struct kind {
 };
 static const struct kind kinds[] = {
 	{ "R", "", { "R", "K", "M", "G", NULL }, { 0, 3, 6, 9 }, 3 },
-	{ "C", "F", { "p", "n", MU, "", NULL }, { -12, -9, -6, 0 }, 2 },
-	{ "L", "H", { "p", "n", MU, "m", "", NULL }, { -12, -9, -6, -3, 0 }, 4 },
+	{ "C", "F", { "p", "n", "u", "", NULL }, { -12, -9, -6, 0 }, 2 },
+	{ "L",
+	  "H",
+	  { "p", "n", "u", "m", "", NULL },
+	  { -12, -9, -6, -3, 0 },
+	  4 },
 };
 
 // The kind of part q, NULL for none of kinds.
@@ -1141,7 +1183,7 @@ static const struct kind *kind_of(const struct part *q)
 }
 
 // Of a value's multiplier and unit, the n bytes at w, written otherwise
-// (another case, Latin u for micro, mF, no unit, ohms), its power of
+// (another case, a Greek mu or micro sign, mF, no unit, ohms), its power of
 // ten into *power; 0 if it is none of these.
 static int loose_mult(const struct kind *k, const char *w, size_t n, int *power)
 {
@@ -1175,7 +1217,7 @@ static int loose_mult(const struct kind *k, const char *w, size_t n, int *power)
 			return 1;
 		}
 	}
-	if (same(w, n, "u", 1)) {
+	if (same(w, n, MU, 0) || same(w, n, MICRO, 0)) {
 		*power = -6;
 		return 1;
 	}
@@ -1221,14 +1263,9 @@ static void read_value(const struct kind *k, const char *v, struct reading *r)
 	for (size_t m = 0; !r->ok && k->mult[m]; m++) {
 		size_t len = strlen(k->mult[m]) + strlen(k->unit);
 		char sym[OUT_LEN];
-		char sign[OUT_LEN];
 
 		(void)snprintf(sym, sizeof sym, "%s%s", k->mult[m], k->unit);
-		(void)snprintf(sign, sizeof sign, "%s%s",
-			       strcmp(k->mult[m], MU) ? k->mult[m] : MICRO,
-			       k->unit);
-		if (len && (same(v + r->num, r->end - r->num, sym, 0) ||
-			    same(v + r->num, r->end - r->num, sign, 0))) {
+		if (len && same(v + r->num, r->end - r->num, sym, 0)) {
 			r->power = k->power[m];
 			r->ok = !r->tail &&
 				(r->x == 0 || ((r->x >= 1 || m == 0) &&

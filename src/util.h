@@ -106,8 +106,8 @@ void csv_put(FILE *out, const char *s);
 // inductor, the letters of whose designator ref (or its symbol's
 // prefix; letters up to its digits) are C or L, a value that is a
 // number and a capital P, N, U or M or nothing as the number as
-// written, its prefix p, n, mu (U+03BC, in UTF-8) or m, and F or H
-// (4.7P as 4.7pF, 10U as 10, mu and F, 22 as 22F); any other value as
+// written, its prefix p, n, u or m, and F or H
+// (4.7P as 4.7pF, 10U as 10uF, 22 as 22F); any other value as
 // it is.
 char *shown_value(const char *ref, const char *value);
 
