@@ -72,7 +72,8 @@ double pcb_gap(const struct pcb_item *a, const struct pcb_item *c,
 // item c; HUGE_VAL if h has none.
 double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c);
 // The rule the plated hole of item h keeps from copper of other nets:
-// rule viaholegap of a via, else pcb_pad_hole_rule.
+// rule viaholegap of a via, pcb_pad_hole_rule of a pad with a hole,
+// else 0.
 double pcb_hole_rule(const struct pcb *b, const struct pcb_item *h);
 // Whether the plated hole of each of items a and c keeps its rule and
 // m from the copper of the other.

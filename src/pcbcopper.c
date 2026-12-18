@@ -147,9 +147,13 @@ double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c)
 
 double pcb_hole_rule(const struct pcb *b, const struct pcb_item *h)
 {
-	return h->kind == PCB_VIA ?
-		       b->viaholegap :
-		       pcb_pad_hole_rule(b, &b->part[h->part], h->pad);
+	if (h->kind == PCB_VIA) {
+		return b->viaholegap;
+	}
+	if (h->kind != PCB_PAD || !(h->drill > 0)) {
+		return 0;
+	}
+	return pcb_pad_hole_rule(b, &b->part[h->part], h->pad);
 }
 
 int pcb_holes_keep(const struct pcb *b, const struct pcb_item *a,
