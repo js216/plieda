@@ -2477,7 +2477,6 @@ static void label_turn(const struct vg_file *f, const struct vg_elem *e,
 	char side = sides[0] == '-' ? '-' : sides[on->q & 3];
 	int just = side == 'r' ? 0 : side == 'l' ? 2 : 1;
 	double u[4] = { FAR, FAR, -FAR, -FAR }; // Of all the lines.
-	double p[2];
 	double h = 0;
 	double x = side == 'r' ? c[2] + SCH_GAP :
 		   side == 'l' ? c[0] - SCH_GAP :
@@ -2486,9 +2485,10 @@ static void label_turn(const struct vg_file *f, const struct vg_elem *e,
 
 	for (size_t i = 0; i < f->nelem; i++) {
 		const struct vg_elem *t = &f->elem[i];
-		double left = t->x - (t->just * t->w / 2);
 
 		if (t->piece == e->piece && t->label && t->size > 0) {
+			double left = t->x - (t->just * t->w / 2);
+
 			u[0] = fmin(u[0], left);
 			u[1] = fmin(u[1], t->y - SCH_DESCENT);
 			u[2] = fmax(u[2], left + t->w);
@@ -2497,9 +2497,9 @@ static void label_turn(const struct vg_file *f, const struct vg_elem *e,
 	}
 	to->q = 0;
 	if (side == '-') {
-		to->o[0] = (u[0] + u[2]) / 2;
-		to->o[1] = (u[1] + u[3]) / 2;
-		memcpy(p, to->o, sizeof p);
+		const double p[2] = { (u[0] + u[2]) / 2, (u[1] + u[3]) / 2 };
+
+		memcpy(to->o, p, sizeof p);
 		vg_turned(on, p, to->t);
 		return;
 	}

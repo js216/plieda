@@ -1935,7 +1935,7 @@ static int move_parse(const char *s, size_t k, struct move *m)
 {
 	char t[2 * MOVE_NAME + MOVE_LEN];
 	char *u = NULL;
-	char *f = NULL;
+	const char *f = NULL;
 	char w[MOVE_REF];
 	int n = 0;
 
@@ -3265,7 +3265,6 @@ static void carry_start(struct vg *vg)
 {
 	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
 	const char *why = "the drawing does not say where the part stands";
-	int part = -1;
 
 	vg->carry_q = 0;
 	vg->carry_stay = 0;
@@ -3278,7 +3277,9 @@ static void carry_start(struct vg *vg)
 			}
 		}
 	} else {
-		part = vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+		int part =
+			vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+
 		if (part < 0 || !carry_take(vg, part)) {
 			why = part < 0 ? "no part here to move" : why;
 		}
@@ -3381,7 +3382,6 @@ static void carry_place(struct vg *vg)
 	struct move *m = xmalloc(vg->ncarry * sizeof *m);
 	char where[VG_FIND_LEN];
 	size_t n = 0;
-	long i = -1;
 	int same = 1; // As they were seen.
 
 	carry_follow(vg);
@@ -3398,6 +3398,8 @@ static void carry_place(struct vg *vg)
 		}
 	}
 	if (!same) {
+		long i = -1;
+
 		where_now(vg, where);
 		i = n ? carry_note(vg, where) : -1;
 		carry_out(vg, i >= 0 ? vg->notes[i].id : 0);
