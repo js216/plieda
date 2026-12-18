@@ -20,7 +20,7 @@
 // such element, and prints "select NAME" on stdout; a click on none
 // clears the selection here alone, and prints nothing.  A click on a
 // wire, a dot, a pin's end or a name of a net out of any part, or on a
-// global's mark or name, selects the net, drawn light cyan with its flags, its name in
+// global's symbol or name, selects the net, drawn light cyan with its flags, its name in
 // the upper right corner, after its class and a colon if it has one
 // (power:outputs.ch1.gain.vp), and prints "net NAME" on stdout, then
 // "pins PIN..." of its wires (vec(5) wire records), and the nearest
@@ -33,7 +33,7 @@
 // and prints "text FILE:LINE TEXT".  A click with Ctrl or Shift takes what a
 // click there selects (a part, a net, a text) in or out of the
 // selection, the rest kept, and a box takes the parts it holds, or with
-// none the nets of the wires it holds, or with none the texts; a
+// none the nets of the wires and flags it holds, or with none the texts; a
 // selection of more than one prints
 // "select", "add NAME" of each part, then the lines of each net and
 // text, a net's "net NAME" as "add net NAME" (vecgl.h).  A note is a khaki box with an N, a layout note one with an L; the pointer
@@ -143,12 +143,12 @@ static const char *const help[] = {
 	"middle drag     measure: dx, dy, r, theta in pt; print them",
 	"wheel           zoom",
 	"click           select a part, print its name; on none, clear",
-	"left drag right select the parts wholly inside (labels aside)",
-	"left drag left  select the parts it touches (labels aside)",
+	"left drag right select the parts wholly inside (labels aside), else nets",
+	"left drag left  select the parts it touches (labels aside), else nets",
 	"Shift click     add what a click selects, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a field   of the part's box: copy its value (clipboard)",
-	"click a wire    select it and its net, print them (a name, a pin too)",
+	"click a wire    select it and its net, print them (a name, pin, flag too)",
 	"click a text    select a text or title field, print its line",
 	"space           fit all",
 	"PgDn PgUp       next, previous page",
@@ -179,11 +179,12 @@ struct span {
 
 // The flags of the pages (vec(5) flag NET X Y port|global|label): the
 // name of its net, the end of its pin, whether a port of the sheet, the
-// size of its text, and its text's spans (a port's name, then each piece
+// size of its text (0 with none), the box of its symbol (empty for a port
+// and for one that draws none), and its text's spans (a port's name, then each piece
 // of its list of pages), by page.
 struct flag {
 	char net[FLAG_NET_LEN];
-	double x, y, size;
+	double x, y, size, body[4];
 	int port, nspan;
 	struct span span[SPANS];
 	size_t page;
@@ -922,6 +923,32 @@ static size_t first_other(const struct schv *sv, const struct flag *f)
 	return sv->npages;
 }
 
+// Box b empty, for grow_box.
+static void empty_box(double b[4])
+{
+	b[0] = b[1] = FAR;
+	b[2] = b[3] = -FAR;
+}
+
+// Box b grown to hold what is within r of (x, y).
+static void grow_box(double b[4], double x, double y, double r)
+{
+	b[0] = fmin(b[0], x - r);
+	b[1] = fmin(b[1], y - r);
+	b[2] = fmax(b[2], x + r);
+	b[3] = fmax(b[3], y + r);
+}
+
+// The box o of flag f, its symbol and its name.
+static void flag_box(const struct flag *f, double o[4])
+{
+	memcpy(o, f->body, sizeof f->body);
+	for (int k = 0; k < f->nspan; k++) {
+		grow_box(o, f->span[k].b[0], f->span[k].b[1], 0);
+		grow_box(o, f->span[k].b[2], f->span[k].b[3], 0);
+	}
+}
+
 // The distance of (x, y) from box b, 0 inside it.
 static double box_dist(const double b[4], double x, double y)
 {
@@ -930,7 +957,7 @@ static double box_dist(const double b[4], double x, double y)
 }
 
 // The flag of the page shown nearest point p, within tol, into *at: the
-// span of its text there (0 its mark or its first span); -1 for none.
+// span of its text there (0 its symbol or its first span); -1 for none.
 // The nearest, not the first within tol: the numbers of a port's list
 // stand closer together than tol is wide when zoomed out.
 static long flag_at(struct schv *sv, struct vg_point p, double tol, int *at)
@@ -940,8 +967,9 @@ static long flag_at(struct schv *sv, struct vg_point p, double tol, int *at)
 
 	for (size_t i = 0; i < sv->nflags; i++) {
 		const struct flag *f = &sv->flags[i];
-		double d =
-			fmax(hypot(f->x - p.x, f->y - p.y) - (f->size / 4), 0);
+		double d = fmin(
+			box_dist(f->body, p.x, p.y),
+			fmax(hypot(f->x - p.x, f->y - p.y) - (f->size / 4), 0));
 
 		if (f->page != sv->now) {
 			continue;
@@ -1235,44 +1263,26 @@ static void item_free(struct vg *vg, struct vg_item *it)
 	free(o);
 }
 
-// A click on a flag: on a port's circle or name, the first other page
-// it lists, centered on its port there at the zoom as it was; on a
-// number of its list, that page (its own, or a bracket or a comma,
-// nothing); on a global's mark or name, its net selected.  Returns 0
-// if the click is on none.
-static int flag_click(struct schv *sv, double x, double y, double tol)
+// A click on port f, at the span at of its text: on its circle or name,
+// the first other page it lists, centered on its port there at the zoom
+// as it was; on a number of its list, that page (its own, or a bracket
+// or a comma, nothing).
+static void port_click(struct schv *sv, const struct flag *f, int at)
 {
-	int at = -1;
-	long i = flag_at(sv, (struct vg_point){ x, y }, tol, &at);
+	size_t p = sv->npages;
 
-	if (i >= 0) {
-		const struct flag *f = &sv->flags[i];
+	if (at == 0) {
+		p = first_other(sv, f);
+	} else if (isdigit((unsigned char)f->span[at].t[0])) {
+		int n = (int)strtol(f->span[at].t, NULL, DECIMAL);
 
-		if (!f->port) {
-			int n = vg_net(&sv->vg, f->net);
-
-			vg_select(&sv->vg, -1);
-			net_put(sv, n, wire_at(sv, n, f->x, f->y), -1, 0);
-			report(sv);
-		} else if (at == 0) {
-			size_t p = first_other(sv, f);
-
-			if (p < sv->npages) {
-				go_to(sv, p, f->net);
-			}
-		} else if (isdigit((unsigned char)f->span[at].t[0]) &&
-			   (int)strtol(f->span[at].t, NULL, DECIMAL) !=
-				   sv->numbers[sv->now]) {
-			size_t p = page_numbered(
-				sv, (int)strtol(f->span[at].t, NULL, DECIMAL));
-
-			if (p < sv->npages) {
-				go_to(sv, p, f->net);
-			}
+		if (n != sv->numbers[sv->now]) {
+			p = page_numbered(sv, n);
 		}
-		return 1;
 	}
-	return 0;
+	if (p < sv->npages) {
+		go_to(sv, p, f->net);
+	}
 }
 
 static int pick(const struct vg *vg, double x, double y, double tol);
@@ -1379,44 +1389,101 @@ static void report_item(struct schv *sv, size_t i)
 	       rec_text(sv->items[i].rec));
 }
 
-// A click: on a flag, as flag_click; on a part, the part (vgview's); on
-// a wire, a dot, a pin's end or a name of a net out of any part, within
-// 3 pixels, its net and its nearest wire selected and the part cleared;
-// else on a text of the source (a text statement, a field of the title
-// block), the text alone; on nothing, all cleared.
+// What is at a point: nothing, a port, a part, a net or a text of the
+// source.
+enum { AT_NONE, AT_PORT, AT_PART, AT_NET, AT_TEXT };
+
+// What is there: a port by its flag and the span of its text, a net by
+// its wire and segment (net_put), a text by its index.
+struct found {
+	long flag, wire, seg;
+	int span, net;
+	size_t text;
+};
+
+// The global or label on the page shown whose box, its symbol and its
+// name, holds (x, y); -1 for none.
+static long flag_round(const struct schv *sv, double x, double y)
+{
+	for (size_t i = 0; i < sv->nflags; i++) {
+		const struct flag *f = &sv->flags[i];
+		double b[4];
+
+		flag_box(f, b);
+		if (f->page == sv->now && !f->port && box_dist(b, x, y) <= 0) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// What a click at pixel (px, py) is on, within 3 pixels, into *o: a
+// flag, by its symbol or its name (a port, or the net of a global or a
+// label and the wire to it); a part (its number vgview's to find); a
+// wire, a dot, a pin's end or a name of a net, with its nearest wire; a
+// flag by the rest of its box; a text of the source.
+static int find_at(struct schv *sv, int px, int py, struct found *o)
+{
+	struct vg_point w = vg_point_at(&sv->vg, px, py);
+	double tol = 3 / sv->vg.zoom;
+
+	o->wire = o->seg = -1;
+	o->net = o->span = -1;
+	o->flag = flag_at(sv, w, tol, &o->span);
+	if (o->flag >= 0 && sv->flags[o->flag].port) {
+		return AT_PORT;
+	}
+	if (o->flag < 0) {
+		size_t h = hit_at(sv, w.x, w.y, tol);
+
+		if (pick(&sv->vg, w.x, w.y, tol) >= 0) {
+			return AT_PART;
+		}
+		if (h < sv->nhits) {
+			o->net = sv->hits[h].net;
+			o->wire = wire_at(sv, o->net, w.x, w.y);
+			o->seg = seg_at(sv, o->wire, w.x, w.y);
+			return AT_NET;
+		}
+		o->flag = flag_round(sv, w.x, w.y);
+	}
+	if (o->flag >= 0) {
+		const struct flag *f = &sv->flags[o->flag];
+
+		o->net = vg_net(&sv->vg, f->net);
+		o->wire = wire_at(sv, o->net, f->x, f->y);
+		return AT_NET;
+	}
+	o->text = item_at(sv, w.x, w.y, tol);
+	return o->text < sv->nitems ? AT_TEXT : AT_NONE;
+}
+
+// A click, on what find_at says: on a port, as port_click; on a part,
+// the part (vgview's); on a net, the net and its wire selected and the
+// part cleared; on a text of the source (a text statement, a field of
+// the title block), the text alone; on nothing, all cleared.
 static int click(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
+	struct found o;
 
-	struct vg_point w = vg_point_at(&sv->vg, px, py);
-	double x = w.x;
-	double y = w.y;
-	double tol = 3 / sv->vg.zoom;
-	size_t i = 0;
-
-	if (flag_click(sv, x, y, tol)) {
+	switch (find_at(sv, px, py, &o)) {
+	case AT_PORT:
+		port_click(sv, &sv->flags[o.flag], o.span);
 		return 1;
-	}
-	if (pick(&sv->vg, x, y, tol) >= 0) {
+	case AT_NET:
+		vg_select(vg, -1);
+		net_put(sv, o.net, o.wire, o.seg, 0);
+		break;
+	case AT_TEXT:
+		vg_select(vg, -1);
+		text_put(sv, o.text, 0);
+		break;
+	default:
 		return 0;
 	}
-	i = hit_at(sv, x, y, tol);
-	if (i < sv->nhits) {
-		long wire = wire_at(sv, sv->hits[i].net, x, y);
-
-		vg_select(&sv->vg, -1);
-		net_put(sv, sv->hits[i].net, wire, seg_at(sv, wire, x, y), 0);
-		report(sv);
-		return 1;
-	}
-	i = item_at(sv, x, y, tol);
-	if (i < sv->nitems) {
-		vg_select(&sv->vg, -1);
-		text_put(sv, i, 0);
-		report(sv);
-		return 1;
-	}
-	return 0;
+	report(sv);
+	return 1;
 }
 
 // A click with Ctrl or Shift: what a click there selects, a global's
@@ -1426,29 +1493,19 @@ static int click(struct vg *vg, int px, int py)
 static int toggle(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
+	struct found o;
 
-	struct vg_point w = vg_point_at(vg, px, py);
-	double tol = 3 / vg->zoom;
-	int at = -1;
-	long f = flag_at(sv, w, tol, &at);
-	size_t i;
-
-	if (f >= 0 && !sv->flags[f].port) {
-		int n = vg_net(vg, sv->flags[f].net);
-
-		net_put(sv, n, wire_at(sv, n, sv->flags[f].x, sv->flags[f].y),
-			-1, 1);
-	} else if (f >= 0) {
-		return 1;
-	} else if (pick(vg, w.x, w.y, tol) >= 0) {
+	switch (find_at(sv, px, py, &o)) {
+	case AT_PART:
 		return 0;
-	} else if ((i = hit_at(sv, w.x, w.y, tol)) < sv->nhits) {
-		long wire = wire_at(sv, sv->hits[i].net, w.x, w.y);
-
-		net_put(sv, sv->hits[i].net, wire, seg_at(sv, wire, w.x, w.y),
-			1);
-	} else if ((i = item_at(sv, w.x, w.y, tol)) < sv->nitems) {
-		text_put(sv, i, 1);
+	case AT_NET:
+		net_put(sv, o.net, o.wire, o.seg, 1);
+		break;
+	case AT_TEXT:
+		text_put(sv, o.text, 1);
+		break;
+	default:
+		break;
 	}
 	return 1;
 }
@@ -1468,15 +1525,31 @@ static int wire_in(const struct wire *wr, const double b[4], int cross)
 	return wr->n > 1 && !cross;
 }
 
-// A box b on the page shown, of no part: the nets of the wires in it
-// (a window: wholly inside; a crossing: touching), or with none the
-// texts of the source in it, into the selection, or with flip each in
-// or out, a net once.
+// Net n into the selection by its wire wire, or with flip in or out, if
+// not seen yet; whether it is a net.
+static int box_net(struct schv *sv, unsigned char *seen, int n, long wire,
+		   int flip)
+{
+	if (n < 0 || (size_t)n >= sv->vg.nnets) {
+		return 0;
+	}
+	if (!seen[n]) {
+		seen[n] = 1;
+		net_put(sv, n, wire, -1, flip);
+	}
+	return 1;
+}
+
+// A box b on the page shown, of no part: the nets of the wires and of
+// the globals and labels in it (a window: wholly inside; a crossing:
+// touching), a flag by its symbol, or by its name if it draws none; or
+// with none the texts of the source in it, into the selection, or with
+// flip each in or out, a net once.
 static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 {
 	struct schv *sv = vg->user;
 	unsigned char *seen = calloc(vg->nnets + 1, 1);
-	int wires = 0;
+	int nets = 0;
 
 	if (!seen) {
 		fail("out of memory", 0);
@@ -1484,17 +1557,34 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 	for (size_t i = 0; i < sv->nwires; i++) {
 		const struct wire *wr = &sv->wires[i];
 
-		if (wr->page != sv->now || wr->net < 0 ||
-		    (size_t)wr->net >= vg->nnets || seen[wr->net] ||
-		    !wire_in(wr, b, cross)) {
+		if (wr->page == sv->now && wire_in(wr, b, cross) &&
+		    box_net(sv, seen, wr->net, (long)i, flip)) {
+			nets = 1;
+		}
+	}
+	for (size_t i = 0; i < sv->nflags; i++) {
+		const struct flag *f = &sv->flags[i];
+		double o[4];
+		int n = -1;
+
+		if (f->page != sv->now || f->port) {
 			continue;
 		}
-		seen[wr->net] = 1;
-		wires = 1;
-		net_put(sv, wr->net, (long)i, -1, flip);
+		if (f->body[0] <= f->body[2]) {
+			memcpy(o, f->body, sizeof o);
+		} else {
+			flag_box(f, o);
+		}
+		if (!vg_box_in(o, b, cross)) {
+			continue;
+		}
+		n = vg_net(vg, f->net);
+		if (box_net(sv, seen, n, wire_at(sv, n, f->x, f->y), flip)) {
+			nets = 1;
+		}
 	}
 	free(seen);
-	for (size_t i = 0; !wires && i < sv->nitems; i++) {
+	for (size_t i = 0; !nets && i < sv->nitems; i++) {
 		if (sv->items[i].page == sv->now &&
 		    vg_box_in(sv->items[i].b, b, cross)) {
 			text_put(sv, i, flip);
@@ -1502,41 +1592,26 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 	}
 }
 
-// What a click at pixel (px, py) would select, said (a note's): on a
-// global's flag or a net, the net and its wire, as click says them; on
-// a part, 0 for vgview's; on a port, nothing.
+// What a click at pixel (px, py) would select, said (a note's): a net
+// and its wire or a text, as click says them; on a part, 0 for
+// vgview's; on a port, nothing.
 static int under(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
+	struct found o;
 
-	struct vg_point w = vg_point_at(vg, px, py);
-	double tol = 3 / vg->zoom;
-	int at = -1;
-	long f = flag_at(sv, w, tol, &at);
-	int net = -1;
-	long wire = -1;
-	long seg = -1;
-	size_t i;
-
-	if (f >= 0 && sv->flags[f].port) {
-		return 1;
-	}
-	if (f >= 0) {
-		net = vg_net(vg, sv->flags[f].net);
-		wire = wire_at(sv, net, sv->flags[f].x, sv->flags[f].y);
-	} else if (pick(vg, w.x, w.y, tol) >= 0) {
+	switch (find_at(sv, px, py, &o)) {
+	case AT_PART:
 		return 0;
-	} else if ((i = hit_at(sv, w.x, w.y, tol)) < sv->nhits) {
-		net = sv->hits[i].net;
-		wire = wire_at(sv, net, w.x, w.y);
-		seg = seg_at(sv, wire, w.x, w.y);
-	} else {
-		if ((i = item_at(sv, w.x, w.y, tol)) < sv->nitems) {
-			report_item(sv, i);
-		}
-		return 1;
+	case AT_NET:
+		report_net(sv, o.net, o.wire, o.seg);
+		break;
+	case AT_TEXT:
+		report_item(sv, o.text);
+		break;
+	default:
+		break;
 	}
-	report_net(sv, net, wire, seg);
 	return 1;
 }
 
@@ -1597,42 +1672,69 @@ struct page_reader {
 	size_t pg;
 	struct span sp[SPANS];
 	double size, w;
+	double body[4]; // Of what the net's bracket draws, its texts aside.
 	int nsp;
 	int net;
 	size_t first, first_wire;
 	char src[SRC_LEN]; // Of the source bracket open, "" none.
 };
 
-// A text record, a span of the flag that may follow; whether it is one.
-static int span_record(struct page_reader *pr, const char *line)
+// The box b of a text record, as the stroke font draws it, turned about
+// its point, and its capitals' height into *size; the text, or NULL for
+// no text record.
+static const char *text_box(const char *line, double b[4], double *size)
 {
 	const char *r = line;
-	struct span *sp = NULL;
-	double sz = NAN;
+	double a = NAN;
 	double x = NAN;
 	double y = NAN;
 	double w = NAN;
+	double c = NAN;
+	double s = NAN;
+	double u[4];
 	int al = 0;
 	int at = 0;
+
+	if (scan(&r, "text %lf %lf %d %lf %lf %n", size, &a, &al, &x, &y,
+		 &at) != 5 ||
+	    !at) {
+		return NULL;
+	}
+	*size = fabs(*size);
+	w = stroke_width(line + at, *size);
+	u[0] = -w * al / 2;
+	u[1] = -BELOW * *size;
+	u[2] = u[0] + w;
+	u[3] = ABOVE * *size;
+	c = cos(a * PI / 180);
+	s = sin(a * PI / 180);
+	empty_box(b);
+	for (int k = 0; k < 4; k++) {
+		double ux = u[k % 2 ? 2 : 0];
+		double uy = u[k / 2 ? 3 : 1];
+
+		grow_box(b, x + (ux * c) - (uy * s), y + (ux * s) + (uy * c),
+			 0);
+	}
+	return line + at;
+}
+
+// A text record, a span of the flag that may follow; whether it is one.
+static int span_record(struct page_reader *pr, const char *line)
+{
+	struct span *sp = &pr->sp[pr->nsp];
+	const char *t = NULL;
+	double b[4];
 	size_t n = 0;
 
-	if (scan(&r, "text %lf %*f %d %lf %lf %n", &sz, &al, &x, &y, &at) !=
-		    4 ||
-	    !at || pr->nsp >= SPANS) {
+	if (pr->nsp >= SPANS || !(t = text_box(line, b, &pr->size))) {
 		return 0;
 	}
-	sp = &pr->sp[pr->nsp];
 	// The text, cut at the room of a span.
-	n = stroke_bytes(line + at, strlen(line + at), sizeof sp->t - 1);
-	memcpy(sp->t, line + at, n);
+	n = stroke_bytes(t, strlen(t), sizeof sp->t - 1);
+	memcpy(sp->t, t, n);
 	sp->t[n] = 0;
-	w = stroke_width(sp->t, sz);
-	x -= w * al / 2;
-	sp->b[0] = x;
-	sp->b[1] = y - (BELOW * sz);
-	sp->b[2] = x + w;
-	sp->b[3] = y + (ABOVE * sz);
-	pr->size = sz;
+	memcpy(sp->b, b, sizeof sp->b);
 	pr->nsp++;
 	return 1;
 }
@@ -1674,7 +1776,8 @@ static void about_record(struct schv *sv, const char *line)
 	free(s);
 }
 
-// A flag record: flag NET X Y KIND, its spans the text records before.
+// A flag record: flag NET X Y KIND, its spans the text records before,
+// its symbol what else its bracket draws.
 static void flag_record(struct schv *sv, const char *line,
 			const struct page_reader *pr)
 {
@@ -1685,7 +1788,11 @@ static void flag_record(struct schv *sv, const char *line,
 	memset(&f, 0, sizeof f);
 	if (scan(&r, "flag %127s %lf %lf %15s", f.net, &f.x, &f.y, kind) >= 3) {
 		f.port = !strcmp(kind, "port");
-		f.size = pr->size;
+		f.size = pr->nsp ? pr->size : 0;
+		empty_box(f.body);
+		if (!f.port) {
+			memcpy(f.body, pr->body, sizeof f.body);
+		}
 		f.page = pr->pg;
 		f.nspan = pr->nsp;
 		memcpy(f.span, pr->sp, (size_t)pr->nsp * sizeof *pr->sp);
@@ -1818,6 +1925,45 @@ static void pin_end(struct schv *sv, const struct page_reader *pr, double x,
 	}
 }
 
+// What a line, poly or disk record draws into the box of the net's
+// bracket.
+static void body_record(struct page_reader *pr, const char *line)
+{
+	const char *p = strchr(line, ' ');
+	char *end = NULL;
+	double v[3] = { 0, 0, 0 };
+	double hw = 0;
+
+	if (!p) {
+		return;
+	}
+	if (starts(line, "disk ")) {
+		if (scan(&p, "%lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
+			grow_box(pr->body, v[0], v[1], v[2]);
+		}
+		return;
+	}
+	if (starts(line, "line ")) {
+		hw = strtod(p, &end) / 2;
+		p = end;
+	} else if (!starts(line, "poly ")) {
+		return;
+	}
+	for (;;) {
+		v[0] = strtod(p, &end);
+		if (end == p) {
+			return;
+		}
+		p = end;
+		v[1] = strtod(p, &end);
+		if (end == p) {
+			return;
+		}
+		p = end;
+		grow_box(pr->body, v[0], v[1], hw);
+	}
+}
+
 // A line of the page that is not a span.
 static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 {
@@ -1839,7 +1985,11 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 	pr->nsp = 0;
 	if (starts(line, "net") && (!line[3] || line[3] == ' ')) {
 		pr->net = line[3] ? vg_net_record(&sv->vg, line + 4) : -1;
+		empty_box(pr->body);
 		return;
+	}
+	if (pr->net >= 0) {
+		body_record(pr, line);
 	}
 	if (pr->net >= 0 && starts(line, "wire ")) {
 		join_record(sv, pr, line);
@@ -1870,57 +2020,26 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 	}
 }
 
-// Reads what a click finds on page pg of the text buf: the flags and
-// A text record in a source bracket: an item of the page, its box as
-// the stroke font draws it, turned about its point.
+// A text record in a source bracket: an item of the page.
 static void text_item(struct schv *sv, const struct page_reader *pr,
 		      const char *line)
 {
-	const char *r = line;
 	struct item *it = NULL;
-	double sz = NAN;
-	double a = NAN;
-	double x = NAN;
-	double y = NAN;
-	double w = NAN;
-	int al = 0;
-	int at = 0;
-	double c = 0;
-	double s = 0;
-	double u[4];
+	double size = NAN;
+	double b[4];
 
-	if (scan(&r, "text %lf %lf %d %lf %lf %n", &sz, &a, &al, &x, &y, &at) !=
-		    5 ||
-	    !at) {
+	if (!text_box(line, b, &size)) {
 		return;
 	}
-	w = stroke_width(line + at, fabs(sz));
-	u[0] = -w * al / 2;
-	u[1] = -BELOW * fabs(sz);
-	u[2] = u[0] + w;
-	u[3] = ABOVE * fabs(sz);
-	c = cos(a * PI / 180);
-	s = sin(a * PI / 180);
 	sv->items = grow(sv->items, (sv->nitems + 1) * sizeof *sv->items);
 	it = &sv->items[sv->nitems++];
 	it->page = pr->pg;
 	it->src = xstrdup(pr->src);
 	it->rec = xstrdup(line);
-	it->b[0] = it->b[1] = FAR;
-	it->b[2] = it->b[3] = -FAR;
-	for (int k = 0; k < 4; k++) {
-		double ux = u[k % 2 ? 2 : 0];
-		double uy = u[k / 2 ? 3 : 1];
-		double px = x + (ux * c) - (uy * s);
-		double py = y + (ux * s) + (uy * c);
-
-		it->b[0] = fmin(it->b[0], px);
-		it->b[1] = fmin(it->b[1], py);
-		it->b[2] = fmax(it->b[2], px);
-		it->b[3] = fmax(it->b[3], py);
-	}
+	memcpy(it->b, b, sizeof it->b);
 }
 
+// Reads what a click finds on page pg of the text buf: the flags and
 // their texts' spans (the text records just before a flag record are
 // its), and the wires, dots and pin ends of the nets, a pin by the wire
 // that meets it.
@@ -1931,6 +2050,7 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 	memset(&pr, 0, sizeof pr);
 	pr.pg = pg;
 	pr.net = -1;
+	empty_box(pr.body);
 	pr.first = sv->nhits;
 	pr.first_wire = sv->nwires;
 	for (const char *l = buf; l && l < buf + len;) {
