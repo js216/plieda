@@ -30,7 +30,7 @@
 // Y0 X1 Y1", K counted from 1.  A click on a
 // text of a source bracket (vec(5): a text statement, a field
 // of the title block) out of parts and nets selects it alone, yellow,
-// and prints "text FILE:LINE TEXT".  A click with Ctrl takes what a
+// and prints "text FILE:LINE TEXT".  A click with Ctrl or Shift takes what a
 // click there selects (a part, a net, a text) in or out of the
 // selection, the rest kept, and a box takes the parts it holds, or with
 // none the nets of the wires it holds, or with none the texts; a
@@ -145,7 +145,7 @@ static const char *const help[] = {
 	"click           select a part, print its name; on none, clear",
 	"left drag right select the parts wholly inside (labels aside)",
 	"left drag left  select the parts it touches (labels aside)",
-	"Shift click     add a part to the selection, or take it out",
+	"Shift click     add what a click selects, or take it out",
 	"Shift drag      add the parts of the box",
 	"click a field   of the part's box: copy its value (clipboard)",
 	"click a wire    select it and its net, print them (a name, a pin too)",
@@ -1345,10 +1345,10 @@ static int click(struct vg *vg, int px, int py)
 	return 0;
 }
 
-// A click with Ctrl: what a click there selects, a global's or a
-// label's net, a net, a text, in or out of the selection (a net by its
-// name, whichever wire), the rest kept; on a part, 0 for vgview's; on
-// a port or on nothing, nothing.
+// A click with Ctrl or Shift: what a click there selects, a global's
+// or a label's net, a net, a text, in or out of the selection (a net by
+// its name, whichever wire), the rest kept; on a part, 0 for vgview's;
+// on a port or on nothing, nothing.
 static int toggle(struct vg *vg, int px, int py)
 {
 	struct schv *sv = vg->user;
@@ -2288,6 +2288,7 @@ int main(int argc, char **argv)
 					    .page = page,
 					    .net_of = net_of,
 					    .toggle = toggle,
+					    .add_click = toggle,
 					    .box = box_items,
 					    .tell = tell,
 					    .item_free = item_free,
