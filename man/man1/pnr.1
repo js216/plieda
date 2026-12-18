@@ -264,7 +264,16 @@ runs
 on the board before and after it writes its lines, and prints each
 fault of the result as
 .IR pcbcheck (1)
-does, a fault the board already had marked (before pnr).
+does, a fault the board already had marked (before pnr), a fault of a
+track it laid followed by
+.PP
+.RS
+; laid by pnr from PART.PIN to PART.PIN, shaped by HINTS:LINE
+.RE
+.PP
+naming the pads its way starts and ends in (copper, its net's copper
+where it ends in none) and the hint that set its width, layer or via,
+if one did.
 A board with a fault before of a kind other than a part not placed, a
 net in pieces or a decoupling capacitor too far by copper from its pin,
 by the kind

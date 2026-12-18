@@ -71,6 +71,14 @@ struct pnr {
 	// is of, for a rip to take a way whole; and the ways laid.
 	size_t *tway, *vway;
 	size_t nway;
+	// Of each way, the pads it starts and ends in (part SIZE_MAX for
+	// none) and the hint line that shaped it (0 for none), for a fault
+	// of its copper to name them; the hint line of the connection being
+	// made; and of each track pnr laid, its line in the result.
+	struct pcb_end (*wpad)[2];
+	int *whint;
+	int hintnow;
+	int *tline;
 	// The groups of -g; with any, whether each part is in one, and
 	// whether each net has a pin of such a part (else NULL: all).
 	char **group;

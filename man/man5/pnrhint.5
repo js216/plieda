@@ -60,13 +60,15 @@ joins the pins of one net in that order, each to the next; the net's
 other pins are joined as without it.
 .TP
 .B layer
-runs the connection of the two pins on LAYER, a pad off it joined by a
-via.
+joins the two pins, of one net, to each other, the connection on
+LAYER, a pad off it joined by a via.
 .TP
 .B width
-lays the connection of the two pins W wide, but no narrower than
+joins the two pins, of one net, to each other, the connection W wide,
+but no narrower than
 .IR pcb (5)
-lets a track of its net be.
+lets a track of its net be, and a neck into a pad no narrower than it
+allows.
 .TP
 .B via
 gives the pad of PIN a via of its own beside it, joined to it by the
@@ -88,6 +90,9 @@ naming pins of two nets where one is meant, or malformed words is a
 fault.
 A statement about a part already placed, or a net already joined, does
 nothing; no other statement is passed over.
+A layer or width hint whose pins no track of
+.IR pnr (1)
+joins to each other is told on stderr by its line.
 A hint that keeps the only way of a connection shut is a fault of
 .IR pnr (1),
 named by its line.

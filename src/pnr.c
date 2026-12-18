@@ -1534,6 +1534,48 @@ static int was_failed(const size_t (*f)[2], size_t nf, const struct pnr_conn *c)
 	return 0;
 }
 
+// Tells each width or layer hint on a net pnr routes whose pins no way
+// pnr laid joins to each other: their connection was not made as one,
+// so the hint shaped nothing.
+static void tell_unmet(const struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+
+	for (size_t k = 0; k < p->nh; k++) {
+		const struct pnr_hint *h = &p->h[k];
+		struct pcb_end e[2];
+		int met = 0;
+
+		if ((h->kind != H_WIDTH && h->kind != H_LAYER) || h->npin < 2 ||
+		    !b->part[h->pin[0].part].placed ||
+		    !b->part[h->pin[1].part].placed ||
+		    (p->netin && !p->netin[h->pin[0].net])) {
+			continue;
+		}
+		for (int j = 0; j < 2; j++) {
+			e[j].part = h->pin[j].part;
+			e[j].pad = h->pin[j].pad;
+		}
+		for (size_t i = 0; i < b->ntrack - p->ntrack0 && !met; i++) {
+			const struct pcb_end *w = p->wpad[p->tway[i]];
+
+			for (int j = 0; j < 2 && !met; j++) {
+				met = w[0].part == e[j].part &&
+				      w[0].pad == e[j].pad &&
+				      w[1].part == e[1 - j].part &&
+				      w[1].pad == e[1 - j].pad;
+			}
+		}
+		if (!met) {
+			pnr_say("%s:%d: %s %s to %s: no track of pnr joins them "
+				"pad to pad, so the hint shapes nothing",
+				p->hints, h->line, h->w[0],
+				h->w[h->kind == H_WIDTH ? 1 : 2],
+				h->w[h->kind == H_WIDTH ? 2 : 3]);
+		}
+	}
+}
+
 // Routes the board: rounds of passes, each joining the copper anew and
 // making the connections; the connections that failed go first in the
 // next round, from the board's own copper again.  Whether every net is
@@ -1656,6 +1698,7 @@ static int route(struct pnr *p)
 		}
 		free((void *)now);
 	}
+	tell_unmet(p);
 	free((void *)failed);
 	free((void *)rips);
 	if (!done) {
@@ -2149,21 +2192,29 @@ static int by_net_name(const void *lhs, const void *rhs)
 // Writes the result into f: the source's bytes, a newline if it ends
 // without, then the part lines, then per net by name its vias and
 // tracks.
-static int write_result(const struct pnr *p, FILE *f)
+// Writes the result to f, the line of each track pnr laid into tline;
+// whether it could.
+static int write_result(const struct pnr *p, FILE *f, int *tline)
 {
 	const struct pcb *b = &p->b;
 	size_t nt = b->ntrack - p->ntrack0;
 	size_t nv = b->nvia - p->nvia0;
 	int(*o)[2] = NULL;
 	size_t no = 0;
+	int line = 0; // The lines written.
 
 	(void)fwrite(p->text, 1, p->len, f);
 	if (!p->nplaced && !p->nrefs && !nt && !nv) {
 		return !ferror(f);
 	}
+	for (size_t i = 0; i < p->len; i++) {
+		line += p->text[i] == '\n';
+	}
 	if (p->len && p->text[p->len - 1] != '\n') {
 		(void)fputc('\n', f);
+		line++;
 	}
+	line += (int)(p->nplaced + p->nrefs);
 	for (size_t i = 0; i < p->nplaced; i++) {
 		const struct pcb_part *q = &b->part[p->placed[i]];
 
@@ -2216,6 +2267,7 @@ static int write_result(const struct pnr *p, FILE *f)
 			const struct pcb_track *t =
 				&b->track_[p->ntrack0 + (size_t)o[i][1] - nv];
 
+			tline[(size_t)o[i][1] - nv] = line + (int)i + 1;
 			(void)fputs("track", f);
 			put_word(f, b->net[t->net].name);
 			(void)fprintf(f, " %s", pcb_layer_name(b, t->layer));
@@ -2513,6 +2565,47 @@ static char *dir_of(const char *path)
 // Prints the faults of the result the run answers for, those the
 // source had marked (before pnr), with name for the temporary file's;
 // returns how many.
+// Of a fault told at rest (":LINE: ..."), of a track pnr laid, the
+// connection its way made and the hint line that shaped it: words to
+// append to the fault, "" for none.
+static const char *way_said(const struct pnr *p, const char *rest)
+{
+	static char buf[1024];
+	char end[2][512];
+	const struct pcb *b = &p->b;
+	long line = strtol(rest + 1, NULL, 10);
+	size_t w = SIZE_MAX;
+	int n = 0;
+
+	for (size_t i = 0; p->tline && i < b->ntrack - p->ntrack0; i++) {
+		if (p->tline[i] == line) {
+			w = p->tway[i];
+		}
+	}
+	if (rest[0] != ':' || w == SIZE_MAX) {
+		return "";
+	}
+	for (int e = 0; e < 2; e++) {
+		const struct pcb_end *d = &p->wpad[w][e];
+
+		if (d->part == SIZE_MAX) {
+			(void)snprintf(end[e], sizeof end[e], "%s",
+				       e ? "its net's copper" : "copper");
+		} else {
+			(void)snprintf(end[e], sizeof end[e], "%s.%s",
+				       b->part[d->part].name,
+				       b->part[d->part].fp->pad[d->pad].name);
+		}
+	}
+	n = snprintf(buf, sizeof buf, "; laid by pnr from %s to %s", end[0],
+		     end[1]);
+	if (p->whint[w] && n > 0 && (size_t)n < sizeof buf) {
+		(void)snprintf(buf + n, sizeof buf - (size_t)n,
+			       ", shaped by %s:%d", p->hints, p->whint[w]);
+	}
+	return buf;
+}
+
 static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 		   const char *name, char **before, size_t nb)
 {
@@ -2530,7 +2623,8 @@ static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 			old = is_fault(before[k]) &&
 			      !strcmp(after_file(before[k], p->src), rest);
 		}
-		printf("%s%s%s\n", name, rest, old ? " (before pnr)" : "");
+		printf("%s%s%s%s\n", name, rest, old ? " (before pnr)" : "",
+		       way_said(p, rest));
 	}
 	return faults;
 }
@@ -2687,7 +2781,8 @@ int main(int argc, char **argv)
 		if (fd < 0 || !(f = fdopen(fd, "w"))) {
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
-		if (!write_result(&p, f) || fclose(f) != 0) {
+		p.tline = pcb_alloc((nt + 1) * sizeof *p.tline);
+		if (!write_result(&p, f, p.tline) || fclose(f) != 0) {
 			(void)unlink(tmp);
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
@@ -2724,6 +2819,9 @@ int main(int argc, char **argv)
 	pnr_end(&p);
 	free(p.tway);
 	free(p.vway);
+	free((void *)p.wpad);
+	free(p.whint);
+	free(p.tline);
 	free(tmp);
 	free(fail);
 	free(dir);

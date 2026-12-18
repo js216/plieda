@@ -990,12 +990,14 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 			 (double)h->line);
 	}
 	free(px);
-	// Chains, first hints and decoupling capacitors first.
+	// Chains, first hints and decoupling capacitors first; the pins
+	// of a width or layer hint joined to each other.
 	for (size_t i = 0; i < p->nh; i++) {
 		const struct pnr_hint *h = &p->h[i];
 
-		if ((h->kind != H_FIRST && h->kind != H_CHAIN) || !h->npin ||
-		    h->pin[0].net != n) {
+		if ((h->kind != H_FIRST && h->kind != H_CHAIN &&
+		     h->kind != H_WIDTH && h->kind != H_LAYER) ||
+		    !h->npin || h->pin[0].net != n) {
 			continue;
 		}
 		for (size_t k = 0; k + 1 < h->npin; k++) {
@@ -2988,6 +2990,21 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 	size_t i = 0;
 	size_t id = p->nway++;
 
+	p->wpad = pcb_grow((void *)p->wpad, id, sizeof *p->wpad);
+	p->whint = pcb_grow(p->whint, id, sizeof *p->whint);
+	p->whint[id] = p->hintnow;
+	for (int e = 0; e < 2; e++) {
+		size_t k = e ? w->n - 1 : 0;
+		size_t at = 0;
+
+		p->wpad[id][e].part = SIZE_MAX;
+		if (w->n && pcb_pad_at(&p->cu, n, w->layer[k], w->xy[2 * k],
+				       w->xy[(2 * k) + 1], &at)) {
+			p->wpad[id][e].part = p->cu.it[at].part;
+			p->wpad[id][e].pad = p->cu.it[at].pad;
+		}
+	}
+
 	while (i + 1 < w->n) {
 		size_t j = i;
 
@@ -3384,7 +3401,8 @@ static int plane_under(const struct pnr *p, size_t i, size_t r)
 	return pnr_plane_at(p, p->it[i].net, s.x, s.y) == r;
 }
 
-int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
+// Makes connection c (pnr_route); whether it did.
+static int route_conn(struct pnr *p, const struct pnr_conn *c, int nohints)
 {
 	size_t ra = pnr_find(p, p->piece[c->from]);
 	size_t rc = c->to != SIZE_MAX ? pnr_find(p, p->piece[c->to]) :
@@ -3421,6 +3439,35 @@ int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 		return 1;
 	}
 	return 0;
+}
+
+// The hint line that shapes connection c's way: its width or layer
+// hint's, else a via hint's of a pad of it; 0 for none.
+static int conn_hint(const struct pnr *p, const struct pnr_conn *c, int nohints)
+{
+	size_t k = SIZE_MAX;
+
+	if (nohints) {
+		return 0;
+	}
+	if (c->hintline) {
+		return c->hintline;
+	}
+	k = pnr_via_hint(p, c->from);
+	if (k == SIZE_MAX && c->to != SIZE_MAX) {
+		k = pnr_via_hint(p, c->to);
+	}
+	return k == SIZE_MAX ? 0 : p->h[k].line;
+}
+
+int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
+{
+	int ok = 0;
+
+	p->hintnow = conn_hint(p, c, nohints);
+	ok = route_conn(p, c, nohints);
+	p->hintnow = 0;
+	return ok;
 }
 
 // ---- Placing
