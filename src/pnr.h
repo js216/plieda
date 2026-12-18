@@ -126,6 +126,12 @@ struct pnr {
 	// While a part is placed, the box of each other placed part's
 	// courtyard and keep-outs (pnr_reach), else NULL.
 	double (*reach)[4];
+	// The parts of reach in each cell of a grid over the board: those
+	// of cell k from rlist[rstart[k]] to before rlist[rstart[k + 1]];
+	// a stamp of each part for a query, the last stamp, and the parts
+	// a query found.
+	size_t rw, rh, *rstart, *rlist, *rgot;
+	uint32_t *rstamp, rmark;
 };
 
 // pnr.c

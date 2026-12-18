@@ -34,6 +34,7 @@
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
 #define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
+#define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
@@ -315,6 +316,17 @@ void pnr_begin(struct pnr *p)
 	}
 }
 
+// The grid of reach, freed.
+static void reach_free(struct pnr *p)
+{
+	free(p->rstart);
+	free(p->rlist);
+	free(p->rgot);
+	free(p->rstamp);
+	p->rstart = p->rlist = p->rgot = NULL;
+	p->rstamp = NULL;
+}
+
 void pnr_end(struct pnr *p)
 {
 	pcb_cu_free(&p->cu);
@@ -347,6 +359,7 @@ void pnr_end(struct pnr *p)
 	free(p->dk);
 	p->dk = NULL;
 	p->ndk = 0;
+	reach_free(p);
 	p->it = NULL;
 	p->piece = NULL;
 	p->up = NULL;
@@ -3502,9 +3515,24 @@ static void reach_box(const struct pcb *b, const struct pcb_part *q,
 	}
 }
 
+// The cells of the grid of reach that box c meets, clamped to the grid,
+// into r: x0, y0, x1, y1.
+static void reach_cells(const struct pnr *p, const double c[4], size_t r[4])
+{
+	const double *bd = p->b.board;
+
+	for (int k = 0; k < 4; k++) {
+		double v = floor((c[k] - bd[k & 1]) / REACH_CELL);
+		size_t n = k & 1 ? p->rh : p->rw;
+
+		r[k] = v < 0 ? 0 : v >= (double)n ? n - 1 : (size_t)v;
+	}
+}
+
 void pnr_reach(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
+	size_t nc = 0;
 
 	free((void *)p->reach);
 	p->reach = pcb_alloc((b->npart + 1) * sizeof *p->reach);
@@ -3513,6 +3541,74 @@ void pnr_reach(struct pnr *p, size_t q)
 			reach_box(b, &b->part[o], p->reach[o]);
 		}
 	}
+	reach_free(p);
+	p->rw = (size_t)fmax((b->board[2] - b->board[0]) / REACH_CELL, 0) + 1;
+	p->rh = (size_t)fmax((b->board[3] - b->board[1]) / REACH_CELL, 0) + 1;
+	nc = p->rw * p->rh;
+	p->rstart = pcb_alloc((nc + 2) * sizeof *p->rstart);
+	// Counted into the cell after each, summed, then filled.
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t o = 0; o < b->npart; o++) {
+			size_t r[4];
+
+			if (o == q || !b->part[o].placed) {
+				continue;
+			}
+			reach_cells(p, p->reach[o], r);
+			for (size_t y = r[1]; y <= r[3]; y++) {
+				for (size_t x = r[0]; x <= r[2]; x++) {
+					size_t k = (y * p->rw) + x;
+
+					if (pass) {
+						p->rlist[p->rstart[k + 1]++] =
+							o;
+					} else {
+						p->rstart[k + 2]++;
+					}
+				}
+			}
+		}
+		if (!pass) {
+			for (size_t k = 2; k < nc + 2; k++) {
+				p->rstart[k] += p->rstart[k - 1];
+			}
+			p->rlist = pcb_alloc((p->rstart[nc + 1] + 1) *
+					     sizeof *p->rlist);
+		}
+	}
+	p->rgot = pcb_alloc((b->npart + 1) * sizeof *p->rgot);
+	p->rstamp = pcb_alloc((b->npart + 1) * sizeof *p->rstamp);
+	p->rmark = 0;
+}
+
+// The parts of reach whose cells box c meets, each once, into p->rgot;
+// their number returned.
+static size_t reach_near(struct pnr *p, const double c[4])
+{
+	size_t r[4];
+	size_t n = 0;
+
+	if (++p->rmark == 0) {
+		memset(p->rstamp, 0, p->b.npart * sizeof *p->rstamp);
+		p->rmark = 1;
+	}
+	reach_cells(p, c, r);
+	for (size_t y = r[1]; y <= r[3]; y++) {
+		for (size_t x = r[0]; x <= r[2]; x++) {
+			size_t k = (y * p->rw) + x;
+
+			for (size_t i = p->rstart[k]; i < p->rstart[k + 1];
+			     i++) {
+				size_t o = p->rlist[i];
+
+				if (p->rstamp[o] != p->rmark) {
+					p->rstamp[o] = p->rmark;
+					p->rgot[n++] = o;
+				}
+			}
+		}
+	}
+	return n;
 }
 
 int pnr_part_fits(struct pnr *p, size_t q)
@@ -3523,6 +3619,8 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	int ok = 1;
 	double cq[4];
 	double rq[4];
+	size_t np = b->npart;
+	const size_t *near = NULL;
 
 	pcb_court(pt, cq);
 	reach_box(b, pt, rq);
@@ -3534,7 +3632,17 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			return 0;
 		}
 	}
-	for (size_t o = 0; o < b->npart; o++) {
+	// Of reach, only the parts of the cells rq meets, grown by more
+	// than the 2e-6 below, can meet it.
+	if (p->reach && p->rstart) {
+		const double g[4] = { rq[0] - 1e-3, rq[1] - 1e-3, rq[2] + 1e-3,
+				      rq[3] + 1e-3 };
+
+		np = reach_near(p, g);
+		near = p->rgot;
+	}
+	for (size_t z = 0; z < np; z++) {
+		size_t o = near ? near[z] : z;
 		const struct pcb_part *r = &b->part[o];
 		double cr[4];
 
