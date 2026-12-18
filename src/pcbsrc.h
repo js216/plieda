@@ -383,7 +383,7 @@ struct pcb_spot {
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
 // The radius of the corners of pad s: of an rrect, a quarter of its
-// shorter side; else 0.
+// shorter side, at most 0.25 mm; else 0.
 double pcb_spot_corner(const struct pcb_spot *s);
 // Of a round or oval pad, the centers of its ends into xy and their
 // radius into r; returns 0 for another shape.
