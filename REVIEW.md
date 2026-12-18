@@ -295,7 +295,7 @@ Start the review only when the board's `make check` passes.
 
 910. Capacitors that require a specific dielectric, specify it in the value
      field, except for NP0 below 1nF, and any X7R or X5R. Tantalum shall be
-     specified with the voltage rating, e.g. "4.7μF-T35". Component temperature
+     specified with the voltage rating, e.g. "4.7uF-T35". Component temperature
      coefficient need not be recorded. [auto: schcheck]
 
 ### 10. Manufacturability
