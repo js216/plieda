@@ -115,6 +115,12 @@ centers in line.
 A via stands straight out of its pad along the pad's axis, else
 straight out along x or y another way.
 .IP \(bu 2
+A pad over a plane of its net, not joined to it, is joined to the
+plane by a via beside it, but where other copper of its net is nearer
+it than a via is wide or a hint joins it otherwise; where no via can
+join it to the plane, the pad is left open, as told, not joined by a
+track to the plane's far copper.
+.IP \(bu 2
 No net gets more copper than joins its pieces once: no track runs
 beside or on copper of its net, parallel and nearer than the narrower
 width, for longer than that width; no copper of a net comes nearer

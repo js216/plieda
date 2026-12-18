@@ -33,7 +33,6 @@
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
-#define VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
@@ -49,6 +48,13 @@ size_t pnr_find(const struct pnr *p, size_t i)
 		i = p->up[i];
 	}
 	return i;
+}
+
+// The root of the piece of piece k of pour r: its node's piece in the
+// copper as joined at the start of the pass, as an item's.
+static size_t pour_root(const struct pnr *p, size_t r, size_t k)
+{
+	return pnr_find(p, pcb_find(&p->cu, p->cu.pbase[r] + k));
 }
 
 static void bucket_add(struct pnr *p, size_t i)
@@ -578,6 +584,62 @@ static size_t pin_item(const struct pnr *p, const struct pnr_pin *k)
 	return p->cu.padbase[k->part] + k->pad;
 }
 
+size_t pnr_plane_at(const struct pnr *p, int n, double x, double y)
+{
+	for (size_t r = 0; r < p->b.npour; r++) {
+		const struct pcb_area *ar = &p->cu.pours[r];
+		long k = p->b.pour[r].plane && p->b.pour[r].net == n ?
+				 pg_piece_at(&ar->cut, x, y) :
+				 -1;
+
+		if (k >= 0 && ar->kept[k]) {
+			return pour_root(p, r, (size_t)k);
+		}
+	}
+	return SIZE_MAX;
+}
+
+int pnr_via_own(const struct pnr *p, size_t pad)
+{
+	const struct pcb_item *x = &p->it[pad];
+	size_t r = pnr_find(p, p->piece[pad]);
+	double at[2];
+
+	for (size_t v = 0; v < p->nit; v++) {
+		const struct pcb_item *y = &p->it[v];
+
+		if (y->kind != PCB_VIA || y->net != x->net ||
+		    pnr_find(p, p->piece[v]) != r ||
+		    pcb_gap(x, y, at) > PNR_VIA_OUT + p->b.via_dia) {
+			continue;
+		}
+		if (pcb_gap(x, y, at) <= PCB_TOUCH) {
+			return 1;
+		}
+		for (size_t t = 0; t < p->nit; t++) {
+			const struct pcb_item *z = &p->it[t];
+
+			if (z->kind == PCB_SEG && z->net == x->net &&
+			    pcb_gap(z, x, at) <= PCB_TOUCH &&
+			    pcb_gap(z, y, at) <= PCB_TOUCH) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+size_t pnr_via_hint(const struct pnr *p, size_t i)
+{
+	for (size_t k = 0; k < p->nh; k++) {
+		if (p->h[k].kind == H_VIA && p->h[k].npin &&
+		    pin_item(p, &p->h[k].pin[0]) == i) {
+			return k;
+		}
+	}
+	return SIZE_MAX;
+}
+
 static int by_conn(const void *lhs, const void *rhs)
 {
 	const struct pnr_conn *a = lhs;
@@ -593,18 +655,6 @@ static int by_conn(const void *lhs, const void *rhs)
 		return a->net - c->net;
 	}
 	return (a->from > c->from) - (a->from < c->from);
-}
-
-// The hint of kind on net n, of the first pin, or NULL.
-static const struct pnr_hint *hint_on(const struct pnr *p, int kind, int n)
-{
-	for (size_t i = 0; i < p->nh; i++) {
-		if (p->h[i].kind == kind && p->h[i].npin &&
-		    p->h[i].pin[0].net == n) {
-			return &p->h[i];
-		}
-	}
-	return NULL;
 }
 
 // The hint of kind naming pads a and c (either way), or NULL.
@@ -692,9 +742,27 @@ static int by_len(const void *lhs, const void *rhs)
 	return (a > c) - (a < c);
 }
 
-// The connections of net n: its pieces joined by a tree, a chain hint's
-// or the least over the distance between them, decoupling capacitors
-// to their pins and first hints first.
+// The index in pc (of np pieces) of the piece of the plane under pad
+// item i, np if none.
+static size_t plane_ix(const struct pnr *p, size_t i, const size_t *pc,
+		       size_t np)
+{
+	struct pcb_spot s = pcb_spot_of(&p->cu, i);
+	size_t r = pnr_plane_at(p, p->it[i].net, s.x, s.y);
+	size_t k = 0;
+
+	while (k < np && pc[k] != r) {
+		k++;
+	}
+	return k;
+}
+
+// The connections of net n: its pieces, its planes' too, joined by a
+// tree: via hints', first hints' and a chain hint's first, then
+// decoupling capacitors to their pins, then the least over the distance
+// between them, a pad over a plane a via's width from it.  A via hint's
+// pad not yet with its via goes to the plane under it, else the nearest
+// piece.
 static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 {
 	const struct pcb *b = &p->b;
@@ -703,7 +771,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 	size_t np = 0;
 	size_t *its = NULL;
 	size_t nits = 0;
-	const struct pnr_hint *ch = hint_on(p, H_CHAIN, n);
 
 	for (size_t j = 0; j < t->nend; j++) {
 		const struct pcb_end *e = &t->end[j];
@@ -723,6 +790,28 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 			pc[np++] = r;
 		}
 	}
+	for (size_t r = 0; r < b->npour; r++) {
+		const struct pcb_area *ar = &p->cu.pours[r];
+
+		for (size_t g = 0;
+		     b->pour[r].plane && b->pour[r].net == n && g < ar->cut.n;
+		     g++) {
+			size_t q = ar->cut.r[g].piece;
+			size_t k = 0;
+
+			if (!ar->kept[q]) {
+				continue;
+			}
+			q = pour_root(p, r, q);
+			while (k < np && pc[k] != q) {
+				k++;
+			}
+			if (k == np) {
+				pc = pcb_grow(pc, np, sizeof *pc);
+				pc[np++] = q;
+			}
+		}
+	}
 	if (np < 2) {
 		free(pc);
 		return;
@@ -740,7 +829,7 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		u[k] = k;
 	}
 #define PIECE_OF(i) (pnr_find(p, p->piece[(i)]))
-	size_t(*e)[3] = NULL; // Pairs: from item, to item, and.
+	size_t(*e)[2] = NULL; // Pairs: from item, to piece (in pc).
 	double *el = NULL;
 	size_t ne = 0;
 	struct pnr_decap {
@@ -760,9 +849,10 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		}
 	}
 	// Of each pair of pieces, the nearest pair of their items, the
-	// first a pad.
-	if (!ch) {
-		size_t *px = pcb_alloc((nits + 1) * sizeof *px);
+	// first a pad, or a pad and a plane under it.
+	size_t *px = pcb_alloc((nits + 1) * sizeof *px);
+
+	{
 		double *bd = pcb_alloc((np * np + 1) * sizeof *bd);
 		size_t *bi = pcb_alloc((np * np + 1) * sizeof *bi);
 		size_t *bj = pcb_alloc((np * np + 1) * sizeof *bj);
@@ -797,7 +887,19 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 				if (d < bd[k]) {
 					bd[k] = d;
 					bi[k] = its[i];
-					bj[k] = its[j];
+					bj[k] = px[j];
+				}
+			}
+			size_t y = plane_ix(p, its[i], pc, np);
+
+			if (y < np && y != px[i]) {
+				size_t k = px[i] < y ? (px[i] * np) + y :
+						       (y * np) + px[i];
+
+				if (b->via_dia < bd[k]) {
+					bd[k] = b->via_dia;
+					bi[k] = its[i];
+					bj[k] = y;
 				}
 			}
 		}
@@ -810,16 +912,73 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 					el = pcb_grow(el, ne, sizeof *el);
 					e[ne][0] = bi[k];
 					e[ne][1] = bj[k];
-					e[ne][2] = 0;
 					el[ne++] = bd[k];
 				}
 			}
 		}
-		free(px);
 		free(bd);
 		free(bi);
 		free(bj);
 	}
+	// Via hints' pads first: each without its via yet to the plane
+	// under it, else to the nearest other piece.
+	for (size_t i = 0; i < p->nh; i++) {
+		const struct pnr_hint *h = &p->h[i];
+		size_t a = 0;
+		size_t ia = 0;
+		size_t ic = np;
+
+		if (h->kind != H_VIA || !h->npin || h->pin[0].net != n ||
+		    !b->part[h->pin[0].part].placed) {
+			continue;
+		}
+		a = pin_item(p, &h->pin[0]);
+		while (ia < np && pc[ia] != PIECE_OF(a)) {
+			ia++;
+		}
+		if (ia == np || pnr_via_own(p, a)) {
+			continue;
+		}
+		ic = plane_ix(p, a, pc, np);
+		if (ic == ia) {
+			continue; // On the plane already.
+		}
+		if (ic == np) {
+			double best = HUGE_VAL;
+
+			for (size_t j = 0; j < nits; j++) {
+				double d = 0;
+
+				if (px[j] == np || px[j] == ia) {
+					continue;
+				}
+				d = item_dist(&p->it[a], &p->it[its[j]]);
+				if (d < best) {
+					best = d;
+					ic = px[j];
+				}
+			}
+		}
+		if (ic == np) {
+			continue;
+		}
+		size_t ra = ia;
+		size_t rc = ic;
+
+		while (u[ra] != ra) {
+			ra = u[ra];
+		}
+		while (u[rc] != rc) {
+			rc = u[rc];
+		}
+		if (ra == rc) {
+			continue;
+		}
+		u[ra] = rc;
+		add_conn(p, cs, nc, n, pc[ia], pc[ic], a, SIZE_MAX, 0,
+			 (double)h->line);
+	}
+	free(px);
 	// Chains, first hints and decoupling capacitors first.
 	for (size_t i = 0; i < p->nh; i++) {
 		const struct pnr_hint *h = &p->h[i];
@@ -857,7 +1016,7 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 					 item_dist(&p->it[a], &p->it[c]));
 		}
 	}
-	for (size_t k = 0; !ch && k < ndj; k++) {
+	for (size_t k = 0; k < ndj; k++) {
 		size_t ia = 0;
 		size_t ic = 0;
 
@@ -903,9 +1062,7 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		while (ia < np && pc[ia] != PIECE_OF(e[best][0])) {
 			ia++;
 		}
-		while (ic < np && pc[ic] != PIECE_OF(e[best][1])) {
-			ic++;
-		}
+		ic = e[best][1];
 		while (u[ia] != ia) {
 			ia = u[ia];
 		}
@@ -916,9 +1073,8 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 			continue;
 		}
 		u[ia] = ic;
-		add_conn(p, cs, nc, n, PIECE_OF(e[best][0]),
-			 PIECE_OF(e[best][1]), e[best][0], SIZE_MAX, 2,
-			 el[best]);
+		add_conn(p, cs, nc, n, PIECE_OF(e[best][0]), pc[e[best][1]],
+			 e[best][0], SIZE_MAX, 2, el[best]);
 	}
 	free(ord);
 #undef PIECE_OF
@@ -996,6 +1152,7 @@ struct lat {
 		int done;
 	} *rows;
 	size_t npours;
+	size_t nseed; // The stubs out of the source, of the last search.
 };
 
 static double cx(const struct lat *a, size_t i)
@@ -1237,8 +1394,7 @@ static int pour_in_target(const struct lat *a, size_t r)
 	for (size_t i = 0; i < ar->cut.n; i++) {
 		size_t piece = ar->cut.r[i].piece;
 
-		if (ar->kept[piece] &&
-		    pnr_find(p, p->cu.pbase[r] + piece) == a->target) {
+		if (ar->kept[piece] && pour_root(p, r, piece) == a->target) {
 			return 1;
 		}
 	}
@@ -1443,7 +1599,7 @@ static const struct prow *pour_row(struct lat *a, size_t i, size_t j)
 		const struct pg_ring *g = &s->r[r];
 
 		if (g->box[1] > yy || g->box[3] < yy || !ar->kept[g->piece] ||
-		    pnr_find(p, p->cu.pbase[o] + g->piece) != a->target) {
+		    pour_root(p, o, g->piece) != a->target) {
 			continue;
 		}
 		for (size_t e = 0; e < g->n; e++) {
@@ -2129,6 +2285,7 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 	long mx = a->ax;
 	long my = a->ay;
 
+	a->nseed = 0;
 	for (int d = 0; d < NDIR; d += 2) {
 		long len = stub_len(&s, d, a->w);
 
@@ -2155,7 +2312,7 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 				// A via of its own: the stub at the net's width
 				// runs on until the via fits at its end.
 				if (via_out && !t) {
-					l1 += (long)(VIA_OUT / UM);
+					l1 += (long)(PNR_VIA_OUT / UM);
 				}
 
 				wd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
@@ -2196,6 +2353,7 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 			a->how[k] =
 				(uint8_t)(HOW_STUB | d | (via_out ? 16 : 0));
 			push(h, a->g[k] + h_of(a, k % LC), k);
+			a->nseed++;
 		}
 	}
 }
@@ -2789,7 +2947,8 @@ static void lat_free(struct lat *a)
 	free_query(&a->qy);
 }
 
-// The nearest point of the target to (x, y), into t.
+// The nearest point of the target to (x, y), into t: (x, y) itself
+// over a plane of the target.
 static void nearest(const struct pnr *p, size_t target, int single, int n,
 		    double x, double y, double t[2])
 {
@@ -2797,6 +2956,9 @@ static void nearest(const struct pnr *p, size_t target, int single, int n,
 
 	t[0] = x;
 	t[1] = y;
+	if (!single && pnr_plane_at(p, n, x, y) == target) {
+		return;
+	}
 	for (size_t i = 0; i < p->nit; i++) {
 		const struct pcb_item *o = &p->it[i];
 		double at[2];
@@ -2818,17 +2980,13 @@ static void nearest(const struct pnr *p, size_t target, int single, int n,
 	}
 }
 
-// Whether a via hint gives pad item i a via of its own: 0 not, 1 out
-// of the pad any way, 2 + WAY out of it that way.
+// Whether a via hint gives pad item i a via of its own, not yet laid:
+// 0 not, 1 out of the pad any way, 2 + WAY out of it that way.
 static int via_hinted(const struct pnr *p, size_t i)
 {
-	for (size_t k = 0; k < p->nh; k++) {
-		if (p->h[k].kind == H_VIA && p->h[k].npin &&
-		    pin_item(p, &p->h[k].pin[0]) == i) {
-			return 2 + p->h[k].way;
-		}
-	}
-	return 0;
+	size_t k = pnr_via_hint(p, i);
+
+	return k == SIZE_MAX || pnr_via_own(p, i) ? 0 : 2 + p->h[k].way;
 }
 
 // Tries to join pad src to the target (a piece's root, or with single a
@@ -2841,6 +2999,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	struct pcb_spot s = pcb_spot_of(&p->cu, src);
 	double t[2];
 	int via_out = nohints ? 0 : via_hinted(p, src);
+	int seeded = 0;
 
 	nearest(p, target, single, c->net, s.x, s.y, t);
 	for (size_t gi = 0; gi < sizeof grow / sizeof grow[0]; gi++) {
@@ -2887,12 +3046,15 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		}
 		if (!a.npours) {
 			a.live = goals_live(&a, &s, via_out);
+			seeded |= a.nseed != 0;
 		}
 		for (int k = 0; k < TRIES && !ok; k++) {
 			struct way w = { NULL, NULL, NULL, 0, 0 };
 			int r = search(&a, src, via_out, &w);
 			double at[2];
 			int l = 0;
+
+			seeded |= a.nseed != 0;
 
 			if (r == 0) {
 				way_free(&w);
@@ -2956,6 +3118,9 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		    x1 >= b->board[2] && y1 >= b->board[3]) {
 			break;
 		}
+	}
+	if (via_out && !seeded) {
+		p->h[pnr_via_hint(p, src)].noroom = 1;
 	}
 	return 0;
 }
@@ -3063,6 +3228,14 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	return ok;
 }
 
+// Whether a plane of piece r lies under pad item i.
+static int plane_under(const struct pnr *p, size_t i, size_t r)
+{
+	struct pcb_spot s = pcb_spot_of(&p->cu, i);
+
+	return pnr_plane_at(p, p->it[i].net, s.x, s.y) == r;
+}
+
 int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 {
 	size_t ra = pnr_find(p, p->piece[c->from]);
@@ -3089,8 +3262,10 @@ int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 		p->up[rc] = ra;
 		return 1;
 	}
-	// Not into a pad of a via of its own, which the way would miss.
-	other = nohints || !via_hinted(p, c->from) ?
+	// Not into a pad of a via of its own, which the way would miss,
+	// nor of one over a plane of the target, a via's way to it.
+	other = (nohints || !via_hinted(p, c->from)) &&
+				!plane_under(p, c->from, rc) ?
 			pad_near(p, c->net, rc, ra) :
 			SIZE_MAX;
 	if (other != SIZE_MAX && try_join(p, c, other, ra, 0, nohints, rc)) {

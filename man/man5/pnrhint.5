@@ -56,7 +56,8 @@ makes the connection of the two pins, of one net, before the others,
 in the order of the lines.
 .TP
 .B chain
-joins the pins of one net in that order, each to the next.
+joins the pins of one net in that order, each to the next; the net's
+other pins are joined as without it.
 .TP
 .B layer
 runs the connection of the two pins on LAYER, a pad off it joined by a
@@ -69,7 +70,9 @@ lets a track of its net be.
 .TP
 .B via
 gives the pad of PIN a via of its own beside it, joined to it by the
-shortest track that fits, out of the pad that way if said.
+shortest track that fits, out of the pad that way if said, before the
+pad's other connections: into the plane of its net under the pad,
+where there is one, else on to the nearest copper of its net.
 .TP
 .B keepout
 keeps tracks and vias
@@ -88,6 +91,16 @@ nothing; no other statement is passed over.
 A hint that keeps the only way of a connection shut is a fault of
 .IR pnr (1),
 named by its line.
+So is a via hint whose pad
+.IR pnr (1)
+cannot give its via, named by its line with why: no room for
+the via beside the pad, or no way from it on to its net (and whether
+a plane of the net lies under the pad).
+A via hint whose pad gets no via because its part is not placed, its
+net is left as it is or has no pin in the groups of
+.BR \-g ,
+or the pad is joined to its net already, is told by its line too, not
+a fault.
 .SH EXAMPLES
 .nf
 near reg5.in.c reg5.reg.u.1 left 0.5

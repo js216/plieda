@@ -12,6 +12,8 @@
 #include "pcbsrc.h"
 #include <stdint.h>
 
+#define PNR_VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
+
 // The statements of the hints (pnrhint(5)).
 enum { H_NEAR, H_SKIP, H_FIRST, H_CHAIN, H_LAYER, H_WIDTH, H_VIA, H_KEEPOUT };
 
@@ -24,7 +26,8 @@ struct pnr_pin {
 
 // A hint: its kind and line, its words; and as resolved: its pins, the
 // part (near), a layer (-1 for all), numbers (near's gap, rot, way and
-// side; a width; a box), and whether it was used to keep a way shut.
+// side; a width; a box); of a via hint, whether a search out of its pad
+// found no room for the via, and whether pnr told of it.
 struct pnr_hint {
 	int kind, line;
 	char **w;
@@ -34,6 +37,7 @@ struct pnr_hint {
 	size_t part, thing;
 	int thing_pin, way, rot, bottom, layer;
 	double gap, width, box[4];
+	int noroom, told;
 };
 
 // A connection to make: of net, from piece a (its pad from) to piece c;
@@ -129,6 +133,14 @@ struct pnr_conn *pnr_conns(struct pnr *p, size_t *n);
 int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints);
 // Of a new track or via: the root of the piece of node i.
 size_t pnr_find(const struct pnr *p, size_t i);
+// The root of the piece of the plane of net n under (x, y), SIZE_MAX if
+// none.
+size_t pnr_plane_at(const struct pnr *p, int n, double x, double y);
+// Whether pad item i has a via of its own: a via of its net on it, or
+// joined to it by a track, as near as a via hint's.
+int pnr_via_own(const struct pnr *p, size_t i);
+// The via hint of pad item i, SIZE_MAX if none.
+size_t pnr_via_hint(const struct pnr *p, size_t i);
 // Whether the courtyard, pads and holes of part q, placed, clear what
 // stands (place).
 int pnr_part_fits(struct pnr *p, size_t q);

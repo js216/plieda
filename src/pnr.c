@@ -57,6 +57,19 @@ static const char *const HINT_WORDS[] = {
 	"near", "skip", "first", "chain", "layer", "width", "via", "keepout"
 };
 
+// Tells of hint line what it does not do, not a fault.
+static void hint_note(const struct pnr *p, int line, const char *fmt, ...)
+{
+	va_list ap;
+
+	(void)fflush(stdout);
+	(void)fprintf(stderr, "%s:%d: ", p->hints, line);
+	va_start(ap, fmt);
+	(void)vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	(void)fputc('\n', stderr);
+}
+
 static void hint_fault(struct pnr *p, int line, const char *fmt, ...)
 {
 	va_list ap;
@@ -1381,6 +1394,122 @@ static void blocker(const struct pnr *p, size_t a, size_t c, int n, char *buf,
 	}
 }
 
+// The root of the piece of the plane under pad item i, SIZE_MAX if
+// none.
+static size_t plane_of(const struct pnr *p, size_t i)
+{
+	struct pcb_spot s = pcb_spot_of(&p->cu, i);
+
+	return pnr_plane_at(p, p->it[i].net, s.x, s.y);
+}
+
+// Whether the piece of pad item i holds a pad of another pin of its
+// part, of another part, or a plane.
+static int pad_joined(const struct pnr *p, size_t i)
+{
+	const struct pcb_item *t = &p->it[i];
+	size_t r = pnr_find(p, p->piece[i]);
+
+	if (plane_of(p, i) == r) {
+		return 1;
+	}
+	for (size_t k = 0; k < p->nit; k++) {
+		const struct pcb_item *o = &p->it[k];
+
+		if (k != i && o->kind == PCB_PAD && o->net == t->net &&
+		    pnr_find(p, p->piece[k]) == r &&
+		    (o->part != t->part ||
+		     strcmp(p->b.part[o->part].fp->pad[o->pad].name,
+			    p->b.part[t->part].fp->pad[t->pad].name) != 0)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Marks in joined the via hints whose pads are joined to their nets
+// before routing.
+static void via_start(struct pnr *p, uint8_t *joined)
+{
+	pnr_begin(p);
+	for (size_t k = 0; k < p->nh; k++) {
+		const struct pnr_hint *h = &p->h[k];
+
+		joined[k] = h->kind == H_VIA && h->npin &&
+			    p->b.part[h->pin[0].part].placed &&
+			    pad_joined(p, p->cu.padbase[h->pin[0].part] +
+						  h->pin[0].pad);
+	}
+}
+
+// Tells of each via hint whose pad has no via of its own, by its line,
+// why: a fault where pnr was to lay it and could not.
+static void via_check(struct pnr *p, const uint8_t *joined)
+{
+	pnr_begin(p);
+	for (size_t k = 0; k < p->nh; k++) {
+		const struct pnr_hint *h = &p->h[k];
+		const struct pcb *b = &p->b;
+		size_t i = 0;
+		int n = 0;
+		int skip = 0;
+		char a[512];
+
+		if (h->kind != H_VIA || !h->npin || h->told) {
+			continue;
+		}
+		n = h->pin[0].net;
+		if (!b->part[h->pin[0].part].placed) {
+			hint_note(p, h->line, "via: %s: its part is not placed",
+				  h->w[1]);
+			continue;
+		}
+		i = p->cu.padbase[h->pin[0].part] + h->pin[0].pad;
+		if (pnr_via_own(p, i)) {
+			continue;
+		}
+		pin_name(p, i, a, sizeof a);
+		for (size_t j = 0; j < p->nh && !skip; j++) {
+			for (size_t m = 0;
+			     p->h[j].kind == H_SKIP && m < p->h[j].npin; m++) {
+				skip = p->h[j].pin[m].net == n ? p->h[j].line :
+								 skip;
+			}
+		}
+		if (skip) {
+			hint_note(p, h->line,
+				  "via: %s: no via, its net %s is left as it "
+				  "is (line %d)",
+				  a, b->net[n].name, skip);
+		} else if (p->netin && !p->netin[n]) {
+			hint_note(p, h->line,
+				  "via: %s: no via, its net %s has no pin "
+				  "in the groups",
+				  a, b->net[n].name);
+		} else if (joined[k]) {
+			hint_note(p, h->line,
+				  "via: %s: no via, it is joined to its "
+				  "net %s already",
+				  a, b->net[n].name);
+		} else if (h->noroom) {
+			hint_fault(
+				p, h->line,
+				"via: %s: no room for a via beside the pad%s%s "
+				"(%.1f mm past its stub at most)",
+				a, h->way >= 0 ? " to the " : "",
+				h->way >= 0 ? h->w[2] : "", PNR_VIA_OUT);
+		} else {
+			hint_fault(p, h->line,
+				   "via: %s: no way from a via beside it to "
+				   "the rest of %s%s",
+				   a, b->net[n].name,
+				   plane_of(p, i) == SIZE_MAX ?
+					   ", which has no plane under it" :
+					   "");
+		}
+	}
+}
+
 // Whether connection c is one of the failed (net, from).
 static int was_failed(const size_t (*f)[2], size_t nf, const struct pnr_conn *c)
 {
@@ -1556,7 +1685,11 @@ static int route(struct pnr *p)
 				}
 			}
 			pin_name(p, cs[i].from, a, sizeof a);
-			if (to != SIZE_MAX) {
+			if (cs[i].to == SIZE_MAX &&
+			    plane_of(p, cs[i].from) == pnr_find(p, cs[i].c)) {
+				(void)snprintf(c, sizeof c, "its plane");
+				to = SIZE_MAX;
+			} else if (to != SIZE_MAX) {
 				pin_name(p, to, c, sizeof c);
 			} else {
 				(void)snprintf(c, sizeof c, "its copper");
@@ -1580,14 +1713,18 @@ static int route(struct pnr *p)
 						     h->line ==
 							     cs[i].hintline) ||
 						    (h->kind == H_VIA &&
-						     h->npin &&
-						     h->pin[0].net ==
-							     cs[i].net)) {
+						     k == pnr_via_hint(
+								  p,
+								  cs[i].from))) {
 							pnr_say("%s:%d: %s keeps the only "
-								"way of %s to %s shut",
+								"way of %s to %s shut%s",
 								p->hints,
 								h->line,
-								h->w[0], a, c);
+								h->w[0], a, c,
+								h->noroom ?
+									": no room for a via beside the pad" :
+									"");
+							p->h[k].told = 1;
 						}
 					}
 					(void)saved;
@@ -2405,6 +2542,7 @@ int main(int argc, char **argv)
 	char **after = NULL;
 	size_t na = 0;
 	size_t nt = 0;
+	uint8_t *joined = NULL;
 
 	memset(&p, 0, sizeof p);
 	p.self = argv[0];
@@ -2514,9 +2652,13 @@ int main(int argc, char **argv)
 	p.ntrack0 = p.b.ntrack;
 	p.nvia0 = p.b.nvia;
 	place(&p);
+	joined = pcb_alloc(p.nh + 1);
+	via_start(&p, joined);
 	if (!route(&p)) {
 		p.failed = 1;
 	}
+	via_check(&p, joined);
+	free(joined);
 	if (!refs(&p)) {
 		p.failed = 1;
 	}
