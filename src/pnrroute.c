@@ -3216,12 +3216,15 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	for (size_t k = 0; ok && k < pt->fp->npad; k++) {
 		struct pcb_item x = pcb_pad_item(b, q, k);
 		double reach = p->cu.reach + 1;
-		const double c[4] = { x.box[0] - reach, x.box[1] - reach,
-				      x.box[2] + reach, x.box[3] + reach };
+		double c[4];
 		size_t n = 0;
 		double at[2];
 
 		pcb_item_box(&x);
+		c[0] = x.box[0] - reach;
+		c[1] = x.box[1] - reach;
+		c[2] = x.box[2] + reach;
+		c[3] = x.box[3] + reach;
 		if (!pt->overedge &&
 		    (x.rect ? pcb_edge_dist(b, 1, x.box, 0, NULL) :
 			      pcb_edge_dist(b, 0,
