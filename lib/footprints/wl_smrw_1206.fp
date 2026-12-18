@@ -1,6 +1,6 @@
-# wl_smrw_1206 -- Würth WL-SMRW 156120xS75300, a 1206 LED mounted on the
+# wl_smrw_1206 -- Wuerth WL-SMRW 156120xS75300, a 1206 LED mounted on the
 # back of the board, shining through a 2.1 mm unplated hole under its
-# dome; pin 1 the cathode, pin 2 the anode.  Würth's pads are 1.0 mm
+# dome; pin 1 the cathode, pin 2 the anode.  Wuerth's pads are 1.0 mm
 # long from 1.3 mm out; here 0.8 mm, so two LEDs 0.175 in apart, whose
 # cathodes face each other, keep 0.25 mm between their pads.  The
 # courtyard is the body, 3.2 by 1.6 mm: beside the header's shroud there
