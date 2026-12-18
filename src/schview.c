@@ -57,8 +57,8 @@
 // stdin.  The selection is kept in SHEET.vec.sel, or FILE (- none), as
 // vecgl.h says: "page N" of the page shown, then its lines.  The notes
 // (o) are kept in SHEET.vec.notes, or -n FILE (- none), at a point of
-// a page ("page N"); the pointer over one's marker lights the parts and
-// nets it was made on magenta.  With -p, the parts no part statement of
+// a page ("page N"); the pointer over one's marker lights the parts,
+// nets and texts it was made on magenta.  With -p, the parts no part statement of
 // the board places (board no aside) are drawn azure while u marks what
 // is untested, over its amber.
 
@@ -281,6 +281,11 @@ struct schv {
 	int px, py;
 	struct vg_file *open_file;
 	long badge_of;
+	// The texts of the page lit that the note of o under the pointer
+	// names (NULL none), of the page lit_page and that note's SEL.
+	struct vg_file *lit;
+	size_t lit_page;
+	char *lit_sel;
 	int shown;
 	// The board of -p (NULL none), whether it was read, and the names
 	// its part statements place, sorted.
@@ -653,6 +658,74 @@ static void draw_items(struct schv *sv)
 	}
 }
 
+static const char *rec_text(const char *r);
+
+// The texts lit dropped, to be made anew.
+static void lit_drop(struct schv *sv)
+{
+	if (sv->lit) {
+		vg_free(&sv->vg, sv->lit);
+		free(sv->lit);
+		sv->lit = NULL;
+	}
+	free(sv->lit_sel);
+	sv->lit_sel = NULL;
+}
+
+// The texts of the page shown that the note of o under the pointer
+// names (its text FILE:LINE TEXT lines), magenta as its parts and nets.
+static void draw_lit(struct schv *sv)
+{
+	const char *sel = vg_note_sel(&sv->vg);
+	FILE *out = NULL;
+	int any = 0;
+
+	if (sv->lit_sel && sel && !strcmp(sv->lit_sel, sel) &&
+	    sv->lit_page == sv->now) {
+		if (sv->lit) {
+			vg_draw(&sv->vg, sv->lit, all, open_color);
+		}
+		return;
+	}
+	lit_drop(sv);
+	if (!sel) {
+		return;
+	}
+	sv->lit_sel = xstrdup(sel);
+	sv->lit_page = sv->now;
+	out = tmpfile();
+	if (!out) {
+		fail("cannot make a temporary file", errno);
+	}
+	for (size_t i = 0; i < sv->nitems; i++) {
+		const struct item *t = &sv->items[i];
+		const char *text = rec_text(t->rec);
+		size_t size = strlen(t->src) + strlen(text) + 2;
+		char *name = NULL;
+
+		if (t->page != sv->now) {
+			continue;
+		}
+		name = malloc(size);
+		if (!name) {
+			fail("out of memory", 0);
+		}
+		(void)snprintf(name, size, "%s %s", t->src, text);
+		if (vg_note_says(&sv->vg, "text", name)) {
+			// An error of a write shows as the file is read back.
+			(void)fprintf(out, "%s\n", t->rec);
+			any = 1;
+		}
+		free(name);
+	}
+	if (!any) {
+		(void)fclose(out);
+		return;
+	}
+	sv->lit = drawn(sv, out);
+	vg_draw(&sv->vg, sv->lit, all, open_color);
+}
+
 static void draw(struct vg *vg)
 {
 	struct schv *sv = vg->user;
@@ -668,6 +741,7 @@ static void draw(struct vg *vg)
 		vg_draw(&sv->vg, sv->note_files[sv->now], all, note_color);
 	}
 	draw_items(sv);
+	draw_lit(sv);
 	open_badge(sv);
 }
 
@@ -1988,6 +2062,7 @@ static void load(struct schv *sv, FILE *in)
 	int paged = 0;
 
 	vg_items_clear(&sv->vg); // Of the wires and texts read before.
+	lit_drop(sv);
 	sv->npages = 0;
 	sv->nflags = 0;
 	sv->nhits = 0;

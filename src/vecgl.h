@@ -482,6 +482,12 @@ int vg_untested(const struct vg *vg, int part);
 // else the net in what it says of the selection: its select and add
 // lines, its net and add net lines.
 int vg_note_names(struct vg *vg, int part, int net);
+// What the note (o) under the pointer says of the selection, its SEL
+// (its lines joined by " ; ", after a first word); NULL for none.
+const char *vg_note_sel(const struct vg *vg);
+// Whether the note (o) under the pointer says of the selection a line
+// of word and name ("text", "FILE:LINE TEXT").
+int vg_note_says(const struct vg *vg, const char *word, const char *name);
 // Whether the part is selected.
 int vg_selected(const struct vg *vg, int part);
 // Selects the part alone, the viewer's items cleared; -1 clears the

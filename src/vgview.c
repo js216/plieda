@@ -1744,13 +1744,24 @@ static int sel_line(const char *sel, const char *word, const char *name)
 	return 0;
 }
 
+const char *vg_note_sel(const struct vg *vg)
+{
+	if (vg->note_hover >= 0 && (size_t)vg->note_hover < vg->nnotes) {
+		return vg->notes[vg->note_hover].sel;
+	}
+	return NULL;
+}
+
+int vg_note_says(const struct vg *vg, const char *word, const char *name)
+{
+	const char *sel = vg_note_sel(vg);
+
+	return sel && sel_line(sel, word, name);
+}
+
 int vg_note_names(struct vg *vg, int part, int net)
 {
-	const char *sel = NULL;
-
-	if (vg->note_hover >= 0 && (size_t)vg->note_hover < vg->nnotes) {
-		sel = vg->notes[vg->note_hover].sel;
-	}
+	const char *sel = vg_note_sel(vg);
 
 	if (!sel) {
 		return 0;
