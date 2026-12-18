@@ -60,7 +60,8 @@
 // outlines (outlines at first), each zone polygon edged either way by
 // its outline and short hatch marks inside it, as KiCad's; r shows the
 // side seen as the board is made (realistic, in the colors of KiCad's
-// 3D viewer), and again the layers, each view with its own layers shown
+// 3D viewer; its copper raised above the holes drawn whole over them,
+// the silkscreen still over it), and again the layers, each view with its own layers shown
 // and hidden and its own zones filled or outlined; Esc clears the part and the track
 // selected; l shows or hides the bar of the layers at the top left, whose keys do
 // as clicked and are named as the pointer passes; c, C, Space, ? and q
@@ -1247,8 +1248,26 @@ static int real_stencil(struct pcbv *pv, int seen)
 	return on;
 }
 
+// Whether layer i is raised over the holes: of a rank as seen above
+// that of every layer of holes shown, of which there is one.
+static int over_holes(const struct pcbv *pv, size_t i)
+{
+	int any = 0;
+
+	for (size_t j = 0; j < pv->nls; j++) {
+		if (pv->ls[j].key == 'd' && pv->ls[j].shown) {
+			if (rank_of(pv, i) <= rank_of(pv, j)) {
+				return 0;
+			}
+			any = 1;
+		}
+	}
+	return any;
+}
+
 // The layers shown of the side seen of a kind (copper: names, else key k) in
-// color c, where the stencil's bits are as in ref, of those of mask.
+// color c, where the stencil's bits are as in ref, of those of mask;
+// the copper raised over the holes aside (real_raised).
 static void real_layers(struct pcbv *pv, int seen, int k, const double c[3],
 			unsigned ref)
 {
@@ -1257,7 +1276,8 @@ static void real_layers(struct pcbv *pv, int seen, int k, const double c[3],
 	for (size_t i = 0; i < pv->nls; i++) {
 		struct layer z = pv->ls[i];
 
-		if (!z.shown || z.side != seen || (k ? z.key != k : !z.names)) {
+		if (!z.shown || z.side != seen || (k ? z.key != k : !z.names) ||
+		    (!k && over_holes(pv, i))) {
 			continue;
 		}
 		memcpy(z.rgba, c, sizeof c[0] * 3);
@@ -1265,6 +1285,41 @@ static void real_layers(struct pcbv *pv, int seen, int k, const double c[3],
 		draw_layer(pv, &z, 1);
 	}
 	pv->smask = 0;
+}
+
+// Layer i in color c where the opening bit of the stencil is as in
+// ref, holes or not.
+static void real_whole(struct pcbv *pv, size_t i, const double c[3],
+		       unsigned ref)
+{
+	struct layer z = pv->ls[i];
+
+	memcpy(z.rgba, c, sizeof c[0] * 3);
+	z.rgba[3] = 1;
+	pv->sref = ref;
+	pv->smask = REAL_OPEN;
+	draw_layer(pv, &z, 1);
+	pv->smask = 0;
+}
+
+// The copper shown of the side seen raised over the holes (over_holes),
+// from the lowest raised: as real_layers draws it, but whole, over the
+// holes and the copper under it; the silkscreen goes over it after.
+static void real_raised(struct pcbv *pv, int seen, const double copper[3])
+{
+	sort_layers(pv);
+	for (size_t o = 0; o < pv->nls; o++) {
+		size_t i = pv->order[o];
+		const struct layer *l = &pv->ls[i];
+
+		if (!l->shown || l->side != seen || !over_holes(pv, i)) {
+			continue;
+		}
+		if (l->names) {
+			real_whole(pv, i, copper, 0);
+			real_whole(pv, i, real_finish, REAL_OPEN);
+		}
+	}
 }
 
 // A color c over color u, KiCad's mask at 83%, as KiCad blends.
@@ -1750,6 +1805,7 @@ static void real_draw(struct pcbv *pv)
 	glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
 	real_layers(pv, seen, 0, copper, REAL_BOARD);
 	real_layers(pv, seen, 0, real_finish, REAL_BOARD | REAL_OPEN);
+	real_raised(pv, seen, copper);
 	real_layers(pv, seen, seen > 0 ? 's' : 'k', real_silk, REAL_BOARD);
 	glStencilMask(~0U);
 	glClear(GL_STENCIL_BUFFER_BIT);
