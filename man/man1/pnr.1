@@ -37,6 +37,12 @@ joins the pieces of each net that its copper does not join, then
 writes the source with its own lines after the last line, and judges
 the result with
 .IR pcbcheck (1).
+.PP
+A run places at most 8 parts: a board is laid out a section at a time,
+a group or part of one
+.RB ( \-g ,
+the rest placed), and a run that would place more does nothing and
+fails.
 .SS What it writes
 .I Pnr
 writes the bytes of

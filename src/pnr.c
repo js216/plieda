@@ -2740,6 +2740,21 @@ int main(int argc, char **argv)
 	if (p.failed) {
 		return EXIT_FAILURE;
 	}
+	// A run places a small section, not a whole block.
+	{
+		size_t n = 0;
+
+		for (size_t q = 0; q < p.b.npart; q++) {
+			n += (size_t)to_place(&p, q);
+		}
+		if (n > PNR_MOST_PLACED) {
+			pnr_say("%s: %zu parts to place, more than %d in one "
+				"run: place a section at a time (-g, or "
+				"place some by hand)",
+				p.src, n, PNR_MOST_PLACED);
+			return EXIT_FAILURE;
+		}
+	}
 	// The check before: faults pnr cannot mend stop it.
 	nb = check(&p, p.src, &before, &st);
 	{

@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #define PNR_VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
+#define PNR_MOST_PLACED 8 // The most parts one run places.
 
 // The statements of the hints (pnrhint(5)).
 enum { H_NEAR, H_SKIP, H_FIRST, H_CHAIN, H_LAYER, H_WIDTH, H_VIA, H_KEEPOUT };
