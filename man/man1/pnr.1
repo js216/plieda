@@ -121,6 +121,13 @@ centers in line.
 A via stands straight out of its pad along the pad's axis, else
 straight out along x or y another way.
 .IP \(bu 2
+No track runs over a plane of another net, but where every layer there
+is a plane or pour of another net; over a pour of another net a track
+runs only where a way off it is much longer.
+.IP \(bu 2
+No way is longer than three times the distance between its ends and
+10 mm more.
+.IP \(bu 2
 A pad over a plane of its net, not joined to it, is joined to the
 plane by a via beside it, but where other copper of its net is nearer
 it than a via is wide or a hint joins it otherwise; where no via can
@@ -256,12 +263,17 @@ could not make is a line
 .RS
 .nf
 pnr: NET: PART.PIN to PART.PIN: no way
+pnr: NET: PART.PIN to PART.PIN: no way within N mm
+pnr: NET: PART.PIN to PART.PIN: no way off the planes of other nets; one across them is in the result
 pnr: PART: no place
 pnr: PART (REF): no place for its designator
 .fi
 .RE
 .PP
-each with what stood in the way.
+each with what stood in the way; within N mm where no way is as short
+as the bound above, N being that bound.
+A connection whose only way crosses a plane of another net is not made,
+and that way is laid in the result written with .fail.
 A hint that keeps the only way shut is a fault: the connection is not
 made and the hint is named by its line.
 .I Pnr

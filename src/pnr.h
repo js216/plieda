@@ -87,6 +87,11 @@ struct pnr {
 	uint8_t *partin, *netin;
 	long budget; // Search steps left.
 	long steps; // Search steps taken.
+	// Of the last connection not made, the bound its way passed, mm, or
+	// 0 if none.
+	double within;
+	// Whether tracks may cross the planes of other nets.
+	int planes;
 	int failed;
 	// The copper as joined at the start of a pass, and what pnr laid
 	// since: items, the piece of each (a node of cu), and a union-find

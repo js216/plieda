@@ -1720,10 +1720,12 @@ static int route(struct pnr *p)
 			char c[512];
 			size_t to = cs[i].to;
 			int hinted = 0;
+			double within = 0;
 
 			if (pnr_route(p, &cs[i], 0)) {
 				continue;
 			}
+			within = p->within;
 			done = 0;
 			if (to == SIZE_MAX) {
 				double best = HUGE_VAL;
@@ -1793,16 +1795,35 @@ static int route(struct pnr *p)
 					continue;
 				}
 			}
+			// Across a plane of another net, laid in the result.
+			p->planes = 1;
+			if (pnr_route(p, &cs[i], 0)) {
+				p->planes = 0;
+				pnr_say("%s: %s to %s: no way off the planes of "
+					"other nets; one across them is in the "
+					"result",
+					p->b.net[cs[i].net].name, a, c);
+				continue;
+			}
+			p->planes = 0;
 			{
 				char why[1024];
+				char far[64];
 
 				why[0] = 0;
+				far[0] = 0;
 				if (to != SIZE_MAX) {
 					blocker(p, cs[i].from, to, cs[i].net,
 						why, sizeof why);
 				}
-				pnr_say("%s: %s to %s: no way%s",
-					p->b.net[cs[i].net].name, a, c, why);
+				if (within > 0) {
+					(void)snprintf(far, sizeof far,
+						       " within %.0f mm",
+						       within);
+				}
+				pnr_say("%s: %s to %s: no way%s%s",
+					p->b.net[cs[i].net].name, a, c, far,
+					why);
 			}
 		}
 		free(cs);
