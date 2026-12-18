@@ -27,7 +27,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { DECIMAL = 10, LAYER_LEN = 64, UNTESTED_LEN = 1024 };
+enum {
+	DECIMAL = 10,
+	LAYER_LEN = 64,
+	UNTESTED_LEN = 1024,
+	ARC = 8 // The chords of a round corner of a flash.
+};
+#define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 
 // The vectors under way: of the board b, into the directory dir, the file
@@ -352,6 +358,9 @@ static void v_flash(void *ctx, struct plot_flash f)
 	const double xy[8] = { x - (w / 2), y - (h / 2), x + (w / 2),
 			       y - (h / 2), x + (w / 2), y + (h / 2),
 			       x - (w / 2), y + (h / 2) };
+	// A round corner: ARC chords about the corner of the box less r.
+	double rc[2 * 4 * (ARC + 1)];
+	size_t n = 0;
 
 	if (!f.rect) {
 		const double c[2] = { x, y };
@@ -360,9 +369,28 @@ static void v_flash(void *ctx, struct plot_flash f)
 		(void)fprintf(v->out, "disk %.4f %.4f %.4f\n", x, y, w / 2);
 		return;
 	}
+	if (!(f.r > 0)) {
+		open_brackets(v, 0, xy, 4);
+		(void)fprintf(v->out, "poly");
+		points(v, xy, 4);
+		return;
+	}
+	for (int e = 0; e < 4; e++) {
+		double cx = x + ((e == 1 || e == 2) ? 1 : -1) * ((w / 2) - f.r);
+		double cy = y + (e < 2 ? -1 : 1) * ((h / 2) - f.r);
+
+		for (int i = 0; i <= ARC; i++) {
+			double a =
+				HALF_PI * ((double)(e + 2) + ((double)i / ARC));
+
+			rc[2 * n] = cx + (f.r * cos(a));
+			rc[(2 * n) + 1] = cy + (f.r * sin(a));
+			n++;
+		}
+	}
 	open_brackets(v, 0, xy, 4);
 	(void)fprintf(v->out, "poly");
-	points(v, xy, 4);
+	points(v, rc, n);
 }
 
 static void v_line(void *ctx, double w, const double *xy, size_t n)
@@ -460,8 +488,9 @@ static void holes(struct vec_out *v)
 			pcb_spot(b, p, k, &s);
 			if (s.layer < 0) {
 				v_part(v, p->name);
-				v_flash(v, (struct plot_flash){ 0, s.x, s.y,
-								s.drill, 0 });
+				v_flash(v,
+					(struct plot_flash){ 0, s.x, s.y,
+							     s.drill, 0, 0 });
 			}
 		}
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
@@ -470,14 +499,14 @@ static void holes(struct vec_out *v)
 
 			pcb_npth_at(p, k, &d);
 			v_part(v, p->name);
-			v_flash(v,
-				(struct plot_flash){ 0, d.x, d.y, 2 * d.r, 0 });
+			v_flash(v, (struct plot_flash){ 0, d.x, d.y, 2 * d.r, 0,
+							0 });
 		}
 	}
 	v_part(v, NULL);
 	for (size_t i = 0; i < b->nvia; i++) {
 		v_flash(v, (struct plot_flash){ 0, b->via[i].x, b->via[i].y,
-						b->via[i].drill, 0 });
+						b->via[i].drill, 0, 0 });
 	}
 	v_end(v);
 }

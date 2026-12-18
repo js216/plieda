@@ -87,8 +87,13 @@ static const struct pad_layer bottom_paste = { { "bottompaste", "Paste,Bot" },
 // a round line between the centers of its ends.
 static void pad(const struct plotter *pl, const struct pcb_spot *s, double g)
 {
-	struct plot_flash f = { s->shape != PAD_CIRCLE, s->x, s->y,
-				s->w + (2 * g), s->h + (2 * g) };
+	double c = pcb_spot_corner(s);
+	struct plot_flash f = { s->shape != PAD_CIRCLE,
+				s->x,
+				s->y,
+				s->w + (2 * g),
+				s->h + (2 * g),
+				c > 0 ? fmax(c + g, 0) : 0 };
 	double xy[4];
 	double r = 0;
 
@@ -104,7 +109,7 @@ static void pad(const struct plotter *pl, const struct pcb_spot *s, double g)
 static void via_disk(const struct plotter *pl, const struct pcb_via *v,
 		     double d)
 {
-	struct plot_flash f = { 0, v->x, v->y, d, 0 };
+	struct plot_flash f = { 0, v->x, v->y, d, 0, 0 };
 
 	pl->p->flash(pl->ctx, f);
 }
@@ -364,7 +369,7 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 					    (fmin(s.w, s.h) / 2) + g) {
 					struct plot_flash f = {
 						0, s.x, s.y, s.drill + (2 * hg),
-						0
+						0, 0
 					};
 
 					pl->p->flash(pl->ctx, f);
@@ -395,7 +400,7 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 			if (in_plane(t, c, d.r + b->viaholegap)) {
 				struct plot_flash f = {
 					0, d.x, d.y, 2 * (d.r + b->viaholegap),
-					0
+					0, 0
 				};
 
 				pl->p->flash(pl->ctx, f);
@@ -566,9 +571,28 @@ static void copper(const struct plotter *pl, int l)
 }
 
 // The corners of opening o into xy from n, its box or, round, the
-// polygon of END_PTS corners round each end; the new count.
+// polygon of END_PTS corners round each end, or of a box with round
+// corners a quarter of it round each corner; the new count.
 static size_t opening_pts(const struct pcb_item *o, double *xy, size_t n)
 {
+	if (o->rect && o->r > 0) {
+		double r = o->r / cos(PI / END_PTS);
+
+		for (int e = 0; e < 4; e++) {
+			for (int i = 0; i <= END_PTS / 4; i++) {
+				double a = 2 * PI *
+					   (i + ((2 + e) * END_PTS / 4)) /
+					   END_PTS;
+
+				xy[2 * n] =
+					(e % 3 ? o->bx : o->ax) + (r * cos(a));
+				xy[(2 * n) + 1] =
+					(e < 2 ? o->ay : o->by) + (r * sin(a));
+				n++;
+			}
+		}
+		return n;
+	}
 	if (o->rect) {
 		const double c[8] = { o->ax, o->ay, o->bx, o->ay,
 				      o->bx, o->by, o->ax, o->by };
@@ -712,7 +736,7 @@ static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 			pcb_npth_at(pt, k, &d);
 			p->part(pl->ctx, pt->name);
 			p->flash(pl->ctx, (struct plot_flash){ 0, d.x, d.y,
-							       2 * d.r, 0 });
+							       2 * d.r, 0, 0 });
 			p->part(pl->ctx, NULL);
 		}
 	}
@@ -857,13 +881,20 @@ static void silk(const struct plotter *pl, int bottom)
 
 			if (pcb_opening(b, at, bottom, o)) {
 				double g = 2 * b->silkgap;
-				struct plot_flash fl = { 1, (o[0] + o[2]) / 2,
+				struct plot_flash fl = { 1,
+							 (o[0] + o[2]) / 2,
 							 (o[1] + o[3]) / 2,
 							 o[2] - o[0] + g,
-							 o[3] - o[1] + g };
+							 o[3] - o[1] + g,
+							 0 };
 
 				pcb_spot(b, &b->part[q], k, &sp);
 				fl.rect = sp.shape != PAD_CIRCLE;
+				if (pcb_spot_corner(&sp) > 0) {
+					fl.r = fmax(pcb_spot_corner(&sp) +
+							    ((fl.w - sp.w) / 2),
+						    0);
+				}
 				if (sp.shape == PAD_OVAL) {
 					sp.x = fl.x;
 					sp.y = fl.y;
@@ -883,7 +914,7 @@ static void silk(const struct plotter *pl, int bottom)
 			p->flash(pl->ctx,
 				 (struct plot_flash){
 					 0, d.x, d.y,
-					 (2 * d.r) + (2 * b->silkgap), 0 });
+					 (2 * d.r) + (2 * b->silkgap), 0, 0 });
 		}
 	}
 	p->dark(pl->ctx, 1);

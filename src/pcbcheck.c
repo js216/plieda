@@ -614,8 +614,14 @@ static double depth_in(const struct pcb_item *t, double x, double y)
 	double at[2];
 
 	if (t->rect) {
-		return fmin(fmin(x - t->ax, t->bx - x),
-			    fmin(y - t->ay, t->by - y));
+		double dx = fmax(fmax(t->ax - x, x - t->bx), 0);
+		double dy = fmax(fmax(t->ay - y, y - t->by), 0);
+
+		if (dx > 0 || dy > 0) {
+			return t->r - hypot(dx, dy);
+		}
+		return t->r + fmin(fmin(x - t->ax, t->bx - x),
+				   fmin(y - t->ay, t->by - y));
 	}
 	return t->r - pcb_seg_dist(p, a, b, at);
 }
@@ -666,13 +672,10 @@ static void holes_and_edge(struct check *ck)
 	for (size_t i = 0; i < ck->cu.nit; i++) {
 		const struct pcb_item *x = &ck->cu.it[i];
 		double at[2];
-		double d =
-			x->rect ?
-				pcb_edge_dist(b, 1, x->box, 0, at) :
-				pcb_edge_dist(b, 0,
-					      (const double[4]){ x->ax, x->ay,
-								 x->bx, x->by },
-					      x->r, at);
+		double d = pcb_edge_dist(b, x->rect,
+					 (const double[4]){ x->ax, x->ay, x->bx,
+							    x->by },
+					 x->r, at);
 
 		if (x->kind == PCB_PAD && b->part[x->part].overedge) {
 			// Its part stands over the edge.
@@ -1123,13 +1126,7 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 		if (x.kind != PCB_PAD || !pcb_opening(b, e, s->bottom, o)) {
 			continue;
 		}
-		// The opening: the pad grown by the mask's growth, round
-		// about a round pad.
-		if (x.rect) {
-			memcpy(x.box, o, sizeof o);
-		} else {
-			x.r += (o[2] - o[0] - (x.box[2] - x.box[0])) / 2;
-		}
+		x = pcb_opening_item(b, &x);
 		g = pcb_gap(&ink, &x, at);
 		if (g < b->silkgap - SLACK) {
 			fault(ck, "silk", s->line, at[0], at[1],
@@ -1257,11 +1254,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 		if (x.kind != PCB_PAD || !pcb_opening(b, e, bottom, o)) {
 			continue;
 		}
-		if (x.rect) {
-			memcpy(x.box, o, sizeof o);
-		} else {
-			x.r += (o[2] - o[0] - (x.box[2] - x.box[0])) / 2;
-		}
+		x = pcb_opening_item(b, &x);
 		g = fill_gap(s, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, at);
 		if (g < b->silkgap - SLACK) {
 			fault(ck, "silk", b->part[q].line, at[0], at[1],
@@ -2697,7 +2690,11 @@ static void even_joins(const struct check *ck)
 // The area of pad a, in mm2.
 static double pad_area(const struct fp_pad *a)
 {
-	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 : a->w * a->h;
+	struct pcb_spot s = { 0, 0, a->w, a->h, 0, 0, a->shape };
+	double r = pcb_spot_corner(&s);
+
+	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 :
+					(a->w * a->h) - ((4 - M_PI) * r * r);
 }
 
 // Tells each part of hotvias (sch(5)) whose footprint has no hot pad,

@@ -44,14 +44,36 @@ enum {
 	NAME_LEN = 300 // Room for the name of a file.
 };
 
-// An aperture: its shape (0 a circle, 1 a rectangle) and size.
+// An aperture: its shape (0 a circle, 1 a rectangle), size and the
+// radius of its corners (0, square).
 struct ap {
 	int shape;
-	double w, h;
+	double w, h, r;
 };
 
+// KiCad's macro of a rectangle with round corners: $1 their radius, $2
+// to $9 the x and y of their centers, about the box.
+static const char round_rect[] =
+	"%AMRoundRect*\n"
+	"0 Rectangle with rounded corners*\n"
+	"0 $1 Rounding radius*\n"
+	"0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*\n"
+	"0 Add a 4 corners polygon primitive as pad body*\n"
+	"4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*\n"
+	"0 Add four circle primitives for the rounded corners*\n"
+	"1,1,$1+$1,$2,$3*\n"
+	"1,1,$1+$1,$4,$5*\n"
+	"1,1,$1+$1,$6,$7*\n"
+	"1,1,$1+$1,$8,$9*\n"
+	"0 Add four rect primitives between the rounded corners*\n"
+	"20,1,$1+$1,$2,$3,$4,$5,0*\n"
+	"20,1,$1+$1,$4,$5,$6,$7,0*\n"
+	"20,1,$1+$1,$6,$7,$8,$9,0*\n"
+	"20,1,$1+$1,$8,$9,$2,$3,0*%\n";
+
 // The Gerbers under way: of the board b, into the directory dir; the
-// apertures of the file out, and whether object attributes are set.
+// apertures of the file out, whether it has the macro round_rect, and
+// whether object attributes are set.
 struct gerber_out {
 	const struct pcb *b;
 	const char *dir;
@@ -59,7 +81,7 @@ struct gerber_out {
 	struct ap *aps;
 	size_t naps;
 	FILE *out;
-	int attrs;
+	int rounds, attrs;
 };
 
 // The drill sizes of a board.
@@ -147,6 +169,7 @@ static void g_begin(void *ctx, struct plot_file f)
 	free(g->aps);
 	g->aps = NULL;
 	g->naps = 0;
+	g->rounds = 0;
 	(void)fprintf(g->out,
 		      "%%TF.GenerationSoftware,PliEDA,pcbgerber,"
 		      "%s*%%\n",
@@ -177,14 +200,28 @@ static void aperture(struct gerber_out *g, struct ap a)
 	for (i = 0; g->aps && i < g->naps; i++) {
 		if (g->aps[i].shape == a.shape &&
 		    fabs(g->aps[i].w - a.w) < SAME &&
-		    fabs(g->aps[i].h - a.h) < SAME) {
+		    fabs(g->aps[i].h - a.h) < SAME &&
+		    fabs(g->aps[i].r - a.r) < SAME) {
 			break;
 		}
 	}
 	if (i == g->naps) {
+		double x = (a.w / 2) - a.r;
+		double y = (a.h / 2) - a.r;
+
 		g->aps = pcb_grow(g->aps, g->naps, sizeof *g->aps);
 		g->aps[g->naps++] = a;
-		if (a.shape) {
+		if (a.shape && a.r > 0 && !g->rounds) {
+			(void)fputs(round_rect, g->out);
+			g->rounds = 1;
+		}
+		if (a.shape && a.r > 0) {
+			(void)fprintf(g->out,
+				      "%%ADD%zuRoundRect,%.6fX%.6fX%.6fX%.6f"
+				      "X%.6fX%.6fX%.6fX%.6fX%.6f*%%\n",
+				      i + D_FIRST, a.r, -x, -y, x, -y, x, y, -x,
+				      y);
+		} else if (a.shape) {
 			(void)fprintf(g->out, "%%ADD%zuR,%.6fX%.6f*%%\n",
 				      i + D_FIRST, a.w, a.h);
 		} else {
@@ -226,7 +263,7 @@ static void g_net(void *ctx, const char *name)
 static void g_flash(void *ctx, struct plot_flash f)
 {
 	struct gerber_out *g = ctx;
-	struct ap a = { f.rect, f.w, f.rect ? f.h : 0 };
+	struct ap a = { f.rect, f.w, f.rect ? f.h : 0, f.rect ? f.r : 0 };
 
 	aperture(g, a);
 	(void)fprintf(g->out, "X%ldY%ldD03*\n", mm(f.x), mm(f.y));
@@ -236,7 +273,7 @@ static void g_flash(void *ctx, struct plot_flash f)
 static void g_line(void *ctx, double w, const double *xy, size_t n)
 {
 	struct gerber_out *g = ctx;
-	struct ap a = { 0, w > 0 ? w : OUTLINE_W, 0 };
+	struct ap a = { 0, w > 0 ? w : OUTLINE_W, 0, 0 };
 
 	aperture(g, a);
 	(void)fprintf(g->out, "X%ldY%ldD02*\n", mm(xy[0]), mm(xy[1]));
@@ -407,7 +444,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb";
 	struct pcb b;
-	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0 };
+	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0, 0 };
 	int i = 1;
 
 	memset(&b, 0, sizeof b);

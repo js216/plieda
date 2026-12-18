@@ -21,7 +21,8 @@
 enum { PCB_PAD, PCB_SEG, PCB_VIA }; // The kinds of pieces of copper.
 
 // A piece of copper: a segment from a to b (a point, for a round pad or
-// a via) grown by r, or with rect the box a-b; its box; on a layer (-1
+// a via) grown by r, or with rect the box a-b grown by r, its corners
+// round (r 0, square); its box; on a layer (-1
 // every layer); its net; the drill of a plated hole at its middle; the
 // line of its statement; and what it is: a pad (part and pad), a
 // segment of a track (track, and its end point seg), or a via.
@@ -165,7 +166,7 @@ int pcb_in_area(const struct pcb_item *x, const double *xy, size_t n);
 int pcb_way_in(const struct pcb_copper *cu, const struct pcb_rulearea *a,
 	       const struct pcb_item *x);
 // The mask opening of pad item x, of its shape (pcb_opening): the pad
-// grown by its mask on each side, a box or a round one.
+// grown by its mask on each side, a square box square, else round.
 struct pcb_item pcb_opening_item(const struct pcb *b, const struct pcb_item *x);
 
 // ---- Decoupling (pcb(5), Decoupling)

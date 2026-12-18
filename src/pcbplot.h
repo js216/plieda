@@ -17,10 +17,11 @@ struct plot_file {
 	const char *function;
 };
 
-// A flash of a circle (rect 0) or a rectangle w by h at (x, y).
+// A flash of a circle (rect 0) or a rectangle w by h at (x, y), its
+// corners rounded to radius r (0, square).
 struct plot_flash {
 	int rect;
-	double x, y, w, h;
+	double x, y, w, h, r;
 };
 
 // Where a pad of a copper layer is: its pin (REF.PIN) and its center.

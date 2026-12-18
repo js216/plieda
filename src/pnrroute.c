@@ -1024,13 +1024,14 @@ static int cells_of(const struct lat *a, double x0, double y0, double x1,
 	return r[0] <= r[2] && r[1] <= r[3];
 }
 
-// The distance from (x, y) to the copper of item o, negative inside a
-// round one.
+// The distance from (x, y) to the copper of item o, negative within
+// its r of its segment or box.
 static double pt_dist(const struct pcb_item *o, double x, double y)
 {
 	if (o->rect) {
-		return hypot(fmax(fmax(o->box[0] - x, x - o->box[2]), 0),
-			     fmax(fmax(o->box[1] - y, y - o->box[3]), 0));
+		return hypot(fmax(fmax(o->ax - x, x - o->bx), 0),
+			     fmax(fmax(o->ay - y, y - o->by), 0)) -
+		       o->r;
 	}
 	return pcb_seg_dist((const double[2]){ x, y },
 			    (const double[2]){ o->ax, o->ay },
@@ -3226,11 +3227,9 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		c[2] = x.box[2] + reach;
 		c[3] = x.box[3] + reach;
 		if (!pt->overedge &&
-		    (x.rect ? pcb_edge_dist(b, 1, x.box, 0, NULL) :
-			      pcb_edge_dist(b, 0,
-					    (const double[4]){ x.ax, x.ay, x.bx,
-							       x.by },
-					    x.r, NULL)) < b->edge) {
+		    pcb_edge_dist(b, x.rect,
+				  (const double[4]){ x.ax, x.ay, x.bx, x.by },
+				  x.r, NULL) < b->edge) {
 			ok = 0;
 			break;
 		}

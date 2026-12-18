@@ -73,7 +73,7 @@ static void net_copper(const struct pcb *b, int t, double g, struct pg_set *s)
 			continue;
 		}
 		pcb_spot(b, &b->part[e->part], e->pad, &sp);
-		if (g > 0 || sp.shape == PAD_CIRCLE || sp.shape == PAD_OVAL) {
+		if (g > 0 || sp.shape != PAD_RECT) {
 			pad_grown(s, &sp, g);
 		} else {
 			const double xy[8] = {
@@ -253,11 +253,16 @@ double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n)
 	return n >= 0 ? fmax(g, b->net[n].clearance) : g;
 }
 
-// Takes into s pad sp grown by g: a disk, a stadium or a box.
+// Takes into s pad sp grown by g (shrunk, g negative): a disk, a
+// stadium or a box, of an rrect its corners round.
 static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
 {
-	const double t[4] = { sp->x - (sp->w / 2), sp->y - (sp->h / 2),
-			      sp->x + (sp->w / 2), sp->y + (sp->h / 2) };
+	double c = pcb_spot_corner(sp);
+	double in = c - fmin(c + g, 0);
+	const double t[4] = { sp->x - (sp->w / 2) + in,
+			      sp->y - (sp->h / 2) + in,
+			      sp->x + (sp->w / 2) - in,
+			      sp->y + (sp->h / 2) - in };
 	double xy[4];
 	double ro = 0;
 
@@ -266,7 +271,7 @@ static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
 	} else if (pcb_spot_oval(sp, xy, &ro)) {
 		pg_stadium(s, xy, ro + g);
 	} else {
-		pg_box(s, t, g);
+		pg_box(s, t, fmax(c + g, 0));
 	}
 }
 

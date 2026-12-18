@@ -110,22 +110,23 @@ double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
 	const double c1[2] = { c->bx, c->by };
 
 	if (a->rect && c->rect) {
-		const double *p = a->box;
-		const double *q = c->box;
+		const double p[4] = { a->ax, a->ay, a->bx, a->by };
+		const double q[4] = { c->ax, c->ay, c->bx, c->by };
 		double dx = fmax(0, fmax(q[0] - p[2], p[0] - q[2]));
 		double dy = fmax(0, fmax(q[1] - p[3], p[1] - q[3]));
 
 		at[0] = (fmax(p[0], q[0]) + fmin(p[2], q[2])) / 2;
 		at[1] = (fmax(p[1], q[1]) + fmin(p[3], q[3])) / 2;
-		return hypot(dx, dy);
+		return fmax(hypot(dx, dy) - a->r - c->r, 0);
 	}
 	if (a->rect || c->rect) {
 		const struct pcb_item *r = a->rect ? a : c;
 		const struct pcb_item *s = a->rect ? c : a;
 		const double s0[2] = { s->ax, s->ay };
 		const double s1[2] = { s->bx, s->by };
+		const double k[4] = { r->ax, r->ay, r->bx, r->by };
 
-		return fmax(pcb_seg_box(s0, s1, r->box, at) - s->r, 0);
+		return fmax(pcb_seg_box(s0, s1, k, at) - s->r - r->r, 0);
 	}
 	return fmax(pcb_seg_seg(a0, a1, c0, c1, at) - a->r - c->r, 0);
 }
@@ -200,17 +201,10 @@ int pcb_in_poly(const double *xy, size_t n, double x, double y)
 
 void pcb_item_box(struct pcb_item *t)
 {
-	if (t->rect) {
-		t->box[0] = t->ax;
-		t->box[1] = t->ay;
-		t->box[2] = t->bx;
-		t->box[3] = t->by;
-	} else {
-		t->box[0] = fmin(t->ax, t->bx) - t->r;
-		t->box[1] = fmin(t->ay, t->by) - t->r;
-		t->box[2] = fmax(t->ax, t->bx) + t->r;
-		t->box[3] = fmax(t->ay, t->by) + t->r;
-	}
+	t->box[0] = fmin(t->ax, t->bx) - t->r;
+	t->box[1] = fmin(t->ay, t->by) - t->r;
+	t->box[2] = fmax(t->ax, t->bx) + t->r;
+	t->box[3] = fmax(t->ay, t->by) + t->r;
 }
 
 // Adds item t, its box set from its shape.
@@ -244,10 +238,11 @@ struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k)
 		t.by = xy[3];
 	} else {
 		t.rect = 1;
-		t.ax = s.x - (s.w / 2);
-		t.ay = s.y - (s.h / 2);
-		t.bx = s.x + (s.w / 2);
-		t.by = s.y + (s.h / 2);
+		t.r = pcb_spot_corner(&s);
+		t.ax = s.x - (s.w / 2) + t.r;
+		t.ay = s.y - (s.h / 2) + t.r;
+		t.bx = s.x + (s.w / 2) - t.r;
+		t.by = s.y + (s.h / 2) - t.r;
 	}
 	return t;
 }
@@ -372,18 +367,16 @@ int pcb_tied(const struct pcb *b, const struct pcb_item *a,
 // pad's narrow side, the track's width, the via's diameter).
 static int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
 {
-	double side = a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 2 * a.r;
+	double side = (a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 0) + (2 * a.r);
 	double in = fmin(side, 2 * c.r) / 4;
+	double k = a.rect ? fmax(in - a.r, 0) : 0;
 	double at[2];
 
-	if (a.rect) {
-		a.box[0] += in;
-		a.box[1] += in;
-		a.box[2] -= in;
-		a.box[3] -= in;
-	} else {
-		a.r -= in;
-	}
+	a.ax += k;
+	a.ay += k;
+	a.bx -= k;
+	a.by -= k;
+	a.r = fmax(a.r - in, 0);
 	c.r -= in;
 	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
 }
@@ -708,16 +701,22 @@ int pcb_in_area(const struct pcb_item *x, const double *xy, size_t n)
 {
 	const double a[2] = { x->ax, x->ay };
 	const double c[2] = { x->bx, x->by };
+	// A box comes in past touching: its sides PCB_TOUCH in.
+	double in = fmax(PCB_TOUCH - x->r, 0);
+	const double k[4] = { x->ax + in, x->ay + in, x->bx - in, x->by - in };
 
 	if (pcb_in_poly(xy, n, x->ax, x->ay) ||
 	    pcb_in_poly(xy, n, x->bx, x->by)) {
 		return 1;
 	}
 	for (size_t i = 0; i < n; i++) {
+		const double *e0 = &xy[2 * i];
+		const double *e1 = &xy[2 * ((i + 1) % n)];
 		double at[2];
 
-		if (pcb_seg_seg(a, c, &xy[2 * i], &xy[2 * ((i + 1) % n)], at) <
-		    x->r) {
+		if (x->rect ? pcb_seg_box(e0, e1, k, at) <=
+				      fmax(x->r - PCB_TOUCH, 0) :
+			      pcb_seg_seg(a, c, e0, e1, at) < x->r) {
 			return 1;
 		}
 	}
@@ -804,21 +803,19 @@ struct pcb_item pcb_opening_item(const struct pcb *b, const struct pcb_item *x)
 	struct pcb_item o = *x;
 	double m = b->part[x->part].fp->pad[x->pad].mask;
 
+	// A square box grows square, a round one round; what of m the
+	// radius cannot take shrinks the box.
+	double r = o.rect && !(o.r > 0) ? 0 : fmax(o.r + m, 0);
+	double k = m - (r - o.r);
+
 	if (o.rect) {
-		o.ax -= m;
-		o.ay -= m;
-		o.bx += m;
-		o.by += m;
-		o.box[0] = o.ax;
-		o.box[1] = o.ay;
-		o.box[2] = o.bx;
-		o.box[3] = o.by;
-	} else {
-		o.r += m;
-		for (int i = 0; i < 4; i++) {
-			o.box[i] += i < 2 ? -m : m;
-		}
+		o.ax -= k;
+		o.ay -= k;
+		o.bx += k;
+		o.by += k;
 	}
+	o.r = r;
+	pcb_item_box(&o);
 	return o;
 }
 

@@ -35,6 +35,7 @@ enum {
 	POUR_WORDS = 9 // and of a pour.
 };
 #define EPS 1e-9 // Lengths closer than this are one, in mm.
+#define RRECT_CORNER 0.25 // An rrect's corner radius, to its shorter side.
 
 void *pcb_alloc(size_t n)
 {
@@ -2577,6 +2578,11 @@ void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	if (p->hole) {
 		s->layer = -1;
 	}
+}
+
+double pcb_spot_corner(const struct pcb_spot *s)
+{
+	return s->shape == PAD_RRECT ? RRECT_CORNER * fmin(s->w, s->h) : 0;
 }
 
 int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r)
