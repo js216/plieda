@@ -170,6 +170,7 @@ bom:
 cpl:
 	mkdir -p out
 	$(P)/pcbcpl $(L) $(BOARD) > out/$(NAME)-cpl.csv
+# The layers; a part not placed is left out and fails it (pcbvec(1)).
 layers:
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec
