@@ -97,8 +97,10 @@ the files are the layers of a board
 in mm), each drawn on a page of its own, in the order given, but for
 the board's outline (layer Edge.Cuts), drawn on every page, and its
 holes (layer Drill), drawn on every copper page; neither has a page.
-Every page shows the same window (by default everything but a
-drawing, a file of layer Fab) at the same scale and place, seen
+Every page, a drawing's (a file of layer Fab) too, shows the same
+window (by default everything but the drawing's blocks for paper,
+the drawing's texts counted, what of it is drawn at the sheet's size
+at the scale it gets) at the same scale, turn and place, seen
 from the top, nothing mirrored: the largest
 whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
 the reduction that fits, rounded up to a tenth (1:1.7).
@@ -108,12 +110,22 @@ every page alike, when that gives a larger scale;
 turns it always and
 .B \-u
 never.
-A drawing's page, without
-.BR \-w ,
-shows a window of its own, all of the drawing, its texts counted, at
-the scale and turn that this window takes by the same rules.
-Text atop the room and of the template stays upright; the board's own
-turns with it.
+Text atop the room and of the template stays upright, and so does a
+drawing's; the board's own turns with it.
+A drawing's blocks for paper
+.RI ( vec (5))
+are laid on the paper of its page, not with the board, their capitals
+4 points high, kept as the file has them one under another, in the
+fewest columns side by side (their tops level, each column of blocks
+in order, of heights as even as may be) that a free spot of the paper
+holds; of such spots the topmost, then the leftmost.
+Free is inside the paper's margin (the room's narrowest), 8 points or
+more from the board's window, the caption and each record of the
+template but a frame (one round all the room), and between columns.
+If no spot holds them, vecps fails.
+What a drawing draws at the sheet's size about a point of the board
+(its dimensions' values and arrowheads) is scaled about that point so
+that its capitals are 6 points high.
 A layer is in KiCad's color of it, darkened to read on paper, or in the
 color given; the outline is black and the holes white.
 Atop the room stand the layer's name, the note of the view, turn and

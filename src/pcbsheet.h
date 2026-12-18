@@ -18,6 +18,9 @@
 // The band atop the room of a template of no $Scale, for vecps's caption.
 #define PCB_CAPTION_H 24.0
 #define PCB_SHEET_LW 0.5 // The lines of a template, in points.
+#define PCB_BLOCK_PT 4.0 // The capitals of a block for paper, in points,
+#define PCB_BLOCK_GAP 8.0 // and its least gap to the rest, and its columns'.
+#define PCB_DIM_PT 6.0 // The capitals of a dimension's value, in points.
 
 enum {
 	PCB_RATIO_LEN = 32, // Room for a scale written (2:1, 1:1.3),
@@ -65,9 +68,23 @@ const char *pcb_sheet_read(const char *path, struct pcb_sheet *s);
 void pcb_sheet_free(struct pcb_sheet *s);
 
 // Grows e (x0 y0 x1 y1) by the extent of a vec(5) file: of its drawing
-// records, each line by its half width and each disk by its radius;
-// with texts, its texts' strokes too.
+// records outside its blocks for paper, each line by its half width
+// and each disk by its radius; with texts, its texts' strokes too.
 void pcb_extent(FILE *f, double e[4], int texts);
+// The same, and of what is drawn at the sheet's size about a point of
+// the board (vec(5) paper H X Y): the point, and at enlargement grow
+// (if not 0) its records, their capitals PCB_DIM_PT high on the paper.
+void pcb_extent_at(FILE *f, double e[4], int texts, double grow);
+
+// The blocks for paper of a vec(5) file (its paper brackets): the box
+// of each, its texts counted, and the capital height of the first.
+struct pcb_blocks {
+	double (*box)[4];
+	size_t n;
+	double h;
+};
+void pcb_blocks_read(FILE *f, struct pcb_blocks *b);
+void pcb_blocks_free(struct pcb_blocks *b);
 
 // Fits window win (mm) to the room of s: the largest whole enlargement
 // whose window fits it, else the reduction that fits, rounded up to a
@@ -84,5 +101,33 @@ void pcb_sheet_fit(const struct pcb_sheet *s, const double win[4], int turn,
 char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 		      const struct pcb_fields *fl, size_t *n,
 		      char why[PCB_WHY_LEN]);
+
+// Fits window win (mm) grown by the extent of the drawing (NULL none)
+// as pcb_sheet_fit does, what of it is drawn at the sheet's size
+// counted at the enlargement it gets, the fit tried again until it
+// holds.
+void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
+			   FILE *drawing, int turn, struct pcb_fit *f);
+
+// Turns the text t of a text record (v: size, angle, align, x, y) of
+// a board fitted as f a half about the middle of its box if it would
+// not read upright on the paper otherwise.
+void pcb_upright(double v[5], int align, const char *t,
+		 const struct pcb_fit *f);
+
+// Lays blocks b of a drawing on the sheet s fitted as f, its records
+// filled rec (n of them), the rest of the drawing over board (mm, as f
+// lays it): their capitals PCB_BLOCK_PT high, kept as the file has
+// them, one under another, in the fewest columns side by side (their
+// tops level, of heights as even as may be, each column of blocks in
+// order) that a free spot of the paper holds, the topmost such spot,
+// then the leftmost; free is inside the paper's margin (the room's
+// narrowest), PCB_BLOCK_GAP from the board, the caption and each
+// record but a frame (one round all the room).  Block i's point p (mm)
+// goes to k p + at[i] on the paper (points), k PCB_BLOCK_PT / b->h.
+// Returns 0 if no spot holds them, else 1.
+int pcb_sheet_place(const struct pcb_sheet *s, const struct pcb_fit *f,
+		    char *const *rec, size_t n, const double board[4],
+		    const struct pcb_blocks *b, double (*at)[2]);
 
 #endif

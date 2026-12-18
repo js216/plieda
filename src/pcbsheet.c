@@ -11,18 +11,24 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-#define HALF_TURN 180.0 // In degrees.
+#define HALF_TURN 180.0 // In degrees, a half turn,
+#define QUARTER 90.0 // a quarter,
+#define THREE_QUARTERS 270.0 // three,
+#define FULL_TURN 360.0 // and a full turn.
 #define LETTER_W 792.0 // A letter page, landscape, in points,
 #define LETTER_H 612.0
 #define PAGE_EDGE 36.0 // and the margins of both its sides.
 #define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
 #define BAR_MM 10.0 // The scale bar, in mm, and its width, in points.
 #define BAR_LW 0.5
+#define NONE_YET 1e300 // Beyond any box.
 enum {
 	TEXT_FIELDS = 5, // The numbers of a text record.
 	NAME_LEN = 512, // Room for the value of a field,
 	NUM_LEN = 32, // a number written,
-	POINT_LEN = 64 // and a point.
+	POINT_LEN = 64, // and a point.
+	BLOCKS_FIRST = 16, // Room for blocks at first.
+	FIT_TRIES = 4 // The most fits of a window grown by its scale.
 };
 
 // Whether s starts with pre.
@@ -129,57 +135,158 @@ static void text_extent(const double v[TEXT_FIELDS], int align, const char *t,
 	}
 }
 
-void pcb_extent(FILE *f, double e[4], int texts)
+// Grows e by the extent of the record at buf (a line, its newline
+// kept or not): of a drawing record, each line by its half width and
+// each disk by its radius; with texts, of a text's strokes too.
+static void record_extent(char *buf, double e[4], int texts)
+{
+	char *s = buf + strlen("line ");
+	char *end = NULL;
+	const char *r = buf;
+	double v[3];
+	double h = 0;
+	int k = 0;
+	double tv[TEXT_FIELDS];
+	int align = 0;
+	int at = 0;
+
+	if (texts &&
+	    scan(&r, "text %lf %lf %d %lf %lf %n", &tv[0], &tv[1], &align,
+		 &tv[3], &tv[4], &at) == TEXT_FIELDS &&
+	    at > 0) {
+		buf[strcspn(buf, "\r\n")] = 0;
+		text_extent(tv, align, buf + at, e);
+		return;
+	}
+	r = buf;
+	if (scan(&r, "disk %lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
+		e[0] = fmin(e[0], v[0] - v[2]);
+		e[1] = fmin(e[1], v[1] - v[2]);
+		e[2] = fmax(e[2], v[0] + v[2]);
+		e[3] = fmax(e[3], v[1] + v[2]);
+		return;
+	}
+	if (!starts(buf, "line ") && !starts(buf, "poly ")) {
+		return;
+	}
+	if (buf[0] == 'l') {
+		h = strtod(s, &end) / 2;
+		s = end;
+	}
+	for (;; k++) {
+		double x = strtod(s, &end);
+
+		if (end == s) {
+			break;
+		}
+		e[k % 2] = fmin(e[k % 2], x - h);
+		e[(k % 2) + 2] = fmax(e[(k % 2) + 2], x + h);
+		s = end;
+	}
+}
+
+// Whether buf is a paper record: 0 not, 1 one that opens a block for
+// paper (its capital height into *h), 2 one that opens what is drawn
+// at the sheet's size about a point of the board (*h, and the point
+// into at), -1 one that closes either.
+static int paper_record(const char *buf, double *h, double at[2])
+{
+	const char *r = buf;
+	int n = 0;
+
+	if (!starts(buf, "paper") ||
+	    (buf[5] && buf[5] != ' ' && buf[5] != '\n' && buf[5] != '\r')) {
+		return 0;
+	}
+	n = scan(&r, "paper %lf %lf %lf", h, &at[0], &at[1]);
+	return n == 3 ? 2 : n == 1 ? 1 : -1;
+}
+
+void pcb_extent_at(FILE *f, double e[4], int texts, double grow)
 {
 	char *buf = NULL;
 	size_t cap = 0;
+	int in = 0;
+	double h = 0;
+	double at[2] = { 0, 0 };
 
 	while (get_line(&buf, &cap, f) > 0) {
-		char *s = buf + strlen("line ");
-		char *end = NULL;
-		const char *r = buf;
-		double v[3];
-		double h = 0;
-		int k = 0;
-		double tv[TEXT_FIELDS];
-		int align = 0;
-		int at = 0;
+		int p = paper_record(buf, &h, at);
 
-		if (texts &&
-		    scan(&r, "text %lf %lf %d %lf %lf %n", &tv[0], &tv[1],
-			 &align, &tv[3], &tv[4], &at) == TEXT_FIELDS &&
-		    at > 0) {
-			buf[strcspn(buf, "\r\n")] = 0;
-			text_extent(tv, align, buf + at, e);
-			continue;
-		}
-		r = buf;
-		if (scan(&r, "disk %lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
-			e[0] = fmin(e[0], v[0] - v[2]);
-			e[1] = fmin(e[1], v[1] - v[2]);
-			e[2] = fmax(e[2], v[0] + v[2]);
-			e[3] = fmax(e[3], v[1] + v[2]);
-			continue;
-		}
-		if (!starts(buf, "line ") && !starts(buf, "poly ")) {
-			continue;
-		}
-		if (buf[0] == 'l') {
-			h = strtod(s, &end) / 2;
-			s = end;
-		}
-		for (;; k++) {
-			double x = strtod(s, &end);
+		if (p == 2) {
+			const double pt[4] = { at[0], at[1], at[0], at[1] };
 
-			if (end == s) {
-				break;
+			for (int k = 0; k < 4; k++) {
+				e[k] = k < 2 ? fmin(e[k], pt[k]) :
+					       fmax(e[k], pt[k]);
 			}
-			e[k % 2] = fmin(e[k % 2], x - h);
-			e[(k % 2) + 2] = fmax(e[(k % 2) + 2], x + h);
-			s = end;
+		}
+		if (p) {
+			in = p;
+		} else if (!in) {
+			record_extent(buf, e, texts);
+		} else if (in == 2 && grow > 0 && h > 0) {
+			double b[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					-NONE_YET };
+			double k = PCB_DIM_PT / h / (PCB_MM_PT * grow);
+
+			record_extent(buf, b, texts);
+			for (int c = 0; b[2] >= b[0] && c < 4; c++) {
+				double v = at[c & 1] + (k * (b[c] - at[c & 1]));
+
+				e[c] = c < 2 ? fmin(e[c], v) : fmax(e[c], v);
+			}
+		}
+		in = in < 0 ? 0 : in;
+	}
+	free(buf);
+}
+
+void pcb_extent(FILE *f, double e[4], int texts)
+{
+	pcb_extent_at(f, e, texts, 0);
+}
+
+void pcb_blocks_read(FILE *f, struct pcb_blocks *b)
+{
+	char *buf = NULL;
+	size_t cap = 0;
+	size_t bcap = 0;
+	int in = 0;
+
+	memset(b, 0, sizeof *b);
+	while (get_line(&buf, &cap, f) > 0) {
+		double h = 0;
+		double at[2];
+		int p = paper_record(buf, &h, at);
+
+		if (p == 1) {
+			double none[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					   -NONE_YET };
+
+			if (!b->n) {
+				b->h = h;
+			}
+			if (b->n == bcap) {
+				bcap = bcap ? 2 * bcap : BLOCKS_FIRST;
+				b->box = xrealloc((void *)b->box,
+						  bcap * sizeof *b->box);
+			}
+			memcpy(b->box[b->n++], none, sizeof none);
+		}
+		if (p) {
+			in = p == 1;
+		} else if (in) {
+			record_extent(buf, b->box[b->n - 1], 1);
 		}
 	}
 	free(buf);
+}
+
+void pcb_blocks_free(struct pcb_blocks *b)
+{
+	free((void *)b->box);
+	memset(b, 0, sizeof *b);
 }
 
 // The enlargement at which w by h mm fits the room: the largest whole
@@ -438,4 +545,274 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 		}
 	}
 	return rec;
+}
+
+// Grows e to hold the box b.
+static void box_add(double e[4], const double b[4])
+{
+	e[0] = fmin(e[0], b[0]);
+	e[1] = fmin(e[1], b[1]);
+	e[2] = fmax(e[2], b[2]);
+	e[3] = fmax(e[3], b[3]);
+}
+
+// The point p of a board (mm) on the paper (points), as f lays it.
+static void fit_point(const struct pcb_fit *f, const double p[2], double q[2])
+{
+	double g = PCB_MM_PT * f->grow;
+	double dx = p[0] - ((f->win[0] + f->win[2]) / 2);
+	double dy = p[1] - ((f->win[1] + f->win[3]) / 2);
+
+	q[0] = ((f->drawn[0] + f->drawn[2]) / 2) + (g * (f->turned ? -dy : dx));
+	q[1] = ((f->drawn[1] + f->drawn[3]) / 2) + (g * (f->turned ? dx : dy));
+}
+
+// What blocks may not come near: boxes, grown by PCB_BLOCK_GAP.
+struct keep_off {
+	double (*box)[4];
+	size_t n, cap;
+};
+
+static void keep_off(struct keep_off *ko, const double b[4])
+{
+	if (!(b[2] >= b[0]) || !(b[3] >= b[1])) {
+		return;
+	}
+	if (ko->n == ko->cap) {
+		ko->cap = ko->cap ? 2 * ko->cap : BLOCKS_FIRST;
+		ko->box = xrealloc((void *)ko->box, ko->cap * sizeof *ko->box);
+	}
+	ko->box[ko->n][0] = b[0] - PCB_BLOCK_GAP;
+	ko->box[ko->n][1] = b[1] - PCB_BLOCK_GAP;
+	ko->box[ko->n][2] = b[2] + PCB_BLOCK_GAP;
+	ko->box[ko->n][3] = b[3] + PCB_BLOCK_GAP;
+	ko->n++;
+}
+
+// The boxes of the records of the sheet but a frame, of the caption,
+// and of the board, into ko.
+static void keep_offs(const struct pcb_sheet *s, const struct pcb_fit *f,
+		      char *const *rec, size_t n, const double board[4],
+		      struct keep_off *ko)
+{
+	const double *rm = s->room;
+	double e[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+
+	for (size_t i = 0; i < n; i++) {
+		char *r = xstrdup(rec[i]);
+		double b[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+
+		record_extent(r, b, 1);
+		free(r);
+		if (!(b[0] <= rm[0] && b[1] <= rm[1] && b[2] >= rm[2] &&
+		      b[3] >= rm[3])) {
+			keep_off(ko, b);
+		}
+	}
+	if (!s->own_scale) {
+		const double c[4] = { rm[0], rm[3] - PCB_CAPTION_H, rm[2],
+				      rm[3] };
+
+		keep_off(ko, c);
+	}
+	for (int c = 0; board[2] >= board[0] && c < 4; c++) {
+		const double p[2] = { board[(c & 1) ? 2 : 0],
+				      board[(c & 2) ? 3 : 1] };
+		double q[2];
+
+		fit_point(f, p, q);
+		e[0] = fmin(e[0], q[0]);
+		e[1] = fmin(e[1], q[1]);
+		e[2] = fmax(e[2], q[0]);
+		e[3] = fmax(e[3], q[1]);
+	}
+	keep_off(ko, e);
+}
+
+// The box of blocks i up to j of b, in mm.
+static void column_box(const struct pcb_blocks *b, size_t i, size_t j,
+		       double e[4])
+{
+	e[0] = e[1] = NONE_YET;
+	e[2] = e[3] = -NONE_YET;
+	for (size_t k = i; k < j; k++) {
+		box_add(e, b->box[k]);
+	}
+}
+
+// The columns of b of heights at most most (mm; a block higher alone),
+// the first block of each into first; their number.
+static size_t columns(const struct pcb_blocks *b, double most, size_t *first)
+{
+	size_t nc = 0;
+
+	for (size_t i = 0; i < b->n;) {
+		size_t j = i + 1;
+		double e[4];
+
+		for (; j < b->n; j++) {
+			column_box(b, i, j + 1, e);
+			if (e[3] - e[1] > most) {
+				break;
+			}
+		}
+		first[nc++] = i;
+		i = j;
+	}
+	return nc;
+}
+
+// Whether the box x0 y1 - w h lies in area and clear of ko.
+static int free_at(const struct keep_off *ko, const double area[4], double x,
+		   double y, double w, double h)
+{
+	if (x < area[0] || x + w > area[2] || y > area[3] || y - h < area[1]) {
+		return 0;
+	}
+	for (size_t i = 0; i < ko->n; i++) {
+		const double *o = ko->box[i];
+
+		if (x < o[2] && x + w > o[0] && y - h < o[3] && y > o[1]) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// The topmost, then leftmost, spot of area clear of ko for a box w by
+// h: its top left corner into xy; 0 if none.
+static int spot(const struct keep_off *ko, const double area[4], double w,
+		double h, double xy[2])
+{
+	int found = 0;
+
+	for (size_t i = 0; i <= ko->n; i++) {
+		double y = i < ko->n ? ko->box[i][1] : area[3];
+
+		for (size_t k = 0; k <= ko->n; k++) {
+			double x = k < ko->n ? ko->box[k][2] : area[0];
+
+			if ((!found || y > xy[1] ||
+			     (y == xy[1] && x < xy[0])) &&
+			    free_at(ko, area, x, y, w, h)) {
+				xy[0] = x;
+				xy[1] = y;
+				found = 1;
+			}
+		}
+	}
+	return found;
+}
+
+int pcb_sheet_place(const struct pcb_sheet *s, const struct pcb_fit *f,
+		    char *const *rec, size_t n, const double board[4],
+		    const struct pcb_blocks *b, double (*at)[2])
+{
+	struct keep_off ko = { NULL, 0, 0 };
+	double m =
+		fmin(fmin(s->room[0], s->room[1]),
+		     fmin(s->paper[0] - s->room[2], s->paper[1] - s->room[3]));
+	const double area[4] = { m, m, s->paper[0] - m, s->paper[1] - m };
+	double k = b->h > 0 ? PCB_BLOCK_PT / b->h : 1;
+	size_t *first = NULL;
+	size_t last = 0; // The columns of the layout tried last.
+	int placed = 0;
+
+	if (!b->n) {
+		return 1;
+	}
+	keep_offs(s, f, rec, n, board, &ko);
+	first = xmalloc((b->n + 1) * sizeof *first);
+	for (size_t want = 1; !placed && want <= b->n; want++) {
+		double most = NONE_YET;
+		double w = 0;
+		double h = 0;
+		double xy[2];
+		size_t nc = 0;
+
+		// The least height of a column that takes want columns.
+		for (size_t i = 0; i < b->n; i++) {
+			for (size_t j = i + 1; j <= b->n; j++) {
+				double e[4];
+
+				column_box(b, i, j, e);
+				if (e[3] - e[1] < most &&
+				    columns(b, e[3] - e[1], first) <= want) {
+					most = e[3] - e[1];
+				}
+			}
+		}
+		nc = columns(b, most, first);
+		if (nc == last) {
+			continue;
+		}
+		last = nc;
+		first[nc] = b->n;
+		for (size_t c = 0; c < nc; c++) {
+			double e[4];
+
+			column_box(b, first[c], first[c + 1], e);
+			w += (k * (e[2] - e[0])) + (c ? PCB_BLOCK_GAP : 0);
+			h = fmax(h, k * (e[3] - e[1]));
+		}
+		if (!spot(&ko, area, w, h, xy)) {
+			continue;
+		}
+		for (size_t c = 0; c < nc; c++) {
+			double e[4];
+
+			column_box(b, first[c], first[c + 1], e);
+			for (size_t i = first[c]; i < first[c + 1]; i++) {
+				at[i][0] = xy[0] - (k * e[0]);
+				at[i][1] = xy[1] - (k * e[3]);
+			}
+			xy[0] += (k * (e[2] - e[0])) + PCB_BLOCK_GAP;
+		}
+		placed = 1;
+	}
+	free(first);
+	free((void *)ko.box);
+	return placed;
+}
+
+void pcb_upright(double v[5], int align, const char *t, const struct pcb_fit *f)
+{
+	double a =
+		fmod(v[1] + (f->turned ? QUARTER : 0) + FULL_TURN, FULL_TURN);
+
+	if (a > QUARTER && a <= THREE_QUARTERS) {
+		double h = fabs(v[0]);
+		double cx = stroke_width(t, h) * (1 - align) / 2;
+		double cy = h / 2;
+		double r = v[1] * PI / HALF_TURN;
+
+		v[3] += 2 * ((cx * cos(r)) - (cy * sin(r)));
+		v[4] += 2 * ((cx * sin(r)) + (cy * cos(r)));
+		v[1] = fmod(v[1] + HALF_TURN, FULL_TURN);
+	}
+}
+
+void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
+			   FILE *drawing, int turn, struct pcb_fit *f)
+{
+	double w[4];
+
+	memcpy(w, win, sizeof w);
+	if (drawing) {
+		pcb_extent_at(drawing, w, 1, 0);
+	}
+	pcb_sheet_fit(s, w, turn, f);
+	for (int i = 0; drawing && i < FIT_TRIES; i++) {
+		struct pcb_fit g;
+
+		memcpy(w, win, sizeof w);
+		rewind(drawing);
+		pcb_extent_at(drawing, w, 1, f->grow);
+		pcb_sheet_fit(s, w, turn, &g);
+		if (g.grow == f->grow && g.turned == f->turned) {
+			*f = g;
+			break;
+		}
+		*f = g;
+	}
 }

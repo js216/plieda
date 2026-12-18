@@ -365,14 +365,18 @@ struct pcbv {
 	// its zones as outlines (outline).
 	int osolo, ooutline;
 	// The sheet (-S, NULL none): its template, the libraries of its
-	// logo (-L) and its fields (-f); the windows it is laid round, of
-	// the board and of the fabrication drawing; the sheet laid, and as
-	// what (sheet_make; 0 none).
+	// logo (-L) and its fields (-f); the window it is laid round, of
+	// the board and of the fabrication drawing but its blocks for
+	// paper; the sheet laid, and as what (sheet_make; 0 none); the
+	// text of the fabrication drawing as read (NULL none), its blocks
+	// laid on the sheet with it.
 	const char *sheet_path;
 	struct pcb_sheet sheet;
 	char **lib, **field;
 	size_t nlib, nfield;
-	double win[2][4];
+	double win[4];
+	char *fab_text;
+	size_t fab_len;
 	struct vg_file sheet_f;
 	int sheet_as;
 	int sheet_on[2]; // The sheet shown (w), in the layers' view and the realistic.
@@ -885,10 +889,11 @@ static void out_of_memory(void);
 
 // The sheet (-S): the template round the board as vecps -b prints its
 // page (pcbsheet.h), in board mm.  The window is of the layers of the
-// board as made (all but the courtyards and the fabrication drawing),
-// or if the board has a fabrication drawing, shown or not, of it
-// alone, its texts counted, as vecps's page of it.  Seen from below the sheet is laid
-// mirrored, its texts too, so the view's mirror shows it as printed.
+// board as made (all but the courtyards) and the fabrication drawing,
+// its texts counted, but its blocks for paper, shown or not, as
+// vecps's pages; those blocks are laid where vecps lays them on the
+// page of the drawing.  Seen from below the sheet is laid mirrored,
+// its texts too, so the view's mirror shows it as printed.
 
 // Khaki (#BBBB99), schview's color of the frame, on the layers' dark
 // ground; on the realistic view's light one, black, as the fabrication
@@ -897,14 +902,12 @@ static const double sheet_ink[4] = { 0xbb / 255.0, 0xbb / 255.0, 0x99 / 255.0,
 				     1 };
 static const double sheet_black[4] = { 0, 0, 0, 1 };
 
-// The windows of the sheet from the files: of the board (0) and of the
-// fabrication drawing (1; empty if none).
+// The window of the sheet from the files but the fabrication
+// drawing's (sheet_fit counts it).
 static void sheet_windows(struct pcbv *pv)
 {
-	for (int w = 0; w < 2; w++) {
-		pv->win[w][0] = pv->win[w][1] = NONE_YET;
-		pv->win[w][2] = pv->win[w][3] = -NONE_YET;
-	}
+	pv->win[0] = pv->win[1] = NONE_YET;
+	pv->win[2] = pv->win[3] = -NONE_YET;
 	for (size_t i = 0; pv->sheet_path && i < pv->nls; i++) {
 		int k = pv->ls[i].key;
 		FILE *f = NULL;
@@ -914,18 +917,13 @@ static void sheet_windows(struct pcbv *pv)
 		}
 		f = fopen(pv->paths[i], "r");
 		if (f) {
-			pcb_extent(f, pv->win[k == 'f'], k == 'f');
+			if (k != 'f') {
+				pcb_extent(f, pv->win, 0);
+			}
 			(void)fclose(f);
 		}
 	}
 	pv->sheet_as = 0;
-}
-
-// Which window the sheet is laid round, shown or not: the fabrication
-// drawing's (1) if the board has one, else the board's (0).
-static int sheet_which(const struct pcbv *pv)
-{
-	return pv->win[1][2] > pv->win[1][0];
 }
 
 // The point q of the sheet (points) on the board (mm), as fit lays it,
@@ -950,14 +948,24 @@ static void sheet_point(const struct pcb_fit *f, int flip, const double q[2],
 // vg.sheet_box; whether there is a sheet.
 static int sheet_fit(struct pcbv *pv, struct pcb_fit *f)
 {
-	const double *win = pv->win[sheet_which(pv)];
+	const double *win = pv->win;
 	double *b = pv->vg.sheet_box;
 
 	pv->vg.has_sheet = pv->sheet_path && win[2] > win[0];
 	if (!pv->vg.has_sheet) {
 		return 0;
 	}
-	pcb_sheet_fit(&pv->sheet, win, 0, f);
+	if (pv->fab_text) {
+		FILE *in = fmemopen(pv->fab_text, pv->fab_len, "r");
+
+		if (!in) {
+			out_of_memory();
+		}
+		pcb_sheet_fit_drawing(&pv->sheet, win, in, 0, f);
+		(void)fclose(in);
+	} else {
+		pcb_sheet_fit(&pv->sheet, win, 0, f);
+	}
 	b[0] = b[1] = NONE_YET;
 	b[2] = b[3] = -NONE_YET;
 	for (int c = 0; c < 4; c++) {
@@ -1031,8 +1039,219 @@ static void sheet_record(FILE *out, const struct pcb_fit *f, int flip,
 	}
 }
 
+// How a block for paper is laid on the board: its point p (mm) on the
+// paper (points) at k p + at, the paper on the board as f lays it,
+// mirrored if flip.
+struct block_lay {
+	const struct pcb_fit *f;
+	int flip;
+	double k;
+	const double *at;
+};
+
+// Writes the points of s (x y ...) of a block laid as bl to out.
+static void block_points(FILE *out, const struct block_lay *bl, const char *s)
+{
+	char *end = NULL;
+
+	for (;;) {
+		double q[2];
+		double p[2];
+
+		q[0] = strtod(s, &end);
+		if (end == s) {
+			break;
+		}
+		s = end;
+		q[1] = strtod(s, &end);
+		s = end;
+		q[0] = (bl->k * q[0]) + bl->at[0];
+		q[1] = (bl->k * q[1]) + bl->at[1];
+		sheet_point(bl->f, bl->flip, q, p);
+		(void)fprintf(out, " %.4f %.4f", p[0], p[1]);
+	}
+	(void)fputc('\n', out);
+}
+
+// Writes record r of a block for paper laid as bl to out.
+static void block_record(FILE *out, const struct block_lay *bl, const char *r)
+{
+	double k = bl->k / (PCB_MM_PT * bl->f->grow);
+	const char *s = r;
+	double v[SHEET_TEXT];
+	int align = 0;
+	int at = 0;
+
+	if (starts(r, "line ")) {
+		char *end = NULL;
+		double w = strtod(r + strlen("line "), &end);
+
+		(void)fprintf(out, "line %.4f", w * k);
+		block_points(out, bl, end);
+	} else if (starts(r, "poly ")) {
+		(void)fprintf(out, "poly");
+		block_points(out, bl, r + strlen("poly"));
+	} else if (scan(&s, "disk %lf %lf %lf", &v[0], &v[1], &v[2]) == 3) {
+		double q[2] = { (bl->k * v[0]) + bl->at[0],
+				(bl->k * v[1]) + bl->at[1] };
+		double p[2];
+
+		sheet_point(bl->f, bl->flip, q, p);
+		(void)fprintf(out, "disk %.4f %.4f %.4f\n", p[0], p[1],
+			      v[2] * k);
+	} else if ((s = r, scan(&s, "text %lf %lf %d %lf %lf %n", &v[0], &v[1],
+				&align, &v[3], &v[4], &at)) == SHEET_TEXT &&
+		   at > 0) {
+		double a = v[1] - (bl->f->turned ? QUARTER_TURN : 0);
+		double q[2] = { (bl->k * v[3]) + bl->at[0],
+				(bl->k * v[4]) + bl->at[1] };
+		double p[2];
+
+		sheet_point(bl->f, bl->flip, q, p);
+		(void)fprintf(out, "text %.4f %.4f %d %.4f %.4f %s\n",
+			      (bl->flip ? -v[0] : v[0]) * k, bl->flip ? -a : a,
+			      align, p[0], p[1], r + at);
+	} else {
+		(void)fprintf(out, "%s\n", r);
+	}
+}
+
+// Writes record r of the fabrication drawing to out, scaled by k about
+// the point about of the board, its text upright on the sheet fitted f.
+static void sized_record(FILE *out, const struct pcb_fit *f, double k,
+			 const double about[2], const char *r)
+{
+	const char *s = r;
+	double v[SHEET_TEXT];
+	int align = 0;
+	int at = 0;
+
+	if (scan(&s, "text %lf %lf %d %lf %lf %n", &v[0], &v[1], &align, &v[3],
+		 &v[4], &at) == SHEET_TEXT &&
+	    at > 0) {
+		v[0] *= k;
+		v[3] = about[0] + (k * (v[3] - about[0]));
+		v[4] = about[1] + (k * (v[4] - about[1]));
+		pcb_upright(v, align, r + at, f);
+		(void)fprintf(out, "text %.4f %.4f %d %.4f %.4f %s\n", v[0],
+			      v[1], align, v[3], v[4], r + at);
+	} else if (k != 1 && (starts(r, "line ") || starts(r, "poly "))) {
+		const char *p = r + strlen("line ");
+		char *end = NULL;
+
+		if (r[0] == 'l') {
+			(void)fprintf(out, "line %.4f", k * strtod(p, &end));
+			p = end;
+		} else {
+			(void)fprintf(out, "poly");
+		}
+		for (int c = 0;; c++) {
+			double x = strtod(p, &end);
+
+			if (end == p) {
+				break;
+			}
+			p = end;
+			(void)fprintf(out, " %.4f",
+				      about[c & 1] + (k * (x - about[c & 1])));
+		}
+		(void)fputc('\n', out);
+	} else {
+		(void)fprintf(out, "%s\n", r);
+	}
+}
+
+// Lays the blocks for paper of the fabrication drawing on the sheet
+// fitted f, its records filled rec (n of them), where vecps lays them
+// on the drawing's page, and its other texts upright on the sheet, as
+// vecps: the drawing loaded anew.
+static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
+		    size_t n)
+{
+	size_t li = 0;
+	struct pcb_blocks b;
+	double board[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	double(*at)[2] = NULL;
+	FILE *in = NULL;
+	FILE *out = NULL;
+	char *buf = NULL;
+	size_t len = 0;
+	char *line = NULL;
+	size_t cap = 0;
+	size_t blk = 0;
+	int on = 0; // In a block for paper (1), or of a sheet's size (2).
+	double about[2] = { 0, 0 };
+	double sized = 1;
+
+	while (li < pv->nls && pv->ls[li].key != 'f') {
+		li++;
+	}
+	if (li == pv->nls || !pv->fab_text) {
+		return;
+	}
+	in = fmemopen(pv->fab_text, pv->fab_len, "r");
+	if (!in) {
+		out_of_memory();
+	}
+	pcb_blocks_read(in, &b);
+	rewind(in);
+	pcb_extent_at(in, board, 1, f->grow);
+	rewind(in);
+	at = xmalloc((b.n ? b.n : 1) * sizeof *at);
+	if (!pcb_sheet_place(&pv->sheet, f, rec, n, board, &b, at)) {
+		(void)fprintf(stderr,
+			      "pcbview: %s: its notes find no room on the "
+			      "sheet\n",
+			      pv->paths[li]);
+		b.n = 0;
+	}
+	out = open_memstream(&buf, &len);
+	if (!out) {
+		out_of_memory();
+	}
+	while (get_line(&line, &cap, in) > 0) {
+		struct block_lay bl = { f, pv->vg.flip,
+					b.h > 0 ? PCB_BLOCK_PT / b.h : 1,
+					at[blk ? blk - 1 : 0] };
+		const char *r = line;
+
+		line[strcspn(line, "\n")] = 0;
+		if (starts(line, "paper")) {
+			double h = 0;
+			int k = scan(&r, "paper %lf %lf %lf", &h, &about[0],
+				     &about[1]);
+
+			on = k == 1 ? 1 : k == 3 && h > 0 ? 2 : 0;
+			blk += (size_t)(on == 1);
+			sized = on == 2 ?
+					PCB_DIM_PT / h / (PCB_MM_PT * f->grow) :
+					1;
+			(void)fprintf(out, "%s\n", line);
+		} else if (on == 1) {
+			block_record(out, &bl, line);
+		} else {
+			sized_record(out, f, on == 2 ? sized : 1, about, line);
+		}
+	}
+	free(line);
+	(void)fclose(in);
+	if (fclose(out) != 0) {
+		out_of_memory();
+	}
+	in = fmemopen(buf, len, "r");
+	if (!in) {
+		out_of_memory();
+	}
+	vg_free(&pv->vg, &pv->ls[li].f);
+	vg_load_stream(&pv->vg, &pv->ls[li].f, in, -1);
+	(void)fclose(in);
+	free(buf);
+	free((void *)at);
+	pcb_blocks_free(&b);
+}
+
 // The sheet as the view wants it, made anew if it wants it otherwise
-// (the side seen).
+// (the side seen), and the blocks of the fabrication drawing on it.
 static void sheet_make(struct pcbv *pv)
 {
 	struct pcb_fit f;
@@ -1058,7 +1277,7 @@ static void sheet_make(struct pcbv *pv)
 		pv->sheet_as = 0;
 		return;
 	}
-	as = 1 + (2 * sheet_which(pv)) + pv->vg.flip;
+	as = 1 + pv->vg.flip;
 	if (as == pv->sheet_as) {
 		return;
 	}
@@ -1079,6 +1298,9 @@ static void sheet_make(struct pcbv *pv)
 	(void)fprintf(out, "dark\n");
 	for (size_t i = 0; i < n; i++) {
 		sheet_record(out, &f, pv->vg.flip, rec[i]);
+	}
+	fab_lay(pv, &f, rec, n);
+	for (size_t i = 0; i < n; i++) {
 		free(rec[i]);
 	}
 	free((void *)rec);
@@ -3972,6 +4194,26 @@ static void load_items(struct pcbv *pv, struct layer *l, FILE *in)
 // names, and for silkscreen its items.
 static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 {
+	if (pv->ls[i].key == 'f' && pv->sheet_path) {
+		FILE *keep = NULL;
+		char *line = NULL;
+		size_t cap = 0;
+
+		free(pv->fab_text);
+		pv->fab_text = NULL;
+		keep = open_memstream(&pv->fab_text, &pv->fab_len);
+		if (!keep) {
+			out_of_memory();
+		}
+		while (get_line(&line, &cap, in) > 0) {
+			(void)fputs(line, keep);
+		}
+		free(line);
+		if (fclose(keep) != 0) {
+			out_of_memory();
+		}
+		rewind(in);
+	}
 	pv->vg.hair = pv->ls[i].key == 'e' || pv->ls[i].key == 'y';
 	pv->vg.unknown = 0;
 	vg_load_stream(&pv->vg, &pv->ls[i].f, in,
