@@ -53,11 +53,13 @@ leaves the nets of the pins as they are.
 .TP
 .B first
 makes the connection of the two pins, of one net, before the others,
-in the order of the lines.
+in the order of the lines; the rest of the net is joined as without it.
 .TP
 .B chain
 joins the pins of one net in that order, each to the next; the net's
 other pins are joined as without it.
+A chained net takes no other chain and no
+.BR first .
 .TP
 .B layer
 joins the two pins, of one net, to each other, the connection on
@@ -83,13 +85,17 @@ lays out of the box on LAYER (all: every layer), but those of the
 nets of the pins.
 .PP
 A pin or part not of the netlist, a pin naming more than one pad (a
-name of several pins, or a name that is another pin's number), a net
-named twice in conflict (two
-chains, or a first and a chain, of one net disagreeing), a statement
+name of several pins, or a name that is another pin's number), a
+.B chain
+and another
+.B chain
+or a
+.B first
+of one net (the later line), a statement
 naming pins of two nets where one is meant, or malformed words is a
 fault.
 A statement about a part already placed, or a net already joined, does
-nothing; no other statement is passed over.
+nothing.
 A layer or width hint whose pins no track of
 .IR pnr (1)
 joins to each other is told on stderr by its line.

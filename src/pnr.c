@@ -422,19 +422,25 @@ static void resolve(struct pnr *p)
 				   h->w[0]);
 		}
 	}
-	// Two chains, or a first and a chain, of one net.
+	// Two chains, or a first and a chain, of one net, either way round:
+	// the later line is the fault.
 	for (size_t i = 0; i < p->nh; i++) {
 		for (size_t j = 0; j < i; j++) {
 			const struct pnr_hint *a = &p->h[i];
 			const struct pnr_hint *c = &p->h[j];
+			int ka = a->kind;
+			int kc = c->kind;
 
-			if (a->kind == H_CHAIN && c->npin && a->npin &&
-			    (c->kind == H_CHAIN || c->kind == H_FIRST) &&
-			    a->pin[0].net == c->pin[0].net) {
-				hint_fault(
-					p, a->line,
-					"chain: its net is named at line %d too",
-					c->line);
+			if (a->npin && c->npin &&
+			    a->pin[0].net == c->pin[0].net &&
+			    (ka == H_CHAIN || ka == H_FIRST) &&
+			    (kc == H_CHAIN || kc == H_FIRST) &&
+			    (ka == H_CHAIN || kc == H_CHAIN)) {
+				hint_fault(p, a->line,
+					   "%s: the net of %s is in the %s "
+					   "at line %d; a chained net takes no "
+					   "other chain or first",
+					   a->w[0], a->w[1], c->w[0], c->line);
 			}
 		}
 	}
