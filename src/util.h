@@ -97,7 +97,8 @@ int field_unput(char *s);
 
 // Writes s to out as a field of a CSV file (RFC 4180): in double
 // quotes, each quote doubled, if it holds a comma, a quote or a line
-// break; else as it is.
+// break; else as it is; each micro sign, mu, ohm sign, capital omega,
+// plus-minus and degree sign written in ASCII (u, Ohm, +/-, deg).
 void csv_put(FILE *out, const char *s);
 
 // The value of a part as the bill of materials (pcbbom) shows it, in a

@@ -348,20 +348,45 @@ int field_unput(char *s)
 	return 1;
 }
 
+// The ASCII a character past ASCII is written as in a CSV field, the
+// UTF-8 of each and its text.
+static const char *const csv_ascii[][2] = {
+	{ "\302\265", "u" }, // micro sign
+	{ "\316\274", "u" }, // small mu
+	{ "\316\251", "Ohm" }, // capital omega
+	{ "\342\204\246", "Ohm" }, // ohm sign
+	{ "\302\261", "+/-" }, // plus-minus sign
+	{ "\302\260", "deg" } // degree sign
+};
+
 void csv_put(FILE *out, const char *s)
 {
-	if (!strpbrk(s, ",\"\r\n")) {
-		(void)fputs(s, out);
-		return;
+	int quote = strpbrk(s, ",\"\r\n") != NULL;
+
+	if (quote) {
+		(void)putc('"', out);
 	}
-	(void)putc('"', out);
 	for (const char *p = s; *p; p++) {
+		size_t k = 0;
+		size_t n = sizeof csv_ascii / sizeof *csv_ascii;
+
+		while (k < n && strncmp(p, csv_ascii[k][0],
+					strlen(csv_ascii[k][0])) != 0) {
+			k++;
+		}
+		if (k < n) {
+			(void)fputs(csv_ascii[k][1], out);
+			p += strlen(csv_ascii[k][0]) - 1;
+			continue;
+		}
 		if (*p == '"') {
 			(void)putc('"', out);
 		}
 		(void)putc(*p, out);
 	}
-	(void)putc('"', out);
+	if (quote) {
+		(void)putc('"', out);
+	}
 }
 
 char *shown_value(const char *ref, const char *value)

@@ -134,13 +134,13 @@ in a comment after M48.
 writes the bill of materials of every part of the netlist, those of
 board no too, but not those of bom no or of a footprint of bom no, as
 CSV
-(RFC 4180, CRLF line ends).
+(RFC 4180, CRLF line ends, in ASCII: a micro sign or \(*m written u,
+an ohm sign or \(*W Ohm, \(+- +/- and a degree sign deg).
 The columns are Designator (the row's designators, comma separated),
 Comment (the value: of a part whose designator's letters are C or L, a
 capacitor or an inductor, a number and
 a capital P, N, U or M or nothing as the number, its SI prefix and F or
-H, 10U as 10\(*mF, 1.2U of L as 1.2\(*mH, \(*m U+03BC in UTF-8; any
-other as written),
+H, 10U as 10uF, 1.2U of L as 1.2uH; any other as written),
 Footprint, Quantity, MPN and Supplier Part # (the name and the supplier
 of the row's chosen mpn,
 .IR sch (5),
@@ -178,7 +178,7 @@ No field is interpreted.
 .SS pcbcpl
 .I Pcbcpl
 writes a row for each part on the board, through-hole parts too, in
-netlist order, as CSV (RFC 4180, CRLF line ends): Designator, Mid X and
+netlist order, as CSV (RFC 4180, CRLF line ends, ASCII as for pcbbom): Designator, Mid X and
 Mid Y (the centre of the body of
 .IR pcbfp (5)'s
 assembly record, else the footprint's origin, in mm, as seen from the
