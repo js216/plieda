@@ -1458,31 +1458,29 @@ static void st_layers(struct pcb *b, const struct stmt *st)
 static void st_rule(struct pcb *b, const struct stmt *st)
 {
 	static const char *const name[] = {
-		"clearance",   "track",	      "trackmin",     "edge",
-		"viagap",      "maskweb",     "drillgap",     "holegap",
-		"ring",	       "viaring",     "drill",	      "unplated",
-		"zonegap",     "fillwidth",   "thermalgap",   "spokewidth",
-		"refsize",     "silkwidth",   "silktext",     "silkgap",
-		"neck",	       "decap",	      "probe",	      "railtrack",
-		"fidedge",     "conngap",     "hotpitch",     "gndprobe",
-		"viadrillgap", "viaholegap",  "unplatedring", "ringnote",
-		"holenote",    "viaringnote", "holetol",      "holepos",
-		"aspect",
+		"clearance",   "track",	       "trackmin",   "edge",
+		"viagap",      "maskweb",      "drillgap",   "holegap",
+		"ring",	       "viaring",      "drill",	     "unplated",
+		"zonegap",     "fillwidth",    "thermalgap", "spokewidth",
+		"refsize",     "silkwidth",    "silktext",   "silkgap",
+		"neck",	       "decap",	       "probe",	     "fidedge",
+		"conngap",     "hotpitch",     "gndprobe",   "viadrillgap",
+		"viaholegap",  "unplatedring", "ringnote",   "holenote",
+		"viaringnote", "holetol",      "holepos",    "aspect",
 	};
 	double *const at[] = {
-		&b->clearance,	  &b->track,	   &b->trackmin,
-		&b->edge,	  &b->viagap,	   &b->maskweb,
-		&b->drillgap,	  &b->holegap,	   &b->ring,
-		&b->viaring,	  &b->drillmin,	   &b->unplated,
-		&b->zonegap,	  &b->fillwidth,   &b->thermalgap,
-		&b->spokewidth,	  &b->refsize,	   &b->silkwidth,
-		&b->silktext,	  &b->silkgap,	   &b->neck,
-		&b->decap,	  &b->probe,	   &b->railtrack,
-		&b->fidedge,	  &b->conngap,	   &b->hotpitch,
-		&b->gndprobe,	  &b->viadrillgap, &b->viaholegap,
-		&b->unplatedring, &b->ringnote,	   &b->holenote,
-		&b->viaringnote,  &b->holetol,	   &b->holepos,
-		&b->aspect,
+		&b->clearance,	 &b->track,	 &b->trackmin,
+		&b->edge,	 &b->viagap,	 &b->maskweb,
+		&b->drillgap,	 &b->holegap,	 &b->ring,
+		&b->viaring,	 &b->drillmin,	 &b->unplated,
+		&b->zonegap,	 &b->fillwidth,	 &b->thermalgap,
+		&b->spokewidth,	 &b->refsize,	 &b->silkwidth,
+		&b->silktext,	 &b->silkgap,	 &b->neck,
+		&b->decap,	 &b->probe,	 &b->fidedge,
+		&b->conngap,	 &b->hotpitch,	 &b->gndprobe,
+		&b->viadrillgap, &b->viaholegap, &b->unplatedring,
+		&b->ringnote,	 &b->holenote,	 &b->viaringnote,
+		&b->holetol,	 &b->holepos,	 &b->aspect,
 	};
 	double v[2];
 
@@ -2275,7 +2273,6 @@ static void defaults(struct pcb *b)
 	b->neck = 1.0;
 	b->decap = 2.5;
 	b->probe = 1.5;
-	b->railtrack = 10;
 	b->fidedge = 5;
 	b->fiducials = 3;
 	b->conngap = 1;

@@ -288,7 +288,7 @@ struct pcb {
 	double zonegap, fillwidth, thermalgap, spokewidth;
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
-	double neck, decap, probe, railtrack;
+	double neck, decap, probe;
 	double fidedge, conngap, hotpitch;
 	double gndprobe; // The farthest a point is from a ground test point.
 	int fiducials; // The fewest fiducials the board may have.

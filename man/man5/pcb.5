@@ -103,8 +103,6 @@ decap 2.5       the most copper from a decoupling capacitor
                 to the pin it decouples
 probe 1.5       a test point's pad to the courtyard of a part
                 of its side that is not flat
-railtrack 10    the most track of a rail off its pours, on a
-                board with inner layers
 fidedge 5       a fiducial's pad middle to the outline and the
                 cutouts
 fiducials 3     the fewest fiducials the board has
@@ -184,12 +182,6 @@ on, where no courtyard of a part that is not flat (a test point, or
 of contact pads alone) covers its pad or comes within rule probe of
 it.
 .PP
-On a board with inner layers a rail, a net of class power or
-power.NAME, is a pour
-or plane: no track of it runs more than rule railtrack off the pours
-and planes of its net (but one to a test point), and a rail of more
-than 6 pads, or pads farther apart than rule railtrack (test points
-aside), has one.
 A small part of two pins (each pad 1 mm2 or less, no hole) with one
 pad on a net that has a plane and the other on a net that has none is
 joined at the first by no track wider than the widest at the other;

@@ -99,7 +99,6 @@
 
 #define SLACK 1e-6 // What a rule lets go of rounding, in mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
-#define STEP 0.05 // The step along a track that finds the pours it is on.
 #define NECK_STEP 0.005 // The step along a neck that measures it.
 enum { MSG_LEN = 2048, NAME_LEN = 600, UNTESTED_LEN = 1024 };
 
@@ -2274,7 +2273,6 @@ static void shapes(struct check *ck)
 
 #define TESTPOINT "testpoint" // The symbol of a test point,
 #define TP_REF "TP" // and the designators of test points begin so.
-#define RAIL_PADS 6 // A rail of more pads has a pour.
 
 // Whether part p is a test point: of the symbol testpoint, or of one
 // pad and a designator beginning TP.
@@ -2380,22 +2378,6 @@ static void probes(struct check *ck)
 	}
 }
 
-// Whether the point (x, y) of a track of net n on layer l lies on a
-// kept piece of a pour of its net there.
-static int on_pour(const struct check *ck, int n, int l, double x, double y)
-{
-	for (size_t r = 0; r < ck->b.npour; r++) {
-		long p = ck->b.pour[r].net == n && ck->b.pour[r].layer == l ?
-				 pg_piece_at(&ck->cu.pours[r].cut, x, y) :
-				 -1;
-
-		if (p >= 0 && ck->cu.pours[r].kept[p]) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 #define PROBE_GRID 1.0 // The step of the grid the board is sampled on.
 
 // Notes the point of the board, sampled on a grid of PROBE_GRID mm
@@ -2467,115 +2449,6 @@ static void ground_probes(const struct check *ck)
 		     "ground, over rule gndprobe %.1f",
 		     worst, b->gndprobe);
 	}
-}
-
-// Whether track t touches a pad of a test point at an end.
-static int to_testpoint(const struct check *ck, const struct pcb_track *t)
-{
-	for (int e = 0; e < 2; e++) {
-		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
-		size_t at = 0;
-
-		if (pcb_pad_at(&ck->cu, t->net, t->layer, p[0], p[1], &at) &&
-		    testpoint(&ck->b.part[ck->cu.it[at].part])) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-// On a board with inner layers, tells each track of a rail (a net of
-// class power) longer than rule railtrack off the pours of its net (but
-// one to a test point), and each rail with no pour of more than
-// RAIL_PADS pads, or pads farther apart than rule railtrack (test points
-// aside), told for no track.
-static void rails(struct check *ck)
-{
-	const struct pcb *b = &ck->b;
-	char *told = NULL;
-
-	if (b->nlayer <= 2) {
-		return;
-	}
-	told = pcb_alloc(b->nnet + 1);
-	memset(told, 0, b->nnet + 1);
-	for (size_t i = 0; i < b->ntrack; i++) {
-		const struct pcb_track *t = &b->track_[i];
-		const struct pcb_net *n = &b->net[t->net];
-		double len = 0;
-
-		if (!pcb_power_net(n) || to_testpoint(ck, t)) {
-			continue;
-		}
-		for (size_t j = 1; j < t->n; j++) {
-			const double *a = &t->xy[(2 * j) - 2];
-			double l = hypot(a[2] - a[0], a[3] - a[1]);
-			size_t m = (size_t)(l / STEP) + 1;
-
-			for (size_t k = 0; k < m; k++) {
-				double u = ((double)k + 0.5) / (double)m;
-
-				if (!on_pour(ck, t->net, t->layer,
-					     a[0] + (u * (a[2] - a[0])),
-					     a[1] + (u * (a[3] - a[1])))) {
-					len += l / (double)m;
-				}
-			}
-		}
-		if (len > b->railtrack + SLACK) {
-			told[t->net] = 1;
-			fault(ck, "rail", t->line, t->xy[0], t->xy[1],
-			      "a track of %s, a rail, runs %.1f mm off its "
-			      "pours, over rule railtrack %.1f: on a board "
-			      "with inner layers a rail is a pour",
-			      n->name, len, b->railtrack);
-		}
-	}
-	for (size_t k = 0; k < b->nnet; k++) {
-		const struct pcb_net *n = &b->net[k];
-		size_t pads = 0;
-		double span = 0;
-		double at[2] = { 0, 0 };
-
-		if (told[k] || !pcb_power_net(n) || has_pour(b, (int)k)) {
-			continue;
-		}
-		for (size_t i = 0; i < n->nend; i++) {
-			const struct pcb_part *p = &b->part[n->end[i].part];
-			struct pcb_spot s;
-
-			if (!p->placed || testpoint(p)) {
-				continue;
-			}
-			pcb_spot(b, p, n->end[i].pad, &s);
-			pads++;
-			for (size_t j = 0; j < i; j++) {
-				const struct pcb_part *o =
-					&b->part[n->end[j].part];
-				struct pcb_spot r;
-
-				if (!o->placed || testpoint(o)) {
-					continue;
-				}
-				pcb_spot(b, o, n->end[j].pad, &r);
-				if (hypot(s.x - r.x, s.y - r.y) > span) {
-					span = hypot(s.x - r.x, s.y - r.y);
-					at[0] = s.x;
-					at[1] = s.y;
-				}
-			}
-		}
-		if (pads > RAIL_PADS || span > b->railtrack + SLACK) {
-			ck->net = (int)(n - b->net);
-			fault(ck, "rail", b->netline, at[0], at[1],
-			      "net %s, a rail of %zu pads %.1f mm apart, has no "
-			      "pour: on a board with inner layers a rail is a "
-			      "pour",
-			      n->name, pads, span);
-			ck->net = -1;
-		}
-	}
-	free(told);
 }
 
 // The widest track of its net joining pad item i, 0 for none.
@@ -3799,7 +3672,6 @@ int main(int argc, char **argv)
 	decaps(&ck);
 	probes(&ck);
 	ground_probes(&ck);
-	rails(&ck);
 	heat(&ck);
 	even_joins(&ck);
 	fiducials(&ck);
