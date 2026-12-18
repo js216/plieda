@@ -39,6 +39,8 @@ end                     and ends
 part NAME [REF]         the records of a part begin
 part                    and end
 field NAME KEY TEXT     what a part is, for the viewers
+place REF X Y R M SIDES [UNIT]
+                        where the source has the part of the bracket
 net NAME [class CLASS]  the records of a net begin
 net                     and end
 pin REF.PIN X Y         a pin of a part: its end, or its pad's center
@@ -90,6 +92,16 @@ On copper, a dark disk of a net outside parts and zones is a via.
 Pin and flag records draw nothing but say what the drawing joins: a pin
 by designator and number (R401.2), a flag by net, port or global; the
 text records just before a flag are its text, one per span.
+A place record, in the part bracket of a sheet, draws nothing: it is
+optional, and gives the part's designator, its X Y in grid units, its
+rotation R in degrees and its mirror M (1 or 0) as its statement in
+.IR sch (5)
+has them, and its unit if it has several.
+SIDES is the side of the body its own text stands on (r, u, l or d) at
+R and at R + 90, 180 and 270, four letters, or - if the source places
+the text.
+The text records after it in the bracket are the part's own text, those
+before it its pins'.
 A wire record, in the bracket of its net, is a wire of the net: the
 statement of the source that draws it, by its file and line and its
 text to the end of the line, and what its two ends meet, a pin by

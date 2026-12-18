@@ -26,17 +26,10 @@
 #define LW 0.5 // The weight of wires.
 #define DOT 1.64 // The radius of a junction's dot.
 #define TEXT 4.5 // The size of the text of parts and texts,
-#define LEAD 7.6 // from one of its lines to the next,
-#define DESCENT 1.8 // under the last line's baseline,
-#define GAP 2.5 // and off the body.
+#define LEAD 7.6 // and from one of its lines to the next.
 #define FLAG_TEXT 4.0 // The size of the text of flags and labels,
 #define FLAG_DESCENT (FLAG_TEXT / 3) // its descent,
 #define FLAG_GAP 3.0 // and a flag's text off its body or point.
-#define NUM_TEXT 3.25 // The size of pin numbers,
-#define NUM_ALONG 3.24 // the middle of one in from the end of its lead,
-#define NUM_CLEAR 1.0 // or less, to keep so far from the body,
-#define NUM_OFF 1.2 // and its baseline above a lead across,
-#define NUM_RIGHT 1.5 // or its left end right of one up or down.
 #define NAME_TEXT 3.5 // The size of pin names, in the body,
 #define NAME_IN 2.16 // in from its edge.
 #define LABEL_LINES 16 // The most lines of a part's text.
@@ -618,31 +611,32 @@ static void put_text(const struct text *t)
 
 // The number of a pin pointing way, its end at x v, its lead l long,
 // into t: above a lead across, centred on it, right of one up or down,
-// the middle of its height on it; NUM_ALONG in from the end, or less,
-// to keep NUM_CLEAR from the body.  Of a pin with an nc mark on it or
+// the middle of its height on it; SCH_NUM_ALONG in from the end, or less,
+// to keep SCH_NUM_CLEAR from the body.  Of a pin with an nc mark on it or
 // in the way (nc set), in from the end far enough that its strokes
-// keep NUM_CLEAR from the column of the mark too, or, on a lead too
+// keep SCH_NUM_CLEAR from the column of the mark too, or, on a lead too
 // short for both, midway between the mark and the body.
 static void number_text(int way, double x, double v, double l, int nc,
 			const char *num, struct text *t)
 {
 	int across = way == SCH_L || way == SCH_R;
-	double half = (across ? stroke_width(num, NUM_TEXT) : NUM_TEXT) / 2;
-	double far = l - NUM_CLEAR - half;
-	double d = l > 0 ? fmin(NUM_ALONG, far) : NUM_ALONG;
+	double half =
+		(across ? stroke_width(num, SCH_NUM_TEXT) : SCH_NUM_TEXT) / 2;
+	double far = l - SCH_NUM_CLEAR - half;
+	double d = l > 0 ? fmin(SCH_NUM_ALONG, far) : SCH_NUM_ALONG;
 
 	if (nc) {
-		double near =
-			NC_HALF + NUM_CLEAR + half + (LINT_PEN * NUM_TEXT);
+		double near = NC_HALF + SCH_NUM_CLEAR + half +
+			      (LINT_PEN * SCH_NUM_TEXT);
 
 		d = l <= 0 || near <= far ? fmax(d, near) : (NC_HALF + l) / 2;
 	}
 	t->s = num;
-	t->size = NUM_TEXT;
+	t->size = SCH_NUM_TEXT;
 	t->angle = 0;
 	t->just = across;
-	t->x = across ? x + (way == SCH_L ? d : -d) : x + NUM_RIGHT;
-	t->y = across ? v + NUM_OFF : v + (way == SCH_U ? -d : d) - half;
+	t->x = across ? x + (way == SCH_L ? d : -d) : x + SCH_NUM_RIGHT;
+	t->y = across ? v + SCH_NUM_OFF : v + (way == SCH_U ? -d : d) - half;
 }
 
 // Whether page k has an nc mark at x y, in grid units.
@@ -770,7 +764,7 @@ struct label_line {
 // line's capitals to the bottom of the last's descent.
 static double block_height(size_t n)
 {
-	return TEXT + ((double)(n - 1) * LEAD) + DESCENT;
+	return TEXT + ((double)(n - 1) * LEAD) + SCH_DESCENT;
 }
 
 // Sets the places of the n lines of l as a block whose first baseline
@@ -856,11 +850,11 @@ static size_t label_lines(const struct sch *s, const struct sch_place *pl,
 	}
 	nd = pl->has_val ? 1 : n;
 	h = block_height(nd);
-	x = side == SCH_R ? b[2] + GAP :
-	    side == SCH_L ? b[0] - GAP :
+	x = side == SCH_R ? b[2] + SCH_GAP :
+	    side == SCH_L ? b[0] - SCH_GAP :
 			    (b[0] + b[2]) / 2;
-	y = side == SCH_U ? b[3] + GAP + h - TEXT :
-	    side == SCH_D ? b[1] - GAP - TEXT :
+	y = side == SCH_U ? b[3] + SCH_GAP + h - TEXT :
+	    side == SCH_D ? b[1] - SCH_GAP - TEXT :
 			    ((b[1] + b[3]) / 2) + (h / 2) - TEXT;
 	if (pl->has_ref) {
 		x = pl->ref[0] * G;
@@ -957,6 +951,25 @@ static void write_fields(const struct sch *s, const struct sch_place *pl)
 	}
 }
 
+// Writes the place record of pl: where its statement has it, and the
+// side of its text there and turned a quarter more each, for a viewer
+// that shows it moved; its text follows.
+static void write_place(const struct sch *s, const struct sch_place *pl)
+{
+	const struct sch_part *q = &s->part[pl->part];
+	const struct sch_sym *y = q->sym;
+	const char *u = y->nunit > 1 ? y->unit[pl->unit].name : NULL;
+	struct sch_place t = *pl;
+	char sides[] = "-\0\0\0"; // Placed by the source.
+
+	for (int k = 0; !pl->has_ref && !pl->has_val && k < 4; k++) {
+		sides[k] = "ruld"[pl->side >= 0 ? pl->side : text_side(s, &t)];
+		t.rot = (t.rot + 90) % 360;
+	}
+	printf("place %s %.10g %.10g %d %d %s%s%s\n", q->ref, pl->x, pl->y,
+	       pl->rot, pl->mirror, sides, u ? " " : "", u ? u : "");
+}
+
 // Writes the part bracket of pl, the field records with the part's
 // first place alone.
 static void write_part(const struct sch *s, const struct sch_place *pl)
@@ -969,8 +982,8 @@ static void write_part(const struct sch *s, const struct sch_place *pl)
 	sch_unit_ref(s, pl, ref, sizeof ref);
 	body_box(y, pl, b);
 	printf("part %s %s\n", q->name, ref);
-	printf("name %s %.3f %.3f %.3f %.3f\n", q->name, b[0] - 2, b[1] - 2,
-	       b[2] + 2, b[3] + 2);
+	printf("name %s %.3f %.3f %.3f %.3f\n", q->name, b[0] - SCH_NAME_PAD,
+	       b[1] - SCH_NAME_PAD, b[2] + SCH_NAME_PAD, b[3] + SCH_NAME_PAD);
 	if (first_place(s, pl)) {
 		write_fields(s, pl);
 	}
@@ -982,6 +995,7 @@ static void write_part(const struct sch *s, const struct sch_place *pl)
 		       b[2], b[1]);
 	}
 	write_pins(s, pl, b);
+	write_place(s, pl);
 	write_label(s, pl, b);
 	printf("part\n");
 }
@@ -1699,7 +1713,7 @@ static double box_apart(const double a[4], const double b[4])
 	return hypot(g[0], g[1]);
 }
 
-// Whether an nc mark of page k comes nearer than NUM_CLEAR to the box
+// Whether an nc mark of page k comes nearer than SCH_NUM_CLEAR to the box
 // of the text t.
 static int nc_near(const struct sch *s, size_t k, const struct text *t)
 {
@@ -1714,7 +1728,7 @@ static int nc_near(const struct sch *s, size_t k, const struct text *t)
 				      (m->y * G) + NC_HALF };
 
 		if (m->kind == SCH_NC && m->page == k &&
-		    box_apart(b, c) < NUM_CLEAR) {
+		    box_apart(b, c) < SCH_NUM_CLEAR) {
 			return 1;
 		}
 	}
@@ -2726,7 +2740,7 @@ static void lint_page(const struct sch *s, size_t k, const struct sheet *sh,
 					    (bd->kind == LINT_BODY_NC &&
 							     t->kind ==
 								     LINT_NUM ?
-						     NUM_CLEAR :
+						     SCH_NUM_CLEAR :
 						     LINT_TEXT) -
 						    NEAR) {
 					lint_warn(s, t, bd, d);

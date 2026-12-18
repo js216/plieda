@@ -16,6 +16,20 @@ struct mpn; // util.h
 enum { SCH_R, SCH_U, SCH_L, SCH_D }; // The four ways a pin can point.
 
 #define SCH_GRID 7.2 // Points to a unit of the grid.
+// The texts of a part as schdraw draws them, in points: its own this
+// far off the body, the last line's descent in it; the number of a pin,
+// its size, its middle in from the end of the lead, or less to keep clear
+// of the body, its baseline above a lead across, or its left end right
+// of one up or down.  The box of a name record (vec(5)) is the body's,
+// grown by SCH_NAME_PAD.
+#define SCH_GAP 2.5
+#define SCH_DESCENT 1.8
+#define SCH_NUM_TEXT 3.25
+#define SCH_NUM_ALONG 3.24
+#define SCH_NUM_CLEAR 1.0
+#define SCH_NUM_OFF 1.2
+#define SCH_NUM_RIGHT 1.5
+#define SCH_NAME_PAD 2.0
 #define SCH_NOTE_BOX 10.0 // The side of a note's box, in points (vec(5)).
 
 // A pin of a symbol: its name, its electrical type (in, out, ... as
