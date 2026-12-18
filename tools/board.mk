@@ -38,7 +38,7 @@ DATASHEETS ?= datasheets
 
 # The fields of the drawings, from the schematic.
 field = $(shell sed -n 's/^$(1) //p' $(SCH) | head -1)
-TITLE ?= $(call field,page)
+TITLE ?= $(or $(call field,field Board),$(call field,page))
 DRAWN ?= $(call field,field Drawn)
 DATE ?= $(call field,field Date)
 # PDFs dated by the schematic's Date, so that a build makes the same

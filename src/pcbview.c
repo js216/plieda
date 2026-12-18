@@ -1293,8 +1293,8 @@ static void sheet_make(struct pcbv *pv)
 				 .nfield = pv->nfield,
 				 .lib = pv->lib,
 				 .nlib = pv->nlib,
-				 .page = "",
-				 .pages = "",
+				 .page = "1",
+				 .pages = "1",
 				 .file = "" };
 	char **rec = NULL;
 	size_t n = 0;
