@@ -6,7 +6,8 @@
 # block in the lower right corner (schsym(5)) and left of it the page's
 # layer, view, turn and scale; the scale bar at the upper right, its
 # label right of it, so the bar alone grows with the scale; and
-# the nets of a plane's fills beside the board.
+# the nets of a plane's fills beside the board, placed there by
+# vecps(1) in their texts' size (their 0 0 is no place).
 status untested
 paper 792 612
 room 32 148 760 572
@@ -67,9 +68,9 @@ text 3.24 0 0 387 73 ROT / DEG
 text 4.536 0 1 416 57 $Turn
 text 3.24 0 0 387 45 SCALE
 text 4.536 0 1 416 29 $Scale
-text 7.776 0 2 176 357 $NetLeft
-text 7.776 0 2 176 262 $NetLeftLow
-text 7.776 0 0 616 390 $NetRight
-text 7.776 0 0 616 267 $NetRightLow
+text 7.776 0 2 0 0 $NetLeft
+text 7.776 0 2 0 0 $NetLeftLow
+text 7.776 0 0 0 0 $NetRight
+text 7.776 0 0 0 0 $NetRightLow
 text 3.24 0 2 760 576 10 MM
 text 4.536 0 2 742 576 $Bar

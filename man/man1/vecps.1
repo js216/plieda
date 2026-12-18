@@ -151,6 +151,20 @@ $Pages the number of pages, $Scale the scale (2:1, 1:1.7), $Turn the
 turn in degrees (90 or 0) and $File the file; else nothing.
 A text $Bar is the 10 mm scale bar instead, its ticks as high as the
 text's capitals, turned and flush as the text.
+A text $NetLeft, $NetLeftLow, $NetRight or $NetRightLow is the value
+of its field set beside the board, the window of the files but the
+drawing as drawn on the page, in the text's size and angle, its place
+and flush ignored: a left one flush right 6 points left of the board,
+a right one flush left 6 points right of it; a Low one a quarter of
+the way up the board, the other of its side three quarters up if its
+side has a Low one, else halfway.
+Where the room has no space for it there, it is set 6 points above the
+board's corner of its side, a Low one 6 points below it, flush with
+the board's edge.
+It is then moved up or down the least that holds it in the room clear
+of the board, the template's other records, the caption and the names
+set before it.
+Left, right and up are the page's, the board turned or not.
 A template with a text $Scale has no caption: the room is all the
 drawing's.
 Without

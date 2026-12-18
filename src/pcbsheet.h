@@ -21,6 +21,7 @@
 #define PCB_BLOCK_PT 4.0 // The capitals of a block for paper, in points,
 #define PCB_BLOCK_GAP 8.0 // and its least gap to the rest, and its columns'.
 #define PCB_DIM_PT 6.0 // The capitals of a dimension's value, in points.
+#define PCB_NET_GAP 6.0 // A net's name beside the board, from it.
 
 enum {
 	PCB_RATIO_LEN = 32, // Room for a scale written (2:1, 1:1.3),
@@ -38,11 +39,12 @@ struct pcb_sheet {
 
 // A board fitted to the room of a template: the room it is drawn in
 // (below the caption of a template of no $Scale), its enlargement and
-// ratio, whether it is turned a quarter counterclockwise, and the
-// window of the board (in mm) whose middle sits at the middle of that
-// room.
+// ratio, whether it is turned a quarter counterclockwise, the window
+// of the board (in mm) whose middle sits at the middle of that room,
+// and the board's own window in it (mm; as given to the fit), which
+// the names of its nets stand beside.
 struct pcb_fit {
-	double drawn[4], grow, win[4];
+	double drawn[4], grow, win[4], board[4];
 	char ratio[PCB_RATIO_LEN];
 	int turned;
 };
@@ -96,7 +98,12 @@ void pcb_sheet_fit(const struct pcb_sheet *s, const double win[4], int turn,
 // The records of s filled for a board fitted as f: its lines (of width
 // PCB_SHEET_LW) and polys, a poly's holes clear, each text of a field
 // its value ($Scale the ratio, $Turn 90 or 0; none if empty), $Bar a
-// 10 mm scale bar, the logo; new strings, *n of them.  NULL, what is
+// 10 mm scale bar, the logo, and $NetLeft, $NetLeftLow, $NetRight and
+// $NetRightLow beside f->board as drawn (PCB_NET_GAP from it; a low
+// one a quarter up it, the other of its side three quarters up if a
+// low one is given, else halfway; above or below its corner if the room
+// has no space there; clear of the other records); new strings, *n of
+// them.  NULL, what is
 // wrong in why ("NAME: what"), if a logo record or the logo is.
 char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 		      const struct pcb_fields *fl, size_t *n,

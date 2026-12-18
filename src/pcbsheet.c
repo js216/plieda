@@ -22,14 +22,27 @@
 #define BAR_MM 10.0 // The scale bar, in mm, and its width, in points.
 #define BAR_LW 0.5
 #define NONE_YET 1e300 // Beyond any box.
+#define NET_LOW 0.25 // The heights of a net's name in the board's: low,
+#define NET_HIGH 0.75 // the other of a side with a low one,
+#define NET_MID 0.5 // and the other alone.
 enum {
 	TEXT_FIELDS = 5, // The numbers of a text record.
 	NAME_LEN = 512, // Room for the value of a field,
 	NUM_LEN = 32, // a number written,
 	POINT_LEN = 64, // and a point.
 	BLOCKS_FIRST = 16, // Room for blocks at first.
-	FIT_TRIES = 4 // The most fits of a window grown by its scale.
+	FIT_TRIES = 4, // The most fits of a window grown by its scale.
+	NETS = 4 // The fields of the nets beside the board.
 };
+
+// The fields of the nets beside the board: left, left low, right,
+// right low.
+static const char *const net_field[NETS] = { "$NetLeft", "$NetLeftLow",
+					     "$NetRight", "$NetRightLow" };
+
+static void add_nets(char ***rec, size_t *n, size_t *cap,
+		     const struct pcb_sheet *s, const struct pcb_fit *f,
+		     const struct pcb_fields *fl, const size_t at[NETS]);
 
 // Whether s starts with pre.
 static int starts(const char *s, const char *pre)
@@ -308,6 +321,7 @@ void pcb_sheet_fit(const struct pcb_sheet *s, const double win[4], int turn,
 	double grow = NAN;
 
 	memcpy(f->win, win, sizeof f->win);
+	memcpy(f->board, win, sizeof f->board);
 	memcpy(f->drawn, s->room, sizeof f->drawn);
 	f->drawn[3] -= s->own_scale ? 0 : PCB_CAPTION_H;
 	grow = fit(w, h, f->drawn);
@@ -488,8 +502,12 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 {
 	char **rec = NULL;
 	size_t cap = 0;
+	size_t net[NETS]; // The record of each field of a net, s->nrec none.
 
 	*n = 0;
+	for (int k = 0; k < NETS; k++) {
+		net[k] = s->nrec;
+	}
 	for (size_t i = 0; i < s->nrec; i++) {
 		const char *r = s->rec[i];
 		double v[TEXT_FIELDS];
@@ -520,6 +538,12 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 				add_bar(&rec, n, &cap, v, align, f->grow);
 				continue;
 			}
+			for (int k = 0; k < NETS; k++) {
+				if (!strcmp(t, net_field[k])) {
+					net[k] = i;
+					t = "";
+				}
+			}
 			if (!strcmp(t, "$Page")) {
 				dflt = fl->page;
 			} else if (!strcmp(t, "$Pages")) {
@@ -544,6 +568,7 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 			PUSH(rec, *n, cap, out);
 		}
 	}
+	add_nets(&rec, n, &cap, s, f, fl, net);
 	return rec;
 }
 
@@ -589,14 +614,12 @@ static void keep_off(struct keep_off *ko, const double b[4])
 	ko->n++;
 }
 
-// The boxes of the records of the sheet but a frame, of the caption,
-// and of the board, into ko.
-static void keep_offs(const struct pcb_sheet *s, const struct pcb_fit *f,
-		      char *const *rec, size_t n, const double board[4],
-		      struct keep_off *ko)
+// The boxes of the records of the sheet but a frame, and of the
+// caption, into ko.
+static void sheet_keep_offs(const struct pcb_sheet *s, char *const *rec,
+			    size_t n, struct keep_off *ko)
 {
 	const double *rm = s->room;
-	double e[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
 
 	for (size_t i = 0; i < n; i++) {
 		char *r = xstrdup(rec[i]);
@@ -615,9 +638,15 @@ static void keep_offs(const struct pcb_sheet *s, const struct pcb_fit *f,
 
 		keep_off(ko, c);
 	}
-	for (int c = 0; board[2] >= board[0] && c < 4; c++) {
-		const double p[2] = { board[(c & 1) ? 2 : 0],
-				      board[(c & 2) ? 3 : 1] };
+}
+
+// The box (points) of window w (mm) as f lays it on the paper.
+static void fit_box(const struct pcb_fit *f, const double w[4], double e[4])
+{
+	e[0] = e[1] = NONE_YET;
+	e[2] = e[3] = -NONE_YET;
+	for (int c = 0; w[2] >= w[0] && c < 4; c++) {
+		const double p[2] = { w[(c & 1) ? 2 : 0], w[(c & 2) ? 3 : 1] };
 		double q[2];
 
 		fit_point(f, p, q);
@@ -626,7 +655,137 @@ static void keep_offs(const struct pcb_sheet *s, const struct pcb_fit *f,
 		e[2] = fmax(e[2], q[0]);
 		e[3] = fmax(e[3], q[1]);
 	}
+}
+
+// The boxes of the records of the sheet but a frame, of the caption,
+// and of the board, into ko.
+static void keep_offs(const struct pcb_sheet *s, const struct pcb_fit *f,
+		      char *const *rec, size_t n, const double board[4],
+		      struct keep_off *ko)
+{
+	double e[4];
+
+	sheet_keep_offs(s, rec, n, ko);
+	fit_box(f, board, e);
 	keep_off(ko, e);
+}
+
+// Whether box b lies in the room of s, clear of ko and of box bd.
+static int net_free(const struct pcb_sheet *s, const struct keep_off *ko,
+		    const double bd[4], const double b[4])
+{
+	const double *rm = s->room;
+
+	if (b[0] < rm[0] || b[1] < rm[1] || b[2] > rm[2] || b[3] > rm[3] ||
+	    (b[0] < bd[2] && b[2] > bd[0] && b[1] < bd[3] && b[3] > bd[1])) {
+		return 0;
+	}
+	for (size_t i = 0; i < ko->n; i++) {
+		const double *o = ko->box[i];
+
+		if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Adds the name of net k of the fields fl in the style of record r
+// (v: its size and angle) beside the board drawn at box bd, at height
+// part of it; if the room has no space there, above the board's corner
+// of its side (below it if low), flush with the board's edge; then
+// the nearest spot up or down in the room clear of ko and the board
+// (else the first), it then kept off too.
+static void add_net(char ***rec, size_t *n, size_t *cap,
+		    const struct pcb_sheet *s, const double bd[4], double part,
+		    int k, const char *name, const double v[TEXT_FIELDS],
+		    struct keep_off *ko)
+{
+	int right = k >= 2;
+	int align = right ? 0 : 2;
+	double h = fabs(v[0]);
+	double t[TEXT_FIELDS];
+	double b[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	double shift = 0;
+	double y = 0;
+	size_t len = 0;
+	char *out = NULL;
+
+	memcpy(t, v, sizeof t);
+	t[3] = right ? bd[2] + PCB_NET_GAP : bd[0] - PCB_NET_GAP;
+	t[4] = bd[1] + (part * (bd[3] - bd[1])) - (h / 2);
+	text_extent(t, align, name, b);
+	if (b[0] < s->room[0] || b[2] > s->room[2]) {
+		align = 2 - align;
+		t[3] = right ? bd[2] : bd[0];
+		t[4] = (k & 1) ? bd[1] - PCB_NET_GAP - h : bd[3] + PCB_NET_GAP;
+		b[0] = b[1] = NONE_YET;
+		b[2] = b[3] = -NONE_YET;
+		text_extent(t, align, name, b);
+	}
+	shift = fmax(s->room[0] - b[0], 0) + fmin(s->room[2] - b[2], 0);
+	t[3] += shift;
+	b[0] += shift;
+	b[2] += shift;
+	for (double d = 0; d <= s->room[3] - s->room[1]; d += 1) {
+		double up[4] = { b[0], b[1] + d, b[2], b[3] + d };
+		double down[4] = { b[0], b[1] - d, b[2], b[3] - d };
+
+		if (net_free(s, ko, bd, up)) {
+			y = d;
+			break;
+		}
+		if (net_free(s, ko, bd, down)) {
+			y = -d;
+			break;
+		}
+	}
+	t[4] += y;
+	b[1] += y;
+	b[3] += y;
+	keep_off(ko, b);
+	len = (4 * NUM_LEN) + strlen(name) + 1;
+	out = xmalloc(len);
+	(void)snprintf(out, len, "text %g %g %d %.4f %.4f %s", t[0], t[1],
+		       align, t[3], t[4], name);
+	PUSH(*rec, *n, *cap, out);
+}
+
+static void add_nets(char ***rec, size_t *n, size_t *cap,
+		     const struct pcb_sheet *s, const struct pcb_fit *f,
+		     const struct pcb_fields *fl, const size_t at[NETS])
+{
+	struct keep_off ko = { NULL, 0, 0 };
+	const char *name[NETS];
+	char own[NETS][NAME_LEN];
+	double v[NETS][TEXT_FIELDS];
+	double bd[4];
+
+	for (int k = 0; k < NETS; k++) {
+		const char *r = at[k] < s->nrec ? s->rec[at[k]] : "";
+		int align = 0;
+
+		name[k] = "";
+		if (scan(&r, "text %lf %lf %d %lf %lf", &v[k][0], &v[k][1],
+			 &align, &v[k][3], &v[k][4]) == TEXT_FIELDS) {
+			name[k] = field_value(fl, net_field[k] + 1, "", own[k],
+					      sizeof own[k]);
+		}
+	}
+	sheet_keep_offs(s, *rec, *n, &ko);
+	fit_box(f, f->board, bd);
+	for (int k = 0; k < NETS; k++) {
+		// The low one low; the other above it, else in the middle.
+		double part = (k & 1)		? NET_LOW :
+			      *name[k ^ 1] != 0 ? NET_HIGH :
+						  NET_MID;
+
+		if (*name[k]) {
+			add_net(rec, n, cap, s, bd, part, k, name[k], v[k],
+				&ko);
+		}
+	}
+	free((void *)ko.box);
 }
 
 // The box of blocks i up to j of b, in mm.
@@ -815,4 +974,5 @@ void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
 		}
 		*f = g;
 	}
+	memcpy(f->board, win, sizeof f->board);
 }

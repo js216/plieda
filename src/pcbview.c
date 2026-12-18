@@ -1286,6 +1286,13 @@ static void sheet_make(struct pcbv *pv)
 	(void)snprintf(own, sizeof own, "View=%s",
 		       pv->vg.flip ? "bottom" : "top");
 	fl.own = own;
+	if (pv->vg.flip) { // The board as seen, mirrored on the sheet.
+		double cx = f.win[0] + f.win[2];
+		double x0 = cx - f.board[2];
+
+		f.board[2] = cx - f.board[0];
+		f.board[0] = x0;
+	}
 	rec = pcb_sheet_fill(&pv->sheet, &f, &fl, &n, why);
 	if (!rec && *why) {
 		(void)fprintf(stderr, "pcbview: %s: %s\n", pv->sheet_path, why);
