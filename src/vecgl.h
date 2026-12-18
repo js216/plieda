@@ -122,6 +122,9 @@ struct vg_viewer {
 	// the viewer's order there, into the selection, or with flip in or
 	// out of it.
 	void (*box)(struct vg *vg, const double b[4], int cross, int flip);
+	// A box with Shift alone takes all it holds: box is called with
+	// parts there too, and takes the items of every kind.
+	int box_mixed;
 	// Says item it as a click on it says it (vg_say); in a selection of
 	// more than it, vg_report_net says its net "add net NAME".
 	void (*tell)(struct vg *vg, const struct vg_item *it);

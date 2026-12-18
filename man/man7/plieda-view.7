@@ -169,8 +169,10 @@ file cut short or replaced is read anew from its start, as are reloads.
 .SH SELECTION
 A left drag selects what its box holds of one kind: the parts, or
 with no part there the first kind of the viewer's own there, in the
-order its page gives; Shift adds them, Ctrl takes each in or out.
-A click with Ctrl takes what a click there selects in or out, the
+order its page gives; Shift adds them
+.RB ( pcbview :
+adds all the box holds, of every kind), Ctrl takes each in or out.
+A click with Shift takes what a click there selects in or out, the
 rest kept, so a selection may hold several kinds.
 .PP
 The file of the selection holds what is selected now, rewritten whole
@@ -210,6 +212,13 @@ nearest the click, drawn amber; its lines end in
 .I "K X0 Y0 X1 Y1"
 (its number along the points, from 1, and its two ends, in the
 drawing's units).
+Of several segments selected of a track
+.RB ( pcbview ),
+each has its
+.B add net
+and
+.B track
+lines before it.
 .I NAME
 is a part's name, its dotted name in the schematic.
 .SH RULER

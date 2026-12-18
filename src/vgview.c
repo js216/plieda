@@ -3471,7 +3471,8 @@ static int box_parts(struct vg *vg, const double b[4], int cross, int first,
 // A left drag let go at (px, py): the parts its box selects, or with
 // none the viewer's items of one kind it holds (box), are selected,
 // added to those selected with Shift, or with Ctrl each taken in or
-// out.
+// out; with Shift, both the parts and the items if the viewer's box is
+// mixed (box_mixed).
 static void select_box(struct vg *vg, int px, int py)
 {
 	struct vg_point a = vg_point_at(vg, vg->ax, vg->ay);
@@ -3501,7 +3502,8 @@ static void select_box(struct vg *vg, int px, int py)
 		}
 	}
 	free(in);
-	if (!any && vg->viewer->box) {
+	if (vg->viewer->box &&
+	    (!any || (vg->viewer->box_mixed && vg->add && !vg->flip_sel))) {
 		vg->viewer->box(vg, b, crossing(vg, px), vg->flip_sel);
 	}
 	report(vg);

@@ -80,8 +80,10 @@ inside), to the left a crossing (touching), of one kind: the parts;
 or with no part there, the first kind there of the tracks, the vias,
 in a window the zones if drawn filled, and the items of the silkscreen of the board's
 text and silk statements.
-Shift adds them to the selection, Ctrl takes each in or out of it;
-a selection of several kinds is made by clicks with Shift.
+Ctrl takes each in or out of the selection.
+With Shift, the box adds to the selection all it holds, of every one of
+these kinds together, each as a box takes that kind alone; a track is
+taken whole, with no segment.
 A click selects a via under the pointer alone (showing net and
 diameter), else a track alone (that track record, all its runs,
 showing net, width and routed length) and with it the straight
@@ -99,9 +101,11 @@ Before the part, out of the pads of its pins, a click on an item of a
 silkscreen shown selects that item alone: the text or the line of a
 text or silk statement of the board, all of it, or a line of a
 footprint's silkscreen (not a designator, which selects its part).
-A click with Shift takes what a click there selects (a via, a track,
-an item of a silkscreen, a part, a zone) in or out of the selection,
-the rest kept; a selection holds any number of each together.
+A click with Shift takes what a click there selects (a via, a segment
+of a track, an item of a silkscreen, a part, a zone) in or out of the
+selection, the rest kept; a selection holds any number of each together,
+segments of one track or of several.
+A track a box took, whole, goes out whole.
 A click with Ctrl on a via, a track, the pad of a pin or a zone (as a
 click there selects, a part before a zone) selects its net whole
 instead, as
@@ -138,7 +142,8 @@ then
 for each part, then each other item in the lines a click on it prints,
 but its net as
 .B add net
-.IR NAME .
+.IR NAME ;
+each segment of a track is an item of its own.
 A click adds a line after it of what it hit:
 .B track
 .I "NET LAYER W X Y X Y ..."
@@ -173,7 +178,8 @@ A selection of more than one shows there a list: how many
 or with other items
 .IR N " selected" ),
 then each part's designator and value, then each other item as the
-corner shows it alone, as many as the window holds and then
+corner shows it alone (a segment on the line of its track, after the
+net), as many as the window holds and then
 .BI "... " N " more" ;
 a line wider than half the window is cut, ... in place of its end.
 A click on a line of that box copies its value alone to the clipboard
