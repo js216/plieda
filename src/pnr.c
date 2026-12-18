@@ -2804,6 +2804,11 @@ int main(int argc, char **argv)
 	if (!ok || p.failed) {
 		size_t k = tell(&p, after, na, tmp, fail, before, nb);
 
+		if (st < 0 || st > 1) {
+			pnr_say("%s: pcbcheck did not judge it (exit status %d)",
+				fail, st);
+		}
+
 		if (rename(tmp, fail) != 0) {
 			(void)unlink(tmp);
 			pcb_die("pnr: %s: cannot write", fail);
