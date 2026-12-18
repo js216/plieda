@@ -290,6 +290,7 @@ static void run(struct vg *vg)
 	    vg->state.text == vg->cur.text &&
 	    vg->state.frame == vg->cur.frame &&
 	    vg->state.gray == vg->cur.gray &&
+	    vg->state.piece == vg->cur.piece &&
 	    vg->state.fault == vg->cur.fault) {
 		return;
 	}
@@ -333,6 +334,12 @@ static void element(struct vg *vg, char kind)
 					      (vg->file->nelem + 1) *
 						      sizeof *vg->file->elem);
 			n = &vg->file->elem[vg->file->nelem];
+			*n = vg->read;
+			if (kind != 't') {
+				n->size = 0;
+			}
+			memset(&n->on, 0, sizeof n->on);
+			n->piece = vg->state.piece;
 			n->part = vg->state.part;
 			memcpy(n->b, vg->rb, sizeof vg->rb);
 			n->s0 = vg->rec_seg;
@@ -412,6 +419,12 @@ static void text(struct vg *vg, const char *line)
 	}
 	n++;
 	run(vg);
+	vg->read.size = fabs(size);
+	vg->read.angle = angle;
+	vg->read.x = at[0];
+	vg->read.y = at[1];
+	vg->read.just = align;
+	vg->read.w = stroke_width(line + n, fabs(size));
 	strokes(vg, line + n, size, STROKE_PEN, at, angle, align);
 }
 
@@ -444,6 +457,7 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	}
 	free((void *)f->free_fault);
 	free(f->untested);
+	free(f->place);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -465,7 +479,9 @@ static void start_file(struct vg *vg, struct vg_file *f)
 	vg->state.dark = 1;
 	vg->state.part = -1;
 	vg->state.net = -1;
+	vg->state.piece = -1;
 	vg->cur = vg->state;
+	memset(&vg->read, 0, sizeof vg->read);
 	for (int i = 0; i < 4; i++) {
 		f->box[i] = vg->rb[i] = i < 2 ? FAR : -FAR;
 	}
@@ -613,6 +629,47 @@ static void fault_record(struct vg *vg, char *line)
 	vg->state.fault = 0;
 }
 
+// A part record of a sheet opens a place of the part, not yet said; the
+// end of a part ends it.
+static void open_place(struct vg *vg)
+{
+	struct vg_file *f = vg->file;
+
+	vg->read.label = 0;
+	vg->state.piece = -1;
+	if (!vg->sheet || vg->state.part < 0) {
+		return;
+	}
+	f->place = more(f->place, (f->nplace + 1) * sizeof *f->place);
+	memset(&f->place[f->nplace], 0, sizeof *f->place);
+	f->place[f->nplace].part = vg->state.part;
+	vg->state.piece = (int)f->nplace++;
+}
+
+// Of a place of a part open: its box (a name record), where the source
+// has it (a place record), and the end of a pin (a pin record).
+static void place_record(struct vg *vg, const char *line)
+{
+	struct vg_place_rec *p = NULL;
+
+	if (vg->state.piece < 0) {
+		return;
+	}
+	p = &vg->file->place[vg->state.piece];
+	if (starts(line, "name ")) {
+		(void)sscanf(line, "name %*s %lf %lf %lf %lf", &p->box[0],
+			     &p->box[1], &p->box[2], &p->box[3]);
+	} else if (starts(line, "pin ")) {
+		(void)sscanf(line, "pin %*s %lf %lf", &vg->read.pin[0],
+			     &vg->read.pin[1]);
+	} else if (sscanf(line, "place %63s %lf %lf %d %d %4s %31s", p->ref,
+			  &p->x, &p->y, &p->rot, &p->mirror, p->sides,
+			  p->unit) >= 6) {
+		p->said = 1;
+		vg->read.label = 1;
+	}
+}
+
 // A record that sets the state (or a text, drawn as it is read).
 static void state_record(struct vg *vg, char *line)
 {
@@ -621,6 +678,7 @@ static void state_record(struct vg *vg, char *line)
 	if (starts(line, "page ")) {
 		vg->sheet = 1;
 		vg->state.frame = 1;
+		(void)sscanf(line, "page %*s %*s %d", &vg->file->page);
 	} else if (!strcmp(line, "dark") || !strcmp(line, "clear")) {
 		vg->state.dark = kind == 'd';
 	} else if (!strcmp(line, "gray") || !strcmp(line, "ink")) {
@@ -632,6 +690,10 @@ static void state_record(struct vg *vg, char *line)
 			line[4] ? part_record(vg, line + strlen("part ")) : -1;
 		vg->state.frame = 0;
 		vg->open_elem = -1;
+		open_place(vg);
+	} else if (starts(line, "name ") || starts(line, "pin ") ||
+		   starts(line, "place ")) {
+		place_record(vg, line);
 	} else if (starts(line, "field ")) {
 		field_record(vg, line + strlen("field "));
 	} else if (starts(line, "net") && (!line[3] || line[3] == ' ')) {
@@ -745,7 +807,7 @@ static void unknown(struct vg *vg, const char *line)
 		"line",	  "poly",    "text",	 "page",   "name",  "zone",
 		"end",	  "part",    "field",	 "net",	   "pin",   "flag",
 		"wire",	  "path",    "note",	 "layout", "about", "fault",
-		"source", "warning", "untested", "paper"
+		"source", "warning", "untested", "paper",  "place"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;
@@ -862,7 +924,8 @@ void vg_layer_stream(FILE *in, char *name, size_t size)
 // goes to that grid, each glyph a whole advance from it, and in the
 // glyph the columns of the font, narrowed to leave a pixel before the
 // next glyph, and its rows go to whole pixels (font: the advance, the
-// first column and the columns' span, in steps of the font's grid).  A
+// first column and the columns' span, in steps of the font's grid),
+// turned as its part is (spin, the cosine and the sine).  A
 // column midway between two pixels goes to the outer, the middle column
 // to the left (col), whatever the rounding of the numbers.
 static const char *const vs =
@@ -870,6 +933,7 @@ static const char *const vs =
 	"attribute vec4 seg, hc, txt;\n"
 	"uniform vec2 view;\n"
 	"uniform vec3 font;\n"
+	"uniform vec2 spin;\n"
 	"uniform float zoom, solid, fit;\n"
 	"varying vec2 a, b, p;\n"
 	"varying float hw, fade;\n"
@@ -892,12 +956,14 @@ static const char *const vs =
 	"      float sp = min(floor(font.z * u + 0.5), adv - w - 1.0);\n"
 	"      float s = sp / (font.z * u), m = 0.5 * sp + 0.25;\n"
 	"      vec2 d = normalize(txt.zw), n = vec2(-d.y, d.x);\n"
+	"      vec2 D = vec2(spin.x * d.x - spin.y * d.y, spin.y * d.x + spin.x * d.y);\n"
+	"      vec2 N = vec2(-D.y, D.x);\n"
 	"      vec2 la = (seg.xy - hc.zw) * zoom, lb = (seg.zw - hc.zw) * zoom;\n"
 	"      vec4 O = gl_ModelViewProjectionMatrix * vec4(txt.xy, 0.0, 1.0);\n"
 	"      vec2 o = floor((O.xy * 0.5 + 0.5) * view - h + 0.5) + h;\n"
-	"      o += d * floor(dot(hc.zw - txt.xy, txt.zw) / dot(txt.zw, txt.zw) * adv + 0.49);\n"
-	"      a = o + d * col((dot(la, d) - font.y * u) * s, m) + n * floor(dot(la, n) + 0.5);\n"
-	"      b = o + d * col((dot(lb, d) - font.y * u) * s, m) + n * floor(dot(lb, n) + 0.5);\n"
+	"      o += D * floor(dot(hc.zw - txt.xy, txt.zw) / dot(txt.zw, txt.zw) * adv + 0.49);\n"
+	"      a = o + D * col((dot(la, d) - font.y * u) * s, m) + N * floor(dot(la, n) + 0.5);\n"
+	"      b = o + D * col((dot(lb, d) - font.y * u) * s, m) + N * floor(dot(lb, n) + 0.5);\n"
 	"    } else {\n"
 	"      a = floor(a - h + 0.5) + h;\n"
 	"      b = floor(b - h + 0.5) + h;\n"
@@ -961,6 +1027,8 @@ static void segments(struct vg *vg, const struct vg_file *f, int first,
 	glUniform1f(vg->u_zoom, f ? (float)vg->zoom : 1);
 	glUniform1f(vg->u_solid, f ? (float)vg->solid : 1);
 	glUniform1f(vg->u_brighter, f ? (float)vg->brighter : 0);
+	glUniform2f(vg->u_spin, (float)((1 - (vg->spin & 1)) * (1 - vg->spin)),
+		    (float)((vg->spin & 1) * (2 - vg->spin)));
 	glUniform1f(vg->u_fit, f ? (float)(vg->fit * (1 + text)) : 2);
 	if (f && vg->brighter) {
 		glBlendEquation(GL_MAX);
@@ -985,25 +1053,208 @@ static void segments(struct vg *vg, const struct vg_file *f, int first,
 	glUseProgram(0);
 }
 
+// Quarter turns counterclockwise of the offset (x, y), q of them.
+static void quarters(int q, double x, double y, double r[2])
+{
+	for (q &= 3; q; q--) {
+		double t = x;
+
+		x = -y;
+		y = t;
+	}
+	r[0] = x;
+	r[1] = y;
+}
+
+void vg_turned(const struct vg_turn *on, const double p[2], double r[2])
+{
+	quarters(on->q, p[0] - on->o[0], p[1] - on->o[1], r);
+	r[0] += on->t[0];
+	r[1] += on->t[1];
+}
+
+void vg_unturned(const struct vg_turn *on, const double p[2], double r[2])
+{
+	quarters(-on->q, p[0] - on->t[0], p[1] - on->t[1], r);
+	r[0] += on->o[0];
+	r[1] += on->o[1];
+}
+
+int vg_turns(const struct vg_turn *on)
+{
+	return on->q || on->o[0] != on->t[0] || on->o[1] != on->t[1];
+}
+
+// The n points p from how they were shown to how they show by on.
+static void turn_points(float *p, size_t n, const struct vg_turn *was,
+			const struct vg_turn *on)
+{
+	for (size_t i = 0; i < n; i++) {
+		double a[2] = { p[2 * i], p[(2 * i) + 1] };
+
+		vg_unturned(was, a, a);
+		vg_turned(on, a, a);
+		p[2 * i] = (float)a[0];
+		p[(2 * i) + 1] = (float)a[1];
+	}
+}
+
+// The segments of f kept off the GPU from s0 to s1, the same.
+static void turn_segs(struct vg_file *f, size_t s0, size_t s1,
+		      const struct vg_turn *was, const struct vg_turn *on)
+{
+	for (size_t k = s0; k < s1; k++) {
+		turn_points(f->seg + (k * SEG_KEPT), 2, was, on);
+	}
+}
+
+// The box b turned by fn.
+static void turn_box(double b[4], const struct vg_turn *on,
+		     void (*fn)(const struct vg_turn *, const double *,
+				double *))
+{
+	double p[2];
+	double q[2];
+
+	fn(on, b, p);
+	fn(on, b + 2, q);
+	for (int i = 0; i < 2; i++) {
+		b[i] = fmin(p[i], q[i]);
+		b[i + 2] = fmax(p[i], q[i]);
+	}
+}
+
+static int same_turn(const struct vg_turn *a, const struct vg_turn *b)
+{
+	return a->q == b->q && same(a->o, b->o) && same(a->t, b->t);
+}
+
+void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
+		  const struct vg_turn *on)
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		struct vg_run *r = &f->run[i];
+
+		if (r->part != part || r->piece != piece ||
+		    same_turn(&r->on, on)) {
+			continue;
+		}
+		if (!r->text) { // A text's segments are its element's.
+			turn_points(f->tri + (2 * (size_t)r->first),
+				    (size_t)r->count, &r->on, on);
+			turn_segs(f, (size_t)r->sfirst / SEG_CORNERS,
+				  (size_t)(r->sfirst + r->scount) / SEG_CORNERS,
+				  &r->on, on);
+		}
+		r->on = *on;
+	}
+	for (size_t i = 0; i < f->nelem; i++) {
+		struct vg_elem *e = &f->elem[i];
+		struct vg_turn to = *on;
+
+		if (e->part != part || e->piece != piece) {
+			continue;
+		}
+		turn_box(e->b, &e->on, vg_unturned);
+		if (e->size > 0 && on->q &&
+		    (!vg->viewer->text_turn ||
+		     !vg->viewer->text_turn(f, e, on, &to))) {
+			to.q = 0; // Upright, its middle turned.
+			to.o[0] = (e->b[0] + e->b[2]) / 2;
+			to.o[1] = (e->b[1] + e->b[3]) / 2;
+			vg_turned(on, to.o, to.t);
+		}
+		if (e->size > 0) {
+			turn_segs(f, e->s0, e->s1, &e->on, &to);
+		}
+		turn_box(e->b, &to, vg_turned);
+		e->on = to;
+	}
+}
+
+// Draws of f the triangles from first, count of their corners, and the
+// segments from sfirst, scount of theirs, as on shows them.
+static void draw_at(struct vg *vg, const struct vg_file *f,
+		    const struct vg_run *r, int sfirst, int scount,
+		    const struct vg_turn *on)
+{
+	if (on) {
+		glMatrixMode(GL_MODELVIEW);
+		glPushMatrix();
+		glTranslated(on->t[0], on->t[1], 0);
+		glRotated(90.0 * on->q, 0, 0, 1);
+		glTranslated(-on->o[0], -on->o[1], 0);
+		vg->spin = on->q & 3;
+	}
+	if (r->count) {
+		glBindBuffer(GL_ARRAY_BUFFER, f->buf);
+		glVertexPointer(2, GL_FLOAT, 0, NULL);
+		glDrawArrays(GL_TRIANGLES, r->first, r->count);
+	}
+	if (scount) {
+		segments(vg, f, sfirst, scount, r->text);
+	}
+	if (on) {
+		vg->spin = 0;
+		glPopMatrix();
+		glMatrixMode(GL_PROJECTION);
+	}
+}
+
+// Draws the runs of f that want takes and a move shows elsewhere, there,
+// each text of a run by itself.
+static void draw_moved(struct vg *vg, const struct vg_file *f,
+		       int (*want)(const struct vg *vg, const struct vg_run *),
+		       void (*each)(struct vg *vg, const struct vg_run *))
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		const struct vg_run *r = &f->run[i];
+
+		if (!vg_turns(&r->on) || !want(vg, r)) {
+			continue;
+		}
+		each(vg, r);
+		if (!r->text) {
+			draw_at(vg, f, r, r->sfirst, r->scount, &r->on);
+			continue;
+		}
+		for (size_t k = 0; k < f->nelem; k++) {
+			const struct vg_elem *e = &f->elem[k];
+			int s = (int)e->s0 * SEG_CORNERS;
+
+			if (e->size > 0 && s >= r->sfirst &&
+			    s < r->sfirst + r->scount) {
+				draw_at(vg, f, r, s,
+					(int)(e->s1 - e->s0) * SEG_CORNERS,
+					&e->on);
+			}
+		}
+	}
+}
+
 void vg_draw(struct vg *vg, const struct vg_file *f,
 	     int (*want)(const struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *))
 {
+	// With the stencil what is drawn first stays on top, else the last.
+	int first = glIsEnabled(GL_STENCIL_TEST);
+
+	if (first) {
+		draw_moved(vg, f, want, each);
+	}
 	for (size_t i = 0; i < f->nrun; i++) {
 		const struct vg_run *r = &f->run[i];
 
 		if (!want(vg, r)) {
 			continue;
 		}
+		vg->dim = vg_turns(&r->on);
 		each(vg, r);
-		if (r->count) {
-			glBindBuffer(GL_ARRAY_BUFFER, f->buf);
-			glVertexPointer(2, GL_FLOAT, 0, NULL);
-			glDrawArrays(GL_TRIANGLES, r->first, r->count);
-		}
-		if (r->scount) {
-			segments(vg, f, r->sfirst, r->scount, r->text);
-		}
+		vg->dim = 0;
+		draw_at(vg, f, r, r->sfirst, r->scount, NULL);
+	}
+	if (!first) {
+		draw_moved(vg, f, want, each);
 	}
 }
 
@@ -1120,6 +1371,7 @@ void vg_init(struct vg *vg)
 	vg->a_seg = glGetAttribLocation(vg->prog, "seg");
 	vg->a_hc = glGetAttribLocation(vg->prog, "hc");
 	vg->a_txt = glGetAttribLocation(vg->prog, "txt");
+	vg->u_spin = glGetUniformLocation(vg->prog, "spin");
 	vg->u_fit = glGetUniformLocation(vg->prog, "fit");
 	glUseProgram(vg->prog);
 	glUniform3f(glGetUniformLocation(vg->prog, "font"), STROKE_ADVANCE,

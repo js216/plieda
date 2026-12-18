@@ -23,6 +23,24 @@
 #include <stddef.h>
 #include <stdio.h>
 
+// A turn and a move of what a part draws: quarter turns counterclockwise
+// about the point o, which goes to t; none if all 0.
+struct vg_turn {
+	int q;
+	double o[2], t[2];
+};
+
+// A place of a part on a sheet (a place record, vec(5); a part of units
+// has one for each): its part, designator, unit ("" none), origin in the
+// source's units, turn and mirror, the sides of its text at that turn
+// and a quarter more each ("-" for a text placed by the source), and the
+// box of its name record; said is 0 if no place record gives them.
+struct vg_place_rec {
+	int part, rot, mirror, said;
+	char ref[64], unit[32], sides[5];
+	double x, y, box[4];
+};
+
 // A run: its triangles and segments in the buffers; dark or clear, of a
 // zone's fill, the outline of a zone, a via's hole, the part (-1 none),
 // the net (-1 none, vg_net), of a text record, of a sheet's frame
@@ -33,6 +51,8 @@ enum { VG_FAULT = 1, VG_WARNING = 2 };
 struct vg_run {
 	int first, count, sfirst, scount;
 	int dark, zone, edge, via, part, net, text, frame, gray, fault;
+	int piece; // The place of its part (index into place), -1 none.
+	struct vg_turn on; // How a move shows it (vg_turn_part).
 };
 
 // An element of a part, for picking: the box of what it draws (a body,
@@ -43,6 +63,15 @@ struct vg_elem {
 	double b[4];
 	size_t s0, s1;
 	int ring;
+	// Its place, as a run's, and how a move shows it (its box b and the
+	// points kept off the GPU are as shown).
+	int piece;
+	struct vg_turn on;
+	// A text (size not 0): its record's numbers, its width, whether it
+	// is the text of the part (after its place record), not of a pin,
+	// and the end of the pin whose record was the last before it.
+	double size, angle, x, y, w, pin[2];
+	int just, label;
 };
 
 struct vg_file {
@@ -67,6 +96,10 @@ struct vg_file {
 	size_t nfault, nfree;
 	char **free_fault;
 	char *untested; // What of its page is untested, or NULL.
+	// The places of its parts, if a sheet's, and its page's number.
+	struct vg_place_rec *place;
+	size_t nplace;
+	int page;
 };
 
 struct vg;
@@ -175,6 +208,14 @@ struct vg_viewer {
 	// the click says it but nothing selected (a note's under); returns
 	// 0 for a part of vgview's pick to say, if any; NULL: that alone.
 	int (*under)(struct vg *vg, int px, int py);
+	// A move of parts (m): a unit of the source's coordinates in those
+	// of the drawing, and the step a place moves by, in such units.
+	double move_unit, move_step;
+	// How the text e of a part shows as the part is turned by on (not
+	// 0 turns): into to, returning 1; 0 (and if NULL) for upright as
+	// it is, its middle turned with the part.
+	int (*text_turn)(const struct vg_file *f, const struct vg_elem *e,
+			 const struct vg_turn *on, struct vg_turn *to);
 	// The places after the point of a coordinate it prints (3 for a
 	// sheet's, 4 for a board's mm).
 	int places;
@@ -192,6 +233,7 @@ enum {
 };
 
 struct vg_note;
+struct vg_moved;
 
 // A viewer: the view, the window, the files read and the drawing on the
 // GPU, and what the viewer round it keeps (user).
@@ -305,6 +347,9 @@ struct vg {
 	// point, and the advance from a glyph to the next.
 	double glyph[6];
 	long open_elem;
+	// The numbers of the text read, and of the pin before it, for its
+	// element (vg_elem).
+	struct vg_elem read;
 	// The first segment of the record read, and whether it is a
 	// hairline of a board.
 	size_t rec_seg;
@@ -389,12 +434,25 @@ struct vg {
 	int note_drag;
 	Time xtime;
 	char *clip[2];
+	// The places of parts that open notes, or the move under way, show
+	// moved, nmoved of them; those the move under way (m) carries,
+	// ncarry of them (0: none is), from the point carry_a, the pointer
+	// now at carry_p (in the source's units), turned carry_q quarters;
+	// the page it is of, and whether places off it stay.
+	struct vg_moved *moved_as, *carry;
+	size_t nmoved, ncarry;
+	double carry_a[2], carry_p[2];
+	int carry_q, carry_stay;
+	long carry_page;
+	// What vg_color gives is dimmed: the old place of a part moved.
+	int dim;
 	// The line of the box of the part last copied (-1 none), lit till
 	// then (ms).
 	int info_lit;
 	long long info_until;
 	// The shader of the segments.
 	unsigned prog;
+	int u_spin, spin; // The quarter turns a text fitted is drawn turned.
 	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
 };
 
@@ -439,7 +497,18 @@ void vg_fit(struct vg *vg, const double box[4]);
 // Makes box the one Space fits from then on, the view as it is (a
 // reload).
 void vg_box(struct vg *vg, const double box[4]);
-// Draws the runs of f that want takes, each in the color each sets.
+// The point p as the turn shows it, and back, into r.
+void vg_turned(const struct vg_turn *on, const double p[2], double r[2]);
+void vg_unturned(const struct vg_turn *on, const double p[2], double r[2]);
+// Whether the turn moves anything.
+int vg_turns(const struct vg_turn *on);
+// Shows what part draws in f at place piece (-1: of none) by the turn on
+// from where the file has it: its runs, its elements' boxes and the
+// points off the GPU, so it is picked where it shows.
+void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
+		  const struct vg_turn *on);
+// Draws the runs of f that want takes, each in the color each sets; one
+// moved at its old place, dimmed, and at the new over the others.
 void vg_draw(struct vg *vg, const struct vg_file *f,
 	     int (*want)(const struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *));

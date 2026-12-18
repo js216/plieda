@@ -165,6 +165,8 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the page and view before the last jump",
 	"/ text Enter    find a part or a net by name or text; Esc: back",
 	"n N             the next, the previous part found",
+	"m               move the parts selected, else the one here: a note",
+	"m, r Esc click  while moving: turn 90 degrees; give up; place",
 	"o               a note here, for the notes file; on a note, it again",
 	"?               this help, on and off",
 	"q               quit",
@@ -2168,6 +2170,7 @@ static void add_page(struct schv *sv, const char *buf, size_t len)
 	read_page(sv, sv->npages, buf, len);
 	note_boxes(sv, sv->npages);
 	sv->numbers[sv->npages] = page_number(sv, buf);
+	sv->pages[sv->npages]->page = sv->numbers[sv->npages];
 	sv->npages++;
 }
 
@@ -2463,6 +2466,140 @@ static void reload(struct vg *vg)
 	}
 }
 
+// The text of the part of e, all its lines, as the part is turned by on,
+// its body to c: upright, as a block on the side schdraw puts it; placed
+// by the source, its middle turned with the part.
+static void label_turn(const struct vg_file *f, const struct vg_elem *e,
+		       const struct vg_turn *on, const double c[4],
+		       struct vg_turn *to)
+{
+	const char *sides = f->place[e->piece].sides;
+	char side = sides[0] == '-' ? '-' : sides[on->q & 3];
+	int just = side == 'r' ? 0 : side == 'l' ? 2 : 1;
+	double u[4] = { FAR, FAR, -FAR, -FAR }; // Of all the lines.
+	double p[2];
+	double h = 0;
+	double x = side == 'r' ? c[2] + SCH_GAP :
+		   side == 'l' ? c[0] - SCH_GAP :
+				 (c[0] + c[2]) / 2;
+	double y = 0;
+
+	for (size_t i = 0; i < f->nelem; i++) {
+		const struct vg_elem *t = &f->elem[i];
+		double left = t->x - (t->just * t->w / 2);
+
+		if (t->piece == e->piece && t->label && t->size > 0) {
+			u[0] = fmin(u[0], left);
+			u[1] = fmin(u[1], t->y - SCH_DESCENT);
+			u[2] = fmax(u[2], left + t->w);
+			u[3] = fmax(u[3], t->y + t->size);
+		}
+	}
+	to->q = 0;
+	if (side == '-') {
+		to->o[0] = (u[0] + u[2]) / 2;
+		to->o[1] = (u[1] + u[3]) / 2;
+		memcpy(p, to->o, sizeof p);
+		vg_turned(on, p, to->t);
+		return;
+	}
+	h = u[3] - u[1];
+	y = side == 'u' ? c[3] + SCH_GAP + h :
+	    side == 'd' ? c[1] - SCH_GAP :
+			  ((c[1] + c[3]) / 2) + (h / 2);
+	to->o[0] = to->o[1] = 0;
+	to->t[0] = x - (just * e->w / 2) - (e->x - (e->just * e->w / 2));
+	to->t[1] = y - u[3];
+}
+
+// The number e of a pin, the body from b, as the part is turned by on:
+// upright by its lead, as schdraw puts it.
+static void number_turn(const struct vg_elem *e, const struct vg_turn *on,
+			const double b[4], const double mid[2],
+			struct vg_turn *to)
+{
+	// How far the pin's end stands out of each side, right first.
+	const double out[4] = { e->pin[0] - b[2], e->pin[1] - b[3],
+				b[0] - e->pin[0], b[1] - e->pin[1] };
+	double end[2];
+	double half = 0;
+	double was = 0;
+	double d = SCH_NUM_ALONG;
+	double x = 0;
+	double y = 0;
+	int way = 0;
+
+	for (int i = 1; i < 4; i++) {
+		way = out[i] > out[way] ? i : way;
+	}
+	was = way % 2 ? fabs(mid[1] - e->pin[1]) : fabs(mid[0] - e->pin[0]);
+	vg_turned(on, e->pin, end);
+	half = ((way + on->q) % 2 ? e->size : e->w) / 2;
+	if (out[way] > 0) {
+		d = fmin(d, out[way] - SCH_NUM_CLEAR - half);
+	}
+	if (was > SCH_NUM_ALONG + PIN_TOL) { // Clear of an nc mark.
+		d = fmax(d, was);
+	}
+	way = (way + on->q) % 4;
+	if (way % 2) {
+		x = end[0] + SCH_NUM_RIGHT;
+		y = end[1] + (way == 1 ? -d : d) - half;
+	} else {
+		x = end[0] + (way == 2 ? d : -d) - half;
+		y = end[1] + SCH_NUM_OFF;
+	}
+	to->q = 0;
+	to->o[0] = to->o[1] = 0;
+	to->t[0] = x - (e->x - (e->just * e->w / 2));
+	to->t[1] = y - e->y;
+}
+
+// How a text of a part shows as the part is turned by a move, near as
+// schdraw draws it: the part's own on its side, a pin's number by its
+// lead, its name in the body turned, never upside down.
+static int text_turn(const struct vg_file *f, const struct vg_elem *e,
+		     const struct vg_turn *on, struct vg_turn *to)
+{
+	const struct vg_place_rec *p = NULL;
+	double b[4];
+	double c[4];
+	double q[2];
+	double mid[2];
+	double along = e->w * (1 - e->just) / 2;
+	int up = e->angle > 1; // Reading upward.
+
+	if (e->piece < 0) {
+		return 0;
+	}
+	p = &f->place[e->piece];
+	for (int i = 0; i < 4; i++) {
+		b[i] = p->box[i] + (i < 2 ? SCH_NAME_PAD : -SCH_NAME_PAD);
+	}
+	vg_turned(on, b, c);
+	vg_turned(on, b + 2, q);
+	for (int i = 0; i < 2; i++) {
+		double t = c[i];
+
+		c[i] = fmin(t, q[i]);
+		c[i + 2] = fmax(t, q[i]);
+	}
+	if (e->label) {
+		label_turn(f, e, on, c, to);
+		return 1;
+	}
+	mid[0] = e->x + (up ? -e->size / 2 : along);
+	mid[1] = e->y + (up ? along : e->size / 2);
+	if (fabs(e->size - SCH_NUM_TEXT) < PIN_TOL) {
+		number_turn(e, on, b, mid, to);
+		return 1;
+	}
+	to->q = (on->q + ((up + on->q) % 4 >= 2 ? 2 : 0)) % 4;
+	memcpy(to->o, mid, sizeof mid);
+	vg_turned(on, mid, to->t);
+	return 1;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct vg_viewer v = { .name = "schview",
@@ -2490,6 +2627,9 @@ int main(int argc, char **argv)
 					    .where = where,
 					    .under = under,
 					    .places = 3,
+					    .move_unit = SCH_GRID,
+					    .move_step = 1,
+					    .text_turn = text_turn,
 					    .ruler = VG_RULER_PT,
 					    .group_at = group_at,
 					    .shows = shows,

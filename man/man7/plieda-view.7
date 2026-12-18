@@ -72,11 +72,14 @@ no display:
 .PP
 .RS
 .nf
-\fBnote\fP \fIID WHERE\fP \fBat\fP \fIX Y\fP \fBtext "\fP\fITEXT\fP\fB"\fP
+\fBnote\fP \fIID WHERE\fP \fBat\fP \fIX Y\fP [\fIMOVES\fP] \fBtext "\fP\fITEXT\fP\fB"\fP
 .fi
 .RE
 .PP
 .RS
+.I MOVES
+are the move lines of a note that moves parts (below), joined by
+.BR " ; " .
 The drawing's file is not read and may be left out when
 .B \-n
 names the file of the notes.
@@ -166,6 +169,74 @@ write to the file opened with O_APPEND; appending
 resolves a note.
 A viewer running reads the lines added each second and shows them; a
 file cut short or replaced is read anew from its start, as are reloads.
+.SS Moves
+A note made by the m key asks for parts to be moved.
+Its
+.I SEL
+is that of a selection of the parts, followed by a line for each place
+of a part moved:
+.PP
+.RS
+.nf
+\fBmove\fP \fINAME REF\fP \fBpage\fP \fIN\fP [\fBunit\fP \fIUNIT\fP] [\fBmirror\fP] \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP
+\fBmove\fP \fINAME REF\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP
+.fi
+.RE
+.PP
+the first in schview, the second in pcbview;
+.I FROM
+is
+.BI from " X Y " rot " R"
+and
+.I TO
+.IR "X Y " "\fBrot\fP" " R" .
+A note is of moves if its
+.I SEL
+has such a line, else a remark.
+.I NAME
+is the part's name,
+.I REF
+its designator,
+.I N
+the number of its page and
+.I UNIT
+its unit, for a part of several.
+.I X Y
+and
+.I R
+are what the part's statement in the source has and what it would
+have moved: in grid units, as in
+.IR sch (5),
+or in mm, as in
+.IR pcb (5),
+and the rotation in degrees, the part's mirror or side as given and
+not changed.
+.I DX DY
+is
+.I TO
+less
+.IR FROM .
+The text is of the viewer's own until edited; editing it keeps the
+moves.
+.PP
+The place asked for may be exact or approximate, as the drawing around
+it and the text tell; the wires, tracks and vias of the part are for
+whoever moves it.
+No two open notes the viewers write move one part's place: a later move
+takes it out of the note that had it, by an edit or a delete of that
+note.
+Should a file hold two, the later note in the order they were added
+counts.
+.PP
+While the note is open the viewers draw the part at
+.IR TO ,
+in a dashed box, and dim it at
+.IR FROM .
+They do so only where the source has the part at
+.IR FROM ,
+the place and the rotation, on that page or side, mirrored or not as
+given; once it has not, the part is drawn as the source has it, and the
+note stays open until deleted.
 .SH SELECTION
 A left drag selects what its box holds of one kind: the parts, or
 with no part there the first kind of the viewer's own there, in the

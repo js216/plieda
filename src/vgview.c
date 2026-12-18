@@ -64,6 +64,7 @@
 #define PT_PER_INCH 72.0 // A sheet's units.
 #define HALF_TURN 180.0 // Degrees.
 #define PI 3.14159265358979323846
+#define DIM 0.35 // What is left of a color at the old place of a move.
 #define INFO_LIT_R 0.2 // The color a line of the part's box is lit in,
 #define INFO_LIT_G 0.35 // copied,
 #define INFO_LIT_B 0.7
@@ -345,13 +346,18 @@ static double linear(double c)
 
 void vg_color(struct vg *vg, const double c[3], double a)
 {
+	double d[3] = { c[0], c[1], c[2] };
 	// Linear only where the framebuffer turns it back to sRGB: the
 	// overlay is drawn with that off, and takes c as it is.  (Asked of
 	// vg, not of GL: this is called between glBegin and glEnd too.)
 	int lin = vg->lin;
 
-	glColor4d(lin ? linear(c[0]) : c[0], lin ? linear(c[1]) : c[1],
-		  lin ? linear(c[2]) : c[2], a);
+	// Toward the ground: white in a light view.
+	for (int i = 0; vg->dim && i < 3; i++) {
+		d[i] = (c[i] * DIM) + (vg->light ? 1 - DIM : 0);
+	}
+	glColor4d(lin ? linear(d[0]) : d[0], lin ? linear(d[1]) : d[1],
+		  lin ? linear(d[2]) : d[2], a);
 }
 
 void vg_box_ground(const struct vg *vg, double a)
@@ -1491,19 +1497,49 @@ static int notes_follow(struct vg *vg, int scratch)
 	return changed;
 }
 
+// The next line of *sel, a note's SEL (its lines joined by " ; ", the
+// first after its first word), k long, *sel left for the next; NULL for
+// none.
+static const char *sel_next(const char **sel, size_t *k)
+{
+	const char *s = *sel ? strchr(*sel, ' ') : NULL;
+	const char *e = NULL;
+
+	if (!s) {
+		*sel = NULL;
+		return NULL;
+	}
+	e = strstr(++s, " ; ");
+	*k = e ? (size_t)(e - s) : strlen(s);
+	*sel = e ? e + 2 : NULL; // At the blank before the next.
+	return s;
+}
+
 // -l: the notes open, as the file of the notes leaves them, on stdout
 // a line each, "note ID WHERE at X Y text \"TEXT\"" in the order they
-// were added; then the viewer ends.
+// were added, the moves of a note of moves before its text; then the
+// viewer ends.
 static void notes_list(struct vg *vg)
 {
 	int places = vg->viewer->places;
 
 	for (size_t i = 0; i < vg->nnotes; i++) {
 		const struct vg_note *nt = &vg->notes[i];
+		const char *sel = nt->sel;
+		const char *sep = " ";
+		size_t k = 0;
 
-		(void)printf("note %ld %s%sat %.*f %.*f text \"", nt->id,
-			     nt->where, *nt->where ? " " : "", places, nt->x,
-			     places, nt->y);
+		(void)printf("note %ld %s%sat %.*f %.*f", nt->id, nt->where,
+			     *nt->where ? " " : "", places, nt->x, places,
+			     nt->y);
+		for (const char *l = sel_next(&sel, &k); l;
+		     l = sel_next(&sel, &k)) {
+			if (!strncmp(l, "move ", strlen("move "))) {
+				(void)printf("%s%.*s", sep, (int)k, l);
+				sep = " ; ";
+			}
+		}
+		(void)printf(" text \"");
 		for (const char *c = nt->text; *c; c++) {
 			(void)printf("%s%c",
 				     *c == '"' || *c == '\\' ? "\\" : "", *c);
@@ -1729,17 +1765,13 @@ static int sel_line(const char *sel, const char *word, const char *name)
 {
 	size_t nw = strlen(word);
 	size_t nn = strlen(name);
-	const char *s = strchr(sel, ' ');
+	size_t k = 0;
 
-	while (s) {
-		const char *e = strstr(++s, " ; ");
-		size_t k = e ? (size_t)(e - s) : strlen(s);
-
+	for (const char *s = sel_next(&sel, &k); s; s = sel_next(&sel, &k)) {
 		if (k == nw + 1 + nn && !strncmp(s, word, nw) && s[nw] == ' ' &&
 		    !strncmp(s + nw + 1, name, nn)) {
 			return 1;
 		}
-		s = e ? e + 2 : NULL;
 	}
 	return 0;
 }
@@ -1856,6 +1888,199 @@ static void notes_watch(struct vg *vg)
 	}
 }
 
+// The moves of parts (m): the parts selected, or the one under the
+// pointer, follow it, and a click leaves a note of where they go, its
+// SEL "sel", the parts as a selection's lines, and a line each:
+//
+//	move NAME REF WHERE from X Y rot R to X Y rot R by DX DY
+//
+// WHERE a sheet's "page N [unit UNIT] [mirror]" or a board's "top" or
+// "bottom", the rest in the source's own units and degrees.  While the
+// note is open and the source has the part at the first place, it is
+// drawn at the second (vg_turn_part), its old place dimmed.
+enum {
+	MOVE_NAME = 256, // Room for the name of a part,
+	MOVE_REF = 64, // its designator and its unit.
+	MOVE_UNIT = 32,
+	MOVE_DEG = 90, // A quarter turn, in degrees.
+	MOVE_LINES = 12, // The places moved that get a line, the most.
+	MOVE_LEN = 200 // Room for what is said of a move under way.
+};
+#define MOVE_TOL 1e-4 // Places this near are one, in the source's units.
+#define MOVE_ROUND 1e4 // A place is kept to so many parts of a unit.
+static const char move_words[] =
+	"move to the new place, exact or approximate as fits, and rewire "
+	"or reroute to suit";
+
+struct move {
+	char name[MOVE_NAME], ref[MOVE_REF], unit[MOVE_UNIT];
+	int page, side, mirror; // Side 1 the top, -1 the bottom, of a board.
+	double from[2], to[2];
+	int rot, to_rot;
+};
+
+// A place of a part shown moved or carried: the part, its file and
+// place there (a board's: NULL and -1), its move, and where it was
+// seen as the move under way began.
+struct vg_moved {
+	int part, piece;
+	struct vg_file *f;
+	struct move m;
+	double seen[2];
+	int seen_rot;
+};
+
+// The line s of a SEL into m; whether it is a move.
+static int move_parse(const char *s, size_t k, struct move *m)
+{
+	char t[2 * MOVE_NAME + MOVE_LEN];
+	char *u = NULL;
+	char *f = NULL;
+	char w[MOVE_REF];
+	int n = 0;
+
+	memset(m, 0, sizeof *m);
+	(void)snprintf(t, sizeof t, "%.*s", (int)k, s);
+	if (k >= sizeof t ||
+	    sscanf(t, "move %255s %63s %63s %n", m->name, m->ref, w, &n) != 3 ||
+	    !n) {
+		return 0;
+	}
+	m->side = !strcmp(w, "top") ? 1 : !strcmp(w, "bottom") ? -1 : 0;
+	u = t + n;
+	f = strstr(u, "from ");
+	if (!f || (!m->side && (strcmp(w, "page") != 0 ||
+				sscanf(u, "%d", &m->page) != 1))) {
+		return 0;
+	}
+	u = strstr(u, "unit ");
+	if (u && u < f) {
+		(void)sscanf(u, "unit %31s", m->unit);
+	}
+	u = strstr(t + n, "mirror ");
+	m->mirror = u && u < f;
+	return sscanf(f, "from %lf %lf rot %d to %lf %lf rot %d", &m->from[0],
+		      &m->from[1], &m->rot, &m->to[0], &m->to[1],
+		      &m->to_rot) == 6 &&
+	       m->rot % MOVE_DEG == 0 && m->to_rot % MOVE_DEG == 0;
+}
+
+// The next move of *sel (sel_next) into m; 0 for none.
+static int move_next(const char **sel, struct move *m)
+{
+	size_t k = 0;
+
+	for (const char *s = sel_next(sel, &k); s; s = sel_next(sel, &k)) {
+		if (move_parse(s, k, m)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int has_moves(const struct vg_note *nt)
+{
+	const char *sel = nt->sel;
+	struct move m;
+
+	return move_next(&sel, &m);
+}
+
+// Adds a blank and v to l as a source says it, with no zeros it needs
+// not.
+static void put_number(struct line *l, double v)
+{
+	char t[MOVE_REF];
+	size_t n = 0;
+
+	(void)snprintf(t, sizeof t, "%.4f", round(v * MOVE_ROUND) / MOVE_ROUND);
+	n = strlen(t);
+	while (t[n - 1] == '0') {
+		t[--n] = 0;
+	}
+	if (t[n - 1] == '.') {
+		t[--n] = 0;
+	}
+	line_put(l, " %s", strcmp(t, "-0") != 0 ? t : "0");
+}
+
+static void put_move(struct line *l, const struct move *m)
+{
+	line_put(l, "move %s %s ", m->name, m->ref);
+	if (m->side) {
+		line_put(l, "%s from", m->side > 0 ? "top" : "bottom");
+	} else {
+		line_put(l, "page %d%s%s%s from", m->page,
+			 *m->unit ? " unit " : "", m->unit,
+			 m->mirror ? " mirror" : "");
+	}
+	put_number(l, m->from[0]);
+	put_number(l, m->from[1]);
+	line_put(l, " rot %d to", m->rot);
+	put_number(l, m->to[0]);
+	put_number(l, m->to[1]);
+	line_put(l, " rot %d by", m->to_rot);
+	put_number(l, m->to[0] - m->from[0]);
+	put_number(l, m->to[1] - m->from[1]);
+}
+
+// The SEL of a note of the n moves m: their parts, each once, then they.
+static char *moves_sel(const struct move *m, size_t n)
+{
+	struct line l = { NULL, 0, 0 };
+	int many = 0;
+
+	for (size_t i = 1; i < n; i++) {
+		many |= strcmp(m[i].name, m[0].name) != 0;
+	}
+	line_put(&l, "sel select");
+	for (size_t i = 0; i < n; i++) {
+		size_t j = 0;
+
+		while (strcmp(m[j].name, m[i].name) != 0) {
+			j++;
+		}
+		if (j == i) {
+			line_put(&l, "%s %s", many ? " ; add" : "", m[i].name);
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		line_put(&l, " ; ");
+		put_move(&l, &m[i]);
+	}
+	return l.s;
+}
+
+// Deletes note i, its record written.
+static void note_drop(struct vg *vg, size_t i)
+{
+	note_write(vg, &vg->notes[i], "delete", NULL);
+	free(vg->notes[i].text);
+	free(vg->notes[i].sel);
+	vg->nnotes--;
+	memmove(vg->notes + i, vg->notes + i + 1,
+		(vg->nnotes - i) * sizeof *vg->notes);
+}
+
+// Adds a note at (x, y) of the place where, of text and sel, both its
+// own from here on, its record written.
+static void note_add(struct vg *vg, const char *where, double x, double y,
+		     char *text, char *sel)
+{
+	struct vg_note nt;
+
+	memset(&nt, 0, sizeof nt);
+	nt.id = vg->note_next++;
+	(void)snprintf(nt.where, sizeof nt.where, "%s", where);
+	nt.x = x;
+	nt.y = y;
+	nt.text = text;
+	nt.sel = sel;
+	vg->notes = xrealloc(vg->notes, (vg->nnotes + 1) * sizeof *vg->notes);
+	vg->notes[vg->nnotes++] = nt;
+	note_write(vg, &nt, "add", sel);
+}
+
 // The box's Delete: its note deleted and its record written; of a new
 // one, the box closed.
 static void note_delete(struct vg *vg)
@@ -1863,12 +2088,7 @@ static void note_delete(struct vg *vg)
 	long i = vg->note_edit ? note_index(vg, vg->note_edit) : -1;
 
 	if (i >= 0) {
-		note_write(vg, &vg->notes[i], "delete", NULL);
-		free(vg->notes[i].text);
-		free(vg->notes[i].sel);
-		vg->nnotes--;
-		memmove(vg->notes + i, vg->notes + i + 1,
-			(vg->nnotes - (size_t)i) * sizeof *vg->notes);
+		note_drop(vg, (size_t)i);
 	}
 	note_close(vg);
 }
@@ -1879,7 +2099,6 @@ static void note_delete(struct vg *vg)
 static void note_ok(struct vg *vg)
 {
 	long i = vg->note_edit ? note_index(vg, vg->note_edit) : -1;
-	struct vg_note nt;
 
 	if (!*vg->note_text) {
 		note_delete(vg);
@@ -1888,22 +2107,15 @@ static void note_ok(struct vg *vg)
 	if (i >= 0 && strcmp(vg->notes[i].text, vg->note_text) != 0) {
 		free(vg->notes[i].text);
 		vg->notes[i].text = xstrdup(vg->note_text);
-		free(vg->notes[i].sel);
-		vg->notes[i].sel = xstrdup(vg->note_sel);
-		note_write(vg, &vg->notes[i], "edit", vg->note_sel);
+		if (!has_moves(&vg->notes[i])) { // Moves stay as they are.
+			free(vg->notes[i].sel);
+			vg->notes[i].sel = xstrdup(vg->note_sel);
+		}
+		note_write(vg, &vg->notes[i], "edit", vg->notes[i].sel);
 	} else if (i < 0) {
 		notes_replay(vg, 0); // Past the ids written by any other.
-		memset(&nt, 0, sizeof nt);
-		nt.id = vg->note_next++;
-		memcpy(nt.where, vg->note_where, sizeof nt.where);
-		nt.x = vg->note_x;
-		nt.y = vg->note_y;
-		nt.text = xstrdup(vg->note_text);
-		nt.sel = xstrdup(vg->note_sel);
-		vg->notes = xrealloc(vg->notes,
-				     (vg->nnotes + 1) * sizeof *vg->notes);
-		vg->notes[vg->nnotes++] = nt;
-		note_write(vg, &nt, "add", vg->note_sel);
+		note_add(vg, vg->note_where, vg->note_x, vg->note_y,
+			 xstrdup(vg->note_text), xstrdup(vg->note_sel));
 	}
 	note_close(vg);
 }
@@ -2753,8 +2965,9 @@ static void note_show(struct vg *vg, size_t i, const double mb[4])
 static void notes_draw(struct vg *vg)
 {
 	char where[VG_FIND_LEN];
-	long hover = vg->down || vg->noting ? -1 :
-					      note_at(vg, vg->ptr_x, vg->ptr_y);
+	long hover = vg->down || vg->noting || vg->ncarry ?
+			     -1 :
+			     note_at(vg, vg->ptr_x, vg->ptr_y);
 	double b[4];
 
 	where_now(vg, where);
@@ -2787,6 +3000,538 @@ static void notes_draw(struct vg *vg)
 	}
 }
 
+// Where the source has the part: each place of it on a sheet, its place
+// on a board (its side, at and rot fields), as a move to itself; n of
+// them, a new array.
+static struct vg_moved *places_of(const struct vg *vg, int part, size_t *n)
+{
+	struct vg_moved *a = NULL;
+	struct vg_moved p;
+	const char *ref = NULL;
+	const char *fields = NULL;
+	int at = 0;
+
+	*n = 0;
+	memset(&p, 0, sizeof p);
+	p.part = part;
+	(void)snprintf(p.m.name, sizeof p.m.name, "%s", vg->parts[part]);
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		for (size_t k = 0; k < vg->files[i]->nplace; k++) {
+			const struct vg_place_rec *r = &vg->files[i]->place[k];
+
+			if (r->part != part || !r->said) {
+				continue;
+			}
+			p.f = vg->files[i];
+			p.piece = (int)k;
+			memcpy(p.m.ref, r->ref, sizeof p.m.ref);
+			memcpy(p.m.unit, r->unit, sizeof p.m.unit);
+			p.m.page = p.f->page;
+			p.m.mirror = r->mirror;
+			p.m.from[0] = p.m.to[0] = r->x;
+			p.m.from[1] = p.m.to[1] = r->y;
+			p.m.rot = p.m.to_rot = r->rot;
+			a = xrealloc(a, (*n + 1) * sizeof *a);
+			a[(*n)++] = p;
+		}
+	}
+	if (*n) {
+		return a;
+	}
+	vg_about(vg, part, &ref, &fields);
+	p.piece = -1;
+	(void)snprintf(p.m.ref, sizeof p.m.ref, "%s", ref ? ref : "-");
+	for (const char *f = fields; f && *f; f += strcspn(f, "\n")) {
+		f += *f == '\n';
+		if (!strncmp(f, "side ", strlen("side "))) {
+			p.m.side = f[strlen("side ")] == 'b' ? -1 : 1;
+		}
+		(void)sscanf(f, "rot %d", &p.m.rot);
+		at |= sscanf(f, "at %lf %lf", &p.m.from[0], &p.m.from[1]) == 2;
+	}
+	if (!at || !p.m.side) {
+		return NULL;
+	}
+	memcpy(p.m.to, p.m.from, sizeof p.m.to);
+	p.m.to_rot = p.m.rot;
+	a = xrealloc(NULL, sizeof *a);
+	a[(*n)++] = p;
+	return a;
+}
+
+// Whether the source has the place p as the move m takes it from.
+static int still_at(const struct move *p, const struct move *m)
+{
+	return p->page == m->page && p->side == m->side &&
+	       p->mirror == m->mirror && !strcmp(p->unit, m->unit) &&
+	       p->rot == m->rot && fabs(p->from[0] - m->from[0]) < MOVE_TOL &&
+	       fabs(p->from[1] - m->from[1]) < MOVE_TOL;
+}
+
+static int stays(const struct move *m)
+{
+	return m->rot == m->to_rot && fabs(m->to[0] - m->from[0]) < MOVE_TOL &&
+	       fabs(m->to[1] - m->from[1]) < MOVE_TOL;
+}
+
+// The turn of the drawing that shows the move m.
+static struct vg_turn turn_of(const struct vg *vg, const struct move *m)
+{
+	double u = vg->viewer->move_unit;
+	struct vg_turn on = { ((m->to_rot - m->rot) / MOVE_DEG) & 3,
+			      { m->from[0] * u, m->from[1] * u },
+			      { m->to[0] * u, m->to[1] * u } };
+
+	return on;
+}
+
+// The place p shown by on, in the files it is in.
+static void show_at(const struct vg *vg, const struct vg_moved *p,
+		    const struct vg_turn *on)
+{
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		if (!p->f || vg->files[i] == p->f) {
+			vg_turn_part(vg, vg->files[i], p->part, p->piece, on);
+		}
+	}
+}
+
+// The place p among those of a, n of them; -1 for none.
+static long moved_find(const struct vg_moved *a, size_t n,
+		       const struct vg_moved *p)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (a[i].part == p->part && a[i].f == p->f &&
+		    a[i].piece == p->piece) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// Every part where the file has it.
+static void moves_clear(struct vg *vg)
+{
+	static const struct vg_turn none;
+
+	for (size_t i = 0; i < vg->nmoved; i++) {
+		show_at(vg, &vg->moved_as[i], &none);
+	}
+	vg->nmoved = 0;
+}
+
+// Shows the parts where the open notes move them from where the source
+// has them, a later note over an earlier, and where the move under way
+// carries them.
+static void moves_show(struct vg *vg)
+{
+	static const struct vg_turn none;
+	struct vg_moved *a = NULL;
+	size_t n = 0;
+
+	for (size_t i = 0; i < vg->nnotes + 1; i++) {
+		const char *sel = i < vg->nnotes ? vg->notes[i].sel : NULL;
+		struct move m;
+
+		while (move_next(&sel, &m)) {
+			size_t np = 0;
+			struct vg_moved *p = NULL;
+
+			for (size_t k = 0; !p && k < vg->nparts; k++) {
+				if (!strcmp(vg->parts[k], m.name)) {
+					p = places_of(vg, (int)k, &np);
+				}
+			}
+			for (size_t k = 0; k < np; k++) {
+				long at = moved_find(a, n, &p[k]);
+
+				if (!still_at(&p[k].m, &m)) {
+					continue;
+				}
+				p[k].m = m;
+				a = xrealloc(a, (n + 1) * sizeof *a);
+				a[at >= 0 ? (size_t)at : n++] = p[k];
+			}
+			free(p);
+		}
+	}
+	for (size_t i = 0; i < vg->ncarry; i++) {
+		long at = moved_find(a, n, &vg->carry[i]);
+
+		a = xrealloc(a, (n + 1) * sizeof *a);
+		a[at >= 0 ? (size_t)at : n++] = vg->carry[i];
+	}
+	for (size_t i = 0; i < vg->nmoved; i++) {
+		if (moved_find(a, n, &vg->moved_as[i]) < 0) {
+			show_at(vg, &vg->moved_as[i], &none);
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		struct vg_turn on = turn_of(vg, &a[i].m);
+
+		show_at(vg, &a[i], &on);
+	}
+	free(vg->moved_as);
+	vg->moved_as = a;
+	vg->nmoved = n;
+}
+
+// The move under way ended with nothing done.
+static void carry_end(struct vg *vg)
+{
+	free(vg->carry);
+	vg->carry = NULL;
+	vg->ncarry = 0;
+	moves_show(vg);
+}
+
+// The page the viewer shows, 0 of one of none.
+static long page_now(struct vg *vg)
+{
+	return vg->viewer->page ? vg->viewer->page(vg, -1) : 0;
+}
+
+// The point under the pointer in the source's units, on the step of a
+// move, into p.
+static void carry_point(const struct vg *vg, double p[2])
+{
+	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
+	double u = vg->viewer->move_unit;
+	double st = vg->viewer->move_step;
+
+	p[0] = round(w.x / u / st) * st;
+	p[1] = round(w.y / u / st) * st;
+}
+
+// The parts carried follow the pointer, in the window and no button
+// down: each where it was seen, turned about the point it was taken by,
+// that point at the pointer.
+static void carry_follow(struct vg *vg)
+{
+	if (!vg->ncarry) {
+		return;
+	}
+	if (!vg->down && vg->ptr_x >= 0) {
+		carry_point(vg, vg->carry_p);
+	}
+	for (size_t i = 0; i < vg->ncarry; i++) {
+		struct vg_moved *c = &vg->carry[i];
+		struct vg_turn on = { vg->carry_q,
+				      { vg->carry_a[0], vg->carry_a[1] },
+				      { vg->carry_p[0], vg->carry_p[1] } };
+
+		vg_turned(&on, c->seen, c->m.to);
+		for (int k = 0; k < 2; k++) {
+			c->m.to[k] =
+				round(c->m.to[k] * MOVE_ROUND) / MOVE_ROUND;
+		}
+		c->m.to_rot = (c->seen_rot + (MOVE_DEG * vg->carry_q)) %
+			      (4 * MOVE_DEG);
+	}
+}
+
+// Takes part p along: its places on the page shown, from where they are
+// seen; how many of them.
+static size_t carry_take(struct vg *vg, int p)
+{
+	size_t n = 0;
+	size_t had = vg->ncarry;
+	struct vg_moved *a = places_of(vg, p, &n);
+
+	for (size_t i = 0; i < n; i++) {
+		long at = moved_find(vg->moved_as, vg->nmoved, &a[i]);
+
+		if (a[i].f && vg->viewer->shows &&
+		    !vg->viewer->shows(vg, a[i].f)) {
+			vg->carry_stay = 1;
+			continue;
+		}
+		if (at >= 0) {
+			a[i].m = vg->moved_as[at].m;
+		}
+		memcpy(a[i].seen, a[i].m.to, sizeof a[i].seen);
+		a[i].seen_rot = a[i].m.to_rot;
+		vg->carry = xrealloc(vg->carry,
+				     (vg->ncarry + 1) * sizeof *vg->carry);
+		vg->carry[vg->ncarry++] = a[i];
+	}
+	free(a);
+	return vg->ncarry - had;
+}
+
+// m: the parts selected, or with none the one under the pointer, taken
+// along by it; what stands in the way said.
+static void carry_start(struct vg *vg)
+{
+	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
+	const char *why = "the drawing does not say where the part stands";
+	int part = -1;
+
+	vg->carry_q = 0;
+	vg->carry_stay = 0;
+	if (!*vg->note_path) {
+		why = "no file of notes: no part moves";
+	} else if (vg->nsel) {
+		for (size_t p = 0; p < vg->nchosen; p++) {
+			if (vg->chosen[p]) {
+				(void)carry_take(vg, (int)p);
+			}
+		}
+	} else {
+		part = vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+		if (part < 0 || !carry_take(vg, part)) {
+			why = part < 0 ? "no part here to move" : why;
+		}
+	}
+	if (!vg->ncarry) {
+		(void)snprintf(vg->said, sizeof vg->said, "%s",
+			       vg->carry_stay ?
+				       "no part selected is on this page" :
+				       why);
+		return;
+	}
+	carry_point(vg, vg->carry_a);
+	memcpy(vg->carry_p, vg->carry_a, sizeof vg->carry_p);
+	vg->carry_page = page_now(vg);
+}
+
+// r while parts are carried: a quarter turn counterclockwise as seen,
+// about the pointer (where the point they are taken by is).
+static void carry_turn(struct vg *vg)
+{
+	vg->carry_q = (vg->carry_q + (vg->flip ? 3 : 1)) & 3;
+}
+
+// Whether the place of move m, of the part and unit, is one carried.
+static int carried(const struct vg *vg, const struct move *m)
+{
+	for (size_t i = 0; i < vg->ncarry; i++) {
+		if (!strcmp(vg->carry[i].m.name, m->name) &&
+		    !strcmp(vg->carry[i].m.unit, m->unit)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The note that takes the moves carried: the first here all of whose
+// moves are of places carried; -1 for none.
+static long carry_note(const struct vg *vg, const char *where)
+{
+	for (size_t i = 0; i < vg->nnotes; i++) {
+		const char *sel = vg->notes[i].sel;
+		struct move m;
+		int all = !strcmp(vg->notes[i].where, where) &&
+			  has_moves(&vg->notes[i]);
+
+		while (all && move_next(&sel, &m)) {
+			all = carried(vg, &m);
+		}
+		if (all) {
+			return (long)i;
+		}
+	}
+	return -1;
+}
+
+// Takes the moves of the places carried out of every note but that of
+// id, so no two notes place one part: a note left with none is deleted,
+// or with words of its own stays as a remark.
+static void carry_out(struct vg *vg, long id)
+{
+	for (size_t i = vg->nnotes; i-- > 0;) {
+		struct vg_note *nt = &vg->notes[i];
+		const char *sel = nt->sel;
+		struct move *left = NULL;
+		struct move m;
+		size_t n = 0;
+		size_t had = 0;
+
+		for (; nt->id != id && move_next(&sel, &m); had++) {
+			if (!carried(vg, &m)) {
+				left = xrealloc(left, (n + 1) * sizeof *left);
+				left[n++] = m;
+			}
+		}
+		if (n == had) {
+			free(left);
+			continue;
+		}
+		if (!n && !strcmp(nt->text, move_words)) {
+			note_drop(vg, i);
+			continue;
+		}
+		if (n) {
+			free(nt->sel);
+			nt->sel = moves_sel(left, n);
+		} else { // The parts it was of, its moves cut off.
+			*strstr(nt->sel, " ; move ") = 0;
+		}
+		note_write(vg, nt, "edit", nt->sel);
+		free(left);
+	}
+}
+
+// A click while parts are carried: they are left there, in the note of
+// their moves (carry_note) or a new one; those back where the source
+// has them in none.
+static void carry_place(struct vg *vg)
+{
+	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
+	struct move *m = xmalloc(vg->ncarry * sizeof *m);
+	char where[VG_FIND_LEN];
+	size_t n = 0;
+	long i = -1;
+	int same = 1; // As they were seen.
+
+	carry_follow(vg);
+	notes_replay(vg, 0); // Past the ids written by any other.
+	for (size_t k = 0; k < vg->ncarry; k++) {
+		const struct vg_moved *c = &vg->carry[k];
+		struct move was = c->m;
+
+		memcpy(was.from, c->seen, sizeof was.from);
+		was.rot = c->seen_rot;
+		same &= stays(&was);
+		if (!stays(&c->m)) {
+			m[n++] = c->m;
+		}
+	}
+	if (!same) {
+		where_now(vg, where);
+		i = n ? carry_note(vg, where) : -1;
+		carry_out(vg, i >= 0 ? vg->notes[i].id : 0);
+		i = n ? carry_note(vg, where) : -1;
+		if (i >= 0) {
+			struct vg_note *nt = &vg->notes[i];
+
+			free(nt->sel);
+			nt->sel = moves_sel(m, n);
+			nt->x = w.x;
+			nt->y = w.y;
+			note_write(vg, nt, "edit", nt->sel);
+		} else if (n) {
+			note_add(vg, where, w.x, w.y, xstrdup(move_words),
+				 moves_sel(m, n));
+		}
+	}
+	free(m);
+	carry_end(vg);
+}
+
+// An event while parts are carried: the pointer and r, a left click
+// that places them, Esc or m that gives them up; a key that takes the
+// window for something else (a note, a search, a reload) gives them up
+// first.  Whether nothing else is to be done with it.
+static int carry_event(struct vg *vg, const XEvent *e, KeySym k)
+{
+	if (e->type == ButtonRelease && vg->down) {
+		vg->ptr_x = e->xbutton.x;
+		vg->ptr_y = e->xbutton.y;
+	} else if (e->type == ButtonPress && !vg->down &&
+		   e->xbutton.button == BUTTON_SELECT) {
+		vg->ptr_x = e->xbutton.x;
+		vg->ptr_y = e->xbutton.y;
+		carry_place(vg);
+		return 1;
+	} else if (e->type == MotionNotify && !vg->down) {
+		vg->ptr_x = e->xmotion.x;
+		vg->ptr_y = e->xmotion.y;
+		return 1;
+	} else if (k == XK_r) {
+		carry_turn(vg);
+		return 1;
+	} else if (k == XK_Escape || k == XK_m) {
+		carry_end(vg);
+		return 1;
+	} else if (k == XK_o || k == XK_slash || k == XK_n || k == XK_N ||
+		   k == XK_F5) {
+		carry_end(vg);
+	}
+	return 0;
+}
+
+// What is said of the move under way, in the lower right corner.
+static void carry_say(struct vg *vg)
+{
+	struct line l = { NULL, 0, 0 };
+
+	if (vg->ncarry == 1) {
+		line_put(&l, "moving %s", vg->carry[0].m.ref);
+	} else {
+		line_put(&l, "moving %zu", vg->ncarry);
+	}
+	line_put(&l, " by");
+	put_number(&l, vg->carry_p[0] - vg->carry_a[0]);
+	put_number(&l, vg->carry_p[1] - vg->carry_a[1]);
+	line_put(&l, ", turned %d%s; click: place, r: turn, Esc: give up",
+		 MOVE_DEG * vg->carry_q,
+		 vg->carry_stay ? "; units on other pages stay" : "");
+	lower_corner(vg, l.s);
+	free(l.s);
+}
+
+// The marks of the places moved: round the new, its labels aside, a
+// dashed box, from the old a line to it unless they are many.
+static void moves_mark(struct vg *vg)
+{
+	glColor3dv(note_ink);
+	glEnable(GL_LINE_STIPPLE);
+	glLineStipple(BAND_DASH, BAND_PATTERN);
+	for (size_t i = 0; i < vg->nmoved; i++) {
+		const struct vg_moved *c = &vg->moved_as[i];
+		struct vg_turn on = turn_of(vg, &c->m);
+		double b[4] = { FAR, FAR, -FAR, -FAR };
+		double p[4];
+		double mid[2];
+		double old[2];
+
+		if (stays(&c->m) || (c->f && vg->viewer->shows &&
+				     !vg->viewer->shows(vg, c->f))) {
+			continue;
+		}
+		for (size_t k = 0; k < vg->nfiles; k++) {
+			const struct vg_file *f = vg->files[k];
+
+			for (size_t j = 0; (!c->f || c->f == f) && j < f->nelem;
+			     j++) {
+				const struct vg_elem *e = &f->elem[j];
+
+				if (e->part != c->part ||
+				    e->piece != c->piece || e->size > 0) {
+					continue;
+				}
+				b[0] = fmin(b[0], e->b[0]);
+				b[1] = fmin(b[1], e->b[1]);
+				b[2] = fmax(b[2], e->b[2]);
+				b[3] = fmax(b[3], e->b[3]);
+			}
+		}
+		if (b[2] < b[0]) {
+			continue;
+		}
+		mid[0] = (b[0] + b[2]) / 2;
+		mid[1] = (b[1] + b[3]) / 2;
+		vg_unturned(&on, mid, old);
+		if (vg->nmoved <= MOVE_LINES) {
+			glBegin(GL_LINES);
+			pixel_of(vg, old[0], old[1], &p[0], &p[1]);
+			pixel_of(vg, mid[0], mid[1], &p[2], &p[3]);
+			glVertex2d(p[0], vg->h - p[1]);
+			glVertex2d(p[2], vg->h - p[3]);
+			glEnd();
+		}
+		pixel_of(vg, b[0], b[1], &p[0], &p[1]);
+		pixel_of(vg, b[2], b[3], &p[2], &p[3]);
+		outline((const double[4]){ fmin(p[0], p[2]) - NOTE_PAD,
+					   vg->h - fmax(p[1], p[3]) - NOTE_PAD,
+					   fmax(p[0], p[2]) + NOTE_PAD,
+					   vg->h - fmin(p[1], p[3]) +
+						   NOTE_PAD });
+	}
+	glDisable(GL_LINE_STIPPLE);
+}
+
 static void draw_frame(struct vg *vg)
 {
 	// The help's lines, as the note of schview: a capital and two thirds
@@ -2810,12 +3555,20 @@ static void draw_frame(struct vg *vg)
 		     (float)(vg->srgb ? linear(bg[2]) : bg[2]), 1);
 	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
 		GL_DEPTH_BUFFER_BIT);
+	carry_follow(vg);
+	moves_show(vg);
 	glMatrixMode(GL_PROJECTION);
 	view_matrix(vg, vg->w, vg->h);
 	// The note under the pointer, for the drawing (vg_note_names).
-	vg->note_hover =
-		vg->down || vg->noting ? -1 : note_at(vg, vg->ptr_x, vg->ptr_y);
+	vg->note_hover = vg->down || vg->noting || vg->ncarry ?
+				 -1 :
+				 note_at(vg, vg->ptr_x, vg->ptr_y);
 	draw_scene(vg);
+	// The page turned (by a key, a selection): the move is given up.
+	if (vg->ncarry && page_now(vg) != vg->carry_page) {
+		carry_end(vg);
+		vg->redraw = 1;
+	}
 	if (vg->searching && vg->find_file.nrun) {
 		vg_draw(vg, &vg->find_file, dark_run, find_ink);
 	}
@@ -2826,6 +3579,7 @@ static void draw_frame(struct vg *vg)
 	if (vg->viewer->overlay) {
 		vg->viewer->overlay(vg);
 	}
+	moves_mark(vg);
 	band(vg);
 	ruler(vg);
 	part_info(vg);
@@ -2852,6 +3606,8 @@ static void draw_frame(struct vg *vg)
 		} else {
 			lower_corner(vg, *vg->said ? vg->said : "/");
 		}
+	} else if (vg->ncarry) {
+		carry_say(vg);
 	} else if (*vg->said) {
 		lower_corner(vg, vg->said);
 	}
@@ -4257,6 +5013,8 @@ static void reload(struct vg *vg)
 {
 	int was = *vg->trouble != 0;
 
+	carry_end(vg);
+	moves_clear(vg);
 	vg_select(vg, -1);
 	vg->viewer->reload(vg);
 	notes_replay(vg, 1);
@@ -4484,6 +5242,13 @@ static void common_key(struct vg *vg, KeySym k)
 	}
 }
 
+// The pixel of the window nearest the pointer at key press e.
+static void key_at(const struct vg *vg, const XEvent *e, int *x, int *y)
+{
+	*x = e->xkey.x < 0 ? 0 : e->xkey.x >= vg->w ? vg->w - 1 : e->xkey.x;
+	*y = e->xkey.y < 0 ? 0 : e->xkey.y >= vg->h ? vg->h - 1 : e->xkey.y;
+}
+
 static void event(struct vg *vg, XEvent *e)
 {
 	KeySym k = e->type == KeyPress ? key_of(e) : 0;
@@ -4511,6 +5276,9 @@ static void event(struct vg *vg, XEvent *e)
 		(void)fprintf(stderr, "%s: window closed\n", who);
 		exit(0);
 	}
+	if (vg->ncarry && carry_event(vg, e, k)) {
+		return;
+	}
 	if (e->type == SelectionRequest) {
 		clip_request(vg, &e->xselectionrequest);
 	} else if (e->type == SelectionClear) {
@@ -4532,12 +5300,11 @@ static void event(struct vg *vg, XEvent *e)
 		   *vg->note_path) {
 		// A note's box at the pointer, in the window.
 		vg->note_want = 1;
-		vg->want_x = e->xkey.x < 0	? 0 :
-			     e->xkey.x >= vg->w ? vg->w - 1 :
-						  e->xkey.x;
-		vg->want_y = e->xkey.y < 0	? 0 :
-			     e->xkey.y >= vg->h ? vg->h - 1 :
-						  e->xkey.y;
+		key_at(vg, e, &vg->want_x, &vg->want_y);
+	} else if (k == XK_m && !vg->searching && !vg->noting && !vg->down &&
+		   vg->viewer->move_unit > 0) {
+		key_at(vg, e, &vg->ptr_x, &vg->ptr_y);
+		carry_start(vg);
 	} else if (k == XK_space && vg->has_sheet && !vg->searching &&
 		   (e->xkey.state & (unsigned)ShiftMask)) {
 		fit_to(vg, vg->sheet_box);

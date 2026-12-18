@@ -148,6 +148,8 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the view before the last search jump",
 	"/ text Enter    find a part or a net by name; Esc: back",
 	"n N             the next, the previous part found",
+	"m               move the parts selected, else the one here: a note",
+	"m, r Esc click  while moving: turn 90 degrees; give up; place",
 	"o               a note here, for the notes file; on a note, it again",
 	"l               the bar of the layers, on and off",
 	"w               the sheet (-S) on and off, in the view showing",
@@ -232,6 +234,7 @@ enum {
 #define PIN_TOL 1e-3 // A pin this near the middle of a pad is its.
 #define MM_PER_MIL 0.0254
 #define VIA_HOLE 0.2 // A drill hole of this radius or less is a via's.
+#define MOVE_STEP 0.01 // The step of a move (m), in mm.
 #define FIT_LEAST 3.0 // The least margin of F, in mm.
 
 // A track of a copper layer, as its file draws it: a line of a net out
@@ -4563,6 +4566,8 @@ int main(int argc, char **argv)
 					    .where = where,
 					    .under = under,
 					    .places = 4,
+					    .move_unit = 1,
+					    .move_step = MOVE_STEP,
 					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
