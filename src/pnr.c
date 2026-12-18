@@ -1288,35 +1288,31 @@ static size_t target_pad(const struct pnr *p, const struct pnr_conn *c)
 	return to;
 }
 
-// Takes away the tracks and vias pnr laid that come within r of the
-// line from (x, y) to (u, v); whether any.
+// Takes away the ways pnr laid with a track or via that comes within r
+// of the line from (x, y) to (u, v), each whole; whether any.
 static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 {
 	struct pcb *b = &p->b;
 	size_t n = p->ntrack0;
 	size_t m = p->nvia0;
+	uint8_t *gone = pcb_alloc(p->nway + 1); // Of each way.
 	int any = 0;
 
 	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
-		struct pcb_track *t = &b->track_[i];
-		int near = 0;
+		const struct pcb_track *t = &b->track_[i];
 
-		for (size_t k = 0; k + 1 < t->n && !near; k++) {
+		for (size_t k = 0; k + 1 < t->n; k++) {
 			double at[2];
 
-			near = pcb_seg_seg((const double[2]){ x, y },
-					   (const double[2]){ u, v },
-					   &t->xy[2 * k], &t->xy[(2 * k) + 2],
-					   at) < r + (t->w / 2);
-		}
-		if (near) {
-			free(t->xy);
-			any = 1;
-		} else {
-			b->track_[n++] = *t;
+			if (pcb_seg_seg((const double[2]){ x, y },
+					(const double[2]){ u, v },
+					&t->xy[2 * k], &t->xy[(2 * k) + 2],
+					at) < r + (t->w / 2)) {
+				gone[p->tway[i - p->ntrack0]] = 1;
+				break;
+			}
 		}
 	}
-	b->ntrack = n;
 	for (size_t i = p->nvia0; i < b->nvia; i++) {
 		double at[2];
 
@@ -1324,12 +1320,29 @@ static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 				 (const double[2]){ x, y },
 				 (const double[2]){ u, v },
 				 at) < r + (b->via[i].dia / 2)) {
+			gone[p->vway[i - p->nvia0]] = 1;
+		}
+	}
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		if (gone[p->tway[i - p->ntrack0]]) {
+			free(b->track_[i].xy);
 			any = 1;
 		} else {
+			p->tway[n - p->ntrack0] = p->tway[i - p->ntrack0];
+			b->track_[n++] = b->track_[i];
+		}
+	}
+	b->ntrack = n;
+	for (size_t i = p->nvia0; i < b->nvia; i++) {
+		if (gone[p->vway[i - p->nvia0]]) {
+			any = 1;
+		} else {
+			p->vway[m - p->nvia0] = p->vway[i - p->nvia0];
 			b->via[m++] = b->via[i];
 		}
 	}
 	b->nvia = m;
+	free(gone);
 	return any;
 }
 
@@ -2709,6 +2722,8 @@ int main(int argc, char **argv)
 	free_lines(before, nb);
 	free_lines(after, na);
 	pnr_end(&p);
+	free(p.tway);
+	free(p.vway);
 	free(tmp);
 	free(fail);
 	free(dir);

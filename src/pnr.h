@@ -67,6 +67,10 @@ struct pnr {
 	size_t *refs; // The parts pnr gives a ref line, in turn.
 	size_t nrefs;
 	size_t ntrack0, nvia0; // The board's own tracks and vias.
+	// Of each track and via pnr laid, past the board's own, the way it
+	// is of, for a rip to take a way whole; and the ways laid.
+	size_t *tway, *vway;
+	size_t nway;
 	// The groups of -g; with any, whether each part is in one, and
 	// whether each net has a pin of such a part (else NULL: all).
 	char **group;

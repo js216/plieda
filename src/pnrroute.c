@@ -2852,6 +2852,7 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 {
 	struct pcb *b = &p->b;
 	size_t i = 0;
+	size_t id = p->nway++;
 
 	while (i + 1 < w->n) {
 		size_t j = i;
@@ -2866,6 +2867,9 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 			v.y = w->xy[(2 * i) + 1];
 			v.dia = b->via_dia;
 			v.drill = b->via_drill;
+			p->vway = pcb_grow(p->vway, b->nvia - p->nvia0,
+					   sizeof *p->vway);
+			p->vway[b->nvia - p->nvia0] = id;
 			b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
 			b->via[b->nvia++] = v;
 			add_item(p, pcb_via_item(b, b->nvia - 1), piece);
@@ -2895,6 +2899,9 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 				t.xy[2 * k] = w->xy[2 * (i + k)];
 				t.xy[(2 * k) + 1] = w->xy[(2 * (i + k)) + 1];
 			}
+			p->tway = pcb_grow(p->tway, b->ntrack - p->ntrack0,
+					   sizeof *p->tway);
+			p->tway[b->ntrack - p->ntrack0] = id;
 			b->track_ = pcb_grow(b->track_, b->ntrack,
 					     sizeof *b->track_);
 			b->track_[b->ntrack++] = t;
@@ -2916,6 +2923,9 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 		v.y = w->xy[(2 * w->n) - 1];
 		v.dia = b->via_dia;
 		v.drill = b->via_drill;
+		p->vway =
+			pcb_grow(p->vway, b->nvia - p->nvia0, sizeof *p->vway);
+		p->vway[b->nvia - p->nvia0] = id;
 		b->via = pcb_grow(b->via, b->nvia, sizeof *b->via);
 		b->via[b->nvia++] = v;
 		add_item(p, pcb_via_item(b, b->nvia - 1), piece);
