@@ -61,11 +61,16 @@ struct pcb_plot {
 // Draws each copper layer (its pours as filled, pcb_pours, each piece
 // a region of its outline and a clear region of each hole; then its
 // pads, tracks and vias), the outline, and the mask (open over an
-// unplated hole as wide as its drill), the paste, the courtyards and
+// unplated hole as wide as its drill), the paste and
 // the silkscreen of each side (its lines, and each piece of a fill a
 // region, its holes joined in, pcb_fill_outline), by the primitives of
 // p with ctx.
 void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
+
+// Draws the outlines of the courtyards of each side, the top's first,
+// by the primitives of p with ctx: for a viewer, as no maker needs them.
+void pcb_plot_courtyards(const struct pcb *b, const struct pcb_plot *p,
+			 void *ctx);
 
 // The columns of the drill table's symbol column, before its size.
 #define PLOT_SYM_COLS 5

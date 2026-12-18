@@ -1225,8 +1225,15 @@ void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 	p->begin(ctx, (struct plot_file){ "edge", "Profile,NP" });
 	outline(&pl);
 	p->end(ctx);
-	courtyards(&pl, 0);
-	courtyards(&pl, 1);
 	silk(&pl, 0);
 	silk(&pl, 1);
+}
+
+void pcb_plot_courtyards(const struct pcb *b, const struct pcb_plot *p,
+			 void *ctx)
+{
+	struct plotter pl = { b, p, ctx, NULL };
+
+	courtyards(&pl, 0);
+	courtyards(&pl, 1);
 }

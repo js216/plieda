@@ -8,8 +8,8 @@
 // into DIR one RS-274X file for each copper layer, named
 // after the layer (top.gbr, in1.gbr, ..., bottom.gbr), the outline
 // (edge.gbr), the solder mask and paste of each side (topmask.gbr,
-// toppaste.gbr, bottommask.gbr, bottompaste.gbr), the courtyards and
-// silkscreen of each side (topcourt, bottomcourt, topsilk, bottomsilk)
+// toppaste.gbr, bottommask.gbr, bottompaste.gbr), the silkscreen of
+// each side (topsilk, bottomsilk)
 // and the Excellon drill file of the vias and plated holes (drill.drl),
 // and of the unplated holes (npth.drl, if the board has any), in mm with
 // six decimals, all seen from the top; what each layer draws is pcbplot's.  Each pad
@@ -124,8 +124,7 @@ static void kicad_layer(struct plot_file f, char *s, size_t len)
 		{ "edge", "Edge_Cuts" },	  { "topmask", "F_Mask" },
 		{ "bottommask", "B_Mask" },	  { "toppaste", "F_Paste" },
 		{ "bottompaste", "B_Paste" },	  { "topsilk", "F_Silkscreen" },
-		{ "bottomsilk", "B_Silkscreen" }, { "topcourt", "F_Courtyard" },
-		{ "bottomcourt", "B_Courtyard" }, { "fab", "Fab" },
+		{ "bottomsilk", "B_Silkscreen" }, { "fab", "Fab" },
 	};
 	int l = 0;
 	char pos[4] = "";

@@ -158,7 +158,6 @@ gerbers:
 	rm -rf out/gerber
 	mkdir -p out/gerber
 	$(P)/pcbgerber $(L) -n "" -o out/gerber $(BOARD)
-	rm -f out/gerber/*_Courtyard.gbr
 bom:
 	mkdir -p out
 	$(P)/pcbbom $(L) $(BOARD) > out/$(NAME)-bom.csv
@@ -211,7 +210,6 @@ fabset:
 	rm -rf out/fab
 	mkdir -p out/fab/gerber
 	$(P)/pcbgerber $(L) -n "" -o out/fab/gerber $(BOARD)
-	rm -f out/fab/gerber/*_Courtyard.gbr
 	$(P)/pcbbom $(L) $(BOARD) > out/fab/$(F)-bom.csv
 	$(if $(filter yes,$(FAB_CPL)),$(P)/pcbcpl $(L) $(BOARD) > out/fab/$(F)-cpl.csv)
 	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf

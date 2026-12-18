@@ -534,6 +534,7 @@ int main(int argc, char **argv)
 	}
 	pcb_read(&b, argv[i]);
 	pcb_plot(&b, &vec, &v);
+	pcb_plot_courtyards(&b, &vec, &v);
 	pcb_plot_fab(&b, &vec, &v);
 	holes(&v);
 	free((void *)v.box);

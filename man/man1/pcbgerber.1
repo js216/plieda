@@ -42,8 +42,8 @@ writes into
 .I dir
 RS-274X files, in mm, seen from the top: each copper layer (top.gbr,
 in1.gbr, ..., bottom.gbr), edge.gbr, topmask.gbr, toppaste.gbr,
-bottommask.gbr, bottompaste.gbr, topsilk.gbr, bottomsilk.gbr,
-topcourt.gbr and bottomcourt.gbr (drawings only), and the Excellon
+bottommask.gbr, bottompaste.gbr, topsilk.gbr and bottomsilk.gbr (no
+courtyards: no maker needs them), and the Excellon
 drill.drl, of the vias and plated holes, and npth.drl, of the unplated
 holes, written only if there are any.
 A drill file has a tool of each hole size, the vias' (a footprint's
@@ -100,7 +100,7 @@ the files are named as KiCad names them for a board
 name\-F_Cu.gbr, name\-In1_Cu.gbr, ..., name\-B_Cu.gbr,
 name\-Edge_Cuts.gbr, name\-F_Mask.gbr, name\-F_Paste.gbr,
 name\-B_Mask.gbr, name\-B_Paste.gbr, name\-F_Silkscreen.gbr,
-name\-B_Silkscreen.gbr, name\-F_Courtyard.gbr, name\-B_Courtyard.gbr,
+name\-B_Silkscreen.gbr,
 name\-Fab.gbr (the fabrication drawing), name\-PTH.drl and
 name\-NPTH.drl; an empty
 .I name
