@@ -1098,6 +1098,14 @@ static int one_thing(const struct pcb_stroke *s, const struct pcb_stroke *t)
 	return s->part == t->part && s->ref == t->ref && s->line == t->line;
 }
 
+// Whether boxes p and q stand apart along x or y by more than d, so
+// that no distance between shapes in them is less than d.
+static int boxes_apart(const double p[4], const double q[4], double d)
+{
+	return fmax(fmax(q[0] - p[2], p[0] - q[2]),
+		    fmax(q[1] - p[3], p[1] - q[3])) > d + 1e-6;
+}
+
 // Tells ink within rule silkgap of each mask opening and unplated hole
 // of its side.
 static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
@@ -1116,6 +1124,7 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 	ink.bx = s->x1;
 	ink.by = s->y1;
 	ink.r = s->w / 2;
+	pcb_item_box(&ink);
 	for (size_t i = 0; i < ck->cu.nit; i++) {
 		struct pcb_item x = ck->cu.it[i];
 		struct pcb_end e = { x.part, x.pad };
@@ -1127,6 +1136,9 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 			continue;
 		}
 		x = pcb_opening_item(b, &x);
+		if (boxes_apart(ink.box, x.box, b->silkgap - SLACK)) {
+			continue;
+		}
 		g = pcb_gap(&ink, &x, at);
 		if (g < b->silkgap - SLACK) {
 			ck->with = x.line;
@@ -1513,9 +1525,18 @@ static void silk(struct check *ck)
 			const double a1[2] = { s->x1, s->y1 };
 			const double c0[2] = { t->x0, t->y0 };
 			const double c1[2] = { t->x1, t->y1 };
+			const double sb[4] = { fmin(a0[0], a1[0]),
+					       fmin(a0[1], a1[1]),
+					       fmax(a0[0], a1[0]),
+					       fmax(a0[1], a1[1]) };
+			const double tb[4] = { fmin(c0[0], c1[0]),
+					       fmin(c0[1], c1[1]),
+					       fmax(c0[0], c1[0]),
+					       fmax(c0[1], c1[1]) };
 
 			if (t->bottom != s->bottom || one_thing(s, t) ||
-			    (t->ref && j < i)) {
+			    (t->ref && j < i) ||
+			    boxes_apart(sb, tb, ((s->w + t->w) / 2) - INK)) {
 				continue;
 			}
 			if (pcb_seg_seg(a0, a1, c0, c1, at) <
