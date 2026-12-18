@@ -139,6 +139,7 @@ static const struct {
 	const char *glyph;
 } past_ascii[] = {
 	{ 0xB0, "1618383616" }, // degree sign
+	{ 0xB1, "2824 0646 0242" }, // plus-minus sign
 	{ 0xB5, "0600 03123243 4642" }, // micro sign
 	{ 0x3A9, "021213040718384744333242" }, // capital omega
 	{ 0x3BC, "0600 03123243 4642" }, // small mu

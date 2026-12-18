@@ -157,6 +157,7 @@ static const struct {
 	const char *utf8, *code;
 } past_ascii[] = {
 	{ "\302\260", "\\260" }, // degree sign
+	{ "\302\261", "\\261" }, // plus-minus sign
 	{ "\302\265", "\\265" }, // micro sign
 	{ "\316\274", "\\265" }, // small mu
 	{ "\316\251", "\\177" }, // capital omega
@@ -198,12 +199,12 @@ static void ps_string(const char *s, int ascii)
 // Writes the prolog: pdfmark for interpreters without it, no turning of
 // a page by the run of its text (a distiller's AutoRotatePages), and
 // the invisible text of a page.  HelvI is Helvetica in its standard
-// encoding but for the characters of past_ascii, degree at 260, mu at
-// 265 and the ohm sign at 177 (octal).  Itext keeps a string, how much
-// HelvI is stretched for it to be as wide as given (measured now:
-// measured in mode 3, a PDF would keep the text measured too), its
-// size for capitals as high as given, and where it is written from
-// (the current matrix).  Iflush writes all kept at the end of the page,
+// encoding but for the characters of past_ascii, degree at 260,
+// plus-minus at 261, mu at 265 and the ohm sign at 177 (octal).
+// Itext keeps a string, how much HelvI is stretched for it to be as
+// wide as given (measured now: measured in mode 3, a PDF would keep
+// the text measured too), its size for capitals as high as given, and
+// where it is written from (the current matrix).  Iflush writes all kept at the end of the page,
 // outside every clip, which a PDF would repeat for each text inside
 // one: invisibly (text rendering mode 3, where the interpreter has it,
 // as Ghostscript does; else nothing), for a reader to find and copy
@@ -216,7 +217,8 @@ static void prolog(void)
 	       "setdistillerparams } if\n"
 	       "/Helvetica findfont dup length dict begin { 1 index /FID ne "
 	       "{ def } { pop pop } ifelse } forall /Encoding StandardEncoding "
-	       "256 array copy dup 8#260 /degree put dup 8#265 /mu put dup "
+	       "256 array copy dup 8#260 /degree put dup 8#261 /plusminus put "
+	       "dup 8#265 /mu put dup "
 	       "8#177 /uni2126 put def currentdict end /HelvI exch definefont "
 	       "pop\n"
 	       "/Ibuf 64 dict def\n"
