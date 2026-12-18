@@ -43,6 +43,10 @@ vecps \- draw vector files as pages of PostScript
 .IR name = value
 ] ...
 .IR file [= r , g , b [, line ]][: name = value [:...]]
+|
+.BR real:top [: \fIname\fP = \fIvalue\fP [:...]]
+|
+.BR real:bottom [: \fIname\fP = \fIvalue\fP [:...]]
 \&...
 .SH DESCRIPTION
 Vecps is an internal tool, which
@@ -101,7 +105,8 @@ Every page, a drawing's (a file of layer Fab) too, shows the same
 window (by default everything but the drawing's blocks for paper,
 the drawing's texts counted, what of it is drawn at the sheet's size
 at the scale it gets) at the same scale, turn and place, seen
-from the top, nothing mirrored: the largest
+from the top, nothing mirrored but a realistic page of the bottom: the
+largest
 whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
 the reduction that fits, rounded up to a tenth (1:1.7).
 The board is turned a quarter counterclockwise, its x up the page, on
@@ -128,6 +133,30 @@ What a drawing draws at the sheet's size about a point of the board
 that its capitals are 6 points high.
 A layer is in KiCad's color of it, darkened to read on paper, or in the
 color given; the outline is black and the holes white.
+.PP
+A word
+.B real:top
+or
+.B real:bottom
+is a page of the board as made, the side seen as
+.IR pcbview (1)
+shows it in its realistic view (r), its layers as at first: cut to the
+outline and the holes of the files given, the body under the solder
+mask and in its openings, the copper in the finish in the openings and
+under the mask elsewhere, the silkscreen over them but in the
+openings, in the colors of KiCad's 3D viewer, the paper through the
+holes; of the side's files top.vec, topmask.vec and topsilk.vec (or
+bottom.vec, bottommask.vec and bottomsilk.vec) in the directory.
+The bottom is seen from below: mirrored left for right about the middle
+of the outline, the page's turn after.
+Its fields Layer and View are Realistic and top or bottom, unless given.
+.PP
+Each page of an inner layer of copper (In1.Cu, ...) names the nets of
+its zones beside the board, as the fields $NetLeft, $NetLeftLow,
+$NetRight and $NetRightLow, each unless the page's own fields give it: of
+the four nets at most whose fills' boxes are the largest, from the
+leftmost on the page, the first half (the larger) left, the rest right;
+of two on a side, or of two nets in all, the lower Low.
 Atop the room stand the layer's name, the note of the view, turn and
 scale, and a 10 mm scale bar.
 .B \-s

@@ -6,6 +6,7 @@
 //              FILE[=R,G,B[,line]]... > out.ps
 //        vecps -b [-t | -u] [-w X0 Y0 X1 Y1] [-s SHEET] [-f NAME=VALUE]...
 //              FILE[=R,G,B[,line]][:NAME=VALUE]... > out.ps
+//        (a board's FILE may be real:top or real:bottom[:NAME=VALUE]...)
 //
 // Draws each vec(5) file, the first underneath, in its color (each of
 // R, G, B from 0 to 1, black by default): filled, or with line, its
@@ -55,7 +56,11 @@
 // darkened to read on paper, unless one is given; the outline is black,
 // the holes white.  Atop the room stand the layer's name, the note of
 // the view and scale, and a scale bar, unless the template has $Scale;
-// each page is bookmarked by its layer.
+// each page is bookmarked by its layer.  A page real:top or real:bottom
+// is the side of the board as pcbview's realistic view shows it, of
+// the side's copper, mask and silkscreen in the directory (real_side);
+// the bottom mirrored.  An inner layer's page names the nets of its
+// zones beside the board (plane_fields).
 
 #include "pcbsheet.h"
 #include "stroke.h"
@@ -1061,7 +1066,8 @@ static void usage(void)
 		"[-n] FILE[=R,G,B[,line]]... > out.ps\n"
 		"       vecps -b [-t | -u] [-w X0 Y0 X1 Y1] [-s SHEET] "
 		"[-L LIB]... [-f NAME=VALUE]... "
-		"FILE[=R,G,B[,line]][:NAME=VALUE]... > out.ps\n");
+		"FILE[=R,G,B[,line]][:NAME=VALUE]...|real:top|real:bottom"
+		"[:NAME=VALUE]... > out.ps\n");
 	exit(2);
 }
 
@@ -1398,12 +1404,15 @@ static void layer_of(const char *path, char name[LAYER_LEN])
 }
 
 // A file of a board's pages: its path, layer, color, whether it is
-// outlined, and the fields of its page (NAME=VALUE, colon apart).
+// outlined, and the fields of its page (NAME=VALUE, colon apart; made
+// in own, if they are, for the caller to free); or a realistic page,
+// real 1 of the top, -1 of the bottom.
 struct sheet_file {
 	char path[PATH_LEN], layer[LAYER_LEN];
 	double rgb[3];
-	int outline;
+	int outline, real;
 	const char *fields;
+	char *own;
 };
 
 // A page of a board: its template, the files of the outline and the
@@ -1505,7 +1514,8 @@ static void caption(const struct board_page *bp, const struct sheet_file *sf)
 	double bar = BAR_MM * PCB_MM_PT * bp->fit.grow;
 	char note[NAME_LEN];
 
-	(void)snprintf(note, sizeof note, "seen from the top, %sscale %s",
+	(void)snprintf(note, sizeof note, "seen from the %s, %sscale %s",
+		       sf->real < 0 ? "bottom" : "top",
 		       bp->fit.turned ? "turned 90 degrees, " : "",
 		       bp->fit.ratio);
 	printf("%.3f %.3f %.3f setrgbcolor\n", sf->rgb[0], sf->rgb[1],
@@ -1577,6 +1587,334 @@ static void put_drawing(const struct board_page *bp,
 	pcb_blocks_free(&b);
 }
 
+// The side of a word real:top or real:bottom of a page, alone or before
+// its fields (1, -1), and the fields after it into *fields (NULL none);
+// 0 for any other word.
+static int real_word(const char *arg, const char **fields)
+{
+	static const char *const side[2] = { "real:top", "real:bottom" };
+
+	for (int i = 0; i < 2; i++) {
+		size_t n = strlen(side[i]);
+
+		if (!strncmp(arg, side[i], n) && (!arg[n] || arg[n] == ':')) {
+			*fields = arg[n] ? arg + n + 1 : NULL;
+			return i ? -1 : 1;
+		}
+	}
+	return 0;
+}
+
+// Fields a then b, colon apart (either NULL, none): a new string.
+static char *join_fields(const char *a, const char *b)
+{
+	size_t n = (a ? strlen(a) : 0) + (b ? strlen(b) : 0) + 2;
+	char *s = malloc(n);
+
+	if (!s) {
+		fail("vecps", "out of memory");
+	}
+	(void)snprintf(s, n, "%s%s%s", a ? a : "", a && b ? ":" : "",
+		       b ? b : "");
+	return s;
+}
+
+// A net of the zones of a layer and the box of their fills.
+struct plane {
+	char net[NAME_LEN];
+	double b[4];
+};
+
+// Grows box b by the points of a record's numbers at s.
+static void grow_points(const char *s, double b[4])
+{
+	char *end = NULL;
+
+	for (;;) {
+		double x = strtod(s, &end);
+		double y = NAN;
+
+		if (end == s) {
+			return;
+		}
+		s = end;
+		y = strtod(s, &end);
+		s = end;
+		b[0] = fmin(b[0], x);
+		b[1] = fmin(b[1], y);
+		b[2] = fmax(b[2], x);
+		b[3] = fmax(b[3], y);
+	}
+}
+
+// The middle of box b on the page of a board fitted f: x right, y up.
+static void page_middle(const double b[4], const struct pcb_fit *f, double m[2])
+{
+	double x = (b[0] + b[2]) / 2;
+	double y = (b[1] + b[3]) / 2;
+
+	m[0] = f->turned ? -y : x;
+	m[1] = f->turned ? x : y;
+}
+
+static double box_area(const double b[4])
+{
+	return (b[2] - b[0]) * (b[3] - b[1]);
+}
+
+// Swaps planes a and b.
+static void swap_planes(struct plane *a, struct plane *b)
+{
+	struct plane t = *a;
+
+	*a = *b;
+	*b = t;
+}
+
+// The planes of the zones of the file at path (vec(5) zone brackets),
+// each net once, the box of its dark polys; *n of them, to free.
+static struct plane *planes_of(const char *path, size_t *n)
+{
+	struct lines ls = read_lines(path, 0);
+	struct plane *pl = NULL;
+	struct plane *in = NULL;
+	int dark = 1;
+
+	*n = 0;
+	for (size_t i = 0; i < ls.n; i++) {
+		const char *r = ls.line[i];
+		char net[NAME_LEN];
+
+		if (starts(r, "dark") || starts(r, "clear")) {
+			dark = starts(r, "dark");
+		}
+		if (scan(&r, "zone %511s", net) == 1) {
+			size_t k = 0;
+
+			while (k < *n && strcmp(pl[k].net, net)) {
+				k++;
+			}
+			if (k == *n) {
+				struct plane *more = (struct plane *)realloc(
+					pl, (*n + 1) * sizeof *pl);
+
+				if (!more) {
+					fail("vecps", "out of memory");
+				}
+				pl = more;
+				copy_prefix(pl[k].net, NAME_LEN, net,
+					    strlen(net));
+				pl[k].b[0] = pl[k].b[1] = NONE_YET;
+				pl[k].b[2] = pl[k].b[3] = -NONE_YET;
+				(*n)++;
+			}
+			in = &pl[k];
+		} else if (starts(r, "end")) {
+			in = NULL;
+		} else if (in && dark && starts(r, "poly ")) {
+			grow_points(r + strlen("poly "), in->b);
+		}
+		free(ls.line[i]);
+	}
+	free((void *)ls.line);
+	return pl;
+}
+
+// Of a and b, the lower on the page (m their middles) is Low (low[]
+// set), if either is.
+static void lower_low(const double (*m)[2], size_t a, size_t b, int *low)
+{
+	if (m[a][1] != m[b][1]) {
+		low[m[a][1] < m[b][1] ? a : b] = 1;
+	}
+}
+
+// The fields of the nets of the zones of the file at path beside the
+// board fitted f: of the four nets at most whose fills' boxes are the
+// largest, from the leftmost on the page, the first half (the larger)
+// $NetLeft, the rest $NetRight; of two on a side, or of two nets in
+// all, the lower $Net...Low.  A new string, or NULL for no zone.
+static char *plane_fields(const char *path, const struct pcb_fit *f)
+{
+	enum { MOST = 4 };
+	size_t n = 0;
+	struct plane *pl = planes_of(path, &n);
+	char buf[MOST * (NAME_LEN + LAYER_LEN)] = "";
+	double m[MOST][2];
+	int low[MOST] = { 0 };
+	size_t left = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			if (box_area(pl[j].b) > box_area(pl[i].b)) {
+				swap_planes(&pl[i], &pl[j]);
+			}
+		}
+	}
+	n = n < MOST ? n : MOST;
+	for (size_t i = 0; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			double a[2], b[2];
+
+			page_middle(pl[i].b, f, a);
+			page_middle(pl[j].b, f, b);
+			if (b[0] < a[0]) {
+				swap_planes(&pl[i], &pl[j]);
+			}
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		page_middle(pl[i].b, f, m[i]);
+	}
+	left = (n + 1) / 2;
+	if (n == 2 || left == 2) {
+		lower_low((const double(*)[2])m, 0, 1, low);
+	}
+	if (n == MOST) {
+		lower_low((const double(*)[2])m, 2, 3, low);
+	}
+	for (size_t i = 0; i < n; i++) {
+		size_t at = strlen(buf);
+
+		(void)snprintf(buf + at, sizeof buf - at, "%sNet%s%s=%s",
+			       i ? ":" : "", i < left ? "Left" : "Right",
+			       low[i] ? "Low" : "", pl[i].net);
+	}
+	free(pl);
+	return n ? join_fields(buf, NULL) : NULL;
+}
+
+// The board, of the outline's files fs (n of them), into the clip:
+// inside the outline by parity, as pcbview's stencil has it (a
+// triangle from the first point to each segment of each line record);
+// all if the outline has no segment.
+static void clip_board(const struct sheet_file *fs, size_t n)
+{
+	double p0[2] = { NAN, NAN };
+	int any = 0;
+
+	printf("newpath\n");
+	for (size_t k = 0; k < n; k++) {
+		struct lines ls = read_lines(fs[k].path, 0);
+
+		for (size_t i = 0; i < ls.n; i++) {
+			const char *s = ls.line[i] + strlen("line ");
+			char *end = NULL;
+			double a[2] = { NAN, NAN };
+
+			if (!starts(ls.line[i], "line ")) {
+				free(ls.line[i]);
+				continue;
+			}
+			(void)strtod(s, &end); // Its width.
+			for (s = end;; s = end) {
+				double b[2];
+
+				b[0] = strtod(s, &end);
+				if (end == s) {
+					break;
+				}
+				b[1] = strtod(end, &end);
+				if (isnan(p0[0])) {
+					p0[0] = b[0];
+					p0[1] = b[1];
+				} else if (!isnan(a[0])) {
+					printf("%.4f %.4f moveto %.4f %.4f "
+					       "lineto %.4f %.4f lineto "
+					       "closepath\n",
+					       p0[0], p0[1], a[0], a[1], b[0],
+					       b[1]);
+					any = 1;
+				}
+				a[0] = b[0];
+				a[1] = b[1];
+			}
+			free(ls.line[i]);
+		}
+		free((void *)ls.line);
+	}
+	printf("%snewpath\n", any ? "eoclip " : "");
+}
+
+// Clips off each dark record of the file at path (the holes, the
+// openings of a mask).  A clear record (vec(5)) would put back what
+// the clip has lost, which a clip cannot.
+static void clip_dark(const char *path)
+{
+	struct lines ls = read_lines(path, 0);
+
+	if (ls.nclear) {
+		fail(path, "a clear record, on a realistic page");
+	}
+	for (size_t i = 0; i < ls.n; i++) {
+		clip_off(ls.line[i]);
+		free(ls.line[i]);
+	}
+	free((void *)ls.line);
+}
+
+// Draws the file of side (1 top, -1 bottom) named by the suffix f
+// (mask.vec: topmask.vec), in color c.
+static void real_file(int side, const char *f, const double c[3])
+{
+	char path[PATH_LEN];
+	struct look lk = { c, 0, 0, 0, 0, 0, NULL, 1, NULL };
+
+	(void)snprintf(path, sizeof path, "%s%s", side > 0 ? "top" : "bottom",
+		       f);
+	draw(path, &lk);
+}
+
+// Draws side (1 top, -1 bottom) of the board as pcbview's realistic
+// view shows it, its layers as at first: cut to the outline and the
+// holes of bp, the body under the mask, the body in the openings of
+// the mask, the copper in the finish there and under the mask
+// elsewhere, and the silkscreen but in the openings; the copper, mask
+// and silkscreen of the side from the files of the directory.
+static void real_side(const struct board_page *bp, int side)
+{
+	static const double body[3] = { PCB_REAL_BODY };
+	static const double mask[3] = { PCB_REAL_MASK };
+	static const double finish[3] = { PCB_REAL_FINISH };
+	static const double silk[3] = { PCB_REAL_SILK };
+	const double a = PCB_REAL_MASK_ALPHA;
+	double board[3], cu[3];
+
+	for (int i = 0; i < 3; i++) {
+		board[i] = (mask[i] * a) + (body[i] * (1 - a));
+		cu[i] = (mask[i] * a) + (finish[i] * (1 - a));
+	}
+	if (side < 0) {
+		// Seen from below: mirrored left for right about the middle
+		// of the outline (of the board's window without one).
+		double e[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+		double x = (bp->fit.board[0] + bp->fit.board[2]) / 2;
+
+		for (size_t i = 0; i < bp->nedge; i++) {
+			extent(bp->edge[i].path, e);
+		}
+		if (e[0] <= e[2]) {
+			x = (e[0] + e[2]) / 2;
+		}
+		printf("%.4f 0 translate -1 1 scale %.4f 0 translate\n", x, -x);
+	}
+	printf("gsave clippath pathbbox grestore /Cy1 exch def "
+	       "/Cx1 exch def /Cy0 exch def /Cx0 exch def\n"
+	       "/Cbox { Cx0 Cy0 moveto Cx1 Cy0 lineto Cx1 Cy1 lineto "
+	       "Cx0 Cy1 lineto closepath } def\n");
+	clip_board(bp->edge, bp->nedge);
+	for (size_t i = 0; i < bp->ndrill; i++) {
+		clip_dark(bp->drill[i].path);
+	}
+	printf("%.3f %.3f %.3f setrgbcolor newpath Cbox fill\n", board[0],
+	       board[1], board[2]);
+	real_file(side, "mask.vec", body);
+	real_file(side, ".vec", finish);
+	clip_dark(side > 0 ? "topmask.vec" : "bottommask.vec");
+	real_file(side, ".vec", cu);
+	real_file(side, "silk.vec", silk);
+}
+
 // Draws page pg of a board: the template, the caption, and in the room
 // below it the layer's file (a drawing's blocks for paper on the
 // sheet), the holes on copper and the outline.
@@ -1605,7 +1943,9 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 	       (room[0] + room[2]) / 2, (room[1] + room[3]) / 2,
 	       PCB_MM_PT * bp->fit.grow, bp->fit.turned ? " 90 rotate" : "",
 	       -(win[0] + win[2]) / 2, -(win[1] + win[3]) / 2);
-	if (!strcmp(sf->layer, DRAWING)) {
+	if (sf->real) {
+		real_side(bp, sf->real);
+	} else if (!strcmp(sf->layer, DRAWING)) {
 		put_drawing(bp, sf, rec, nrec);
 	} else {
 		draw_set(sf, 1, 1);
@@ -1617,7 +1957,9 @@ static void board_page(const struct board_page *bp, const struct opts *o,
 	if (copper(sf->layer)) {
 		draw_set(bp->drill, bp->ndrill, 0);
 	}
-	draw_set(bp->edge, bp->nedge, 0);
+	if (!sf->real) {
+		draw_set(bp->edge, bp->nedge, 0);
+	}
 	printf("grestore Iflush showpage\n");
 }
 
@@ -1654,6 +1996,19 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		int given = 0;
 
 		memset(&sf, 0, sizeof sf);
+		sf.real = real_word(argv[k], &sf.fields);
+		if (sf.real) {
+			sf.own = join_fields(
+				sf.real > 0 ? "Layer=Realistic:View=top" :
+					      "Layer=Realistic:View=bottom",
+				sf.fields);
+			sf.fields = sf.own;
+			(void)snprintf(sf.layer, sizeof sf.layer,
+				       "Realistic %s",
+				       sf.real > 0 ? "top" : "bottom");
+			pages[np++] = sf;
+			continue;
+		}
 		given = file_arg(argv[k], sf.path, sf.rgb, &sf.outline,
 				 &sf.fields);
 
@@ -1693,6 +2048,21 @@ static void board_pages(int argc, char **argv, struct opts *o)
 	} else {
 		pcb_sheet_fit(&bp.sh, o->win, o->turn, &bp.fit);
 	}
+	// An inner layer's nets beside it, from its zones, before the
+	// fields of its page.
+	for (size_t i = 0; i < np; i++) {
+		char *nets = NULL;
+
+		if (copper(pages[i].layer) &&
+		    !strncmp(pages[i].layer, "In", 2)) {
+			nets = plane_fields(pages[i].path, &bp.fit);
+		}
+		if (nets) {
+			pages[i].own = join_fields(nets, pages[i].fields);
+			pages[i].fields = pages[i].own;
+			free(nets);
+		}
+	}
 	printf("%%!PS-Adobe-3.0\n%%%%Creator: %s\n"
 	       "%%%%BoundingBox: 0 0 %.0f %.0f\n%%%%Pages: %zu\n"
 	       "%%%%EndComments\n",
@@ -1713,6 +2083,9 @@ static void board_pages(int argc, char **argv, struct opts *o)
 		board_page(&bp, o, &pages[i], (int)i + 1);
 	}
 	printf("%%%%EOF\n");
+	for (size_t i = 0; i < np; i++) {
+		free(pages[i].own);
+	}
 	pcb_sheet_free(&bp.sh);
 	free(bp.edge);
 	free(bp.drill);

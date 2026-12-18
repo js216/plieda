@@ -1354,13 +1354,12 @@ static void sheet_draw(struct pcbv *pv, const double ink[4], double depth)
 // drawn over all in HILITE.
 static const double real_top[3] = { 0.8, 0.8, 0.9 };
 static const double real_bottom[3] = { 0.4, 0.4, 0.5 };
-static const double real_body[3] = { 0.2, 0.17, 0.09 };
-static const double real_mask[3] = { 0.08, 0.2, 0.14 };
-static const double real_finish[3] = { 0.7, 0.61, 0.0 };
-static const double real_copper[3] = { 184 / 255.0, 115 / 255.0, 50 / 255.0 };
-static const double real_silk[3] = { 0.9, 0.9, 0.9 };
+static const double real_body[3] = { PCB_REAL_BODY };
+static const double real_mask[3] = { PCB_REAL_MASK };
+static const double real_finish[3] = { PCB_REAL_FINISH };
+static const double real_copper[3] = { PCB_REAL_COPPER };
+static const double real_silk[3] = { PCB_REAL_SILK };
 static const double hilite[4] = { 1, 0.25, 0.85, 0.6 };
-#define MASK_ALPHA 0.83
 
 // The bits of the stencil the realistic view keeps past the first (the
 // layers' own): in an opening of the mask, on the board.
@@ -1555,7 +1554,8 @@ static void real_raised(struct pcbv *pv, int seen, const double copper[3])
 static void over(const double c[3], const double u[3], double s[3])
 {
 	for (int i = 0; i < 3; i++) {
-		s[i] = (c[i] * MASK_ALPHA) + (u[i] * (1 - MASK_ALPHA));
+		s[i] = (c[i] * PCB_REAL_MASK_ALPHA) +
+		       (u[i] * (1 - PCB_REAL_MASK_ALPHA));
 	}
 }
 

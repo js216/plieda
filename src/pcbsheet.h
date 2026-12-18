@@ -23,6 +23,17 @@
 #define PCB_DIM_PT 6.0 // The capitals of a dimension's value, in points.
 #define PCB_NET_GAP 6.0 // A net's name beside the board, from it.
 
+// The colors of a board as made, in pcbview's realistic view and on
+// vecps's realistic pages (KiCad's 3D viewer's): the body, the solder
+// mask (over the body at PCB_REAL_MASK_ALPHA), the finish of the copper
+// in the openings of the mask (gold), bare copper and the silkscreen.
+#define PCB_REAL_BODY 0.2, 0.17, 0.09
+#define PCB_REAL_MASK 0.08, 0.2, 0.14
+#define PCB_REAL_FINISH 0.7, 0.61, 0.0
+#define PCB_REAL_COPPER (184 / 255.0), (115 / 255.0), (50 / 255.0)
+#define PCB_REAL_SILK 0.9, 0.9, 0.9
+#define PCB_REAL_MASK_ALPHA 0.83
+
 enum {
 	PCB_RATIO_LEN = 32, // Room for a scale written (2:1, 1:1.3),
 	PCB_WHY_LEN = 1024 // and for what is wrong with a template.
