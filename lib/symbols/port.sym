@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # port.sym -- The port flag: an open circle and its name
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The circle is 3.4 pt across, white inside.
 status untested

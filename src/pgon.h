@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pgon.h -- Unions, cuts and common parts of plane polygons
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // A set of polygons of the plane, with holes, in whole units of 0.1 um
 // (PG_UNIT mm), as the layout rounds its numbers.  A point is inside a set

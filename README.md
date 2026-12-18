@@ -35,6 +35,6 @@ tool.
 
 ### Legal
 
-Author: Jakob Kastelic (Stanford Research Systems, Inc.).
+Copyright (c) 2026 Stanford Research Systems, Inc. Author: Jakob Kastelic.
 
 Licensed under the GNU General Public License, version 3 only.

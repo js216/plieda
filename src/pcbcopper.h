@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbcopper.h -- The copper of a board: its pieces, distances and joins
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The copper model pcbcheck judges a board by and pnr routes on: each
 // pad, track segment and via as a piece (struct pcb_item), the

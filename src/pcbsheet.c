@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbsheet.c -- The sheet of a board's drawing: its template, fitted
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 #include "pcbsheet.h"
 #include "stroke.h"

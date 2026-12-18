@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // vecps.c -- Draw vector files as pages of PostScript
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: vecps [-w X0 Y0 X1 Y1 | -r X0 Y0 X1 Y1 | -p PART|GROUP]... [-n]
 //              FILE[=R,G,B[,line]]... > out.ps

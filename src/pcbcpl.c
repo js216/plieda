@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbcpl.c -- Write the placement list of a board for assembly
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pcbcpl [-L LIB]... board.pcb > cpl.csv
 //

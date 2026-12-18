@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbcheck.c -- Check a board: its copper against its netlist and rules
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pcbcheck [-g GROUP]... [-k] [-l] [-L LIB]... board.pcb
 //

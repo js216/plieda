@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # supply_label.sym -- A supply flag drawn as a label: the name of the rail
 # alone, for where supply's bar would crowd something
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 flag supply

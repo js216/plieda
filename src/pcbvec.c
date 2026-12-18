@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbvec.c -- Write the layers of a board as plain vectors for a viewer
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pcbvec [-L LIB]... -o DIR board.pcb
 //

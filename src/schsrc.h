@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schsrc.h -- The schematic source, its symbols and its nets
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The reader of schdraw, schnet and schgroups: see sch(5) and
 // schsym(5).  It reads the source and the symbols it names, and joins

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // util.h -- Errors, memory, arrays, words, whole-file reading, logos
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 #ifndef UTIL_H
 #define UTIL_H

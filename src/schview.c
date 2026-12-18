@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schview.c -- Show a schematic sheet in a window
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: schview [-s FILE] [-n FILE] [-p BOARD.pcb] SHEET.vec
 //

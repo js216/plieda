@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // stroke.h -- The stroke font of the silkscreen and the schematics
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The one font of strokes every program draws text in: the silkscreen
 // of a board (pcbsrc), the text of a sheet (schdraw) and every text

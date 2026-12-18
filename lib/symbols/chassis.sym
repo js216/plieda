@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # chassis.sym -- The chassis flag: a bar with three strokes under it
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 flag chassis

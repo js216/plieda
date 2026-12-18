@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pnr.c -- Place the unplaced parts of a board and join its open nets
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pnr [-h hints] [-o out.pcb] [-L lib]... [-g group]... board.pcb
 //

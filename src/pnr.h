@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pnr.h -- Place the unplaced parts of a board and join its open nets
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The run of pnr(1): the board in memory, the hints of pnrhint(5), and
 // the copper pnr lays.

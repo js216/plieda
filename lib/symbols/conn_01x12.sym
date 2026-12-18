@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # conn_01x12.sym -- A single row of 12 pins, pin 1 on top
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # A box 10.8 pt wide, of 0.75 pt lines; each pin a lead of one grid
 # unit up to it and a contact bar 5 pt long inside it, named Pin_N.

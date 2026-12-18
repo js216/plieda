@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbplot.h -- What each layer of a board draws, for pcbgerber and pcbvec
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The layers of a board as calls of a few primitives, so the
 // Gerbers and the vectors of a viewer come from one description.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # capacitor.sym -- A capacitor: two plates
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 prefix C

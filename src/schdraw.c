@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schdraw.c -- Draw the pages of a schematic
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: schdraw [-v] [-L LIB]... sheet.sch > sheet.vec
 //

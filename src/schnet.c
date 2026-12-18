@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schnet.c -- Write the netlist of a schematic
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: schnet [-L LIB]... sheet.sch > sheet.nl
 //

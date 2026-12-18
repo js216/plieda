@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # board.mk -- the standard targets of a board built with PliEDA
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 #
 # A board's Makefile includes this file, after setting any variable
 # below it wants otherwise; plieda-project(7) is its manual.

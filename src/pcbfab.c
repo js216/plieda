@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbfab.c -- The text of a board's fabrication drawing
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // See pcbplot.h: the names of the files of a board, and the lines of
 // its fabrication notes and drill table.

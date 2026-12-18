@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schcheck.c -- Check a netlist for what a schematic leaves undone
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: schcheck [FILE.nl]
 //

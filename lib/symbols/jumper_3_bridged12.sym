@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # jumper_3_bridged12.sym -- A three-pad jumper, A and the middle pad C
 # joined by a bridge, B apart: A left, C down, B right
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The pads rings of 1.6 pt radius, 7 pt apart; the bridge an arch from
 # the top of A to the top of C, 2.6 pt above them.

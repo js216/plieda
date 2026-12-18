@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbsheet.h -- The sheet of a board's drawing: its template, fitted
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // What vecps -b prints a board's page on and pcbview shows round the
 // board: a sheet template (its paper, room, and line, poly, text and

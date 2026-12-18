@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbview.c -- Show the layers of a board in a window
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pcbview [-s FILE] [-n FILE] [-S SHEET] [-L DIR]... [-f NAME=VALUE]...
 //                LAYER.vec...

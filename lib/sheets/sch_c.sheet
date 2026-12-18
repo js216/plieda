@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # sch_c.sheet -- the C sheet, 22 x 17 in, landscape
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # In points from the lower left corner: the frame, zoned, and the title
 # block in the lower right corner (schsym(5)).  The room is where

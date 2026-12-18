@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbsrc.c -- Read a board source, its netlist and footprints
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // See pcb(5) for the source, pcbfp(5) for the footprints and netlist(5)
 // for the netlist.  Each fault names its file and line and the reading

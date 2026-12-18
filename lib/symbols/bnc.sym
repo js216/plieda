@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # bnc.sym -- A coaxial jack: its one pin is the center conductor
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # A circle of 4.3 pt radius round a dot, the lead to the dot.  The
 # shield is not a pin: it is held by whatever the jack mounts in.

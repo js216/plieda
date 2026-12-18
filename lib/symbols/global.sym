@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # global.sym -- The global flag: a small filled diamond and its name
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The diamond is 2.4 pt across, filled, on the end of the wire.
 status untested

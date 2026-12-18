@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pnrroute.c -- The connections of pnr and the search for their ways
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // A connection joins two pieces of a net's copper.  Its way is searched
 // on an octilinear lattice of PITCH mm per copper layer, anchored at

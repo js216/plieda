@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbcopper.c -- The copper of a board: its pieces, distances and joins
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 #include "pcbcopper.h"
 #include <ctype.h>

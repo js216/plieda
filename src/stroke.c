@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // stroke.c -- The stroke font of the silkscreen and the schematics
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
+// The glyphs were drawn for PliEDA.
 
 // See stroke.h.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbgerber.c -- Write the Gerber and drill files of a board
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb
 //

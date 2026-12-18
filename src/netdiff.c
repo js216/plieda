@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // netdiff.c -- Compare two netlists by their circuits, not their names
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: netdiff a.nl b.nl
 //

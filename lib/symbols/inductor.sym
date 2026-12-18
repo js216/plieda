@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # inductor.sym -- An inductor: four loops, drawn as arches
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 prefix L

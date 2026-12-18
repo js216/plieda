@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # housing_pad.sym -- A metal housing or block bonded to a net by a pad:
 # its outline, the pad a square in its lower left corner, the lead down
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 prefix Z

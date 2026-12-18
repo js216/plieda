@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # lm337_sot223.sym -- An adjustable negative regulator, SOT-223: input
 # left, output right, adjust up
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 prefix U

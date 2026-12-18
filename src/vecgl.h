@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // vecgl.h -- Vector files on the GPU, and the viewer round them (vgview.c)
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // A vec(5) file is read once: a polygon is cut into triangles (by its
 // ears), a line, a disk or the strokes of a text into segments that a

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pgon.c -- Unions, cuts and common parts of plane polygons
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // See pgon.h.  An operation takes the edges of both sets and cuts them
 // where they cross or touch, until no two cross: a crossing is rounded

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schgroups.c -- Print the groups of a schematic in the order of layout
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: schgroups [-L LIB]... [-l GROUP | -r] sheet.sch
 //

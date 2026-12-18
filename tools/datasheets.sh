@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # datasheets.sh -- Check that each mpn's datasheet is in the board
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 #
 # usage: sh datasheets.sh NETLIST [DIR]
 # A fault for each mpn (but mpn none) that names no datasheet, a file

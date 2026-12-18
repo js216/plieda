@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # resistor.sym -- A resistor, IEEE 315 zigzag
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # Six peaks 2.36 pt apart and 2.07 pt off the axis, 14.2 pt in all.
 status untested

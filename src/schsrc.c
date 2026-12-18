@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // schsrc.c -- The schematic source, its symbols and its nets
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Reads a schematic source (sch(5)) and the symbols and pin tables it
 // names (schsym(5)), then joins its pins into nets: a pin's end, a

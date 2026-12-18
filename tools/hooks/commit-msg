@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # commit-msg -- the rules of a library part's status record
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 #
 # As git's commit-msg hook (make hooks) it checks the commit being
 # made; with --history (make check), every commit of HEAD's history

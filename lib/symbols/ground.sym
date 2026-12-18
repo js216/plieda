@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # ground.sym -- The ground flag: three bars under the end of the wire
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The bars are 9.9, 6.3 and 2.6 pt long and 2.2 pt apart.
 status untested

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pcbshape.c -- What a board's statements draw: pours, silkscreen, holes
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // The shapes the programs of a board share, made from the source as
 // pcbsrc reads it: the copper of each pour as filled, the strokes and

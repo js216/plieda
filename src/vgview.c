@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // vgview.c -- The viewer round vectors on the GPU
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // See vecgl.h: the window, the view, the mouse, the common keys and
 // commands, the selection and the stdin of cross-probing, which

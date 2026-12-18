@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # q_npn_bec.sym -- An NPN transistor, pads base, emitter, collector:
 # base left, collector up, emitter down, the arrow out of the emitter
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # A circle of 8.6 pt radius round the base bar, 1.5 pt thick and 10 pt
 # long; collector and emitter slant from it to the pins' column.

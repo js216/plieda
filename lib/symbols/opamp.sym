@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # opamp.sym -- An operational amplifier: inputs, output and supplies
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The triangle is 28.8 pt high and 25.2 pt long, 0.75 pt thick, with
 # the inputs at a quarter of its height from each corner.  The supply

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // gbrvec.c -- Turn a Gerber or Excellon file into plain vectors
-// Copyright (c) 2026 Jakob Kastelic
+// Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // Usage: gbrvec [-l LAYER] FILE > FILE.vec
 //

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # review.sh -- Check a board's review log against REVIEW.md
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 #
 # usage: sh review.sh [-c | -s] REVIEW LOG SOURCE...
 # review(5) is the log's manual. A fault, by file and line, for each

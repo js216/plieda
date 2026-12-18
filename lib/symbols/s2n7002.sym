@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # s2n7002.sym -- An N-channel enhancement MOSFET, pads gate, source,
 # drain: gate left, drain up, source down, the body tied to the source
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 # The channel three strokes 3 pt long, 1.5 pt apart, 3 pt right of the
 # gate; the arrow on the body lead points into the channel.  A circle of

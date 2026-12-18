@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # supply.sym -- The supply flag as a power port: a bar across the end
 # of the wire, the name of the rail beyond it
-# Copyright (c) 2026 Jakob Kastelic
+# Copyright (c) 2026 Stanford Research Systems, Inc.
 
 status untested
 # The bar is 4.32 pt long, as KiCad's power symbols are wide.
