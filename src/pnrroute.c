@@ -426,20 +426,18 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			      x->box[2] + reach, x->box[3] + reach };
 	size_t n = query(p, qy, c);
 	int via = x->kind == PCB_VIA;
-	double d = 0;
 
 	at[0] = x->ax;
 	at[1] = x->ay;
-	d = x->kind == PCB_VIA ?
-		    pcb_edge_dist(b, 0,
+	if (x->kind == PCB_VIA ?
+		    pcb_edge_near(b, 0,
 				  (const double[4]){ x->ax, x->ay, x->ax,
 						     x->ay },
-				  x->r, NULL) :
-		    pcb_edge_dist(b, 0,
+				  x->r, b->edge + m) :
+		    pcb_edge_near(b, 0,
 				  (const double[4]){ x->ax, x->ay, x->bx,
 						     x->by },
-				  x->r, NULL);
-	if (d < b->edge + m) {
+				  x->r, b->edge + m)) {
 		return 0;
 	}
 	for (size_t k = 0; k < n; k++) {
@@ -1235,8 +1233,8 @@ static void cell_test(struct lat *a, size_t k)
 		edge = x > b->cut[m][0] - 2 && x < b->cut[m][2] + 2 &&
 		       y > b->cut[m][1] - 2 && y < b->cut[m][3] + 2;
 	}
-	if (edge && pcb_edge_dist(b, 0, (const double[4]){ x, y, x, y }, hw,
-				  NULL) < b->edge + MARGIN) {
+	if (edge && pcb_edge_near(b, 0, (const double[4]){ x, y, x, y }, hw,
+				  b->edge + MARGIN)) {
 		bad = all;
 	}
 	if (bad != all) {
@@ -3531,10 +3529,8 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	for (size_t i = 0; !pt->overedge && i < pcb_ncourt(pt); i++) {
 		struct fp_court c = pcb_court_piece(pt, i);
 		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
-		double d = c.round ? pcb_edge_dist(b, 0, s, c.v[2], NULL) :
-				     pcb_edge_dist(b, 1, c.v, 0, NULL);
-
-		if (d < 1e-6) {
+		if (c.round ? pcb_edge_near(b, 0, s, c.v[2], 1e-6) :
+			      pcb_edge_near(b, 1, c.v, 0, 1e-6)) {
 			return 0;
 		}
 	}
@@ -3597,9 +3593,9 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		c[2] = x.box[2] + reach;
 		c[3] = x.box[3] + reach;
 		if (!pt->overedge &&
-		    pcb_edge_dist(b, x.rect,
+		    pcb_edge_near(b, x.rect,
 				  (const double[4]){ x.ax, x.ay, x.bx, x.by },
-				  x.r, NULL) < b->edge) {
+				  x.r, b->edge)) {
 			ok = 0;
 			break;
 		}

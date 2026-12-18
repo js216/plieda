@@ -2897,8 +2897,16 @@ static double shapes_dist(const double *s, int n, const double *t, int m,
 	return best;
 }
 
-double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
-		     double at[2])
+// Whether an edge dx, dy is a point or longer than 1e-3.
+static int edge_long(double dx, double dy)
+{
+	return (dx == 0 && dy == 0) || fabs(dx) > 1e-3 || fabs(dy) > 1e-3;
+}
+
+// Of pcb_edge_dist, with only whether below lim exact: a cutout whose
+// distance is lim or more may go uncounted.
+static double edge_dist(const struct pcb *b, int box, const double s[4],
+			double r, double at[2], double lim)
 {
 	// A segment's corners are its two ends, the rest of v unused.
 	double v[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -2938,8 +2946,25 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		const double in[8] = { c[0] + cr, c[1] + cr, c[2] - cr,
 				       c[1] + cr, c[2] - cr, c[3] - cr,
 				       c[0] + cr, c[3] - cr };
-		double d = shapes_dist(v, n, in, 4, p) - r - cr;
+		const double *far = v + (n == 4 ? 4 : 2);
+		double d = 0;
 
+		// Apart along x or y by well over best or lim: not nearer.
+		// edges_meet meets edges only within 1e-6 of each other
+		// where each is a point or longer than 1e-3.
+		if (in[2] - in[0] > 1e-3 && in[5] - in[1] > 1e-3 &&
+		    edge_long(far[0] - v[0], n == 4 ? 0 : far[1] - v[1]) &&
+		    edge_long(n == 4 ? 0 : far[0] - v[0], far[1] - v[1])) {
+			double gx = fmax(in[0] - fmax(v[0], far[0]),
+					 fmin(v[0], far[0]) - in[2]);
+			double gy = fmax(in[1] - fmax(v[1], far[1]),
+					 fmin(v[1], far[1]) - in[5]);
+
+			if (fmax(gx, gy) - r - cr > fmin(best, lim) + 1e-5) {
+				continue;
+			}
+		}
+		d = shapes_dist(v, n, in, 4, p) - r - cr;
 		if (d < best) {
 			best = d;
 			at[0] = p[0];
@@ -2947,4 +2972,16 @@ double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		}
 	}
 	return best;
+}
+
+double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
+		     double at[2])
+{
+	return edge_dist(b, box, s, r, at, HUGE_VAL);
+}
+
+int pcb_edge_near(const struct pcb *b, int box, const double s[4], double r,
+		  double lim)
+{
+	return edge_dist(b, box, s, r, NULL, lim) < lim;
 }

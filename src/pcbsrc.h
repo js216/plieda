@@ -430,6 +430,9 @@ double pcb_court_dist(const struct pcb_part *q, double x, double y);
 // negative past it; its point nearest the edge into at, if not NULL.
 double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		     double at[2]);
+// Whether pcb_edge_dist of the same is less than lim.
+int pcb_edge_near(const struct pcb *b, int box, const double s[4], double r,
+		  double lim);
 
 // A rule area where it stands: of the keepout record line of the
 // footprint fp of part part, or, fp NULL, of the keepout statement of
