@@ -1015,11 +1015,11 @@ static int just_word(const char *w)
 }
 
 // Whether a field named k is of what an mpn says now: mpn, alt_mpn,
-// datasheet or errata, in any case.
+// datasheet, errata or docs, in any case.
 static int old_field(const char *k)
 {
 	static const char *const old[] = { "mpn", "alt_mpn", "datasheet",
-					   "errata" };
+					   "errata", "docs" };
 
 	for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
 		size_t c = 0;
@@ -1072,7 +1072,7 @@ static int mpn_option(struct reader *rd, struct sch_part *q, const char *w,
 	if (!a[0] ||
 	    (k == MPN_STATUS && strcmp(a, "tested") && strcmp(a, "untested")) ||
 	    (k == MPN_DATASHEET && strchr(a, ',')) ||
-	    (k == MPN_ERRATA &&
+	    ((k == MPN_ERRATA || k == MPN_DOCS) &&
 	     (a[0] == ',' || strstr(a, ",,") || a[strlen(a) - 1] == ','))) {
 		bad(rd, "what is %s %s?", w, a);
 		return 0;
@@ -1157,10 +1157,10 @@ static int part_options(struct reader *rd, struct part_opts *o,
 		} else if (q->nmpn) {
 			bad(rd,
 			    "what is %s %s? an mpn's words are %s, %s, %s, "
-			    "%s and %s",
+			    "%s, %s and %s",
 			    w, a, mpn_key[MPN_MAKER], mpn_key[MPN_SUPPLIER],
 			    mpn_key[MPN_DATASHEET], mpn_key[MPN_ERRATA],
-			    mpn_key[MPN_STATUS]);
+			    mpn_key[MPN_DOCS], mpn_key[MPN_STATUS]);
 			return 0;
 		} else {
 			bad(rd, "what is %s %s?", w, a);

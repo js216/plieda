@@ -5,9 +5,9 @@
 #
 # usage: sh datasheets.sh NETLIST [DIR]
 # A fault for each mpn (but mpn none) that names no datasheet, a file
-# or none, and for each file an mpn's datasheet (one) or errata (a
-# list, by commas) names that is not in DIR (default datasheets); a
-# note for each PDF in DIR no mpn names.
+# or none, and for each file an mpn's datasheet (one), errata or docs
+# (each a list, by commas) names that is not in DIR (default
+# datasheets); a note for each PDF in DIR no mpn names.
 nl=${1:?usage: sh datasheets.sh NETLIST [DIR]}
 dir=${2:-datasheets}
 [ -r "$nl" ] || { echo "$nl: cannot read the netlist" >&2; exit 1; }
@@ -48,10 +48,10 @@ $1 == "part" {
 			had = 1
 			print FNR "\t" $2 "\t" m "\tdatasheet\t" \
 			    unescape($(i + 1))
-		} else if ($i == "errata") {
+		} else if ($i == "errata" || $i == "docs") {
 			n = split($(i + 1), f, ",")
 			for (j = 1; j <= n; j++)
-				print FNR "\t" $2 "\t" m "\terrata\t" \
+				print FNR "\t" $2 "\t" m "\t" $i "\t" \
 				    unescape(f[j])
 		}
 	owed()

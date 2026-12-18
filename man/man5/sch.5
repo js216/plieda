@@ -47,7 +47,7 @@ hotvias N               the vias under each hot pad of its footprint,
                         a whole number, 1 or more, pcb(5)
 field KEY VALUE         a field, as rating, carried to the netlist
 mpn MPN [maker MAKER] [supplier NUMBER] [datasheet FILE]
-    [errata FILE,...] [status untested|tested]
+    [errata FILE,...] [docs FILE,...] [status untested|tested]
                         a part number it may be bought as
 show KEY                its field KEY drawn, as show does of every part
 dnp                     not fitted: drawn crossed out, DNP after its value
@@ -186,14 +186,15 @@ The words after an mpn, up to the next, are of it: maker, its maker;
 supplier, its part number at the supplier that assembles the board;
 datasheet, its datasheet, a file in
 the board's datasheets/ (no comma in its name), or none; errata, its
-errata there, a list by commas; status, untested (by default) or
+errata there, a list by commas; docs, its further documents there,
+as a maker's drawing or an application note, a list by commas; status, untested (by default) or
 tested, proven on a board built
 .RI ( plieda-project (7),
 Promotion).
 An mpn \- is a part number not yet known; mpn none, alone and of no
 subfield, says the part, fitted, cannot be bought.
 The chosen mpn is the first tested, else the first.
-A field named mpn, alt_mpn, datasheet or errata, in any
+A field named mpn, alt_mpn, datasheet, errata or docs, in any
 case, is a fault: an mpn says them.
 .SS Wires, labels and flags
 A wire is a line through its points.

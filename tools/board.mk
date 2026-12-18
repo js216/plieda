@@ -98,7 +98,7 @@ out/$(NAME).ps: out/$(NAME).vec $(P)/vecps
 out/$(NAME).pdf: out/$(NAME).ps
 	$(PS2PDF) out/$(NAME).ps $@
 
-# Each mpn's datasheet and errata name files in DATASHEETS; a PDF
+# Each mpn's datasheet, errata and docs name files in DATASHEETS; a PDF
 # there that no mpn names is a note.
 DSCHECK = sh $(PLIEDA)/tools/datasheets.sh out/$(NAME).nl $(DATASHEETS)
 

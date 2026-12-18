@@ -158,7 +158,9 @@ supplier, MPN
 .I n
 datasheet, MPN
 .I n
-errata and MPN
+errata, MPN
+.I n
+docs and MPN
 .I n
 status (untested if it says none), empty where a part has fewer; and
 last Status:
@@ -203,11 +205,12 @@ pcbbom ps.pcb > bom.csv
 .PP
 .nf
 Designator,Comment,Footprint,Quantity,MPN,Supplier Part #,rating,MPN 1,
-MPN 1 maker,MPN 1 supplier,MPN 1 datasheet,MPN 1 errata,MPN 1 status,Status
-"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,,,RC0603FR-0710KL,YAGEO,,,,
+MPN 1 maker,MPN 1 supplier,MPN 1 datasheet,MPN 1 errata,MPN 1 docs,
+MPN 1 status,Status
+"R101,R102",10.0K,r0603,2,RC0603FR-0710KL,,,RC0603FR-0710KL,YAGEO,,,,,
 tested,tested
 C101,0.1\(*mF,c0603,1,CL10B104KB8NNNC,C1591,50V,CL10B104KB8NNNC,
-SAMSUNG,C1591,,,untested,untested footprint:c0603
+SAMSUNG,C1591,,,,untested,untested footprint:c0603
 .fi
 .PP
 .nf
