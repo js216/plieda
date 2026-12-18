@@ -3011,12 +3011,12 @@ static int same_land(const struct fp_pad *a, const struct fp_pad *o)
 // Warns, at the line of part p, the first of its footprint told, if
 // the footprint has two holes or more that take a lead, one of pin 1,
 // no pin1 none record, and its copper does not mark pin 1: a hole of
-// pin 1 not rect, or of another pin's land alike (pcbfp(5)).
+// pin 1 not rect or rrect, or of another pin's land alike (pcbfp(5)).
 static void pin1(struct check *ck, const struct pcb_part *p)
 {
 	const struct pcb *b = &ck->b;
 	const struct fp *f = p->fp;
-	const struct fp_pad *one = NULL; // A hole of pin 1 not rect.
+	const struct fp_pad *one = NULL; // A hole of pin 1 not (r)rect.
 	const struct fp_pad *like = NULL; // Another pin's, as pin 1's.
 	size_t nlead = 0;
 	int has1 = 0;
@@ -3032,7 +3032,7 @@ static void pin1(struct check *ck, const struct pcb_part *p)
 			continue;
 		}
 		has1 = 1;
-		if (a->shape != PAD_RECT && !one) {
+		if (a->shape != PAD_RECT && a->shape != PAD_RRECT && !one) {
 			one = a;
 		}
 		for (size_t j = 0; j < f->npad && !like; j++) {
@@ -3050,7 +3050,7 @@ static void pin1(struct check *ck, const struct pcb_part *p)
 	       ck->kinds ? "warning " : "", b->file, p->line, f->name, p->name,
 	       pcb_ref(p));
 	if (one) {
-		printf("a hole of pin 1 is not rect");
+		printf("a hole of pin 1 is not rect or rrect");
 	} else {
 		printf("its hole of pin 1 has the land of pin %s", like->name);
 	}
