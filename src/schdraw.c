@@ -1091,7 +1091,7 @@ static double label_gap(const char *name)
 // reading upward, or where a wire of its net would run through it,
 // beside its wire FLAG_GAP off it, from level with its body, right of
 // one pointing up and left of one pointing down;
-// 0 for a ground or chassis, which draws none.
+// 0 for a ground or chassis of the net GND, which draws none.
 static int flag_text(const struct sch *s, const struct sch_mark *m,
 		     struct text *t)
 {
@@ -1111,8 +1111,9 @@ static int flag_text(const struct sch *s, const struct sch_mark *m,
 		double b[4];
 		int out = 0;
 
-		if (!strcmp(m->sym->flag, "ground") ||
-		    !strcmp(m->sym->flag, "chassis")) {
+		if (!strcmp(m->name, "GND") &&
+		    (!strcmp(m->sym->flag, "ground") ||
+		     !strcmp(m->sym->flag, "chassis"))) {
 			return 0;
 		}
 		flag_place(m, &pl);

@@ -216,8 +216,10 @@ flag puts a flag symbol (ground, earth, common, chassis, frame, supply
 (a bar across the wire's end), supply_label (the name alone, where the
 bar would crowd), port, global) with its pin's end at X Y, the symbol turned by rot
 (ground points down at 0, supply up, port and global left); it draws
-NAME but for ground and chassis, out past the flag the way it points,
-3 points off it; of a port or global turned (rot not 0) to point up
+NAME, but for a ground or chassis (by the kind its symbol says,
+.IR schsym (5))
+of the net GND, out past the flag the way it points (under a ground
+unturned), upright, 3 points off the box of it; of a port or global turned (rot not 0) to point up
 or down, along its wire, reading upward, or where a wire of its net
 would run through the name, beside the wire, 3 points off it, reading
 upward from level with the flag, right of a flag pointing up and left
