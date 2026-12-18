@@ -1,4 +1,9 @@
-# ift_7p -- the 7 mm IF transformer: five pins and its can's two shield lugs, S
+# ift_7p -- the 7 mm IF transformer, Toko's type 7P and its like: five
+# pins and its can's two shield lugs, S.  From a KiCad footprint of a
+# board, its slots for the lugs made round; agrees with the drawing of
+# Toko's catalog (p. 113): pins on a 4.5 mm square, the can 7.5 at most,
+# the lugs in the middle of the two sides with no pins.  Their distance
+# is not given there: the 2.2 holes leave them slack
 status untested
 hole 1 0 0 1.2 0.75 rect 1.2
 hole 2 2.25 0 1.2 0.75
@@ -16,6 +21,7 @@ silk 0.15 -1.61 -0.55 -1.61 1.61
 silk 0.15 6.11 -3.95 6.11 -6.11
 silk 0.15 6.11 -6.11 -1.61 -6.11
 silk 0.15 -1.61 -6.11 -1.61 -3.95
-# lead: pins 0.5 round, as the can's drawing gives; the shield lugs 1.5 by 0.3, a usual 7 mm can's (not given)
+# lead: pins 0.5 round and the lugs 1 wide, of that drawing; the lugs'
+# thickness, 0.3, is a usual can's (not given)
 lead 0.5
-lead 1.5 rect 0.3 S
+lead 1 rect 0.3 S
