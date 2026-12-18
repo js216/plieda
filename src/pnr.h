@@ -85,9 +85,9 @@ struct pnr {
 	char **group;
 	size_t ngroup;
 	uint8_t *partin, *netin;
-	// Of each part, whether a silk fault of the check before names its
-	// designator, it placed with no ref line (NULL: none).
-	uint8_t *refmend;
+	// Of each part, whether pnr has moved its designator off a silk
+	// fault of the check after, or tried to (NULL: none).
+	uint8_t *reftried;
 	long budget; // Search steps left.
 	long steps; // Search steps taken.
 	// Of the last connection not made, the bound its way passed, mm, or

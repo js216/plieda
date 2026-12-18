@@ -69,15 +69,22 @@ hint, as
 .IR pnrhint (5)
 says).
 .PP
+Silkscreen never decides where a part or a track goes: the
+designators move out of the way of the copper.
 Each placed part with no ref statement gets one (with
 .BR \-g ,
-each of the groups, a part placed by hand too, and each out of them
-whose designator a silk fault of the check before names): its designator by rule where that is clear, else at the nearest
+each of the groups, a part placed by hand too): its designator by
+rule where that is clear, else at the nearest
 spot clear of the other ink of its side, of mask openings by rule
 silkgap and unplated holes, and of the edge; off the courtyards where
 one is, level before turned 90.
-A part's own ref statement, and the designator by rule or as given of
-any other part out of the groups, is kept.
+Then each designator of any part, in the groups or out of them, by
+rule or as its own ref statement gives it, that a silk fault of the
+result names (but for the height of its text) is moved so, to the
+nearest such spot not where it was, of its size and side, and the
+result is checked again; a ref statement moved is written in place of
+the part's own.
+Any other designator is kept where it is.
 .PP
 Coordinates are written to 0.000001 mm, and what is written is what is
 judged.
@@ -165,8 +172,8 @@ top unless a hint says bottom, turned 0, 90,
 180 or 270, its courtyard clear of every other on its side, clear of
 the edge (but of a part overedge,
 .IR pcb (5)),
-of screw keep-outs, holes and keepout areas, and its designator,
-placed by rule, clear of other ink.
+and of screw keep-outs, holes and keepout areas; neither its
+designator nor its other ink has a say.
 A part a near hint puts at a pin stands as near it as fits, turned so
 that its pad of the pin's net is nearest the pin; a part with no near
 hint, as near the placed pads of its nets as fits.
@@ -279,7 +286,8 @@ pnr: PART (REF): no place for its designator
 .fi
 .RE
 .PP
-each with what stood in the way; within N mm where no way is as short
+each with what stood in the way (a designator with no place is kept
+where it was and does not fail the run); within N mm where no way is as short
 as the bound above, N being that bound; and where a pad of the
 connection is of a part a near hint put on side WAY of a pin, toward
 another pad of the pin's part, after it
@@ -318,12 +326,22 @@ wrote; a note does not fail the run.
 A check that does not judge the result (an exit status other than 0
 or 1) is told with its exit status.
 A board with a fault before of a kind other than a part not placed, a
-net in pieces or a decoupling capacitor too far by copper from its pin,
-by the kind
+net in pieces, a decoupling capacitor too far by copper from its pin or
+the silkscreen, by the kind
 .IR pcbcheck (1)
-gives each fault (unplaced, pieces, decap), or than a fault of the
-silkscreen (silk) naming the designator of a placed part with no ref
-statement, is not worked on, and nothing is written.
+gives each fault (unplaced, pieces, decap, silk), is not worked on, and
+nothing is written.
+A fault of the silkscreen (silk) never fails the run and is not told;
+each designator out of the groups that
+.I pnr
+moved is told as
+.PP
+.RS
+.nf
+pnr: PART (REF): its designator moved off a silk fault, out of the groups
+.fi
+.RE
+.PP
 .PP
 On any fault, or a connection or part not made,
 .I board.pcb
@@ -349,9 +367,9 @@ pnr: N faults, N notes; board.pcb left as it was, the result in board.fail.pcb
 .PP
 Exit status 0 when the result was written and
 .IR pcbcheck (1)
-passes it (with
+finds no fault in it that is the run's (none of the silkscreen; with
 .BR \-g ,
-finds no fault that is the run's), 1 otherwise.
+none out of the groups), 1 otherwise.
 The same input gives the same output.
 .SH SEE ALSO
 pnrhint(5), pcb(5), pcbfp(5), pcbcheck(1), pcbview(1)

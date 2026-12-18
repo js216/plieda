@@ -6,16 +6,18 @@
 //
 // Reads the board source (pcb(5)) with the parts no part statement
 // places left unplaced, and the hints (pnrhint(5)); runs pcbcheck on the
-// source, and stops on a fault it cannot mend; places each unplaced part
-// greedily (near its hint's thing, else its nets' placed pads); joins
-// the pieces of each net by a tree of connections, each searched on a
-// lattice and tested exactly (pnrroute.c); writes the source's bytes
-// and then its part, via and track lines to a file beside it, runs
-// pcbcheck on that, and renames it over the source (or -o) if it passes,
-// else to the name with .fail before .pcb.  All or nothing: a part not
-// placed or a connection not made fails the run too.  With -g, only
-// the parts of the groups are placed and only their nets joined, and
-// the check after leaves out what lies outside them.
+// source, and stops on a fault it cannot mend (never the silkscreen's);
+// places each unplaced part greedily (near its hint's thing, else its
+// nets' placed pads), silk left out of it; joins the pieces of each net
+// by a tree of connections, each searched on a lattice and tested
+// exactly (pnrroute.c); writes the source's bytes and then its part,
+// ref, via and track lines to a file beside it, runs pcbcheck on that,
+// moves each designator a silk fault names to a clear spot and checks
+// again, and renames it over the source (or -o) if it passes, silk
+// faults aside, else to the name with .fail before .pcb.  All or
+// nothing: a part not placed or a connection not made fails the run
+// too.  With -g, only the parts of the groups are placed and only their
+// nets joined, and the check after leaves out what lies outside them.
 
 #include "pnr.h"
 #include <ctype.h>
@@ -38,7 +40,7 @@
 #define PLACE_MORE 0.5 // Rings searched past the first that fits, mm.
 #define PLACE_FAR 30.0 // The farthest a part is placed from its anchor, mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
-#define INK_NEAR 2.0 // Ink farther than this from a courtyard, mm, clears it.
+#define INK_NEAR 2.0 // Courtyards this far off a ref's window pass, mm.
 
 static void pnr_say(const char *fmt, ...)
 {
@@ -555,6 +557,12 @@ static int is_fault(const char *line)
 	       strncmp(line, "length ", 7) != 0;
 }
 
+// Whether line is a fault of the silkscreen, which never stops pnr.
+static int is_silk(const char *line)
+{
+	return !strncmp(line, "silk ", 5);
+}
+
 // A fault line less its kind and file name: from its line number.
 static const char *after_file(const char *line, const char *file)
 {
@@ -589,11 +597,11 @@ static int net_open(const struct pnr *p, int n)
 	return 0;
 }
 
-// Whether fault line of file is the run's to answer for: with -g, not
-// a part not placed outside the groups, nor a net in pieces or a
-// decoupling capacitor too far whose pad named first is of a net with
-// no pin in them, nor a net in pieces with a pad of a part not placed;
-// else every fault.
+// Whether fault line of file is the run's to answer for: not one of
+// the silkscreen; with -g, not a part not placed outside the groups,
+// nor a net in pieces or a decoupling capacitor too far whose pad named
+// first is of a net with no pin in them, nor a net in pieces with a pad
+// of a part not placed; else every fault.
 static int is_ours(const struct pnr *p, const char *line, const char *file)
 {
 	int unplaced = !strncmp(line, "unplaced ", 9);
@@ -602,7 +610,7 @@ static int is_ours(const struct pnr *p, const char *line, const char *file)
 	size_t n = 0;
 	int ours = 1;
 
-	if (!is_fault(line)) {
+	if (!is_fault(line) || is_silk(line)) {
 		return 0;
 	}
 	if (!p->partin || (!unplaced && strncmp(line, "pieces ", 7) != 0 &&
@@ -747,229 +755,6 @@ static double place_cost(const struct pnr *p, size_t q,
 	return cost;
 }
 
-// Whether stroke s lies farther than d from box c by their boxes alone.
-static int stroke_far(const struct pcb_stroke *s, const double c[4], double d)
-{
-	return fmin(s->x0, s->x1) > c[2] + d || fmax(s->x0, s->x1) < c[0] - d ||
-	       fmin(s->y0, s->y1) > c[3] + d || fmax(s->y0, s->y1) < c[1] - d;
-}
-
-// The ink of the others while part q is placed: its strokes, in runs
-// of one part each with the box of their ends and their widest; and of
-// each other placed part, the box of its pads' mask openings, either
-// side (empty, x0 > x1, if none).
-struct ink {
-	struct pcb_strokes ss;
-	struct ink_run {
-		size_t i0, i1;
-		double box[4], w;
-	} *run;
-	size_t nrun;
-	double (*open)[4];
-};
-
-static void ink_begin(const struct pnr *p, size_t q, struct ink *k)
-{
-	const struct pcb *b = &p->b;
-
-	k->ss = pcb_silk(b);
-	k->run = NULL;
-	k->nrun = 0;
-	for (size_t i = 0; i < k->ss.n; i++) {
-		const struct pcb_stroke *s = &k->ss.s[i];
-		struct ink_run *r = k->nrun ? &k->run[k->nrun - 1] : NULL;
-
-		if (!r || k->ss.s[r->i0].part != s->part) {
-			k->run = pcb_grow(k->run, k->nrun, sizeof *k->run);
-			r = &k->run[k->nrun++];
-			r->i0 = i;
-			r->box[0] = r->box[1] = HUGE_VAL;
-			r->box[2] = r->box[3] = -HUGE_VAL;
-			r->w = 0;
-		}
-		r->i1 = i + 1;
-		r->box[0] = fmin(r->box[0], fmin(s->x0, s->x1));
-		r->box[1] = fmin(r->box[1], fmin(s->y0, s->y1));
-		r->box[2] = fmax(r->box[2], fmax(s->x0, s->x1));
-		r->box[3] = fmax(r->box[3], fmax(s->y0, s->y1));
-		r->w = fmax(r->w, s->w);
-	}
-	k->open = pcb_alloc((b->npart + 1) * sizeof *k->open);
-	for (size_t o = 0; o < b->npart; o++) {
-		const struct pcb_part *pt = &b->part[o];
-		double *c = k->open[o];
-
-		c[0] = c[1] = HUGE_VAL;
-		c[2] = c[3] = -HUGE_VAL;
-		for (size_t j = 0; o != q && pt->placed && j < pt->fp->npad;
-		     j++) {
-			for (int side = 0; side < 2; side++) {
-				struct pcb_end e = { o, j };
-				double m[4];
-
-				if (pcb_opening(b, e, side, m)) {
-					c[0] = fmin(c[0], m[0]);
-					c[1] = fmin(c[1], m[1]);
-					c[2] = fmax(c[2], m[2]);
-					c[3] = fmax(c[3], m[3]);
-				}
-			}
-		}
-	}
-}
-
-static void ink_end(struct ink *k)
-{
-	pcb_free_silk(&k->ss);
-	free(k->run);
-	free((void *)k->open);
-}
-
-// Whether the box of run r lies farther than d from box c.
-static int run_far(const struct ink_run *r, const double c[4], double d)
-{
-	return r->box[0] > c[2] + d || r->box[2] < c[0] - d ||
-	       r->box[1] > c[3] + d || r->box[3] < c[1] - d;
-}
-
-// Whether the ink of placed part q and its mask openings clear the ink
-// of the others, ik (q's own from stroke n0 of ss on): its openings by
-// rule silkgap, its own ink their designators.
-static int ink_fits(const struct pnr *p, size_t q, const struct ink *ik,
-		    const struct pcb_strokes *ss, size_t n0)
-{
-	const struct pcb *b = &p->b;
-	const struct pcb_part *pt = &b->part[q];
-	double c[4];
-	int ok = 1;
-	size_t *own = NULL; // The strokes of q's own ink, not designator.
-	size_t nown = 0;
-
-	pcb_court(pt, c);
-	for (size_t j = n0; j < ss->n; j++) {
-		if (ss->s[j].part == q && !ss->s[j].ref) {
-			own = pcb_grow(own, nown, sizeof *own);
-			own[nown++] = j;
-		}
-	}
-	for (size_t ri = 0; ok && ri < ik->nrun; ri++) {
-		const struct ink_run *r = &ik->run[ri];
-
-		if (run_far(r, c, INK_NEAR)) {
-			continue;
-		}
-		for (size_t i = r->i0; ok && i < r->i1; i++) {
-			const struct pcb_stroke *s = &ss->s[i];
-			const double a0[2] = { s->x0, s->y0 };
-			const double a1[2] = { s->x1, s->y1 };
-			double at[2];
-
-			if (s->part == q || stroke_far(s, c, INK_NEAR) ||
-			    pcb_seg_box(a0, a1, c, at) > INK_NEAR) {
-				continue;
-			}
-			for (size_t k = 0; ok && k < pt->fp->npad; k++) {
-				struct pcb_end e = { q, k };
-				double m[4];
-
-				if (pcb_opening(b, e, s->bottom, m) &&
-				    !stroke_far(s, m,
-						(s->w / 2) + b->silkgap)) {
-					ok = pcb_seg_box(a0, a1, m, at) >=
-					     (s->w / 2) + b->silkgap;
-				}
-			}
-			for (size_t j = 0; s->ref && ok && j < nown; j++) {
-				const struct pcb_stroke *t = &ss->s[own[j]];
-				const double c0[2] = { t->x0, t->y0 };
-				const double c1[2] = { t->x1, t->y1 };
-
-				if (t->bottom == s->bottom) {
-					ok = pcb_seg_seg(a0, a1, c0, c1, at) >=
-					     ((s->w + t->w) / 2) + INK;
-				}
-			}
-		}
-	}
-	free(own);
-	return ok;
-}
-
-// Whether the designator of placed part q, by rule, clears the other
-// ink of its side, the mask openings there, and the edge; and the ink
-// and openings of q the ink of the others (ink_fits).  The ink of the
-// others is ik; q's own is added for the test and taken off again.
-static int ref_fits(struct pnr *p, size_t q, struct ink *ik)
-{
-	const struct pcb *b = &p->b;
-	struct pcb_strokes *others = &ik->ss;
-	size_t n0 = others->n;
-	size_t nt0 = others->nt;
-	struct pcb_strokes ss;
-	double box[4];
-	int ok = 0;
-
-	pcb_part_silk(b, q, others);
-	ss = *others;
-	others->n = n0;
-	others->nt = nt0;
-	ok = ink_fits(p, q, ik, &ss, n0);
-	if (!ok || !pcb_ref_box(&ss, q, box)) {
-		return ok;
-	}
-	ok = box[0] >= b->board[0] && box[1] >= b->board[1] &&
-	     box[2] <= b->board[2] && box[3] <= b->board[3];
-	// The others' ink, by runs, then q's own.
-	for (size_t ri = 0; ok && ri <= ik->nrun; ri++) {
-		size_t i0 = ri < ik->nrun ? ik->run[ri].i0 : n0;
-		size_t i1 = ri < ik->nrun ? ik->run[ri].i1 : ss.n;
-
-		if (ri < ik->nrun &&
-		    run_far(&ik->run[ri], box, (ik->run[ri].w / 2) + INK)) {
-			continue;
-		}
-		for (size_t i = i0; ok && i < i1; i++) {
-			const struct pcb_stroke *s = &ss.s[i];
-			const double a[2] = { s->x0, s->y0 };
-			const double c[2] = { s->x1, s->y1 };
-			double at[2];
-
-			if ((s->part == q && s->ref) ||
-			    s->bottom != b->part[q].bottom ||
-			    stroke_far(s, box, (s->w / 2) + INK)) {
-				continue;
-			}
-			ok = pcb_seg_box(a, c, box, at) >= (s->w / 2) + INK;
-		}
-	}
-	for (size_t o = 0; ok && o < b->npart; o++) {
-		const struct pcb_part *pt = &b->part[o];
-		const double *u = ik->open[o];
-
-		// A part whose openings all clear the box.
-		if (o != q && (u[2] + b->silkgap <= box[0] ||
-			       u[0] - b->silkgap >= box[2] ||
-			       u[3] + b->silkgap <= box[1] ||
-			       u[1] - b->silkgap >= box[3])) {
-			continue;
-		}
-
-		for (size_t k = 0; pt->placed && ok && k < pt->fp->npad; k++) {
-			struct pcb_end e = { o, k };
-			double m[4];
-
-			if (!pcb_opening(b, e, b->part[q].bottom, m)) {
-				continue;
-			}
-			ok = m[2] + b->silkgap <= box[0] ||
-			     m[0] - b->silkgap >= box[2] ||
-			     m[3] + b->silkgap <= box[1] ||
-			     m[1] - b->silkgap >= box[3];
-		}
-	}
-	return ok;
-}
-
 // The pins part q shares with placed parts.
 static size_t shared(const struct pcb *b, size_t q)
 {
@@ -1087,13 +872,11 @@ static int place_one(struct pnr *p, size_t q)
 	int brot = 0;
 	long found = -1;
 	long rings = (long)(PLACE_FAR / PLACE_STEP);
-	struct ink ink;
 
 	anchor(p, q, h, a);
 	a[0] = round(a[0] / PLACE_STEP) * PLACE_STEP;
 	a[1] = round(a[1] / PLACE_STEP) * PLACE_STEP;
 	pt->bottom = h ? h->bottom : 0;
-	ink_begin(p, q, &ink); // The ink of the others, q not yet placed.
 	pnr_reach(p, q);
 	pt->placed = 1;
 	pt->line = ++p->lines;
@@ -1132,7 +915,7 @@ static int place_one(struct pnr *p, size_t q)
 					continue;
 				}
 				c = place_cost(p, q, h);
-				if (c < best - 1e-9 && ref_fits(p, q, &ink)) {
+				if (c < best - 1e-9) {
 					best = c;
 					bx = pt->x;
 					by = pt->y;
@@ -1142,7 +925,6 @@ static int place_one(struct pnr *p, size_t q)
 			}
 		}
 	}
-	ink_end(&ink);
 	free((void *)p->reach);
 	p->reach = NULL;
 	if (found < 0) {
@@ -1917,29 +1699,41 @@ static int route(struct pnr *p)
 
 #define REF_GRID 0.25 // The spots tried for a designator, this far apart, mm.
 #define REF_REACH 10.0 // How far from its courtyard, at most, mm.
+#define REF_ROUNDS 3 // Checks after that designators are moved off, at most.
 
-// Whether part q gets a ref line of pnr: placed, with no ref line of
-// its own, and in the groups or with its designator in a silk fault of
-// the check before (refmend).
+// Whether part q gets a ref line of pnr before the check after: placed,
+// with no ref line of its own, and in the groups.
 static int gets_ref(const struct pnr *p, size_t q)
 {
 	const struct pcb_part *pt = &p->b.part[q];
 
 	return pt->placed && pt->fp && !pt->refline &&
-	       (!p->partin || p->partin[q] || (p->refmend && p->refmend[q]));
+	       (!p->partin || p->partin[q]);
 }
 
-// Whether fault line of pcbcheck is of the designator of a placed part
-// with no ref line, and so mended by the ref line it gets; marks each
-// such part in refmend.
-static int ref_fault(struct pnr *p, const char *line)
+// Whether pnr gives part q a ref line.
+static int has_ref(const struct pnr *p, size_t q)
+{
+	for (size_t i = 0; i < p->nrefs; i++) {
+		if (p->refs[i] == q) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Of a silk fault line of pcbcheck that moving a designator mends (not
+// one of the height of its text), the placed part whose designator to
+// move: of those it names, the first pnr gives a ref line or of the
+// groups, else the first; -1 if none.
+static long ref_to_move(const struct pnr *p, const char *line)
 {
 	static const char of[] = "the designator of ";
 	const char *s = line;
-	int any = 0;
+	long first = -1;
 
-	if (strncmp(line, "silk ", 5) != 0) {
-		return 0;
+	if (strncmp(line, "silk ", 5) != 0 || strstr(line, "rule silktext")) {
+		return -1;
 	}
 	while ((s = strstr(s, of)) != NULL) {
 		size_t n = 0;
@@ -1953,17 +1747,15 @@ static int ref_fault(struct pnr *p, const char *line)
 		name[n] = 0;
 		q = part_named(&p->b, name);
 		free(name);
-		if (q >= 0 && p->b.part[q].placed && p->b.part[q].fp &&
-		    !p->b.part[q].refline) {
-			if (!p->refmend) {
-				p->refmend = pcb_alloc(p->b.npart + 1);
-				memset(p->refmend, 0, p->b.npart + 1);
-			}
-			p->refmend[q] = 1;
-			any = 1;
+		if (q < 0 || !p->b.part[q].placed || !p->b.part[q].fp) {
+			continue;
 		}
+		if ((p->partin && p->partin[q]) || has_ref(p, (size_t)q)) {
+			return q;
+		}
+		first = first < 0 ? q : first;
 	}
-	return any;
+	return first;
 }
 
 // The gap between boxes a and c, 0 where they meet.
@@ -2025,7 +1817,8 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 				  size_t *nk)
 {
 	const struct pcb *b = &p->b;
-	int side = b->part[q].bottom;
+	int side = b->part[q].refside ? b->part[q].refside == 2 :
+					b->part[q].bottom;
 	struct ref_keep *k = NULL;
 
 	*nk = 0;
@@ -2118,7 +1911,7 @@ static int ref_clear(const struct pnr *p, const double t[4],
 }
 
 // The box of the designator of part q with its middle at (0, 0), turned
-// rot, into r.
+// rot, of its size and side, into r.
 static void ref_rel(struct pnr *p, size_t q, int rot, double r[4])
 {
 	struct pcb_part *pt = &p->b.part[q];
@@ -2128,8 +1921,6 @@ static void ref_rel(struct pnr *p, size_t q, int rot, double r[4])
 	pt->refmode = 1;
 	pt->refx = pt->refy = 0;
 	pt->refrot = rot;
-	pt->refside = 0;
-	pt->refsize = 0;
 	pcb_part_silk(&p->b, q, &ss);
 	if (!pcb_ref_box(&ss, q, r)) {
 		memset(r, 0, 4 * sizeof *r);
@@ -2138,10 +1929,11 @@ static void ref_rel(struct pnr *p, size_t q, int rot, double r[4])
 	*pt = keep;
 }
 
-// Gives part q its designator's spot: by rule if that is clear, else
-// the clear spot nearest its courtyard, level before turned, off the
-// courtyards before over them; whether there was one.
-static int ref_one(struct pnr *p, size_t q, const uint8_t *pend)
+// Gives part q its designator's spot: with keep, where it is (by rule
+// or as given) if that is clear; else the clear spot nearest its
+// courtyard, level before turned, off the courtyards before over them,
+// of its size and side; whether there was one.
+static int ref_one(struct pnr *p, size_t q, const uint8_t *pend, int keep)
 {
 	struct pcb *b = &p->b;
 	struct pcb_part *pt = &b->part[q];
@@ -2164,8 +1956,8 @@ static int ref_one(struct pnr *p, size_t q, const uint8_t *pend)
 	w[2] = c[2] + REF_REACH + 2 * fmax(rel[0][2], rel[1][2]);
 	w[3] = c[3] + REF_REACH + 2 * fmax(rel[0][3], rel[1][3]);
 	k = ref_keeps(p, q, &ss, pend, w, &nk);
-	// By rule first.
-	if (pcb_ref_box(&ss, q, rule) && ref_clear(p, rule, k, nk, 0)) {
+	// Where it is first.
+	if (keep && pcb_ref_box(&ss, q, rule) && ref_clear(p, rule, k, nk, 0)) {
 		sp = pcb_grow(sp, ns, sizeof *sp);
 		sp[ns].x = rule[0] - rel[0][0];
 		sp[ns].y = rule[1] - rel[0][1];
@@ -2221,8 +2013,6 @@ static int ref_one(struct pnr *p, size_t q, const uint8_t *pend)
 		pt->refx = sp[0].x;
 		pt->refy = sp[0].y;
 		pt->refrot = sp[0].rot;
-		pt->refside = 0;
-		pt->refsize = 0;
 	}
 	free(sp);
 	free(k);
@@ -2231,12 +2021,11 @@ static int ref_one(struct pnr *p, size_t q, const uint8_t *pend)
 }
 
 // Gives each part that gets a ref line its designator's spot, in the
-// order of the netlist; whether each got one.
-static int refs(struct pnr *p)
+// order of the netlist; tells each with no clear spot.
+static void refs(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
 	uint8_t *pend = pcb_alloc(b->npart + 1);
-	int ok = 1;
 
 	for (size_t q = 0; q < b->npart; q++) {
 		pend[q] = (uint8_t)gets_ref(p, q);
@@ -2246,17 +2035,64 @@ static int refs(struct pnr *p)
 			continue;
 		}
 		pend[q] = 0;
-		if (!ref_one(p, q, pend)) {
+		if (!ref_one(p, q, pend, 1)) {
 			pnr_say("%s (%s): no place for its designator",
 				b->part[q].name, pcb_ref(&b->part[q]));
-			ok = 0;
 			continue;
 		}
 		p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
 		p->refs[p->nrefs++] = q;
 	}
 	free(pend);
-	return ok;
+}
+
+// Moves each designator that a silk fault of the check after, its n
+// lines l, names (ref_to_move) and that pnr has not moved yet to the
+// clear spot nearest its part, in the order of the netlist, a ref line
+// of pnr written for it (in place of the part's own); tells each moved
+// out of the groups and each with no clear spot; whether any moved.
+static int ref_mend(struct pnr *p, char **l, size_t n)
+{
+	const struct pcb *b = &p->b;
+	uint8_t *pend = pcb_alloc(b->npart + 1);
+	int any = 0;
+
+	memset(pend, 0, b->npart + 1);
+	if (!p->reftried) {
+		p->reftried = pcb_alloc(b->npart + 1);
+		memset(p->reftried, 0, b->npart + 1);
+	}
+	for (size_t i = 0; i < n; i++) {
+		long q = ref_to_move(p, l[i]);
+
+		if (q >= 0 && !p->reftried[q]) {
+			pend[q] = 1;
+		}
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		if (!pend[q]) {
+			continue;
+		}
+		pend[q] = 0;
+		p->reftried[q] = 1;
+		if (!ref_one(p, q, pend, 0)) {
+			pnr_say("%s (%s): no place for its designator",
+				b->part[q].name, pcb_ref(&b->part[q]));
+			continue;
+		}
+		any = 1;
+		if (!has_ref(p, q)) {
+			p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
+			p->refs[p->nrefs++] = q;
+		}
+		if (p->partin && !p->partin[q]) {
+			pnr_say("%s (%s): its designator moved off a silk "
+				"fault, out of the groups",
+				b->part[q].name, pcb_ref(&b->part[q]));
+		}
+	}
+	free(pend);
+	return any;
 }
 
 // ---- Writing
@@ -2312,6 +2148,72 @@ static int by_net_name(const void *lhs, const void *rhs)
 // tracks.
 // Writes the result to f, the line of each track pnr laid into tline;
 // whether it could.
+// Writes the ref statement of part q, with no line end.
+static void put_ref(FILE *f, const struct pcb_part *q)
+{
+	(void)fputs("ref", f);
+	put_word(f, q->name);
+	put_num(f, q->refx);
+	put_num(f, q->refy);
+	if (q->refsize > 0) {
+		(void)fputs(" size", f);
+		put_num(f, q->refsize);
+	}
+	if (q->refrot) {
+		(void)fprintf(f, " rot %d", q->refrot);
+	}
+	if (q->refside) {
+		(void)fputs(q->refside == 2 ? " bottom" : " top", f);
+	}
+}
+
+// The part pnr gives a ref line whose own ref statement starts at line,
+// or SIZE_MAX if none.
+static size_t ref_at(const struct pnr *p, int line)
+{
+	for (size_t i = 0; i < p->nrefs; i++) {
+		if (p->b.part[p->refs[i]].refline == line) {
+			return p->refs[i];
+		}
+	}
+	return SIZE_MAX;
+}
+
+// Writes the source's bytes, each ref statement of a part pnr gives a
+// ref line replaced by it, the statement's other lines left empty.
+static void write_text(const struct pnr *p, FILE *f)
+{
+	size_t i = 0;
+	int line = 1;
+	int skip = 0; // In a statement replaced, on its next line.
+
+	while (i < p->len) {
+		size_t e = i;
+		size_t m = 0;
+		size_t q = 0;
+
+		while (e < p->len && p->text[e] != '\n') {
+			e++;
+		}
+		m = e;
+		while (m > i && p->text[m - 1] == '\r') {
+			m--;
+		}
+		q = skip ? SIZE_MAX : ref_at(p, line);
+		if (q != SIZE_MAX) {
+			put_ref(f, &p->b.part[q]);
+		} else if (!skip) {
+			(void)fwrite(p->text + i, 1, m - i, f);
+		}
+		if (q != SIZE_MAX || skip) {
+			skip = m > i && p->text[m - 1] == '\\';
+		}
+		(void)fwrite(p->text + m, 1, e - m + (e < p->len), f);
+		i = e + 1;
+		line++;
+	}
+}
+
 static int write_result(const struct pnr *p, FILE *f, int *tline)
 {
 	const struct pcb *b = &p->b;
@@ -2321,7 +2223,7 @@ static int write_result(const struct pnr *p, FILE *f, int *tline)
 	size_t no = 0;
 	int line = 0; // The lines written.
 
-	(void)fwrite(p->text, 1, p->len, f);
+	write_text(p, f);
 	if (!p->nplaced && !p->nrefs && !nt && !nv) {
 		return !ferror(f);
 	}
@@ -2332,7 +2234,10 @@ static int write_result(const struct pnr *p, FILE *f, int *tline)
 		(void)fputc('\n', f);
 		line++;
 	}
-	line += (int)(p->nplaced + p->nrefs);
+	line += (int)p->nplaced;
+	for (size_t i = 0; i < p->nrefs; i++) {
+		line += !b->part[p->refs[i]].refline;
+	}
 	for (size_t i = 0; i < p->nplaced; i++) {
 		const struct pcb_part *q = &b->part[p->placed[i]];
 
@@ -2351,14 +2256,10 @@ static int write_result(const struct pnr *p, FILE *f, int *tline)
 	for (size_t i = 0; i < p->nrefs; i++) {
 		const struct pcb_part *q = &b->part[p->refs[i]];
 
-		(void)fputs("ref", f);
-		put_word(f, q->name);
-		put_num(f, q->refx);
-		put_num(f, q->refy);
-		if (q->refrot) {
-			(void)fprintf(f, " rot %d", q->refrot);
+		if (!q->refline) {
+			put_ref(f, q);
+			(void)fputc('\n', f);
 		}
-		(void)fputc('\n', f);
 	}
 	o = pcb_alloc((nt + nv + 1) * sizeof *o);
 	for (size_t i = 0; i < nv; i++) {
@@ -2900,7 +2801,8 @@ int main(int argc, char **argv)
 			return EXIT_FAILURE;
 		}
 	}
-	// The check before: faults pnr cannot mend stop it.
+	// The check before: faults pnr cannot mend stop it; the silkscreen
+	// never does.
 	nb = check(&p, p.src, &before, &st);
 	{
 		int stop = 0;
@@ -2910,7 +2812,7 @@ int main(int argc, char **argv)
 
 			if (!is_fault(l) || !strncmp(l, "unplaced ", 9) ||
 			    !strncmp(l, "pieces ", 7) ||
-			    !strncmp(l, "decap ", 6) || ref_fault(&p, l)) {
+			    !strncmp(l, "decap ", 6) || is_silk(l)) {
 				continue;
 			}
 			printf("%s\n", strchr(l, ' ') ? strchr(l, ' ') + 1 : l);
@@ -2933,9 +2835,7 @@ int main(int argc, char **argv)
 	}
 	via_check(&p, joined);
 	free(joined);
-	if (!refs(&p)) {
-		p.failed = 1;
-	}
+	refs(&p);
 	nt = p.b.ntrack - p.ntrack0;
 	// Write beside the source, check, and rename.
 	{
@@ -2955,11 +2855,22 @@ int main(int argc, char **argv)
 		}
 	}
 	na = check(&p, tmp, &after, &st);
+	// Designators move off the silk faults of the result, any part's.
+	for (int r = 0; r < REF_ROUNDS && ref_mend(&p, after, na); r++) {
+		f = fopen(tmp, "w");
+		if (!f || !write_result(&p, f, p.tline) || fclose(f) != 0) {
+			(void)unlink(tmp);
+			pcb_die("pnr: %s: cannot write", tmp);
+		}
+		free_lines(after, na);
+		na = check(&p, tmp, &after, &st);
+	}
 	fail = fail_name(p.out);
-	// With -g, faults outside the groups pass, but not a check that
-	// did not judge (exit status other than 0 or 1).
-	ok = st == 0 || (p.partin && st == 1);
-	for (size_t k = 0; p.partin && k < na && ok; k++) {
+	// Faults outside the groups (with -g) and of the silkscreen pass,
+	// but not a check that did not judge (exit status other than 0 or
+	// 1).
+	ok = st == 0 || st == 1;
+	for (size_t k = 0; k < na && ok; k++) {
 		ok = !is_ours(&p, after[k], tmp);
 	}
 	if (!ok || p.failed) {
