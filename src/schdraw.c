@@ -2182,7 +2182,7 @@ static void lint_flags(const struct sch *s, size_t k, const struct lints *ts)
 {
 	for (size_t i = 0; i < ts->n; i++) {
 		const struct lint *bd = &ts->t[i];
-		const struct sch_mark *m = &s->mark[bd->mark];
+		const struct sch_mark *m = NULL;
 		struct stub st;
 		char nf[LINE_LEN];
 
@@ -2190,6 +2190,7 @@ static void lint_flags(const struct sch *s, size_t k, const struct lints *ts)
 		    (st.over != HUGE_VAL && st.over >= -NEAR)) {
 			continue;
 		}
+		m = &s->mark[bd->mark];
 		lint_name(s, bd, nf, sizeof nf);
 		if (st.over == HUGE_VAL) {
 			lint_say(m->x * G, m->y * G,
