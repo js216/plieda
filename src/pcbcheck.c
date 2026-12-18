@@ -3001,10 +3001,68 @@ static int takes_lead(const struct pcb_part *p, size_t k)
 	       !pcb_pad_via(p, k);
 }
 
+// Whether hole a's land is of hole o's shape and size.
+static int same_land(const struct fp_pad *a, const struct fp_pad *o)
+{
+	return a->shape == o->shape && fabs(a->w - o->w) <= SLACK &&
+	       fabs(a->h - o->h) <= SLACK;
+}
+
+// Warns, at the line of part p, the first of its footprint told, if
+// the footprint has two holes or more that take a lead, one of pin 1,
+// no pin1 none record, and its copper does not mark pin 1: a hole of
+// pin 1 not rect, or of another pin's land alike (pcbfp(5)).
+static void pin1(struct check *ck, const struct pcb_part *p)
+{
+	const struct pcb *b = &ck->b;
+	const struct fp *f = p->fp;
+	const struct fp_pad *one = NULL; // A hole of pin 1 not rect.
+	const struct fp_pad *like = NULL; // Another pin's, as pin 1's.
+	size_t nlead = 0;
+	int has1 = 0;
+
+	for (size_t k = 0; k < f->npad; k++) {
+		const struct fp_pad *a = &f->pad[k];
+
+		if (!takes_lead(p, k)) {
+			continue;
+		}
+		nlead++;
+		if (strcmp(a->name, "1") != 0) {
+			continue;
+		}
+		has1 = 1;
+		if (a->shape != PAD_RECT && !one) {
+			one = a;
+		}
+		for (size_t j = 0; j < f->npad && !like; j++) {
+			if (takes_lead(p, j) && strcmp(f->pad[j].name, "1") &&
+			    same_land(a, &f->pad[j])) {
+				like = &f->pad[j];
+			}
+		}
+	}
+	if (nlead < 2 || !has1 || f->pin1none || (!one && !like)) {
+		return;
+	}
+	printf("%s%s:%d: warning: footprint %s (%s, %s) does not mark pin 1 "
+	       "in copper: ",
+	       ck->kinds ? "warning " : "", b->file, p->line, f->name, p->name,
+	       pcb_ref(p));
+	if (one) {
+		printf("a hole of pin 1 is not rect");
+	} else {
+		printf("its hole of pin 1 has the land of pin %s", like->name);
+	}
+	printf(" (%s; pcbfp(5), pin1)\n", f->path);
+	ck->warned = 1;
+}
+
 // Warns of each footprint of a part placed, at the first such part
 // told, with a hole that takes a lead and no lead record says its
-// lead; tells each hole whose drill less rule holetol is narrower than
-// its lead across its widest (pcbfp(5)).
+// lead, or of a pin 1 its copper does not mark (pin1); tells each
+// hole whose drill less rule holetol is narrower than its lead across
+// its widest (pcbfp(5)).
 static void leads(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -3024,6 +3082,7 @@ static void leads(struct check *ck)
 			continue;
 		}
 		seen[nseen++] = f;
+		pin1(ck, p);
 		for (size_t k = 0; k < f->npad; k++) {
 			const struct fp_pad *a = &f->pad[k];
 			double lead = a->leadline ? a->lead : f->lead;

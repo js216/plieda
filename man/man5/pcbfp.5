@@ -33,6 +33,7 @@ assembly at DX DY rot R
 bom no
 cpl no
 maskbridge
+pin1 none
 .fi
 .RE
 .PP
@@ -92,6 +93,18 @@ a lead and none given: a hole not a via of the footprint, not a
 screw's (keep K), not a test point's, of a footprint without bom no.
 A name of no hole, a pin two lead records name, or two lead records
 of no pin, is a fault.
+.PP
+Pin 1 is marked in copper, as in KiCad's library: of a footprint with
+two holes or more that take a lead (as above), one of them of pin 1,
+each hole of pin 1 is rect, and no hole of another pin that takes a
+lead has a land of its shape and size;
+.IR pcbcheck (1)
+warns of a footprint that does not, once a footprint, at the line of
+its first part.
+pin1 none frees a footprint of this, for a part whose pins may trade
+or whose body fixes its way round; the line before it is a comment
+giving the reason, or it is a fault.
+.PP
 Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
 unplated hole, they are a fault
@@ -190,6 +203,8 @@ hole 1 3.25 2.25 1.7 1.0
 hole 2 -3.25 -2.25 1.7 1.0
 hole 2 3.25 -2.25 1.7 1.0
 joined 1 2
+# pin1 none: turned half round, the switch is the same
+pin1 none
 .fi
 .PP
 A back-mount LED, shining through a hole between its pads:

@@ -130,6 +130,7 @@ struct fp {
 	double asm_x, asm_y, asm_rot;
 	int nobom, nocpl; // Left off the bill of materials, the placement.
 	int maskbridge; // Its own pads' mask webs may be absent (maskbridge).
+	int pin1none; // Its copper need not mark pin 1 (pin1 none).
 	// The lead of a lead record naming no pin, as fp_pad's: of each
 	// hole no lead record names; 0 for none.
 	double lead;

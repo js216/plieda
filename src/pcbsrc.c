@@ -729,8 +729,10 @@ static void extent(struct fp *f)
 	memcpy(f->court, c, sizeof c);
 }
 
-// Reads the record of the n words w, line at of footprint f.
-static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
+// Reads the record of the n words w, line at of footprint f, remark
+// whether the line before it is a comment line.
+static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at,
+		      int remark)
 {
 	struct fp_pad p;
 	int ok = 1;
@@ -769,6 +771,13 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at)
 		f->nocpl = 1;
 	} else if (n == 1 && !strcmp(w[0], "maskbridge")) {
 		f->maskbridge = 1;
+	} else if (n == 2 && !strcmp(w[0], "pin1") && !strcmp(w[1], "none")) {
+		f->pin1none = 1;
+		if (!remark) {
+			pcb_fault(b, f->path, at,
+				  "pin1 none without a comment line before "
+				  "it giving the reason (pcbfp(5))");
+		}
 	} else if (n == 2 && !strcmp(w[0], "status") && f->untested < 0 &&
 		   (!strcmp(w[1], "tested") || !strcmp(w[1], "untested"))) {
 		f->untested = w[1][0] == 'u';
@@ -786,18 +795,22 @@ static void read_fp(struct pcb *b, FILE *in, struct fp *f)
 	char *buf = NULL;
 	size_t cap = 0;
 	int at = 0;
+	int remark = 0; // The line before is a comment line.
 
 	f->court[0] = 1; // No box yet.
 	f->untested = -1;
 	while (get_line(&buf, &cap, in) >= 0) {
 		size_t room = (strlen(buf) / 2) + 2;
 		char **w = (char **)pcb_alloc(room * sizeof *w);
+		size_t lead = strspn(buf, " \t");
+		int note = buf[lead] == '#';
 		int n = split(buf, w, (int)room, 0);
 
 		at++;
 		if (n > 0) {
-			fp_record(b, f, w, n, at);
+			fp_record(b, f, w, n, at, remark);
 		}
+		remark = note;
 		free((void *)w);
 	}
 	free(buf);
