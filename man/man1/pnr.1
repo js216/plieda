@@ -208,7 +208,10 @@ reads the hints from this file; it must exist.
 .BI \-o " out.pcb"
 writes the result there instead of over
 .IR board.pcb ;
-it must be in the same directory, where the source's names are found.
+it must be in the directory of
+.IR board.pcb ,
+as the netlist and footprints the source names are found from there
+.RI ( pcb (5)).
 .TP
 .BI \-L " lib"
 looks for footprints in

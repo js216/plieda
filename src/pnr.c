@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -2613,6 +2614,17 @@ static char *dir_of(const char *path)
 	return d;
 }
 
+// Whether directories a and c (with their slash, "" for the current
+// one) are one directory, however spelled.
+static int same_dir(const char *a, const char *c)
+{
+	struct stat sa;
+	struct stat sc;
+
+	return stat(*a ? a : ".", &sa) == 0 && stat(*c ? c : ".", &sc) == 0 &&
+	       sa.st_dev == sc.st_dev && sa.st_ino == sc.st_ino;
+}
+
 // Prints the faults of the result the run answers for, those the
 // source had marked (before pnr), with name for the temporary file's;
 // returns how many.
@@ -2735,9 +2747,10 @@ int main(int argc, char **argv)
 	{
 		char *od = dir_of(p.out);
 
-		if (strcmp(od, dir) != 0) {
-			pcb_die("pnr: %s: not in the directory of %s", p.out,
-				p.src);
+		if (!same_dir(od, dir)) {
+			pcb_die("pnr: %s: not in the directory of %s, which "
+				"its netlist and footprints are found from",
+				p.out, p.src);
 		}
 		free(od);
 	}
