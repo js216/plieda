@@ -12,7 +12,7 @@
 // by a tree of connections, each searched on a lattice and tested
 // exactly (pnrroute.c); writes the source's bytes and then its part,
 // ref, via and track lines to a file beside it, runs pcbcheck on that,
-// moves each designator a silk fault names to a clear spot and checks
+// moves each designator a silk fault names to a spot beside its part and checks
 // again, and renames it over the source (or -o) if it passes, silk
 // faults aside, else to the name with .fail before .pcb.  All or
 // nothing: a part not placed or a connection not made fails the run
@@ -1698,7 +1698,7 @@ static int route(struct pnr *p)
 // ---- Designators
 
 #define REF_GRID 0.25 // The spots tried for a designator, this far apart, mm.
-#define REF_REACH 10.0 // How far from its courtyard, at most, mm.
+#define REF_GIVE 4 // Neighbours' designators that give way to one, at most.
 #define REF_ROUNDS 3 // Checks after that designators are moved off, at most.
 
 // Whether part q gets a ref line of pnr before the check after: placed,
@@ -1773,12 +1773,22 @@ static double box_gap(const double a[4], const double c[4])
 struct ref_keep {
 	double s[4], r; // A segment and its half width, or a box and gap.
 	int box, court; // A box; a courtyard (kept off, not a fault).
+	size_t ref; // The part whose designator's ink it is, or SIZE_MAX.
 };
 
-// A spot of a designator: its middle, turn and cost.
+// A spot of a designator: its middle, turn, box and cost.
 struct ref_spot {
-	double x, y, cost;
+	double x, y, cost, t[4];
 	int rot;
+};
+
+// Designators to move at once, the first off a fault, the others out of
+// its way: their parts and spots; the costs of all added up.
+struct ref_moves {
+	size_t part[1 + REF_GIVE];
+	struct ref_spot to[1 + REF_GIVE];
+	size_t n;
+	double cost;
 };
 
 static int by_spot(const void *lhs, const void *rhs)
@@ -1799,14 +1809,34 @@ static int by_spot(const void *lhs, const void *rhs)
 }
 
 static void add_keep(struct ref_keep **k, size_t *n, const double s[4],
-		     double r, int box, int court)
+		     double r, int box, int court, size_t ref)
 {
 	*k = pcb_grow(*k, *n, sizeof **k);
 	memcpy((*k)[*n].s, s, sizeof(*k)[*n].s);
 	(*k)[*n].r = r;
 	(*k)[*n].box = box;
 	(*k)[*n].court = court;
+	(*k)[*n].ref = ref;
 	++*n;
+}
+
+// Adds the courtyard of part pt, piece by piece; of court none, its
+// extent.
+static void add_court(struct ref_keep **k, size_t *n, const struct pcb_part *pt)
+{
+	size_t nc = pcb_ncourt(pt);
+
+	for (size_t i = 0; i < (nc ? nc : 1); i++) {
+		struct fp_court a = pcb_court_piece(pt, i);
+		double r = 0;
+
+		if (a.round) {
+			r = a.v[2];
+			a.v[2] = a.v[0];
+			a.v[3] = a.v[1];
+		}
+		add_keep(k, n, a.v, r, !a.round, 1, SIZE_MAX);
+	}
 }
 
 // What the designator of part q must clear within box w, of the ink ss
@@ -1832,9 +1862,10 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 		    box_gap(e, w) > s->w) {
 			continue;
 		}
-		add_keep(&k, nk,
-			 (const double[4]){ s->x0, s->y0, s->x1, s->y1 },
-			 (s->w / 2) + INK, 0, 0);
+		add_keep(
+			&k, nk, (const double[4]){ s->x0, s->y0, s->x1, s->y1 },
+			(s->w / 2) + INK, 0, 0,
+			s->ref == 1 && s->part < b->npart ? s->part : SIZE_MAX);
 	}
 	for (size_t o = 0; o < b->npart; o++) {
 		const struct pcb_part *pt = &b->part[o];
@@ -1848,14 +1879,14 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 			continue;
 		}
 		if (pt->bottom == side) {
-			add_keep(&k, nk, c, 0, 1, 1);
+			add_court(&k, nk, pt);
 		}
 		for (size_t i = 0; i < pt->fp->npad; i++) {
 			struct pcb_end e = { o, i };
 			double m[4];
 
 			if (pcb_opening(b, e, side, m)) {
-				add_keep(&k, nk, m, b->silkgap, 1, 0);
+				add_keep(&k, nk, m, b->silkgap, 1, 0, SIZE_MAX);
 			}
 		}
 		for (size_t i = 0; i < pt->fp->nnpth; i++) {
@@ -1864,7 +1895,7 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 			pcb_npth_at(pt, i, &d);
 			add_keep(&k, nk,
 				 (const double[4]){ d.x, d.y, d.x, d.y },
-				 d.r + b->silkgap, 0, 0);
+				 d.r + b->silkgap, 0, 0, SIZE_MAX);
 		}
 		for (size_t i = 0; pt->bottom == side && i < pt->fp->nfill;
 		     i++) {
@@ -1878,7 +1909,7 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 					(double)f.r[r].box[3] * PG_UNIT
 				};
 
-				add_keep(&k, nk, fb, INK, 1, 0);
+				add_keep(&k, nk, fb, INK, 1, 0, SIZE_MAX);
 			}
 			pg_free(&f);
 		}
@@ -1886,28 +1917,42 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 	return k;
 }
 
-// Whether a designator of box t clears the keeps k and the edge; with
-// court, whether it clears the courtyards too.
-static int ref_clear(const struct pnr *p, const double t[4],
-		     const struct ref_keep *k, size_t nk, int court)
+// The parts, into who, whose designators a designator of box t meets
+// among the keeps k, with court the courtyards too; their number, or -1
+// if it meets anything else, the edge or more than most of them.
+static int ref_meets(const struct pnr *p, const double t[4],
+		     const struct ref_keep *k, size_t nk, int court,
+		     size_t *who, int most)
 {
+	int n = 0;
+
 	if (pcb_edge_dist(&p->b, 1, t, 0, NULL) < 0) {
-		return 0;
+		return -1;
 	}
 	for (size_t i = 0; i < nk; i++) {
 		double at[2];
+		int j = 0;
 
 		if (k[i].court && !court) {
 			continue;
 		}
 		if (k[i].box ?
-			    box_gap(t, k[i].s) < k[i].r ||
-				    (k[i].court && box_gap(t, k[i].s) <= 0) :
-			    pcb_seg_box(k[i].s, k[i].s + 2, t, at) < k[i].r) {
-			return 0;
+			    box_gap(t, k[i].s) >= k[i].r &&
+				    (!k[i].court || box_gap(t, k[i].s) > 0) :
+			    pcb_seg_box(k[i].s, k[i].s + 2, t, at) >= k[i].r) {
+			continue;
+		}
+		while (j < n && who[j] != k[i].ref) {
+			j++;
+		}
+		if (k[i].ref == SIZE_MAX || j == most) {
+			return -1;
+		}
+		if (j == n) {
+			who[n++] = k[i].ref;
 		}
 	}
-	return 1;
+	return n;
 }
 
 // The box of the designator of part q with its middle at (0, 0), turned
@@ -1929,99 +1974,235 @@ static void ref_rel(struct pnr *p, size_t q, int rot, double r[4])
 	*pt = keep;
 }
 
-// Gives part q its designator's spot: with keep, where it is (by rule
-// or as given) if that is clear; else the clear spot nearest its
-// courtyard, level before turned, off the courtyards before over them,
-// of its size and side; whether there was one.
-static int ref_one(struct pnr *p, size_t q, const uint8_t *pend, int keep)
+// The spots of the designator of part q beside it, off its courtyard by
+// no more than its text is long, nor than its text is high and the
+// courtyard long together, cheapest first, their number into *n: from
+// NULL, by that distance, level before turned; else by the move from
+// that spot, no longer than its text is high, its turn before the
+// other, as far off the courtyard as that spot where it is further.
+static struct ref_spot *ref_spots(struct pnr *p, size_t q,
+				  const struct ref_spot *from, size_t *n)
 {
-	struct pcb *b = &p->b;
-	struct pcb_part *pt = &b->part[q];
-	struct pcb_strokes ss = pcb_silk(b);
-	double rel[2][4];
-	double c[4];
-	double w[4];
-	double rule[4];
-	struct ref_keep *k = NULL;
-	size_t nk = 0;
 	struct ref_spot *sp = NULL;
-	size_t ns = 0;
-	int got = 0;
+	double c[4];
 
-	ref_rel(p, q, 0, rel[0]);
-	ref_rel(p, q, 90, rel[1]);
-	pcb_court(pt, c);
-	w[0] = c[0] - REF_REACH - 2 * fmax(rel[0][2], rel[1][2]);
-	w[1] = c[1] - REF_REACH - 2 * fmax(rel[0][3], rel[1][3]);
-	w[2] = c[2] + REF_REACH + 2 * fmax(rel[0][2], rel[1][2]);
-	w[3] = c[3] + REF_REACH + 2 * fmax(rel[0][3], rel[1][3]);
-	k = ref_keeps(p, q, &ss, pend, w, &nk);
-	// Where it is first.
-	if (keep && pcb_ref_box(&ss, q, rule) && ref_clear(p, rule, k, nk, 0)) {
-		sp = pcb_grow(sp, ns, sizeof *sp);
-		sp[ns].x = rule[0] - rel[0][0];
-		sp[ns].y = rule[1] - rel[0][1];
-		sp[ns].rot = 0;
-		sp[ns++].cost = -1;
-		got = 1;
-	}
-	for (int r = 0; !got && r < 2; r++) {
-		long i0 = (long)floor((w[0] - rel[r][0]) / REF_GRID);
-		long i1 = (long)ceil((w[2] - rel[r][2]) / REF_GRID);
-		long j0 = (long)floor((w[1] - rel[r][1]) / REF_GRID);
-		long j1 = (long)ceil((w[3] - rel[r][3]) / REF_GRID);
+	*n = 0;
+	pcb_court(&p->b.part[q], c);
+	for (int r = 0; r < 2; r++) {
+		int rot = from ? from->rot : 0;
+		double ox = from ? from->x : 0;
+		double oy = from ? from->y : 0;
+		double rel[4];
+		double len = 0;
+		double high = 0;
+		double near = 0;
+		long i0 = 0;
+		long i1 = 0;
+		long j1 = 0;
 
-		for (long j = j0; j <= j1; j++) {
+		rot = !r ? rot : rot % 180 ? 0 : 90;
+		ref_rel(p, q, rot, rel);
+		len = fmax(rel[2] - rel[0], rel[3] - rel[1]);
+		high = fmin(rel[2] - rel[0], rel[3] - rel[1]);
+		near = fmin(len, high + fmax(c[2] - c[0], c[3] - c[1]));
+		near = from ? fmax(near, box_gap(from->t, c)) : near;
+		i0 = (long)floor((c[0] - near - rel[2] - ox) / REF_GRID);
+		i1 = (long)ceil((c[2] + near - rel[0] - ox) / REF_GRID);
+		j1 = (long)ceil((c[3] + near - rel[1] - oy) / REF_GRID);
+		for (long j = (long)floor((c[1] - near - rel[3] - oy) /
+					  REF_GRID);
+		     j <= j1; j++) {
 			for (long i = i0; i <= i1; i++) {
-				double x = (double)i * REF_GRID;
-				double y = (double)j * REF_GRID;
-				const double t[4] = { x + rel[r][0],
-						      y + rel[r][1],
-						      x + rel[r][2],
-						      y + rel[r][3] };
-				double g = box_gap(t, c);
+				double x = ox + ((double)i * REF_GRID);
+				double y = oy + ((double)j * REF_GRID);
+				struct ref_spot s = { x,
+						      y,
+						      r ? REF_GRID : 0,
+						      { x + rel[0], y + rel[1],
+							x + rel[2],
+							y + rel[3] },
+						      rot };
+				double g = box_gap(s.t, c);
+				double d = from ? hypot(x - ox, y - oy) : g;
 
-				if (g > REF_REACH) {
+				if (g > near || (from && d > high)) {
 					continue;
 				}
-				sp = pcb_grow(sp, ns, sizeof *sp);
-				sp[ns].x = x;
-				sp[ns].y = y;
-				sp[ns].rot = r ? 90 : 0;
-				sp[ns++].cost = g + (r ? REF_GRID : 0);
+				s.cost += d;
+				sp = pcb_grow(sp, *n, sizeof *sp);
+				sp[(*n)++] = s;
 			}
 		}
 	}
-	if (!got) {
-		qsort(sp, ns, sizeof *sp, by_spot);
+	if (*n) {
+		qsort(sp, *n, sizeof *sp, by_spot);
 	}
-	// Off the courtyards, else over them.
-	for (int court = 1; !got && court >= 0; court--) {
-		for (size_t i = 0; i < ns && !got; i++) {
-			const double *r = rel[sp[i].rot ? 1 : 0];
-			const double t[4] = { sp[i].x + r[0], sp[i].y + r[1],
-					      sp[i].x + r[2], sp[i].y + r[3] };
+	return sp;
+}
 
-			if (ref_clear(p, t, k, nk, court)) {
-				sp[0] = sp[i];
-				got = 1;
-			}
+// What the designator of part q must clear at any of the n spots sp.
+static struct ref_keep *ref_spot_keeps(const struct pnr *p, size_t q,
+				       const struct pcb_strokes *ss,
+				       const uint8_t *pend,
+				       const struct ref_spot *sp, size_t n,
+				       size_t *nk)
+{
+	double w[4] = { 0, 0, 0, 0 };
+
+	for (size_t i = 0; i < n; i++) {
+		w[0] = i ? fmin(w[0], sp[i].t[0]) : sp[i].t[0];
+		w[1] = i ? fmin(w[1], sp[i].t[1]) : sp[i].t[1];
+		w[2] = i ? fmax(w[2], sp[i].t[2]) : sp[i].t[2];
+		w[3] = i ? fmax(w[3], sp[i].t[3]) : sp[i].t[3];
+	}
+	return ref_keeps(p, q, ss, pend, w, nk);
+}
+
+// Where the designator of part q is, of the ink ss; whether it has one.
+static int ref_now(struct pnr *p, size_t q, const struct pcb_strokes *ss,
+		   struct ref_spot *s)
+{
+	const struct pcb_part *pt = &p->b.part[q];
+	double rel[4];
+
+	memset(s, 0, sizeof *s);
+	if (!pcb_ref_box(ss, q, s->t)) {
+		return 0;
+	}
+	s->rot = pt->refmode == 1 ? pt->refrot : 0;
+	ref_rel(p, q, s->rot, rel);
+	s->x = s->t[0] - rel[0];
+	s->y = s->t[1] - rel[1];
+	return 1;
+}
+
+// A designator in the way: its part, and the spots it may go to, clear
+// of all but the one it gives way to.
+struct ref_yield {
+	size_t part, n;
+	struct ref_spot *sp;
+};
+
+// The yield of part o in y (of *ny), found if not there yet.
+static const struct ref_yield *ref_yield_of(struct pnr *p, size_t o,
+					    const struct pcb_strokes *ss,
+					    const uint8_t *pend, int court,
+					    struct ref_yield **y, size_t *ny)
+{
+	struct ref_spot at;
+	struct ref_keep *k = NULL;
+	struct ref_yield *e = NULL;
+	size_t nk = 0;
+	size_t n = 0;
+
+	for (size_t i = 0; i < *ny; i++) {
+		if ((*y)[i].part == o) {
+			return &(*y)[i];
 		}
 	}
-	if (got) {
-		pt->refmode = 1;
-		pt->refx = sp[0].x;
-		pt->refy = sp[0].y;
-		pt->refrot = sp[0].rot;
+	*y = pcb_grow(*y, *ny, sizeof **y);
+	e = &(*y)[(*ny)++];
+	memset(e, 0, sizeof *e);
+	e->part = o;
+	if (!ref_now(p, o, ss, &at)) {
+		return e;
 	}
+	e->sp = ref_spots(p, o, &at, &n);
+	k = ref_spot_keeps(p, o, ss, pend, e->sp, n, &nk);
+	for (size_t i = 0; i < n; i++) {
+		if (ref_meets(p, e->sp[i].t, k, nk, court, NULL, 0) == 0) {
+			e->sp[e->n++] = e->sp[i];
+		}
+	}
+	free(k);
+	return e;
+}
+
+// Adds to m the cheapest spot of y at least gap off those in m; whether
+// there is one.
+static int ref_give(const struct ref_yield *y, double gap, struct ref_moves *m)
+{
+	for (size_t i = 0; i < y->n; i++) {
+		size_t j = 0;
+
+		while (j < m->n && box_gap(y->sp[i].t, m->to[j].t) >= gap) {
+			j++;
+		}
+		if (j == m->n) {
+			m->part[m->n] = y->part;
+			m->to[m->n++] = y->sp[i];
+			m->cost += y->sp[i].cost;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The cheapest way, into m, to a spot for the designator of part q
+// beside it, where at most most designators of other parts, of those
+// not still pend, give way, each to a spot beside its own part: with
+// off 1 or more, it off the courtyards, with off 2, they too; whether
+// there is one.
+static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
+		    struct ref_moves *m)
+{
+	struct pcb_strokes ss = pcb_silk(&p->b);
+	uint8_t was = pend[q];
+	struct ref_yield *y = NULL;
+	struct ref_spot *sp = NULL;
+	struct ref_keep *k = NULL;
+	size_t ny = 0;
+	size_t ns = 0;
+	size_t nk = 0;
+
+	pend[q] = 1;
+	m->n = 0;
+	sp = ref_spots(p, q, NULL, &ns);
+	k = ref_spot_keeps(p, q, &ss, pend, sp, ns, &nk);
+	for (size_t i = 0; i < ns && (!m->n || sp[i].cost < m->cost); i++) {
+		size_t who[REF_GIVE];
+		int n = ref_meets(p, sp[i].t, k, nk, off > 0, who, most);
+		struct ref_moves t = { { q }, { sp[i] }, 1, sp[i].cost };
+		int ok = n >= 0;
+
+		for (int j = 0; j < n && ok; j++) {
+			ok = ref_give(ref_yield_of(p, who[j], &ss, pend,
+						   off > 1, &y, &ny),
+				      p->b.silkgap, &t);
+		}
+		if (ok && (!m->n || t.cost < m->cost)) {
+			*m = t;
+		}
+	}
+	pend[q] = was;
+	for (size_t i = 0; i < ny; i++) {
+		free(y[i].sp);
+	}
+	free(y);
 	free(sp);
 	free(k);
 	pcb_free_silk(&ss);
-	return got;
+	return m->n > 0;
+}
+
+// Puts the designator of part q at s, a ref line of pnr written for it.
+static void ref_put(struct pnr *p, size_t q, const struct ref_spot *s)
+{
+	struct pcb_part *pt = &p->b.part[q];
+
+	pt->refmode = 1;
+	pt->refx = s->x;
+	pt->refy = s->y;
+	pt->refrot = s->rot;
+	if (!has_ref(p, q)) {
+		p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
+		p->refs[p->nrefs++] = q;
+	}
 }
 
 // Gives each part that gets a ref line its designator's spot, in the
-// order of the netlist; tells each with no clear spot.
+// order of the netlist: by rule if that is clear, else beside it, off
+// the courtyards; one with neither is left to ref_mend.
 static void refs(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
@@ -2031,30 +2212,91 @@ static void refs(struct pnr *p)
 		pend[q] = (uint8_t)gets_ref(p, q);
 	}
 	for (size_t q = 0; q < b->npart; q++) {
+		struct pcb_strokes ss = { NULL, 0, NULL, 0 };
+		struct ref_keep *k = NULL;
+		struct ref_spot at;
+		struct ref_moves m;
+		size_t nk = 0;
+
 		if (!pend[q]) {
 			continue;
 		}
 		pend[q] = 0;
-		if (!ref_one(p, q, pend, 1)) {
-			pnr_say("%s (%s): no place for its designator",
-				b->part[q].name, pcb_ref(&b->part[q]));
-			continue;
+		ss = pcb_silk(b);
+		if (ref_now(p, q, &ss, &at)) {
+			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
+			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
+				ref_put(p, q, &at);
+			} else if (ref_find(p, q, pend, 2, 0, &m)) {
+				ref_put(p, q, &m.to[0]);
+			}
 		}
-		p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
-		p->refs[p->nrefs++] = q;
+		free(k);
+		pcb_free_silk(&ss);
 	}
 	free(pend);
 }
 
+// Makes the moves m; tells each out of the groups.
+static void ref_move(struct pnr *p, const struct ref_moves *m)
+{
+	const struct pcb_part *pt = p->b.part;
+	const struct pcb_part *a = &pt[m->part[0]];
+
+	for (size_t i = 0; i < m->n; i++) {
+		size_t q = m->part[i];
+
+		ref_put(p, q, &m->to[i]);
+		if (!p->partin || p->partin[q]) {
+			continue;
+		}
+		if (i) {
+			pnr_say("%s (%s): its designator moved to make room "
+				"for that of %s (%s), out of the groups",
+				pt[q].name, pcb_ref(&pt[q]), a->name,
+				pcb_ref(a));
+		} else {
+			pnr_say("%s (%s): its designator moved off a silk "
+				"fault, out of the groups",
+				a->name, pcb_ref(a));
+		}
+	}
+}
+
+// A designator to move, and the cost of its way.
+struct ref_turn {
+	size_t part;
+	double cost;
+};
+
+static int by_turn(const void *lhs, const void *rhs)
+{
+	const struct ref_turn *a = lhs;
+	const struct ref_turn *c = rhs;
+
+	if (a->cost != c->cost) {
+		return a->cost < c->cost ? -1 : 1;
+	}
+	return (a->part > c->part) - (a->part < c->part);
+}
+
 // Moves each designator that a silk fault of the check after, its n
-// lines l, names (ref_to_move) and that pnr has not moved yet to the
-// clear spot nearest its part, in the order of the netlist, a ref line
-// of pnr written for it (in place of the part's own); tells each moved
-// out of the groups and each with no clear spot; whether any moved.
+// lines l, names (ref_to_move) and that pnr has not tried yet to a spot
+// beside its part, by the first of the ways that has one: off the
+// courtyards before over them, where no other gives way before where
+// some do: without, in the order of the netlist, with, the cheapest
+// first.  Tells each with no such spot, left where it is; whether any
+// moved.
 static int ref_mend(struct pnr *p, char **l, size_t n)
 {
+	static const int ways[5][2] = { { 2, 0 },
+					{ 2, REF_GIVE },
+					{ 1, REF_GIVE },
+					{ 0, 0 },
+					{ 0, REF_GIVE } };
 	const struct pcb *b = &p->b;
 	uint8_t *pend = pcb_alloc(b->npart + 1);
+	struct ref_turn *turn = pcb_alloc((b->npart + 1) * sizeof *turn);
 	int any = 0;
 
 	memset(pend, 0, b->npart + 1);
@@ -2066,31 +2308,51 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		long q = ref_to_move(p, l[i]);
 
 		if (q >= 0 && !p->reftried[q]) {
-			pend[q] = 1;
+			pend[q] = p->reftried[q] = 1;
+		}
+	}
+	for (int way = 0; way < 5; way++) {
+		int off = ways[way][0];
+		int most = ways[way][1];
+		size_t nt = 0;
+
+		for (size_t q = 0; q < b->npart; q++) {
+			struct ref_moves m;
+
+			if (!pend[q] || !ref_find(p, q, pend, off, most, &m)) {
+				continue;
+			}
+			if (!most) {
+				pend[q] = 0;
+				any = 1;
+				ref_move(p, &m);
+				continue;
+			}
+			turn[nt].part = q;
+			turn[nt++].cost = m.cost;
+		}
+		if (nt) {
+			qsort(turn, nt, sizeof *turn, by_turn);
+		}
+		for (size_t i = 0; i < nt; i++) {
+			size_t q = turn[i].part;
+			struct ref_moves m;
+
+			if (ref_find(p, q, pend, off, most, &m)) {
+				pend[q] = 0;
+				any = 1;
+				ref_move(p, &m);
+			}
 		}
 	}
 	for (size_t q = 0; q < b->npart; q++) {
-		if (!pend[q]) {
-			continue;
-		}
-		pend[q] = 0;
-		p->reftried[q] = 1;
-		if (!ref_one(p, q, pend, 0)) {
-			pnr_say("%s (%s): no place for its designator",
-				b->part[q].name, pcb_ref(&b->part[q]));
-			continue;
-		}
-		any = 1;
-		if (!has_ref(p, q)) {
-			p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
-			p->refs[p->nrefs++] = q;
-		}
-		if (p->partin && !p->partin[q]) {
-			pnr_say("%s (%s): its designator moved off a silk "
-				"fault, out of the groups",
+		if (pend[q]) {
+			pnr_say("%s (%s): no place for its designator beside "
+				"it; left where it is, on a silk fault",
 				b->part[q].name, pcb_ref(&b->part[q]));
 		}
 	}
+	free(turn);
 	free(pend);
 	return any;
 }

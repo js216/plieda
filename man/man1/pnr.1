@@ -74,16 +74,27 @@ designators move out of the way of the copper.
 Each placed part with no ref statement gets one (with
 .BR \-g ,
 each of the groups, a part placed by hand too): its designator by
-rule where that is clear, else at the nearest
-spot clear of the other ink of its side, of mask openings by rule
-silkgap and unplated holes, and of the edge; off the courtyards where
-one is, level before turned 90.
+rule where that is clear of the other ink of its side, of mask
+openings by rule silkgap and unplated holes, and of the edge; else at
+the nearest such spot beside its part and off the courtyards, level
+before turned 90.
+A spot is beside a part if it is no further from the part's courtyard
+than the designator's text is long, nor than that text is high and the
+courtyard long together.
 Then each designator of any part, in the groups or out of them, by
 rule or as its own ref statement gives it, that a silk fault of the
-result names (but for the height of its text) is moved so, to the
-nearest such spot not where it was, of its size and side, and the
-result is checked again; a ref statement moved is written in place of
-the part's own.
+result names (but for the height of its text) is moved to such a spot,
+of its size and side, and the result is checked again.
+Where there is none, up to four designators of other parts give way to
+it, each by no more than its text is high and to a spot beside its own
+part (or no further from it than it was), the distance of the first
+from its part and the moves of the others together the least; where
+that is not enough either, those that give way, and last it too, may
+stand over courtyards.
+A designator with no spot beside its part even so is left where it is,
+its silk fault standing, and told: none is put where it would not read
+as its part's.
+A ref statement moved is written in place of the part's own.
 Any other designator is kept where it is.
 .PP
 Coordinates are written to 0.000001 mm, and what is written is what is
@@ -282,12 +293,12 @@ pnr: NET: PART.PIN to PART.PIN: no way
 pnr: NET: PART.PIN to PART.PIN: no way within N mm
 pnr: NET: PART.PIN to PART.PIN: no way off the planes of other nets; one across them is in the result
 pnr: PART: no place
-pnr: PART (REF): no place for its designator
+pnr: PART (REF): no place for its designator beside it; left where it is, on a silk fault
 .fi
 .RE
 .PP
-each with what stood in the way (a designator with no place is kept
-where it was and does not fail the run); within N mm where no way is as short
+each with what stood in the way (a designator with no place does not
+fail the run); within N mm where no way is as short
 as the bound above, N being that bound; and where a pad of the
 connection is of a part a near hint put on side WAY of a pin, toward
 another pad of the pin's part, after it
@@ -331,7 +342,8 @@ the silkscreen, by the kind
 .IR pcbcheck (1)
 gives each fault (unplaced, pieces, decap, silk), is not worked on, and
 nothing is written.
-A fault of the silkscreen (silk) never fails the run and is not told;
+A fault of the silkscreen (silk) never fails the run and is not told
+but as above;
 each designator out of the groups that
 .I pnr
 moved is told as
@@ -339,6 +351,7 @@ moved is told as
 .RS
 .nf
 pnr: PART (REF): its designator moved off a silk fault, out of the groups
+pnr: PART (REF): its designator moved to make room for that of PART (REF), out of the groups
 .fi
 .RE
 .PP
