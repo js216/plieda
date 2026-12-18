@@ -1129,11 +1129,13 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 		x = pcb_opening_item(b, &x);
 		g = pcb_gap(&ink, &x, at);
 		if (g < b->silkgap - SLACK) {
+			ck->with = x.line;
 			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s comes within rule silkgap %.3f of the mask "
 			      "opening of %s",
 			      ink_name(ck, s, n1), b->silkgap,
 			      item_name(ck, i, n2));
+			ck->with = 0;
 		}
 	}
 	for (size_t q = 0; q < b->npart; q++) {
@@ -1149,11 +1151,13 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 					 at) -
 			    h.r - (s->w / 2);
 			if (g < b->silkgap - SLACK) {
+				ck->with = p->line;
 				fault(ck, "silk", s->line, at[0], at[1],
 				      "%s comes within rule silkgap %.3f of the "
 				      "unplated hole of %s (%s)",
 				      ink_name(ck, s, n1), b->silkgap, p->name,
 				      pcb_ref(p));
+				ck->with = 0;
 			}
 		}
 	}
@@ -1257,11 +1261,13 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 		x = pcb_opening_item(b, &x);
 		g = fill_gap(s, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, at);
 		if (g < b->silkgap - SLACK) {
+			ck->with = x.line;
 			fault(ck, "silk", b->part[q].line, at[0], at[1],
 			      "%s comes within rule silkgap %.3f of the mask "
 			      "opening of %s",
 			      fill_name(&b->part[q], i, n1), b->silkgap,
 			      item_name(ck, j, n2));
+			ck->with = 0;
 		}
 	}
 	for (size_t o = 0; o < b->npart; o++) {
@@ -1279,11 +1285,13 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 			x.r = h.r;
 			if (fill_gap(s, &x, h.x, h.y, at) <
 			    b->silkgap - SLACK) {
+				ck->with = p->line;
 				fault(ck, "silk", b->part[q].line, at[0], at[1],
 				      "%s comes within rule silkgap %.3f of the "
 				      "unplated hole of %s (%s)",
 				      fill_name(&b->part[q], i, n1), b->silkgap,
 				      p->name, pcb_ref(p));
+				ck->with = 0;
 			}
 		}
 	}
@@ -2280,6 +2288,7 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 	const struct pcb_part *op = &b->part[o];
 	char nm[NAME_LEN];
 
+	ck->with = op->line;
 	for (size_t k = 0; k < p->fp->npad; k++) {
 		const struct pcb_item *x = &ck->cu.it[ck->cu.padbase[q] + k];
 		const double mid[2] = { (x->ax + x->bx) / 2,
@@ -2314,16 +2323,17 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 			      "test point %s lies under the courtyard of %s "
 			      "(%s): no probe reaches it",
 			      nm, op->name, pcb_ref(op));
-			return;
+			break;
 		}
 		if (g < b->probe - SLACK) {
 			fault(ck, "probe", p->line, mid[0], mid[1],
 			      "the courtyard of %s (%s) comes %.2f mm from test "
 			      "point %s, under rule probe %.2f",
 			      op->name, pcb_ref(op), g, nm, b->probe);
-			return;
+			break;
 		}
 	}
+	ck->with = 0;
 }
 
 // Tells each test point, probed from the side it stands on, with a part
