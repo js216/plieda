@@ -1429,6 +1429,70 @@ static void blocker(const struct pnr *p, size_t a, size_t c, int n, char *buf,
 	}
 }
 
+// Of pad items a and c of a connection not made, where either is of a
+// part a near hint put on side WAY of a pin, and another pad of the
+// pin's part lies that way of it (by the board's axes, the nearest so,
+// across its span), words naming the hint and that pad, into buf; else
+// "".
+static void near_said(const struct pnr *p, size_t a, size_t c, char *buf,
+		      size_t len)
+{
+	static const char *const ways[] = { "right", "up", "left", "down" };
+	const struct pcb *b = &p->b;
+
+	buf[0] = 0;
+	for (int e = 0; e < 2; e++) {
+		size_t i = e ? c : a;
+		const struct pnr_hint *h = NULL;
+		const struct pcb_part *t = NULL;
+		struct pcb_spot o;
+		double best = HUGE_VAL;
+		size_t got = SIZE_MAX;
+
+		if (i >= p->nit || p->it[i].kind != PCB_PAD) {
+			continue;
+		}
+		h = near_of(p, p->it[i].part);
+		if (!h || !h->thing_pin || h->way < 0) {
+			continue;
+		}
+		t = &b->part[h->pin[0].part];
+		pcb_spot(b, t, h->pin[0].pad, &o);
+		for (size_t k = 0; k < t->fp->npad; k++) {
+			struct pcb_spot s;
+			int along = h->way == 0 || h->way == 2;
+			double d = 0;
+			double across = 0;
+
+			if (k == h->pin[0].pad) {
+				continue;
+			}
+			pcb_spot(b, t, k, &s);
+			d = along ? s.x - o.x : s.y - o.y;
+			d = h->way >= 2 ? -d : d;
+			across = along ? fabs(s.y - o.y) : fabs(s.x - o.x);
+			if (d > 0 &&
+			    across < (along ? (o.h + s.h) / 2 :
+					      (o.w + s.w) / 2) &&
+			    d < best) {
+				best = d;
+				got = k;
+			}
+		}
+		if (got != SIZE_MAX) {
+			(void)snprintf(buf, len,
+				       "; %s:%d puts %s %s of %s.%s (by the "
+				       "board's axes), toward its pad %s",
+				       p->hints, h->line,
+				       b->part[p->it[i].part].name,
+				       ways[h->way], t->name,
+				       t->fp->pad[h->pin[0].pad].name,
+				       t->fp->pad[got].name);
+			return;
+		}
+	}
+}
+
 // The root of the piece of the plane under pad item i, SIZE_MAX if
 // none.
 static size_t plane_of(const struct pnr *p, size_t i)
@@ -1825,6 +1889,7 @@ static int route(struct pnr *p)
 			{
 				char why[1024];
 				char far[64];
+				char way[1024];
 
 				why[0] = 0;
 				far[0] = 0;
@@ -1837,9 +1902,10 @@ static int route(struct pnr *p)
 						       " within %.0f mm",
 						       within);
 				}
-				pnr_say("%s: %s to %s: no way%s%s",
+				near_said(p, cs[i].from, to, way, sizeof way);
+				pnr_say("%s: %s to %s: no way%s%s%s",
 					p->b.net[cs[i].net].name, a, c, far,
-					why);
+					why, way);
 			}
 		}
 		free(cs);

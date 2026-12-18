@@ -280,7 +280,16 @@ pnr: PART (REF): no place for its designator
 .RE
 .PP
 each with what stood in the way; within N mm where no way is as short
-as the bound above, N being that bound.
+as the bound above, N being that bound; and where a pad of the
+connection is of a part a near hint put on side WAY of a pin, toward
+another pad of the pin's part, after it
+.PP
+.RS
+.nf
+; HINTS:LINE puts PART WAY of PART.PIN (by the board's axes), toward its pad PAD
+.fi
+.RE
+.PP
 A connection whose only way crosses a plane of another net is not made,
 and that way is laid in the result written with .fail.
 A hint that keeps the only way shut is a fault: the connection is not
