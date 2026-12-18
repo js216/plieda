@@ -84,6 +84,26 @@ the box of a note or layout note, as the viewers draw it
 that meets or comes nearer than 1.5 points to the box of a part's
 body or the strokes of any body, nc mark or text, a wire or the box
 of another note.
+.PP
+A warning alike tells, at its line and at the middle of what is out, a
+thing drawn that crosses the frame of its sheet or lies outside it, or
+runs into the title block
+.RI ( schsym (5),
+Sheets), with the page, the sheet and where, in grid units: a part's
+body with its leads, its designator, value and fields, the number or
+name of a pin, a flag, its name, a label, an nc mark, a text
+statement, the box of a note or layout note, a wire and the dot of a
+junction.
+Texts and bodies are measured by the boxes above; one that only touches
+the line of the frame or the title block is not out.
+There is one warning for each thing: one for a body with its pin
+numbers and names, a flag with its name, or the lines of a part's text
+in one block (its value and fields at a val are another), naming the
+line most of which is out.
+A thing whose place is off the paper is a fault
+.RI ( sch (5))
+and has no such warning.
+.PP
 A warning alike, at the text, tells a text drawn with ? at its line
 (a designator, value, field, pin number or name, flag or label name,
 text statement, or field of the sheet): a character the font has not

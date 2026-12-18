@@ -263,20 +263,30 @@ static void write_logo(const struct sch *s, size_t k, const char *r)
 	free(path);
 }
 
+// The record r of a sheet without its one or many, NULL if it is not
+// drawn in a schematic of npage pages.
+static const char *sheet_rec(const char *r, size_t npage)
+{
+	if (!strncmp(r, "one ", 4)) {
+		return npage == 1 ? r + 4 : NULL;
+	}
+	if (!strncmp(r, "many ", 5)) {
+		return npage == 1 ? NULL : r + 5;
+	}
+	return r;
+}
+
 // Writes the sheet's records for page k: a text of a field filled in,
 // or left out if the field is empty, and the logo; one or many as there
 // are pages.
 static void write_sheet(const struct sch *s, size_t k, const struct sheet *sh)
 {
 	for (size_t i = 0; i < sh->nrec; i++) {
-		const char *r = sh->rec[i];
+		const char *r = sheet_rec(sh->rec[i], s->npage);
 		const char *d = NULL;
 
-		if (!strncmp(r, "one ", 4) || !strncmp(r, "many ", 5)) {
-			if ((r[0] == 'o') != (s->npage == 1)) {
-				continue;
-			}
-			r += r[0] == 'o' ? 4 : 5;
+		if (!r) {
+			continue;
 		}
 		d = strstr(r, " $");
 		if (!strncmp(r, "text ", 5) && d) {
@@ -1205,16 +1215,22 @@ static void write_marks(const struct sch *s, size_t k)
 	}
 }
 
-// Faults what of page k stands off its paper, w by h points.
-static void off_paper(struct sch *s, size_t k, double w, double h)
+// Whether x y, in grid units, is off the paper of sh.
+static int off_page(const struct sheet *sh, double x, double y)
 {
-	w /= G;
-	h /= G;
+	return x < 0 || y < 0 || x > sh->paper[0] / G || y > sh->paper[1] / G;
+}
+
+// Faults what of page k stands off the paper of its sheet sh.
+static void off_paper(struct sch *s, size_t k, const struct sheet *sh)
+{
+	double w = sh->paper[0] / G;
+	double h = sh->paper[1] / G;
+
 	for (size_t i = 0; i < s->nplace; i++) {
 		const struct sch_place *pl = &s->place[i];
 
-		if (pl->page == k &&
-		    (pl->x < 0 || pl->y < 0 || pl->x > w || pl->y > h)) {
+		if (pl->page == k && off_page(sh, pl->x, pl->y)) {
 			sch_fault(s, pl->line, k, pl->x, pl->y,
 				  "%s stands off the paper, %g by %g",
 				  s->part[pl->part].ref, w, h);
@@ -1227,7 +1243,7 @@ static void off_paper(struct sch *s, size_t k, double w, double h)
 			double x = wi->xy[2 * j];
 			double y = wi->xy[(2 * j) + 1];
 
-			if (x < 0 || y < 0 || x > w || y > h) {
+			if (off_page(sh, x, y)) {
 				sch_fault(s, wi->line, k, x, y,
 					  "the wire's point %g %g is off the "
 					  "paper, %g by %g",
@@ -1239,8 +1255,7 @@ static void off_paper(struct sch *s, size_t k, double w, double h)
 	for (size_t i = 0; i < s->nmark; i++) {
 		const struct sch_mark *m = &s->mark[i];
 
-		if (m->page == k &&
-		    (m->x < 0 || m->y < 0 || m->x > w || m->y > h)) {
+		if (m->page == k && off_page(sh, m->x, m->y)) {
 			sch_fault(s, m->line, k, m->x, m->y,
 				  "%g %g is off the paper, %g by %g", m->x,
 				  m->y, w, h);
@@ -1270,9 +1285,9 @@ static void write_faults(const struct sch *s, size_t k)
 // a wire (a label nearer than label_gap to a wire), two texts side by
 // side on one line nearer than a space, a wire through a body, and a
 // note's box nearer than LINT_TEXT to any of these; a flag not joined
-// the way its pin points (lint_flags); and a text with a
-// character the font draws as ? (glyph_warn), by its line, once a
-// character.
+// the way its pin points (lint_flags); a thing past the frame or in the
+// title block (lint_area); and a text with a character the font draws
+// as ? (glyph_warn), by its line, once a character.
 
 // A thing drawn that may clash: what it is, its box in points (of the
 // strokes of a text, its pen with them), its statement, its owner (a
@@ -1408,6 +1423,15 @@ static void body_strokes(const struct sch_sym *y, const struct sch_place *pl,
 			px = x;
 			py = v;
 		}
+	}
+}
+
+// Grows the box b to hold the box c.
+static void grow_box(double b[4], const double c[4])
+{
+	for (int a = 0; a < 2; a++) {
+		b[a] = fmin(b[a], c[a]);
+		b[a + 2] = fmax(b[a + 2], c[a + 2]);
 	}
 }
 
@@ -2179,8 +2203,479 @@ static void lint_flags(const struct sch *s, size_t k, const struct lints *ts)
 	}
 }
 
-// Warns of the texts of page k drawn with ?, and of what clashes there.
-static void lint_page(const struct sch *s, size_t k)
+// The part of a page its drawing has, its area: of the pieces the level
+// and upright lines of its sheet cut the paper into, the largest.  The
+// piece a point is in is found by cells: at holds where the lines stand
+// along x and y, sorted, and cell i j, between at[0][i], at[0][i + 1]
+// and at[1][j], at[1][j + 1], is in the area if in[(j * n[0]) + i].
+// box is the box round it, the inside of the frame; what of the box is
+// not in the area is the title block.
+struct area {
+	double *at[2];
+	size_t n[2];
+	int *in;
+	double box[4];
+};
+
+// A level or upright piece of a line of a sheet.
+struct rule {
+	double s[4];
+};
+
+static int by_value(const void *a, const void *b)
+{
+	double x = *(const double *)a;
+	double y = *(const double *)b;
+
+	return (x > y) - (x < y);
+}
+
+// The level and upright pieces of the lines of sh, for a schematic of
+// npage pages, their number into *n.
+static struct rule *sheet_rules(const struct sheet *sh, size_t npage, size_t *n)
+{
+	struct rule *rule = NULL;
+	size_t cap = 0;
+
+	*n = 0;
+	for (size_t i = 0; i < sh->nrec; i++) {
+		const char *r = sheet_rec(sh->rec[i], npage);
+		struct rule u;
+		int have = 0;
+
+		if (!r || strncmp(r, "line ", 5) != 0) {
+			continue;
+		}
+		r += 5;
+		while (scan(&r, "%lf %lf", &u.s[2], &u.s[3]) == 2) {
+			if (have && (fabs(u.s[0] - u.s[2]) < NEAR ||
+				     fabs(u.s[1] - u.s[3]) < NEAR)) {
+				PUSH(rule, *n, cap, u);
+			}
+			u.s[0] = u.s[2];
+			u.s[1] = u.s[3];
+			have = 1;
+		}
+	}
+	return rule;
+}
+
+// Whether a piece of a line runs over the point x y.
+static int on_rule(const struct rule *rule, size_t n, double x, double y)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (point_seg(x, y, rule[i].s) < NEAR) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Marks in got with mark the cells of ar joined to cell c with no piece
+// of a line between, and returns how large they are together.
+static double fill_piece(const struct area *ar, const struct rule *rule,
+			 size_t nrule, size_t c, int mark, int *got)
+{
+	size_t *todo = xcalloc(ar->n[0] * ar->n[1], sizeof *todo);
+	size_t n = 0;
+	double size = 0;
+
+	todo[n++] = c;
+	got[c] = mark;
+	while (n > 0) {
+		size_t i = todo[--n] % ar->n[0];
+		size_t j = todo[n] / ar->n[0];
+		const double *x = &ar->at[0][i];
+		const double *y = &ar->at[1][j];
+		double mx = (x[0] + x[1]) / 2;
+		double my = (y[0] + y[1]) / 2;
+		// The cells right, left, above and below, and the middle of
+		// the edge to each.
+		const struct {
+			int is;
+			size_t c;
+			double x, y;
+		} next[] = {
+			{ i + 1 < ar->n[0], (j * ar->n[0]) + i + 1, x[1], my },
+			{ i > 0, (j * ar->n[0]) + i - 1, x[0], my },
+			{ j + 1 < ar->n[1], ((j + 1) * ar->n[0]) + i, mx,
+			  y[1] },
+			{ j > 0, ((j - 1) * ar->n[0]) + i, mx, y[0] },
+		};
+
+		size += (x[1] - x[0]) * (y[1] - y[0]);
+		for (size_t k = 0; k < 4; k++) {
+			if (next[k].is && !got[next[k].c] &&
+			    !on_rule(rule, nrule, next[k].x, next[k].y)) {
+				got[next[k].c] = mark;
+				todo[n++] = next[k].c;
+			}
+		}
+	}
+	free(todo);
+	return size;
+}
+
+// The area of the sheet sh, for a schematic of npage pages, into ar.
+static void find_area(const struct sheet *sh, size_t npage, struct area *ar)
+{
+	size_t nrule = 0;
+	struct rule *rule = sheet_rules(sh, npage, &nrule);
+	double most = 0;
+	int best = 0;
+	int mark = 0;
+
+	for (size_t a = 0; a < 2; a++) {
+		double *at = xcalloc((2 * nrule) + 2, sizeof *at);
+		size_t n = 0;
+
+		at[n++] = 0;
+		at[n++] = sh->paper[a];
+		for (size_t i = 0; i < 2 * nrule; i++) {
+			double v = rule[i / 2].s[(2 * (i % 2)) + a];
+
+			if (v > 0 && v < sh->paper[a]) {
+				at[n++] = v;
+			}
+		}
+		qsort(at, n, sizeof *at, by_value);
+		ar->n[a] = 0;
+		for (size_t i = 1; i < n; i++) {
+			if (at[i] - at[ar->n[a]] > NEAR) {
+				at[++ar->n[a]] = at[i];
+			}
+		}
+		ar->at[a] = at;
+	}
+	ar->in = xcalloc(ar->n[0] * ar->n[1], sizeof *ar->in);
+	for (size_t c = 0; c < ar->n[0] * ar->n[1]; c++) {
+		double size = 0;
+
+		if (ar->in[c]) {
+			continue;
+		}
+		size = fill_piece(ar, rule, nrule, c, ++mark, ar->in);
+		if (size > most) {
+			most = size;
+			best = mark;
+		}
+	}
+	ar->box[0] = ar->box[1] = HUGE_VAL;
+	ar->box[2] = ar->box[3] = -HUGE_VAL;
+	for (size_t c = 0; c < ar->n[0] * ar->n[1]; c++) {
+		const double *x = &ar->at[0][c % ar->n[0]];
+		const double *y = &ar->at[1][c / ar->n[0]];
+
+		ar->in[c] = ar->in[c] == best;
+		if (ar->in[c]) {
+			const double b[4] = { x[0], y[0], x[1], y[1] };
+
+			grow_box(ar->box, b);
+		}
+	}
+	free(rule);
+}
+
+// Whether the point x y is in the area ar or on its edge.
+static int in_area(const struct area *ar, double x, double y)
+{
+	for (size_t j = 0; j < ar->n[1]; j++) {
+		if (y < ar->at[1][j] - NEAR || y > ar->at[1][j + 1] + NEAR) {
+			continue;
+		}
+		for (size_t i = 0; i < ar->n[0]; i++) {
+			if (ar->in[(j * ar->n[0]) + i] &&
+			    x > ar->at[0][i] - NEAR &&
+			    x < ar->at[0][i + 1] + NEAR) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// What a thing drawn takes: the box of all of it and of what is out of
+// the area, the latter's x0 above its x1 for nothing.
+struct reach {
+	double all[4], out[4];
+};
+
+static const struct reach NO_REACH = {
+	{ HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL },
+	{ HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL }
+};
+
+// Adds the segment s to r: cut where the lines of ar stand, the pieces
+// that run out of the area.
+static void reach_seg(const struct area *ar, const double *s, struct reach *r)
+{
+	const double d[2] = { s[2] - s[0], s[3] - s[1] };
+	const double b[4] = { fmin(s[0], s[2]), fmin(s[1], s[3]),
+			      fmax(s[0], s[2]), fmax(s[1], s[3]) };
+	double *t = xcalloc(ar->n[0] + ar->n[1] + 4, sizeof *t);
+	size_t n = 0;
+
+	grow_box(r->all, b);
+	t[n++] = 0;
+	t[n++] = 1;
+	for (size_t a = 0; a < 2; a++) {
+		for (size_t i = 0; i <= ar->n[a]; i++) {
+			double v = ar->at[a][i];
+
+			if (v > b[a] + NEAR && v < b[a + 2] - NEAR) {
+				t[n++] = (v - s[a]) / d[a];
+			}
+		}
+	}
+	qsort(t, n, sizeof *t, by_value);
+	for (size_t i = 0; i + 1 < n; i++) {
+		double m = (t[i] + t[i + 1]) / 2;
+
+		if (!in_area(ar, s[0] + (m * d[0]), s[1] + (m * d[1]))) {
+			const double p[4] = { s[0] + (t[i] * d[0]),
+					      s[1] + (t[i] * d[1]),
+					      s[0] + (t[i + 1] * d[0]),
+					      s[1] + (t[i + 1] * d[1]) };
+			const double o[4] = { fmin(p[0], p[2]),
+					      fmin(p[1], p[3]),
+					      fmax(p[0], p[2]),
+					      fmax(p[1], p[3]) };
+
+			grow_box(r->out, o);
+		}
+	}
+	free(t);
+}
+
+// Adds the edges of the box b to r.
+static void reach_box(const struct area *ar, const double b[4], struct reach *r)
+{
+	const double e[4][4] = { { b[0], b[1], b[2], b[1] },
+				 { b[2], b[1], b[2], b[3] },
+				 { b[2], b[3], b[0], b[3] },
+				 { b[0], b[3], b[0], b[1] } };
+
+	for (size_t i = 0; i < 4; i++) {
+		reach_seg(ar, e[i], r);
+	}
+}
+
+// How much of a thing is out of the area, as the width and height of
+// the box of it; below 0 for nothing.
+static double reach_out(const struct reach *r)
+{
+	return r->out[0] > r->out[2] ?
+		       -1 :
+		       (r->out[2] - r->out[0]) + (r->out[3] - r->out[1]);
+}
+
+// Warns that the thing name, of line, is out of the area of page k, if
+// r says so: past the frame, or in the title block, at the middle of
+// what is out, on the paper.
+static void warn_out(const struct sch *s, size_t k, const struct sheet *sh,
+		     const struct area *ar, int line, const char *name,
+		     const struct reach *r)
+{
+	double x = fmax(0, fmin(sh->paper[0], (r->out[0] + r->out[2]) / 2));
+	double y = fmax(0, fmin(sh->paper[1], (r->out[1] + r->out[3]) / 2));
+	double far = NEAR;
+	int side = -1;
+
+	if (reach_out(r) < 0) {
+		return;
+	}
+	for (int a = 0; a < 4; a++) {
+		double d = a < 2 ? ar->box[a] - r->all[a] :
+				   r->all[a] - ar->box[a];
+
+		if (d > far) {
+			far = d;
+			side = a;
+		}
+	}
+	if (box_apart(r->all, ar->box) > 0) {
+		lint_say(x, y,
+			 "%s:%d: warning: %s lies outside the frame of page "
+			 "%zu (%s), at %.2f %.2f",
+			 s->file, line, name, k + 1, sh->name,
+			 (r->out[0] + r->out[2]) / 2 / G,
+			 (r->out[1] + r->out[3]) / 2 / G);
+	} else if (side >= 0) {
+		lint_say(x, y,
+			 "%s:%d: warning: %s crosses the frame of page %zu "
+			 "(%s) at %c %.2f, reaching %.2f",
+			 s->file, line, name, k + 1, sh->name,
+			 side % 2 ? 'y' : 'x', ar->box[side] / G,
+			 r->all[side] / G);
+	} else {
+		lint_say(x, y,
+			 "%s:%d: warning: %s runs into the title block of "
+			 "page %zu (%s), at %.2f %.2f",
+			 s->file, line, name, k + 1, sh->name, x / G, y / G);
+	}
+}
+
+// Whether the statement of l is faulted as off the paper already.
+static int faulted_off(const struct sch *s, const struct sheet *sh,
+		       const struct lint *l)
+{
+	return l->place != SIZE_MAX ?
+		       off_page(sh, s->place[l->place].x,
+				s->place[l->place].y) :
+		       off_page(sh, s->mark[l->mark].x, s->mark[l->mark].y);
+}
+
+// Whether b goes with a, the thing before it, as one thing to place: a
+// body's pin numbers and names and a flag's name with the body, and the
+// lines of a block of a part's text (label_lines).
+static int one_block(const struct sch *s, const struct lint *a,
+		     const struct lint *b)
+{
+	if (a->place != b->place || a->mark != b->mark) {
+		return 0;
+	}
+	if (a->kind == LINT_BODY_PART || a->kind == LINT_BODY_FLAG) {
+		return b->kind >= LINT_NUM && b->kind <= LINT_FLAG;
+	}
+	return a->kind <= LINT_FIELD && b->kind <= LINT_FIELD &&
+	       !(a->kind == LINT_REF && s->place[a->place].has_val);
+}
+
+// Warns of the things of page k out of its area, the parts' bodies and
+// the flags with their leads: of one_block things once, by the body or
+// the line of text most of which is out.
+static void lint_area_things(const struct sch *s, size_t k,
+			     const struct sheet *sh, const struct area *ar,
+			     const struct lints *ts)
+{
+	const struct lint *body = NULL; // The last body, if it is out.
+	const struct lint *text = NULL; // The line of the block so far
+	struct reach tr = NO_REACH; // that is most out.
+
+	for (size_t i = 0; i <= ts->n; i++) {
+		const struct lint *l = i < ts->n ? &ts->t[i] : NULL;
+		struct reach r = NO_REACH;
+		char name[LINE_LEN];
+
+		if (text && (!l || !one_block(s, &ts->t[i - 1], l))) {
+			lint_name(s, text, name, sizeof name);
+			warn_out(s, k, sh, ar, text->line, name, &tr);
+			text = NULL;
+			tr = NO_REACH;
+		}
+		if (!l || faulted_off(s, sh, l) ||
+		    (body && one_block(s, body, l))) {
+			continue;
+		}
+		reach_box(ar, l->b, &r);
+		for (size_t j = 0; l->kind >= LINT_BODY_PART && j < l->nseg;
+		     j++) {
+			reach_seg(ar, &l->seg[4 * j], &r);
+		}
+		if (l->kind <= LINT_FIELD) {
+			if (reach_out(&r) > reach_out(&tr)) {
+				text = l;
+				tr = r;
+			}
+			continue;
+		}
+		if (l->kind == LINT_BODY_PART || l->kind == LINT_BODY_FLAG) {
+			body = reach_out(&r) < 0 ? NULL : l;
+		}
+		lint_name(s, l, name, sizeof name);
+		warn_out(s, k, sh, ar, l->line, name, &r);
+	}
+}
+
+// The line of the first wire of page k that runs over x y, or else of
+// the first part with a pin's end there.
+static int line_at(const struct sch *s, size_t k, double x, double y)
+{
+	for (size_t w = 0; w < s->nwire; w++) {
+		const struct sch_wire *wi = &s->wire[w];
+
+		for (size_t j = 0; wi->page == k && j + 1 < wi->n; j++) {
+			if (point_seg(x, y, &wi->xy[2 * j]) < NEAR) {
+				return wi->line;
+			}
+		}
+	}
+	for (size_t i = 0; i < s->nplace; i++) {
+		const struct sch_place *pl = &s->place[i];
+
+		for (size_t p = 0;
+		     pl->page == k && p < s->part[pl->part].sym->npin; p++) {
+			double px = 0;
+			double py = 0;
+
+			if (sch_on_unit(s, pl, p)) {
+				sch_pin_at(s, pl, p, &px, &py);
+				if (same(px, py, x, y)) {
+					return pl->line;
+				}
+			}
+		}
+	}
+	return s->page[k].line;
+}
+
+// Warns of what of page k is drawn out of the area of its sheet sh: its
+// things, its wires, and the dots whose middle is in it (one out is on
+// a wire or a lead that is); not again of what is off the paper, a
+// fault.
+static void lint_area(const struct sch *s, size_t k, const struct sheet *sh,
+		      const struct dot *dot, size_t ndot,
+		      const struct lints *ts)
+{
+	struct area ar;
+	char name[LINE_LEN];
+
+	find_area(sh, s->npage, &ar);
+	lint_area_things(s, k, sh, &ar, ts);
+	for (size_t w = 0; w < s->nwire; w++) {
+		const struct sch_wire *wi = &s->wire[w];
+		struct reach r = NO_REACH;
+		int off = wi->page != k;
+
+		for (size_t j = 0; !off && j < wi->n; j++) {
+			off = off_page(sh, wi->xy[2 * j], wi->xy[(2 * j) + 1]);
+		}
+		for (size_t j = 0; !off && j + 1 < wi->n; j++) {
+			const double sg[4] = { wi->xy[2 * j] * G,
+					       wi->xy[(2 * j) + 1] * G,
+					       wi->xy[(2 * j) + 2] * G,
+					       wi->xy[(2 * j) + 3] * G };
+
+			reach_seg(&ar, sg, &r);
+		}
+		(void)snprintf(name, sizeof name, "a wire of %s",
+			       wire_net(s, wi));
+		warn_out(s, k, sh, &ar, wi->line, name, &r);
+	}
+	for (size_t i = 0; i < ndot; i++) {
+		double x = dot[i].x * G;
+		double y = dot[i].y * G;
+		const double b[4] = { x - DOT, y - DOT, x + DOT, y + DOT };
+		struct reach r = NO_REACH;
+
+		if (dot[i].page != k || !in_area(&ar, x, y)) {
+			continue;
+		}
+		reach_box(&ar, b, &r);
+		(void)snprintf(name, sizeof name, "the junction at %g %g",
+			       dot[i].x, dot[i].y);
+		warn_out(s, k, sh, &ar, line_at(s, k, dot[i].x, dot[i].y), name,
+			 &r);
+	}
+	free(ar.at[0]);
+	free(ar.at[1]);
+	free(ar.in);
+}
+
+// Warns of the texts of page k drawn with ?, of what clashes there, and
+// of what is out of the area of its sheet sh.
+static void lint_page(const struct sch *s, size_t k, const struct sheet *sh,
+		      const struct dot *dot, size_t ndot)
 {
 	struct lints ts = { NULL, 0, 0 };
 
@@ -2247,6 +2742,7 @@ static void lint_page(const struct sch *s, size_t k)
 	lint_text_wires(s, k, &ts);
 	lint_note_wires(s, k, &ts);
 	lint_flags(s, k, &ts);
+	lint_area(s, k, sh, dot, ndot, &ts);
 	for (size_t i = 0; i < ts.n; i++) {
 		free(ts.t[i].s);
 		free(ts.t[i].seg);
@@ -2292,7 +2788,7 @@ int main(int argc, char **argv)
 	}
 	for (size_t k = 0; k < s.npage; k++) {
 		read_sheet(&s, s.page[k].sheet, &sh[k]);
-		off_paper(&s, k, sh[k].paper[0], sh[k].paper[1]);
+		off_paper(&s, k, &sh[k]);
 	}
 	dot = find_dots(&s, &ndot);
 	printf("# vec of %s, by schdraw\n", argv[i]);
@@ -2311,7 +2807,7 @@ int main(int argc, char **argv)
 		}
 		write_marks(&s, k);
 		write_faults(&s, k);
-		lint_page(&s, k);
+		lint_page(&s, k, &sh[k], dot, ndot);
 		free_sheet(&sh[k]);
 	}
 	faults = s.nfault > 0;
