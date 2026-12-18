@@ -5082,7 +5082,8 @@ static void command(struct vg *vg, const char *s)
 		if (vg->viewer->net) {
 			vg->viewer->net(vg, s + strlen("add net "));
 		}
-	} else if (!strncmp(s, "add ", strlen("add "))) {
+	} else if (!strncmp(s, "add ", strlen("add ")) &&
+		   strncmp(s, "add via ", strlen("add via ")) != 0) {
 		choose(vg, vg_part(vg, s + strlen("add ")), 1);
 	} else if (!strcmp(s, "center")) {
 		center(vg, 1);

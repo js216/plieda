@@ -3002,48 +3002,6 @@ static int key(struct vg *vg, KeySym k)
 	return r;
 }
 
-static int command(struct vg *vg, const char *s)
-{
-	struct pcbv *pv = vg->user;
-
-	// A command and the keys it does as.
-	static const struct {
-		const char *s, *keys;
-	} t[] = {
-		{ "layer top", "t" },	     { "layer bottom", "b" },
-		{ "layer silk", "sk" },	     { "layer topsilk", "s" },
-		{ "layer bottomsilk", "k" }, { "layer mask", "h" },
-		{ "layer paste", "p" },	     { "layer edge", "e" },
-		{ "layer drill", "d" },	     { "layer fab", "f" },
-		{ "courtyard", "y" },	     { "bar", "l" },
-		{ "layer sheet", "w" },	     { "layer all", "a" },
-		{ "layer none", "A" },
-	};
-	if (starts(s, "layer ")) {
-		const char *n = s + strlen("layer ");
-
-		if (n[0] >= '1' && n[0] <= '9' && !n[1]) {
-			key(&pv->vg, (KeySym)n[0]);
-		}
-	} else if (starts(s, "zones ")) {
-		pv->outline = s[strlen("zones ")] == 'o';
-	} else if (!strcmp(s, "view top") || !strcmp(s, "view bottom")) {
-		pv->vg.flip = s[strlen("view ")] == 'b';
-	} else if (!strcmp(s, "rotate")) {
-		key(&pv->vg, 'R');
-	} else if (!strcmp(s, "rotate 0") || !strcmp(s, "rotate 90") ||
-		   !strcmp(s, "rotate 180") || !strcmp(s, "rotate 270")) {
-		pv->vg.turn = (int)strtol(s + strlen("rotate "), NULL, 10) /
-			      QUARTER_TURN;
-	}
-	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
-		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
-			key(&pv->vg, (KeySym)*k);
-		}
-	}
-	return 1;
-}
-
 // The track under a point of the board within tol, on the copper shown
 // from the layer on top down, out of the pads (a pad is its part's), and
 // its layer into *layer; NULL for none.
@@ -3586,6 +3544,82 @@ static const struct via *via_at(struct pcbv *pv, double x, double y, double tol,
 		}
 	}
 	return NULL;
+}
+
+// The via of the line s, "NET X Y" (what a click prints after it, its
+// diameter and drill, passed over), selected alone, or with add added
+// to the selection, its layer shown or not; no such via, none.
+static void via_select(struct pcbv *pv, const char *s, int add)
+{
+	size_t n = strcspn(s, " ");
+	char *end = NULL;
+	double x = strtod(s + n, &end);
+	const char *r = end;
+	double y = strtod(r, &end);
+	int good = r != s + n && end != r;
+
+	if (!add) {
+		vg_select(&pv->vg, -1);
+	}
+	for (size_t l = 0; good && l < pv->nls; l++) {
+		const struct names *nm = pv->ls[l].names;
+
+		for (size_t k = 0; nm && k < nm->nvias; k++) {
+			const struct via *v = &nm->vias[k];
+
+			if (strlen(v->net) == n && !strncmp(v->net, s, n) &&
+			    hypot(x - v->x, y - v->y) <= v->d / 2) {
+				item_put(pv, ITEM_VIA, l, k, -1, 0);
+				return;
+			}
+		}
+	}
+}
+
+static int command(struct vg *vg, const char *s)
+{
+	struct pcbv *pv = vg->user;
+
+	// A command and the keys it does as.
+	static const struct {
+		const char *s, *keys;
+	} t[] = {
+		{ "layer top", "t" },	     { "layer bottom", "b" },
+		{ "layer silk", "sk" },	     { "layer topsilk", "s" },
+		{ "layer bottomsilk", "k" }, { "layer mask", "h" },
+		{ "layer paste", "p" },	     { "layer edge", "e" },
+		{ "layer drill", "d" },	     { "layer fab", "f" },
+		{ "courtyard", "y" },	     { "bar", "l" },
+		{ "layer sheet", "w" },	     { "layer all", "a" },
+		{ "layer none", "A" },
+	};
+	if (starts(s, "layer ")) {
+		const char *n = s + strlen("layer ");
+
+		if (n[0] >= '1' && n[0] <= '9' && !n[1]) {
+			key(&pv->vg, (KeySym)n[0]);
+		}
+	} else if (starts(s, "via ")) {
+		via_select(pv, s + strlen("via "), 0);
+	} else if (starts(s, "add via ")) {
+		via_select(pv, s + strlen("add via "), 1);
+	} else if (starts(s, "zones ")) {
+		pv->outline = s[strlen("zones ")] == 'o';
+	} else if (!strcmp(s, "view top") || !strcmp(s, "view bottom")) {
+		pv->vg.flip = s[strlen("view ")] == 'b';
+	} else if (!strcmp(s, "rotate")) {
+		key(&pv->vg, 'R');
+	} else if (!strcmp(s, "rotate 0") || !strcmp(s, "rotate 90") ||
+		   !strcmp(s, "rotate 180") || !strcmp(s, "rotate 270")) {
+		pv->vg.turn = (int)strtol(s + strlen("rotate "), NULL, 10) /
+			      QUARTER_TURN;
+	}
+	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
+			key(&pv->vg, (KeySym)*k);
+		}
+	}
+	return 1;
 }
 
 // The pad under a point of the board that is a pin's, on the copper
