@@ -190,7 +190,11 @@ than 6 pads, or pads farther apart than rule railtrack (test points
 aside), has one.
 A small part of two pins (each pad 1 mm2 or less, no hole) with one
 pad on a net that has a plane and the other on a net that has none is
-joined at the first by no track wider than the widest at the other.
+joined at the first by no track wider than the widest at the other;
+where that is narrower than the first pad's net, by necks (Widths)
+whose ends out of the pad lie more than half the net's width out of it,
+so that a track of the net's width goes on from there and touches no
+such pad.
 Of any other small part of two pins (no net tie), the widest copper
 joining each pad, its pad reached, is as wide as the other's: a track,
 or a spoke of a pour or plane of its layer as a track as wide; a pour

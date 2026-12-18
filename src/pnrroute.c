@@ -676,9 +676,11 @@ static const struct pnr_hint *hint_of(const struct pnr *p, int kind, size_t a,
 	return NULL;
 }
 
-// Width w of a track into pad item i at most: of a pad heating a small
-// part of two pins from a plane (pcb(5)), the width of the other pad's
-// net (a neck), but no less than its own net's least neck.
+// The width of a track into pad item i, w where it may be as wide: of
+// a pad heating a small part of two pins from a plane (pcb(5)), the
+// width of the other pad's net if narrower, but no less than its own
+// net's least neck.  So narrow, the track is a neck: its copper out of
+// the pad no longer than rule neck, and none at w touches the pad.
 static double heat_width(const struct pnr *p, size_t i, double w)
 {
 	const struct pcb *b = &p->b;
@@ -712,10 +714,7 @@ static void add_conn(const struct pnr *p, struct pnr_conn **cs, size_t *n,
 	k.rank = rank;
 	k.len = len;
 	k.layer = -1;
-	k.width = heat_width(p, from, p->b.net[net].width);
-	if (to != SIZE_MAX) {
-		k.width = heat_width(p, to, k.width);
-	}
+	k.width = p->b.net[net].width;
 	if (to != SIZE_MAX && (h = hint_of(p, H_WIDTH, from, to)) != NULL) {
 		k.width = fmax(h->width, p->b.net[net].minwidth);
 		k.hintline = h->line;
@@ -1123,6 +1122,7 @@ struct lat {
 	struct pnr *p;
 	int net, layer, nohints;
 	double w, neck; // The width, and the least of a neck.
+	size_t src; // The pad item the search leaves.
 	double *stubw; // Of each way out of the source and layer, its width.
 	long ax, ay, i0, j0;
 	size_t W, H, L, N;
@@ -1981,6 +1981,34 @@ static int way_shape_ok(const struct way *w)
 	return 1;
 }
 
+// Whether no run of way w wider than hw touches pad item i on its
+// layer: a neck of width hw into a pad heating a small part of two pins
+// meets the way's wider copper only out of that pad.
+static int heat_clear(const struct lat *a, const struct way *w, size_t i,
+		      double hw)
+{
+	const struct pcb_item *x = &a->p->it[i];
+
+	for (size_t j = 1; j < w->n; j++) {
+		struct pcb_item s;
+		double at[2];
+
+		memset(&s, 0, sizeof s);
+		s.kind = PCB_SEG;
+		s.layer = w->layer[j];
+		s.ax = w->xy[(2 * j) - 2];
+		s.ay = w->xy[(2 * j) - 1];
+		s.bx = w->xy[2 * j];
+		s.by = w->xy[(2 * j) + 1];
+		s.r = w->wd[j] / 2;
+		if (w->layer[j] == w->layer[j - 1] && w->wd[j] > hw + 1e-9 &&
+		    pcb_same_layer(&s, x) && pcb_gap(&s, x, at) <= PCB_TOUCH) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Ends way w, which ends at a lattice point on ray r, in to the pad's
 // middle at width wd: the way's line moved onto the pad's axis
 // (align_end).  Whether it may so end and the runs moved fit.
@@ -2258,8 +2286,15 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	int along_x = 0;
 	double run = 0;
 
+	double hs = heat_width(a->p, src, a->w);
+
 	trace(a, st, w);
 	if (w->n < 2 || (r != SIZE_MAX && !ray_end(a, r, wd, w))) {
+		return 0;
+	}
+	if ((hs < a->w - 1e-9 && !heat_clear(a, w, src, hs)) ||
+	    (r != SIZE_MAX && wd < a->w - 1e-9 &&
+	     !heat_clear(a, w, a->ray[r].item, wd))) {
 		return 0;
 	}
 	along_x = w->xy[1] == w->xy[3];
@@ -2281,7 +2316,10 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 	struct pnr *p = a->p;
 	struct pcb_spot s = *sp;
 	size_t LC = a->W * a->H;
-	int ways = pad_ways(&s, a->w);
+	// Of a pad heating a small part from a plane, a neck this wide.
+	double hs = heat_width(p, a->src, a->w);
+	int heat = hs < a->w - 1e-9;
+	int ways = pad_ways(&s, heat ? hs : a->w);
 	long mx = a->ax;
 	long my = a->ay;
 
@@ -2301,8 +2339,11 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 			double wd = a->w;
 
 			// At the width of the net, else a neck, as wide as
-			// fits, no longer than rule neck.
-			for (int t = 0; t < NECKS && ok; t++) {
+			// fits, no longer than rule neck; of a heating pad
+			// a neck as wide as hs, out past the pad by more
+			// than half the net's width, so that what follows at
+			// the net's width keeps off the pad.
+			for (int t = heat; t < NECKS && ok; t++) {
 				long l0 = t ? stub_len(&s, d, wd) : len;
 				long l1 =
 					t ? out_len(&s, d, 0) +
@@ -2315,9 +2356,18 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 					l1 += (long)(PNR_VIA_OUT / UM);
 				}
 
-				wd = t ? fmax(a->w / (1 << t), a->neck) : a->w;
+				wd = heat ? hs :
+				     t	  ? fmax(a->w / (1 << t), a->neck) :
+					    a->w;
 				if (t) {
 					l0 = stub_len(&s, d, wd);
+				}
+				if (heat && !via_out) {
+					l0 = (long)fmax(
+						(double)l0,
+						(double)stub_len(&s, d,
+								 (a->w / 2) +
+									 UM));
 				}
 				for (long ln = l0; ln <= l1; ln += PITCH) {
 					k = cell_at(a, mx + (DX[d] * ln),
@@ -2339,7 +2389,8 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 					}
 					k = SIZE_MAX;
 				}
-				if (k != SIZE_MAX || (t && wd <= a->neck)) {
+				if (k != SIZE_MAX || heat ||
+				    (t && wd <= a->neck)) {
 					break;
 				}
 			}
@@ -2516,15 +2567,23 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		if (!must_via && a->goal[st] == 1) {
 			size_t r = ray_at(a, k, (int)m);
 			int ok = 0;
+			// Into a pad heating a small part from a plane, a
+			// neck this wide.
+			double hw = r < a->nray ? heat_width(p, a->ray[r].item,
+							     a->w) :
+						  a->w;
+			int heat = hw < a->w - 1e-9;
 
-			for (int t = 0; r < a->nray && t < NECKS && !ok; t++) {
+			for (int t = heat; r < a->nray && t < NECKS && !ok;
+			     t++) {
 				double fwd =
-					t ? fmax(a->w / (1 << t), a->neck) :
-					    a->w;
+					heat ? hw :
+					t    ? fmax(a->w / (1 << t), a->neck) :
+					       a->w;
 
 				way_free(w);
 				ok = finish(a, st, r, fwd, src, w);
-				if (t && fwd <= a->neck) {
+				if (heat || (t && fwd <= a->neck)) {
 					break;
 				}
 			}
@@ -3027,6 +3086,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		a.nohints = nohints;
 		a.w = c->width;
 		a.neck = fmin(c->width, b->net[c->net].neckmin);
+		a.src = src;
 		a.stubw = pcb_alloc((4 * b->nlayer + 1) * sizeof *a.stubw);
 		a.ax = um(s.x);
 		a.ay = um(s.y);
