@@ -310,6 +310,11 @@ track it laid followed by
 naming the pads its way starts and ends in (copper, its net's copper
 where it ends in none) and the hint that set its width, layer or via,
 if one did.
+So is each note of
+.IR pcbcheck (1)
+at a line
+.I pnr
+wrote; a note does not fail the run.
 A check that does not judge the result (an exit status other than 0
 or 1) is told with its exit status.
 A board with a fault before of a kind other than a part not placed, a
@@ -326,6 +331,22 @@ On any fault, or a connection or part not made,
 .IR out.pcb )
 is left as it was and the result is written to its name with .fail
 before .pcb instead.
+The last line counts the faults and notes so printed: on success
+.PP
+.RS
+.nf
+pnr: N parts placed, N tracks and N vias laid, N notes, N steps
+.fi
+.RE
+.PP
+else
+.PP
+.RS
+.nf
+pnr: N faults, N notes; board.pcb left as it was, the result in board.fail.pcb
+.fi
+.RE
+.PP
 Exit status 0 when the result was written and
 .IR pcbcheck (1)
 passes it (with

@@ -2758,6 +2758,26 @@ static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 	return faults;
 }
 
+// Prints the notes of the result (pcbcheck's, of file, in l) at the
+// lines pnr wrote, past line last of the source, with name for the
+// file's; returns how many.
+static size_t tell_notes(const struct pnr *p, char **l, size_t n,
+			 const char *file, const char *name, int last)
+{
+	size_t notes = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		const char *rest = after_file(l[i], file);
+
+		if (!strncmp(l[i], "note ", 5) && rest[0] == ':' &&
+		    strtol(rest + 1, NULL, 10) > last) {
+			printf("%s%s%s\n", name, rest, way_said(p, rest));
+			notes++;
+		}
+	}
+	return notes;
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
@@ -2779,6 +2799,7 @@ int main(int argc, char **argv)
 	size_t na = 0;
 	size_t nt = 0;
 	uint8_t *joined = NULL;
+	int last = 0; // The source's last line.
 
 	memset(&p, 0, sizeof p);
 	p.self = argv[0];
@@ -2903,6 +2924,7 @@ int main(int argc, char **argv)
 	}
 	p.ntrack0 = p.b.ntrack;
 	p.nvia0 = p.b.nvia;
+	last = p.lines;
 	place(&p);
 	joined = pcb_alloc(p.nh + 1);
 	via_start(&p, joined);
@@ -2942,6 +2964,7 @@ int main(int argc, char **argv)
 	}
 	if (!ok || p.failed) {
 		size_t k = tell(&p, after, na, tmp, fail, before, nb);
+		size_t m = tell_notes(&p, after, na, tmp, fail, last);
 
 		if (st < 0 || st > 1) {
 			pnr_say("%s: pcbcheck did not judge it (exit status %d)",
@@ -2952,18 +2975,26 @@ int main(int argc, char **argv)
 			(void)unlink(tmp);
 			pcb_die("pnr: %s: cannot write", fail);
 		}
-		pnr_say("%zu fault%s; %s left as it was, the result in %s", k,
-			k == 1 ? "" : "s", p.out, fail);
+		pnr_say("%zu fault%s, %zu note%s; %s left as it was, the "
+			"result in %s",
+			k, k == 1 ? "" : "s", m, m == 1 ? "" : "s", p.out,
+			fail);
 		return EXIT_FAILURE;
 	}
 	if (rename(tmp, p.out) != 0) {
 		(void)unlink(tmp);
 		pcb_die("pnr: %s: cannot write", p.out);
 	}
-	pnr_say("%zu part%s placed, %zu track%s and %zu via%s laid, %ld steps",
-		p.nplaced, p.nplaced == 1 ? "" : "s", nt, nt == 1 ? "" : "s",
-		p.b.nvia - p.nvia0, p.b.nvia - p.nvia0 == 1 ? "" : "s",
-		p.steps);
+	{
+		size_t m = tell_notes(&p, after, na, tmp, p.out, last);
+
+		pnr_say("%zu part%s placed, %zu track%s and %zu via%s laid, "
+			"%zu note%s, %ld steps",
+			p.nplaced, p.nplaced == 1 ? "" : "s", nt,
+			nt == 1 ? "" : "s", p.b.nvia - p.nvia0,
+			p.b.nvia - p.nvia0 == 1 ? "" : "s", m,
+			m == 1 ? "" : "s", p.steps);
+	}
 	free_lines(before, nb);
 	free_lines(after, na);
 	pnr_end(&p);
