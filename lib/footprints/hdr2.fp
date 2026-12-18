@@ -10,7 +10,7 @@
 # latch at the back: seen from the top with pin 1 left of pin 2, the
 # wall is at the front (-y); the courtyard 0.25 mm round the housing
 status untested
-hole 1 0 0 1.65 1.10
+hole 1 0 0 1.65 1.10 rect
 hole 2 2.54 0 1.65 1.10
 court -1.52 -3.43 4.06 2.79
 silk 0.15 -1.27 -3.18 3.81 -3.18 3.81 2.54 -1.27 2.54 -1.27 -3.18

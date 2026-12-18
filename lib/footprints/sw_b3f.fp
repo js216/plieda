@@ -12,3 +12,6 @@ silk 0.15 -2.2 3.1 2.2 3.1
 silk 0.15 -2.2 -3.1 2.2 -3.1
 # lead: terminals 0.7 by 0.3, the Omron B3F drawing
 lead 0.7 rect 0.3
+# pin1 none: turned half round it is the same switch, pins 1 and 2
+# trading, and no other way round fits its holes
+pin1 none

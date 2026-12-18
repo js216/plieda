@@ -1,7 +1,7 @@
 # pinsocket_1x12 -- A socket of 12 pins in a row, 2.54 mm apart, through hole
 # Pin 1 at the origin, the row going down; its corner marked on the silkscreen.
 status untested
-hole 1 0 0 1.7 1
+hole 1 0 0 1.7 1 rect
 hole 2 0 -2.54 1.7 1
 hole 3 0 -5.08 1.7 1
 hole 4 0 -7.62 1.7 1

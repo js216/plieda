@@ -2,7 +2,7 @@
 # Arduino Nano footprint's rows: pin 1 at the origin, pins 2 to 15 going down.
 # Two of them, 15.24 mm apart, take an Arduino Nano.
 status untested
-hole 1 0 -0 1.7 1
+hole 1 0 -0 1.7 1 rect
 hole 2 0 -2.54 1.7 1
 hole 3 0 -5.08 1.7 1
 hole 4 0 -7.62 1.7 1

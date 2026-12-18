@@ -2,7 +2,7 @@
 # through hole: pin 1 at the origin, the row going right, the body and the
 # room for the mating plug toward the top
 status untested
-hole 1 0 0 2.58 1.778
+hole 1 0 0 2.58 1.778 rect
 hole 2 3.9624 0 2.286 1.778
 court -2.2352 -1.397 6.1976 16.4338
 assembly at 1.9812 7.6454 rot 0

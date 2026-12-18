@@ -2,7 +2,7 @@
 # 5 mm apart, through hole: the +, pin 1, at the origin, marked + on the
 # silkscreen
 status untested
-hole 1 0 0 2 1
+hole 1 0 0 2 1 rect
 hole 2 5 0 2 1
 court circle 2.5 0 5.25
 assembly at 2.5 0 rot 0

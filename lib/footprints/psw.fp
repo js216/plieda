@@ -14,3 +14,5 @@ assembly at 6 -6.275 rot 0
 silk 0.5 -2.20 1.00 -2.20 1.00
 # lead: PC pins 1.0 by 0.4, the NE18 drawing (NE1839EE)
 lead 1.0 rect 0.4
+# pin1 none: its body out past the board edge fixes its way round
+pin1 none

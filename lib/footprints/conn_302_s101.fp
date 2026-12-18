@@ -4,7 +4,7 @@
 # the origin in the middle; the courtyard is the body of the On Shore
 # STEP model, 9.31 by 20.31 mm.
 status untested
-hole 1 -1.27 5.08 1.7 1.0
+hole 1 -1.27 5.08 1.7 1.0 rect
 hole 2 1.27 5.08 1.7 1.0
 hole 3 -1.27 2.54 1.7 1.0
 hole 4 1.27 2.54 1.7 1.0

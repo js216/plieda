@@ -4,7 +4,7 @@
 # least on more than 2 layers (Samtec gives no land; KiCad's 1.27 mm
 # headers use 1.0)
 status untested
-hole 1 -0.635 2.54 1.05 0.65
+hole 1 -0.635 2.54 1.05 0.65 rect
 hole 2 0.635 2.54 1.05 0.65
 hole 3 -0.635 1.27 1.05 0.65
 hole 4 0.635 1.27 1.05 0.65
