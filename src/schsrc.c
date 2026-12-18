@@ -454,7 +454,7 @@ static struct sch_sym *read_sym(struct sch *s, const char *path,
 {
 	FILE *f = fopen(path, "r");
 	struct sch_sym *y = xcalloc(1, sizeof *y);
-	struct sch_unit whole = { NULL, { 0, 0, 0, 0 }, SCH_R };
+	struct sch_unit whole = { NULL, { 0, 0, 0, 0 }, -1 };
 	struct line l = { NULL, NULL, NULL, NULL, 0, 0, 0, 0 };
 	long u = -1;
 	double w = 0.5;

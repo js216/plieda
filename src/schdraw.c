@@ -783,6 +783,40 @@ static int label_value(const struct sch *s, const struct sch_place *pl)
 	return q->value || q->dnp;
 }
 
+// The side of the text of pl when it says none: the side its symbol
+// says, turned with it; with none said, right of a part whose pins run
+// up and down (more of them point so than left or right), above one
+// whose pins run left and right, the other side if it is mirrored, and
+// the other side again if a pin points out of the side so found and
+// none out of its opposite; right, turned with it, of a part whose
+// pins run neither way.
+static int text_side(const struct sch *s, const struct sch_place *pl)
+{
+	const struct sch_sym *y = s->part[pl->part].sym;
+	int n[4] = { 0, 0, 0, 0 };
+	int side = y->unit[pl->unit].side;
+
+	if (side >= 0) {
+		return sch_turn_way(pl, side);
+	}
+	for (size_t p = 0; p < y->npin; p++) {
+		if (sch_on_unit(s, pl, p)) {
+			n[sch_turn_way(pl, y->pin[p].way)]++;
+		}
+	}
+	if (n[SCH_U] + n[SCH_D] == n[SCH_R] + n[SCH_L]) {
+		return sch_turn_way(pl, SCH_R);
+	}
+	side = n[SCH_U] + n[SCH_D] > n[SCH_R] + n[SCH_L] ? SCH_R : SCH_U;
+	if (pl->mirror) {
+		side = (side + 2) % 4;
+	}
+	if (n[side] && !n[(side + 2) % 4]) {
+		side = (side + 2) % 4;
+	}
+	return side;
+}
+
 // The lines of the text of pl into l, at most LABEL_LINES, their number
 // returned: its designator, and its value and the fields shown, a line
 // each.  The designator stands on its side of the body box b, or at its
@@ -794,9 +828,7 @@ static size_t label_lines(const struct sch *s, const struct sch_place *pl,
 	const struct sch_part *q = &s->part[pl->part];
 	size_t n = 0;
 	size_t nd = 0;
-	int side = pl->side >= 0 ?
-			   pl->side :
-			   sch_turn_way(pl, q->sym->unit[pl->unit].side);
+	int side = pl->side >= 0 ? pl->side : text_side(s, pl);
 	double h = 0;
 	double x = 0;
 	double y = 0;

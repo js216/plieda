@@ -152,12 +152,22 @@ A part of units is placed by one statement each unit, of one REF, NAME
 and SYMBOL; the first says its value, footprint, table, hotvias,
 fields, shows, dnp and nobom, and those after it only unit.
 A pin common to all units is drawn on each and is one pin.
-Its designator is drawn on the side of the body the symbol says,
-turned with the part, unless side or ref says otherwise; its value and
-fields under it, a line each, aligned as it is, unless val says where;
-and the pin numbers by the leads, short of the body and 1 point clear
-of every nc mark, standing further in if one is in the way (midway
-between the mark and the body, if the lead is too short for both).
+Its designator, and its value and fields under it, are drawn a line
+each, 7.6 points apart, as one block 2.5 points off the box of its
+body: on the right left aligned and on the left right aligned, the
+block centred on the box up and down; above or below centred on it.
+The block stands on the side side says, else on the side the symbol
+says, turned with the part; of a symbol that says none, right of a
+part whose pins run up and down (more of its pins point so than left
+or right), above one whose pins run left and right, the other side
+(left, below) if it is mirrored, and the other side again if a pin
+points out of the side so found and none out of its opposite; of one
+whose pins run neither way, right, turned with the part.
+ref puts the block elsewhere, and val its value and fields apart.
+The pin numbers are drawn by the leads, short of the body and 1 point
+clear of every nc mark, standing further in if one is in the way
+(midway between the mark and the body, if the lead is too short for
+both).
 The library's symbols, pins as NAME X Y WAY:
 .PP
 .RS

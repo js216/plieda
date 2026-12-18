@@ -42,7 +42,7 @@ struct sch_draw {
 };
 
 // A unit of a symbol: its name (NULL for a symbol of one), the box of
-// its body in grid units and the side of its text.
+// its body in grid units and the side of its text (-1 for none said).
 struct sch_unit {
 	char *name;
 	double box[4];
