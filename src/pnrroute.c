@@ -33,6 +33,7 @@
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
+#define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
@@ -677,15 +678,17 @@ static const struct pnr_hint *hint_of(const struct pnr *p, int kind, size_t a,
 }
 
 // The width of a track into pad item i, w where it may be as wide: of
-// a pad heating a small part of two pins from a plane (pcb(5)), the
-// width of the other pad's net if narrower, but no less than its own
-// net's least neck.  So narrow, the track is a neck: its copper out of
-// the pad no longer than rule neck, and none at w touches the pad.
+// a pad heating a small part of two pins from a plane (pcb(5)), no
+// wider than the widest track joining the other pad, else than its own
+// net's least neck, which no track of the other is narrower than.  So
+// narrow, the track is a neck: its copper out of the pad no longer
+// than rule neck, and none at w touches the pad.
 static double heat_width(const struct pnr *p, size_t i, double w)
 {
 	const struct pcb *b = &p->b;
 	const struct pcb_item *x = NULL;
-	int o = 0;
+	const struct pcb_item *y = NULL;
+	double most = 0;
 
 	if (i >= p->nit || p->it[i].kind != PCB_PAD) {
 		return w;
@@ -694,8 +697,17 @@ static double heat_width(const struct pnr *p, size_t i, double w)
 	if (!pcb_heat_pad(b, x->part, x->pad)) {
 		return w;
 	}
-	o = pcb_net_of(b, x->part, 1 - x->pad);
-	return fmax(fmin(w, b->net[o].width), b->net[x->net].neckmin);
+	y = &p->it[p->cu.padbase[x->part] + 1 - x->pad];
+	for (size_t k = 0; k < p->nit; k++) {
+		const struct pcb_item *t = &p->it[k];
+		double at[2];
+
+		if (t->kind == PCB_SEG && t->net == y->net &&
+		    pcb_same_layer(t, y) && pcb_gap(t, y, at) <= PCB_TOUCH) {
+			most = fmax(most, 2 * t->r);
+		}
+	}
+	return fmin(w, most > 0 ? most : b->net[x->net].neckmin);
 }
 
 static void add_conn(const struct pnr *p, struct pnr_conn **cs, size_t *n,
@@ -1138,6 +1150,7 @@ struct lat {
 		size_t item;
 		int layer, dir;
 		long fix, e;
+		double hw; // Into a pad heating a small part, a neck this wide.
 	} *ray;
 	size_t nray;
 	size_t target; // The root of the target piece, or the target pad.
@@ -1437,6 +1450,7 @@ static void goals(struct lat *a)
 						continue;
 					}
 					r.item = i;
+					r.hw = heat_width(p, i, a->w);
 					r.layer = (int)m;
 					r.dir = d;
 					if (d == 0 || d == 4) {
@@ -1982,9 +1996,9 @@ static int way_shape_ok(const struct way *w)
 }
 
 // Whether no run of way w wider than hw touches pad item i on its
-// layer: a neck of width hw into a pad heating a small part of two pins
-// meets the way's wider copper only out of that pad.
-static int heat_clear(const struct lat *a, const struct way *w, size_t i,
+// layer: a neck of width hw into the pad meets the way's wider copper
+// only out of that pad.
+static int wide_clear(const struct lat *a, const struct way *w, size_t i,
 		      double hw)
 {
 	const struct pcb_item *x = &a->p->it[i];
@@ -2005,6 +2019,69 @@ static int heat_clear(const struct lat *a, const struct way *w, size_t i,
 		    pcb_same_layer(&s, x) && pcb_gap(&s, x, at) <= PCB_TOUCH) {
 			return 0;
 		}
+	}
+	return 1;
+}
+
+// The length of runs i + 1 to j of way w out of the copper of pad item
+// x, by steps of at most NECK_STEP, as pcbcheck measures a neck.
+static double out_of_pad(const struct pcb_item *x, const struct way *w,
+			 size_t i, size_t j)
+{
+	double len = 0;
+
+	for (size_t k = i + 1; k <= j; k++) {
+		const double *q = &w->xy[(2 * k) - 2];
+		double l = hypot(q[2] - q[0], q[3] - q[1]);
+		size_t m = (size_t)(l / NECK_STEP) + 1;
+
+		for (size_t e = 0; e < m; e++) {
+			double u = ((double)e + 0.5) / (double)m;
+
+			if (pcb_disk_gap(x, q[0] + (u * (q[2] - q[0])),
+					 q[1] + (u * (q[3] - q[1])),
+					 0) > PCB_TOUCH) {
+				len += l / (double)m;
+			}
+		}
+	}
+	return len;
+}
+
+// Whether each track way w lays narrower than its net's width is a
+// neck (pcb(5), Widths): it starts in pad item src or ends in pad item
+// dst (SIZE_MAX for none), its copper out of that pad no longer than
+// rule neck.  Necks out of both ends that meet are one track.
+static int necks_ok(const struct lat *a, const struct way *w, size_t src,
+		    size_t dst)
+{
+	const struct pcb *b = &a->p->b;
+	double least = b->net[a->net].minwidth;
+	size_t i = 0;
+
+	while (i + 1 < w->n) {
+		size_t j = i;
+
+		if (w->layer[i] != w->layer[i + 1]) {
+			i++;
+			continue;
+		}
+		while (j + 1 < w->n && w->layer[j + 1] == w->layer[i] &&
+		       (j == i || w->wd[j + 1] == w->wd[i + 1])) {
+			j++;
+		}
+		if (w->wd[i + 1] < least - 1e-9) {
+			int ok = (i == 0 &&
+				  out_of_pad(&a->p->it[src], w, i, j) <=
+					  b->neck + NECK_STEP) ||
+				 (j + 1 == w->n && dst != SIZE_MAX &&
+				  out_of_pad(&a->p->it[dst], w, i, j) <=
+					  b->neck + NECK_STEP);
+			if (!ok) {
+				return 0;
+			}
+		}
+		i = j;
 	}
 	return 1;
 }
@@ -2286,15 +2363,15 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	int along_x = 0;
 	double run = 0;
 
-	double hs = heat_width(a->p, src, a->w);
-
 	trace(a, st, w);
 	if (w->n < 2 || (r != SIZE_MAX && !ray_end(a, r, wd, w))) {
 		return 0;
 	}
-	if ((hs < a->w - 1e-9 && !heat_clear(a, w, src, hs)) ||
+	// A neck out of either pad, and the way's wider copper off it.
+	if ((w->wd[1] < a->w - 1e-9 && !wide_clear(a, w, src, w->wd[1])) ||
 	    (r != SIZE_MAX && wd < a->w - 1e-9 &&
-	     !heat_clear(a, w, a->ray[r].item, wd))) {
+	     !wide_clear(a, w, a->ray[r].item, wd)) ||
+	    !necks_ok(a, w, src, r != SIZE_MAX ? a->ray[r].item : SIZE_MAX)) {
 		return 0;
 	}
 	along_x = w->xy[1] == w->xy[3];
@@ -2569,9 +2646,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			int ok = 0;
 			// Into a pad heating a small part from a plane, a
 			// neck this wide.
-			double hw = r < a->nray ? heat_width(p, a->ray[r].item,
-							     a->w) :
-						  a->w;
+			double hw = r < a->nray ? a->ray[r].hw : a->w;
 			int heat = hw < a->w - 1e-9;
 
 			for (int t = heat; r < a->nray && t < NECKS && !ok;
@@ -3254,8 +3329,11 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	struct query qy = { NULL, 0, NULL, 0, 0 };
 	int ok = 0;
 
+	// Not into a pad heating a small part, whose way is a neck (try_join).
 	if ((x->layer >= 0 && y->layer >= 0 && x->layer != y->layer) ||
-	    hypot(dx, dy) > c->most) {
+	    hypot(dx, dy) > c->most ||
+	    heat_width(p, c->from, c->width) < c->width - 1e-9 ||
+	    heat_width(p, c->to, c->width) < c->width - 1e-9) {
 		return 0;
 	}
 	for (int k = 0; k < 5 && !ok; k++) {
