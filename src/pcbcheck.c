@@ -1974,10 +1974,15 @@ static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 	}
 	(void)item_name(ck, at, nm);
 	if (k == PCB_EXIT_AXIS) {
+		static const char *const ways[] = { "", "0 or 180", "90 or 270",
+						    "0, 90, 180 or 270" };
+		struct pcb_spot s = pcb_spot_of(&ck->cu, at);
+
 		(void)snprintf(msg, sizeof msg,
 			       "a track of %s leaves %s at %.1f degrees, off "
-			       "its axis",
-			       ck->b.net[t->net].name, nm, degrees(d[0], d[1]));
+			       "its axis (%s degrees)",
+			       ck->b.net[t->net].name, nm, degrees(d[0], d[1]),
+			       ways[pcb_exit_axes(&s, t->w, p)]);
 	} else {
 		(void)snprintf(
 			msg, sizeof msg,
