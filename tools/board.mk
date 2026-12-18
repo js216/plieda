@@ -51,15 +51,10 @@ FIELDS = $(filter-out Title Rev Date Drawn View File,$(shell sed -n \
 	's/^field \([^ ]*\) .*/\1/p' $(SCH) | sort -u))
 
 # The fab set: its files' prefix (REV is the board's revision there),
-# the sheet and pages of the board's drawing, and what goes in it.
+# the sheet of the board's drawing, and what goes in it.
 F ?= $(NAME)
 PCBSHEET ?= $(firstword $(wildcard sheets/pcb_a.sheet \
 	$(addsuffix /sheets/pcb_a.sheet,$(LIBS) $(PLIEDA)/lib)))
-PCBPAGES ?= edge.vec drill.vec \
-	top.vec:Layer=F.Cu bottom.vec:Layer=B.Cu \
-	topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
-	topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
-	fab.vec:Layer=Fab
 FAB_CPL ?= yes
 # The libraries and fields of the board's sheet, $(1) its revision.
 SHEETOPTS = $(foreach d,$(CURDIR) $(abspath $(LIBS)) $(PLIEDA)/lib,-L $(d)) \
@@ -208,6 +203,10 @@ out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
 	$(MAKE) --no-print-directory fabset REV=$$rev
 	touch $@
 
+# The board's drawing has the same pages for every board: the board as
+# made from the top and from the bottom, the copper from the top
+# through each inner layer there is to the bottom, the silkscreens,
+# masks and pastes, the outline, the holes, the fabrication drawing.
 fabset:
 	rm -rf out/fab
 	mkdir -p out/fab/gerber
@@ -220,7 +219,14 @@ fabset:
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
-	    $(call SHEETOPTS,$(REV)) $(PCBPAGES) > ../pcb.ps
+	    $(call SHEETOPTS,$(REV)) real:top real:bottom top.vec:Layer=F.Cu \
+	    $$(n=1; while [ -f in$$n.vec ]; do \
+	    echo in$$n.vec:Layer=In$$n.Cu; n=$$((n + 1)); done) \
+	    bottom.vec:Layer=B.Cu \
+	    topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
+	    topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
+	    toppaste.vec:Layer=F.Paste bottompaste.vec:Layer=B.Paste \
+	    edge.vec drill.vec fab.vec:Layer=Fab > ../pcb.ps
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
 	cd out/fab/gerber && touch -d "$(DATE)" * && \
 	    zip -q -X ../$(F)-gerber.zip *

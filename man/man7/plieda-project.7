@@ -219,11 +219,19 @@ is not
 .IB F -sch.pdf
 (the schematic) and
 .IB F -pcb.pdf
-(the pages
-.B PCBPAGES
-of
-.I out/vec/
-on
+(of the files of
+.IR out/vec/ ,
+by
+.IR vecps (1)
+.BR \-b ,
+the same pages for every board: the board as made from the top and
+from the bottom
+.RB ( real:top
+.BR real:bottom ),
+the copper from the top through each inner layer the board has to the
+bottom, the silkscreens, the masks and the pastes, top before bottom,
+then the fabrication drawing, each naming its KiCad layer, an inner
+layer's the nets of its zones beside the board; on
 .BR PCBSHEET ,
 its title block filled with
 .BR TITLE ,
@@ -331,17 +339,6 @@ it may name
 of the board, else of the first of
 .B LIBS
 that has it, else PliEDA's.
-.TP
-.B PCBPAGES
-the pages of the board's drawing, as
-.IR vecps (1)
-.B \-b
-takes them: edge.vec drill.vec, then top and bottom copper,
-silkscreen and mask, then fab.vec, the fabrication drawing, each page
-naming its KiCad layer.
-A board that sets
-.B PCBPAGES
-has the fabrication drawing's page only if it lists fab.vec.
 .TP
 .B FAB_CPL
 .BR yes .
