@@ -423,9 +423,26 @@ static void v_source(void *ctx, const char *file, int line)
 	}
 }
 
-static const struct pcb_plot vec = { v_begin, v_end,   v_part,	v_net,
-				     v_dark,  v_flash, v_line,	v_region,
-				     v_pin,   v_text,  v_source };
+// What is drawn at a sheet's size, its capitals h high, a block for
+// its paper or about the point at of the board: its bracket opened, or
+// with h 0 closed.
+static void v_paper(void *ctx, double h, const double *at)
+{
+	struct vec_out *v = ctx;
+
+	if (h > 0 && at) {
+		(void)fprintf(v->out, "paper %.4f %.4f %.4f\n", h, at[0],
+			      at[1]);
+	} else if (h > 0) {
+		(void)fprintf(v->out, "paper %.4f\n", h);
+	} else {
+		(void)fprintf(v->out, "paper\n");
+	}
+}
+
+static const struct pcb_plot vec = { v_begin, v_end,   v_part,	 v_net,
+				     v_dark,  v_flash, v_line,	 v_region,
+				     v_pin,   v_text,  v_source, v_paper };
 
 // The holes: the vias', the parts' plated holes and their unplated
 // holes, as disks.

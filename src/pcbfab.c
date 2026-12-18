@@ -20,8 +20,7 @@
 #define UNITS_NOTE "All dimensions are in millimeters (mm)."
 #define UNIT_LETTERS 3 // A unit after a number has no more letters.
 enum {
-	NAME_LEN = 300, // Room for the name of a file.
-	NOTE_WIDTH = 72 // The last column of a note.
+	NAME_LEN = 300 // Room for the name of a file.
 };
 
 // The lines under way.
@@ -136,10 +135,10 @@ static void put(struct lines *ls, const char *fmt, ...)
 
 // The lines of note number num of key (NULL for none), its text t,
 // into ls: the number right-aligned in wide columns, a period, the key
-// and a colon and its text, wrapped, each line it goes on starting
-// under the key.
-static void note_line(struct lines *ls, int wide, size_t num, const char *key,
-		      const char *t)
+// and a colon and its text, wrapped at column cols, each line it goes
+// on starting under the key.
+static void note_line(struct lines *ls, int wide, size_t cols, size_t num,
+		      const char *key, const char *t)
 {
 	char *s = NULL;
 	int indent = wide + 2;
@@ -151,7 +150,7 @@ static void note_line(struct lines *ls, int wide, size_t num, const char *key,
 	while (*t) {
 		size_t n = strcspn(t, " ");
 
-		if (strlen(s) + 1 + n > NOTE_WIDTH) {
+		if (strlen(s) + 1 + n > cols) {
 			PUSH(ls->s, ls->n, ls->cap, s);
 			s = NULL;
 			add(&s, NULL, "%*s", indent, "");
@@ -367,7 +366,8 @@ static void capitals(char *s)
 	}
 }
 
-char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
+char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
+		      size_t **note, size_t *nnote)
 {
 	struct lines ls = { NULL, 0, 0 };
 	char *s[FAB_KEYS] = { NULL };
@@ -394,10 +394,14 @@ char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row)
 	for (size_t m = notes; m >= 10; m /= 10) {
 		wide++;
 	}
-	note_line(&ls, wide, ++num, NULL, UNITS_NOTE);
+	*note = pcb_alloc(notes * sizeof **note);
+	*nnote = 0;
+	(*note)[(*nnote)++] = ls.n;
+	note_line(&ls, wide, cols, ++num, NULL, UNITS_NOTE);
 	for (size_t k = 0; k < FAB_KEYS; k++) {
 		if (s[k]) {
-			note_line(&ls, wide, ++num,
+			(*note)[(*nnote)++] = ls.n;
+			note_line(&ls, wide, cols, ++num,
 				  k == FAB_IMPEDANCE ? "Impedance control" :
 						       pcb_fab_key[k],
 				  s[k]);

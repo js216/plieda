@@ -53,6 +53,9 @@ note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
 untested TEXT           what of the page is untested, for the viewers
+paper H                 a block for paper begins, its capitals H high
+paper H X Y             what is drawn at a sheet's size about X Y begins
+paper                   and either ends
 fault X Y TEXT          a fault of the drawing at X Y, or - - for none
 warning X Y TEXT        a warning of the drawing at X Y
 # TEXT                  a comment
@@ -120,6 +123,13 @@ told (its text, to the end of the line, as on stderr), at its place on
 the page; a page with one is not a good drawing.
 A warning record is a warning the writer told alike, at its place: a
 flaw of the look of the page, which the drawing may have.
+A paper bracket holds a block of a drawing beside the board (a note
+of a fabrication drawing, its drill table) that a sheet's page lays
+on its paper, not with the board, its capitals H high in the file;
+without a sheet it is where the file has it.
+With X Y, what it holds (a dimension's value, its arrowheads) is drawn
+with the board but scaled about the point X Y of the board so that its
+capitals, H high in the file, have the sheet's size.
 A note gives the middle of its 10-unit box, its group path (- for
 none) and text, and a layout note alike; about names the parts its
 group's notes speak of.

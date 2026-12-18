@@ -400,7 +400,7 @@ static void npth_drill(const struct gerber_out *g)
 
 static const struct pcb_plot gerber = { g_begin,  g_end,   g_part, g_net,
 					polarity, g_flash, g_line, g_region,
-					NULL,	  NULL,	   NULL };
+					NULL,	  NULL,	   NULL,   NULL };
 
 int main(int argc, char **argv)
 {

@@ -942,6 +942,15 @@ static void fab_text(const struct plotter *pl, const char *t, double x,
 	free(seg);
 }
 
+// What follows is drawn at a sheet's size about the point at of the
+// board, if the writer marks it; at NULL: no more.
+static void sized(const struct plotter *pl, const double *at)
+{
+	if (pl->p->paper) {
+		pl->p->paper(pl->ctx, at ? FAB_H : 0, at);
+	}
+}
+
 // Draws the dimension of the side of the board from (x0, y0) to (x1,
 // y1), a level or upright line: its extension lines out along the unit
 // vector (nx, ny), its dimension line FAB_DIM out with an arrowhead at
@@ -962,6 +971,7 @@ static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 	double ex = x1 + (d * nx);
 	double ey = y1 + (d * ny);
 	double dim[4] = { ax, ay, ex, ey };
+	const double mid[2] = { (ax + ex) / 2, (ay + ey) / 2 };
 	char v[FN_LEN];
 	double half = stroke_width(plot_mm_text(len, v, sizeof v), FAB_H) / 2;
 
@@ -983,11 +993,15 @@ static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 				   ty };
 
 		pl->p->line(pl->ctx, FAB_SYM_W, xy, 2);
+		sized(pl, head);
 		pl->p->region(pl->ctx, head, 4);
+		sized(pl, NULL);
 	}
 	pl->p->line(pl->ctx, FAB_SYM_W, dim, 2);
-	fab_text(pl, v, ((ax + ex) / 2) - (half * ux) - (g * uy),
-		 ((ay + ey) / 2) - (half * uy) + (g * ux), ux, uy);
+	sized(pl, mid);
+	fab_text(pl, v, mid[0] - (half * ux) - (g * uy),
+		 mid[1] - (half * uy) + (g * ux), ux, uy);
+	sized(pl, NULL);
 }
 
 // The mask of the symbol of row k of the drill table: first each
@@ -1090,7 +1104,13 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 	struct plotter pl = { b, p, ctx, NULL };
 	size_t n = 0;
 	size_t row = 0;
-	char **line = plot_fab_lines(b, &n, &row);
+	size_t *note = NULL;
+	size_t nnote = 0;
+	size_t next = 0; // The next note to begin.
+	int open = 0; // A block for paper is open.
+	char **line =
+		plot_fab_lines(b, p->paper ? PLOT_PAPER_COLS : PLOT_NOTE_COLS,
+			       &n, &row, &note, &nnote);
 	struct plot_hole *h = NULL;
 	size_t nh = 0;
 	size_t nrow = 0;
@@ -1111,7 +1131,17 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 			b->board[3] - FAB_H - ((double)i * FAB_PITCH * FAB_H);
 		char *s = line[i];
 		size_t at = 0;
+		int begins = i + 1 == row || (next < nnote && note[next] == i);
 
+		next += next < nnote && note[next] == i;
+		if (p->paper && open && (begins || i + 2 == row)) {
+			p->paper(ctx, 0, NULL);
+			open = 0;
+		}
+		if (p->paper && begins) {
+			p->paper(ctx, FAB_H, NULL);
+			open = 1;
+		}
 		if (i >= row && i - row < nrow) {
 			fab_symbol(&pl, i - row,
 				   x0 + (adv * (PLOT_SYM_COLS - 2) / 2),
@@ -1139,7 +1169,11 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 			at += len;
 		}
 	}
+	if (open) {
+		p->paper(ctx, 0, NULL);
+	}
 	plot_free_lines(line, n);
+	free(note);
 	free(h);
 	free(r);
 	p->end(ctx);

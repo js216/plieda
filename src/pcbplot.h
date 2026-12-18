@@ -36,7 +36,12 @@ struct plot_pin {
 // designator as a text, box the box of its strokes, for a writer that
 // writes texts (NULL for none: the strokes are lines); and the
 // statement of the source what follows draws, by its file and line
-// (file NULL: no more), for a writer that names them (NULL for none).
+// (file NULL: no more), for a writer that names them (NULL for none);
+// and that what follows, up to a call of h 0, is of capitals h high
+// and drawn at a sheet's size rather than the board's: with at NULL a
+// block of text laid on its paper, else drawn with the board, scaled
+// about the point at of the board; for a writer that marks them (NULL
+// for none).
 struct pcb_plot {
 	void (*begin)(void *ctx, struct plot_file f);
 	void (*end)(void *ctx);
@@ -49,6 +54,7 @@ struct pcb_plot {
 	void (*pin)(void *ctx, struct plot_pin p);
 	void (*text)(void *ctx, const struct pcb_text *t, const double box[4]);
 	void (*source)(void *ctx, const char *file, int line);
+	void (*paper)(void *ctx, double h, const double *at);
 };
 
 // Draws each copper layer (its pours as filled, pcb_pours, each piece
@@ -62,6 +68,8 @@ void pcb_plot(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
 // The columns of the drill table's symbol column, before its size.
 #define PLOT_SYM_COLS 5
+#define PLOT_NOTE_COLS 72 // The last column of a fabrication note,
+#define PLOT_PAPER_COLS 32 // and of one for a sheet's paper.
 
 // The name of a file of a board: ours, of the extension ext, or with a
 // name (pcbgerber -n) KiCad's, NAME-KIND.ext, or KIND.ext if name is
@@ -94,23 +102,29 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 // first that all dimensions are in millimeters, then one of each key
 // of the fab statement (pcb(5)) that has a text, its number,
 // a period, the key (Impedance as Impedance control), a colon and the
-// text, wrapped at column 72 under the key; then a blank line and the
+// text, wrapped at column cols under the key; then a blank line and the
 // drill table: a heading, and the rows of plot_drills, each from column
 // PLOT_SYM_COLS (the columns before it left for its symbol), its size,
 // plating (VIA, PTH or NPTH) and count, each column as wide as its
 // widest entry, two blanks between; in capitals but each
 // word of a fab statement's text of at most three letters that
 // follows a number (a unit), after a blank or at once.  *n their
-// number, *row the line of the first row; plot_free_lines frees them.
-char **plot_fab_lines(const struct pcb *b, size_t *n, size_t *row);
+// number, *row the line of the first row, *note the first line of
+// each note (*nnote of them, the caller frees it); plot_free_lines
+// frees the lines.
+char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
+		      size_t **note, size_t *nnote);
 void plot_free_lines(char **s, size_t n);
 // Draws the fabrication drawing of b (the file fab, FabricationDrawing):
 // the outline as pcb_plot draws it, at each hole the symbol of its row
 // of the drill table, and right of the outline the lines of
-// plot_fab_lines in the stroke font, each run of text between two
+// plot_fab_lines (wrapped at PLOT_NOTE_COLS, PLOT_PAPER_COLS for a
+// writer that marks blocks for paper) in the stroke font, each run of text between two
 // blanks or more at its column, and each row's symbol before it, by
 // the primitives of p with ctx; the texts as texts if p writes them,
-// else as their strokes, the symbols as strokes.
+// else as their strokes, the symbols as strokes; each note, and the
+// drill table, a block for paper (p->paper), and each dimension's
+// value and arrowheads drawn at a sheet's size about a point of it.
 void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx);
 
 #endif

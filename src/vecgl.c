@@ -741,11 +741,11 @@ static void keep(struct vg *vg, struct vg_file *f)
 static void unknown(struct vg *vg, const char *line)
 {
 	static const char *const word[] = {
-		"layer",  "dark",    "clear",	"gray",	  "ink",   "disk",
-		"line",	  "poly",    "text",	"page",	  "name",  "zone",
-		"end",	  "part",    "field",	"net",	  "pin",   "flag",
-		"wire",	  "path",    "note",	"layout", "about", "fault",
-		"source", "warning", "untested"
+		"layer",  "dark",    "clear",	 "gray",   "ink",   "disk",
+		"line",	  "poly",    "text",	 "page",   "name",  "zone",
+		"end",	  "part",    "field",	 "net",	   "pin",   "flag",
+		"wire",	  "path",    "note",	 "layout", "about", "fault",
+		"source", "warning", "untested", "paper"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;
