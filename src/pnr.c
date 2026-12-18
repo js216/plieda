@@ -575,10 +575,24 @@ static void free_lines(char **l, size_t n)
 	free((void *)l);
 }
 
+// Whether net n has a pad of a part not placed.
+static int net_open(const struct pnr *p, int n)
+{
+	const struct pcb_net *t = &p->b.net[n];
+
+	for (size_t j = 0; j < t->nend; j++) {
+		if (!p->b.part[t->end[j].part].placed) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether fault line of file is the run's to answer for: with -g, not
 // a part not placed outside the groups, nor a net in pieces or a
 // decoupling capacitor too far whose pad named first is of a net with
-// no pin in them; else every fault.
+// no pin in them, nor a net in pieces with a pad of a part not placed;
+// else every fault.
 static int is_ours(const struct pnr *p, const char *line, const char *file)
 {
 	int unplaced = !strncmp(line, "unplaced ", 9);
@@ -611,7 +625,8 @@ static int is_ours(const struct pnr *p, const char *line, const char *file)
 		struct pnr_pin k;
 
 		ours = !pin_named(&p->b, name, &k) || k.net < 0 ||
-		       p->netin[k.net];
+		       (p->netin[k.net] && (strncmp(line, "pieces ", 7) != 0 ||
+					    !net_open(p, k.net)));
 	}
 	free(name);
 	return ours;

@@ -218,7 +218,12 @@ too, after the source's own, and passes the same to
 .TP
 .BI \-g " group"
 places only the parts to place in the groups so given, and joins only
-the nets with a pin of a part in them (all of their pieces); a part is
+the nets with a pin of a part in them (all of their pieces); but of
+such a net with a pad of a part not placed, it makes only the
+connections its hints name, joins its decoupling capacitors
+.RI ( pcb (5))
+to their pins and its pieces to a plane of the net, and leaves the
+rest in pieces till that part is placed; a part is
 in group G, a dotted prefix of names as
 .IR sch (5)
 groups them, if its name is G or begins with G and a dot; so a part's
@@ -227,7 +232,8 @@ A group naming no part of the netlist is a fault.
 Faults of the result that lie outside the groups are not the run's:
 a part not placed (unplaced) outside them, and a net in pieces
 (pieces) or a decoupling capacitor too far (decap) where the pad the
-fault names first is of a net with no pin in them.
+fault names first is of a net with no pin in them, and a net in pieces
+with a pad of a part not placed.
 Placement in the groups is the same whatever lies outside them.
 .SH EXAMPLES
 .nf
