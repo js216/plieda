@@ -1836,22 +1836,25 @@ static int route(struct pnr *p)
 #define REF_GRID 0.25 // The spots tried for a designator, this far apart, mm.
 #define REF_REACH 10.0 // How far from its courtyard, at most, mm.
 
-// Whether part q gets a ref line of pnr: placed, in the groups, and
-// with no ref line of its own.
+// Whether part q gets a ref line of pnr: placed, with no ref line of
+// its own, and in the groups or with its designator in a silk fault of
+// the check before (refmend).
 static int gets_ref(const struct pnr *p, size_t q)
 {
 	const struct pcb_part *pt = &p->b.part[q];
 
 	return pt->placed && pt->fp && !pt->refline &&
-	       (!p->partin || p->partin[q]);
+	       (!p->partin || p->partin[q] || (p->refmend && p->refmend[q]));
 }
 
-// Whether fault line of pcbcheck is of the designator of a part that
-// gets a ref line, and so mended by it.
-static int ref_fault(const struct pnr *p, const char *line)
+// Whether fault line of pcbcheck is of the designator of a placed part
+// with no ref line, and so mended by the ref line it gets; marks each
+// such part in refmend.
+static int ref_fault(struct pnr *p, const char *line)
 {
 	static const char of[] = "the designator of ";
 	const char *s = line;
+	int any = 0;
 
 	if (strncmp(line, "silk ", 5) != 0) {
 		return 0;
@@ -1868,11 +1871,17 @@ static int ref_fault(const struct pnr *p, const char *line)
 		name[n] = 0;
 		q = part_named(&p->b, name);
 		free(name);
-		if (q >= 0 && gets_ref(p, (size_t)q)) {
-			return 1;
+		if (q >= 0 && p->b.part[q].placed && p->b.part[q].fp &&
+		    !p->b.part[q].refline) {
+			if (!p->refmend) {
+				p->refmend = pcb_alloc(p->b.npart + 1);
+				memset(p->refmend, 0, p->b.npart + 1);
+			}
+			p->refmend[q] = 1;
+			any = 1;
 		}
 	}
-	return 0;
+	return any;
 }
 
 // The gap between boxes a and c, 0 where they meet.

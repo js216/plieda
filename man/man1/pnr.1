@@ -69,15 +69,15 @@ hint, as
 .IR pnrhint (5)
 says).
 .PP
-Each placed part (with
+Each placed part with no ref statement gets one (with
 .BR \-g ,
-of the groups, a part placed by hand too) with no ref statement gets
-one: its designator by rule where that is clear, else at the nearest
+each of the groups, a part placed by hand too, and each out of them
+whose designator a silk fault of the check before names): its designator by rule where that is clear, else at the nearest
 spot clear of the other ink of its side, of mask openings by rule
 silkgap and unplated holes, and of the edge; off the courtyards where
 one is, level before turned 90.
 A part's own ref statement, and the designator by rule or as given of
-a part out of the groups, is kept.
+any other part out of the groups, is kept.
 .PP
 Coordinates are written to 0.000001 mm, and what is written is what is
 judged.
@@ -299,7 +299,7 @@ net in pieces or a decoupling capacitor too far by copper from its pin,
 by the kind
 .IR pcbcheck (1)
 gives each fault (unplaced, pieces, decap), or than a fault of the
-silkscreen (silk) naming the designator of a part that gets a ref
+silkscreen (silk) naming the designator of a placed part with no ref
 statement, is not worked on, and nothing is written.
 .PP
 On any fault, or a connection or part not made,
