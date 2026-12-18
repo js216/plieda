@@ -49,14 +49,14 @@
 // 0", 90, 180 or 270 turns it so far from as read), the names of the
 // copper upright still.  The
 // keys t and b show or hide the top and bottom copper, 1 to 9 the inner
-// layers, y the courtyards, s and k the top and bottom silkscreen, m the
+// layers, y the courtyards, s and k the top and bottom silkscreen, h the
 // solder mask, p the
 // paste, e the edge, d the holes, f the fabrication drawing (hidden at
 // first, and of the box Space fits only while shown);
 // a shows all and A hides all; 0 shows the layer on top alone, the
 // edge and the holes aside and kept as they were, and again the layers
 // as they were before it, whatever was shown or hidden between; a layer
-// key with Shift (T, B, S, K, M,
+// key with Shift (T, B, S, K, H,
 // P, Y, E, D, and ! to ( for 1 to 9) moves that layer on top of the others,
 // shown, the others keeping their order; z draws the zones filled or as
 // outlines (outlines at first), each zone polygon edged either way by
@@ -134,7 +134,7 @@ static const char *const help[] = {
 	"! ... (         the same for inner layer 1 to 9",
 	"s k             top, bottom silkscreen on and off",
 	"y e d           courtyards, edge, holes on and off",
-	"m p             solder mask, paste on and off",
+	"h p             solder mask, paste on and off",
 	"f               fabrication drawing on and off (at first off)",
 	"z               zones filled or outlined (at first outlined; realistic filled)",
 	"a A             all layers on, all off",
@@ -417,8 +417,8 @@ static void style(FILE *in, struct layer *l)
 		{ "B.Courtyard", 'y', 38, 233, 255, 1 },
 		{ "F.Silkscreen", 's', 242, 237, 161, 1 },
 		{ "B.Silkscreen", 'k', 232, 178, 167, 1 },
-		{ "F.Mask", 'm', 216, 100, 255, 0.4 },
-		{ "B.Mask", 'm', 2, 255, 238, 0.4 },
+		{ "F.Mask", 'h', 216, 100, 255, 0.4 },
+		{ "B.Mask", 'h', 2, 255, 238, 0.4 },
 		{ "F.Paste", 'p', 180, 160, 154, 0.9 },
 		{ "B.Paste", 'p', 0, 194, 194, 0.9 },
 		{ "F.Cu", 't', 200, 52, 52, 1 },
@@ -1447,7 +1447,7 @@ static void open_ink(struct vg *vg, const struct vg_run *r)
 // the edge, the holes.
 static int physical(const struct layer *l)
 {
-	return l->names || (l->key && strchr("mskde", l->key));
+	return l->names || (l->key && strchr("hskde", l->key));
 }
 
 // The board into the stencil: inside its outline shown (by parity: a
@@ -1495,7 +1495,7 @@ static int real_stencil(struct pcbv *pv, int seen)
 	}
 	glStencilMask(REAL_OPEN);
 	for (size_t i = 0; i < pv->nls; i++) {
-		if (pv->ls[i].key == 'm' && pv->ls[i].side == seen) {
+		if (pv->ls[i].key == 'h' && pv->ls[i].side == seen) {
 			mask = 1;
 			on |= pv->ls[i].shown;
 			vg_draw(&pv->vg, &pv->ls[i].f, any_run, open_ink);
@@ -1633,7 +1633,7 @@ static void real_selected(struct pcbv *pv)
 	for (size_t i = 0; i < pv->nls; i++) {
 		int k = pv->ls[i].key;
 
-		if (k && k != 'e' && k != 'd' && k != 'm' && k != 'p') {
+		if (k && k != 'e' && k != 'd' && k != 'h' && k != 'p') {
 			vg_draw(&pv->vg, &pv->ls[i].f, lit_run, lit_ink);
 		}
 	}
@@ -2179,7 +2179,7 @@ static int bar_keys(struct pcbv *pv, int keys[BAR_MAX],
 {
 	int n = 0;
 
-	for (const char *o = "t123456789bskmpyedf"; *o; o++) {
+	for (const char *o = "t123456789bskhpyedf"; *o; o++) {
 		long best = -1;
 
 		for (size_t i = 0; i < pv->nls; i++) {
@@ -2257,7 +2257,7 @@ static void overlay(struct vg *vg)
 		"b bottom copper (B.Cu)",
 		"s top silkscreen",
 		"k bottom silkscreen",
-		"m solder mask",
+		"h solder mask",
 		"p solder paste",
 		"y courtyards",
 		"e board edge",
@@ -2987,8 +2987,8 @@ static int layer_key(struct vg *vg, KeySym k)
 {
 	struct pcbv *pv = vg->user;
 
-	static const char shifted[] = "TBSKMPYED!@#$%^&*(";
-	static const char plain[] = "tbskmpyed123456789";
+	static const char shifted[] = "TBSKHPYED!@#$%^&*(";
+	static const char plain[] = "tbskhpyed123456789";
 	const char *at = k < ASCII_END && k ? strchr(shifted, (int)k) : NULL;
 	int any = k == 'z' || k == 'a' || k == 'A';
 
@@ -3074,7 +3074,7 @@ static int command(struct vg *vg, const char *s)
 	} t[] = {
 		{ "layer top", "t" },	     { "layer bottom", "b" },
 		{ "layer silk", "sk" },	     { "layer topsilk", "s" },
-		{ "layer bottomsilk", "k" }, { "layer mask", "m" },
+		{ "layer bottomsilk", "k" }, { "layer mask", "h" },
 		{ "layer paste", "p" },	     { "layer edge", "e" },
 		{ "layer drill", "d" },	     { "layer fab", "f" },
 		{ "courtyard", "y" },	     { "bar", "l" },
