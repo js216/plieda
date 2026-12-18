@@ -407,6 +407,11 @@ struct vg {
 	// (want), opened once the selection is said; the note under the
 	// pointer (-1 none), and the pointer (-1 out of the window).
 	char note_path[VG_SHOT_LEN];
+	// The file of the state of the view ("" none), the text last
+	// written to it, and whether a write of it failed (said once).
+	char view_path[VG_SHOT_LEN];
+	char *view_kept;
+	int view_warned;
 	int note_warned;
 	struct vg_note *notes;
 	size_t nnotes;
@@ -547,6 +552,13 @@ int vg_box_in(const double o[4], const double b[4], int cross);
 // first fields, "KEY TEXT" lines, any file gives (NULL for none).
 void vg_about(const struct vg *vg, int part, const char **ref,
 	      const char **fields);
+// Sets the path of the file of the view: the notes' file's, its .notes
+// (if it has it) made .view; "" with no notes.
+void vg_view_path(struct vg *vg);
+// Writes t, taken, to the file of the view if it is not what was last
+// written there: whole to a file beside it, then renamed to it.  A
+// write that fails is said once.
+void vg_view_write(struct vg *vg, char *t);
 // Whether the files read say something of the part is untested (a
 // field untested).
 int vg_untested(const struct vg *vg, int part);

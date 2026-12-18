@@ -5562,3 +5562,62 @@ void vg_loop(struct vg *vg, const double box[4])
 		have = have == sizeof buf - 1 ? 0 : have; // Too long a line.
 	}
 }
+
+void vg_view_path(struct vg *vg)
+{
+	const char *n = vg->note_path;
+	size_t len = strlen(n);
+	size_t ext = strlen(".notes");
+
+	if (len >= ext && !strcmp(n + len - ext, ".notes")) {
+		len -= ext;
+	}
+	if (!*n || len + sizeof ".view" > sizeof vg->view_path) {
+		*vg->view_path = 0;
+		return;
+	}
+	(void)snprintf(vg->view_path, sizeof vg->view_path, "%.*s.view",
+		       (int)len, n);
+}
+
+void vg_view_write(struct vg *vg, char *t)
+{
+	enum { MODE = 0644 };
+	char tmp[VG_SHOT_LEN + 8];
+	FILE *f = NULL;
+	int fd = -1;
+	int bad = 0;
+
+	if (!*vg->view_path || (vg->view_kept && !strcmp(t, vg->view_kept))) {
+		free(t);
+		return;
+	}
+	(void)snprintf(tmp, sizeof tmp, "%s.XXXXXX", vg->view_path);
+	fd = mkstemp(tmp);
+	f = fd < 0 ? NULL : fdopen(fd, "w");
+	bad = !f || fchmod(fd, MODE) != 0;
+	bad |= f && fputs(t, f) < 0;
+	bad |= f && fclose(f) != 0;
+	if (fd >= 0 && !f) {
+		(void)close(fd);
+	}
+	if (bad || rename(tmp, vg->view_path) != 0) {
+		int e = errno;
+
+		if (fd >= 0) {
+			(void)unlink(tmp);
+		}
+		if (!vg->view_warned) {
+			(void)fprintf(stderr,
+				      "%s: cannot write %s (%s); the view "
+				      "is not kept\n",
+				      vg->viewer->name, vg->view_path,
+				      strerror(e));
+		}
+		vg->view_warned = 1;
+		free(t);
+		return;
+	}
+	free(vg->view_kept);
+	vg->view_kept = t;
+}

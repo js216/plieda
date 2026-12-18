@@ -464,6 +464,20 @@ note 3 add 2026-12-18T23:29:01Z page 1 at 394.083 300.117 sel select power.ctl.u
 The notes stay after the viewer ends.
 A file that cannot be written is told once on stderr; the notes are
 kept in the window alone.
+.TP
+.IB notes .view
+the state of the view, beside the file of the notes (its
+.B .notes
+made
+.BR .view ;
+none with
+.BR "\-n \-" ),
+read at the start and written whenever u is pressed, whole to a new
+file then renamed.
+Its one line is
+.B untested
+on|off: whether u marks what is untested and unplaced.
+Without the file it does; a line not known is passed over.
 .SH DIAGNOSTICS
 On stderr, one line each:
 .TP

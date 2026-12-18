@@ -60,7 +60,8 @@
 // a page ("page N"); the pointer over one's marker lights the parts,
 // nets and texts it was made on magenta.  With -p, the parts no part statement of
 // the board places (board no aside) are drawn azure while u marks what
-// is untested, over its amber.
+// is untested, over its amber.  What u leaves is kept beside the notes,
+// .notes made .view, written as it changes and read at the start.
 
 #include "schsrc.h"
 #include "stroke.h"
@@ -1617,6 +1618,37 @@ static int under(struct vg *vg, int px, int py)
 	return 1;
 }
 
+// What u last left, as the file of the view keeps it, if there is one;
+// the first line not known said on stderr.
+static void view_load(struct vg *vg)
+{
+	FILE *f = *vg->view_path ? fopen(vg->view_path, "r") : NULL;
+	char *line = NULL;
+	size_t cap = 0;
+	long bad = 0;
+
+	if (!f) {
+		return;
+	}
+	for (long ln = 1; get_line(&line, &cap, f) >= 0; ln++) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (!strcmp(line, "untested on")) {
+			vg->untested_off = 0;
+		} else if (!strcmp(line, "untested off")) {
+			vg->untested_off = 1;
+		} else if (*line && !bad) {
+			bad = ln;
+		}
+	}
+	free(line);
+	(void)fclose(f);
+	if (bad) {
+		(void)fprintf(stderr,
+			      "%s:%ld: not a line of the view, passed over\n",
+			      vg->view_path, bad);
+	}
+}
+
 static int key(struct vg *vg, KeySym k)
 {
 	struct schv *sv = vg->user;
@@ -1631,6 +1663,9 @@ static int key(struct vg *vg, KeySym k)
 		sv->vg.light = !sv->vg.light;
 	} else if (k == XK_u) {
 		sv->vg.untested_off = !sv->vg.untested_off;
+		vg_view_write(&sv->vg,
+			      xstrdup(sv->vg.untested_off ? "untested off\n" :
+							    "untested on\n"));
 	} else if (k == XK_g) {
 		sv->typing = 0;
 	} else if (sv->typing >= 0 && k >= XK_0 && k <= XK_9) {
@@ -2670,6 +2705,8 @@ int main(int argc, char **argv)
 	argc = i;
 	read_board(&ctx);
 	i = vg_start(&ctx.vg, argc, argv, &v);
+	vg_view_path(&ctx.vg);
+	view_load(&ctx.vg);
 
 	ctx.vg.solid = 1; // A line thinner than a pixel stays a pixel, whole,
 	ctx.vg.fit = 1; // and lines and characters fall on whole pixels.

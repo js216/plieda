@@ -390,11 +390,6 @@ struct pcbv {
 	struct vg_file sheet_f;
 	int sheet_as;
 	int sheet_on[2]; // The sheet shown (w), in the layers' view and the realistic.
-	// The file of the state of the view ("" none), the text last
-	// written to it, and whether a write of it failed (said once).
-	char view_path[VG_SHOT_LEN];
-	char *view_kept;
-	int view_warned;
 };
 static const double via_hole[3] = { 227 / 255.0, 183 / 255.0, 46 / 255.0 };
 // Amber (#FFB000) for the segment clicked of a track selected.
@@ -1830,53 +1825,12 @@ static char *view_text(const struct pcbv *pv)
 }
 
 // Writes the file of the view if the view changed since it was last
-// written, but while a button is down or the files are waited for:
-// whole to a file beside it, then renamed to it.  A write that fails
-// is said once.
+// written, but while a button is down or the files are waited for.
 static void view_save(struct pcbv *pv)
 {
-	enum { MODE = 0644 };
-	char tmp[VG_SHOT_LEN + 8];
-	char *t = NULL;
-	FILE *f = NULL;
-	int fd = -1;
-	int bad = 0;
-
-	if (!*pv->view_path || pv->vg.waiting || pv->vg.down) {
-		return;
+	if (*pv->vg.view_path && !pv->vg.waiting && !pv->vg.down) {
+		vg_view_write(&pv->vg, view_text(pv));
 	}
-	t = view_text(pv);
-	if (pv->view_kept && !strcmp(t, pv->view_kept)) {
-		free(t);
-		return;
-	}
-	(void)snprintf(tmp, sizeof tmp, "%s.XXXXXX", pv->view_path);
-	fd = mkstemp(tmp);
-	f = fd < 0 ? NULL : fdopen(fd, "w");
-	bad = !f || fchmod(fd, MODE) != 0;
-	bad |= f && fputs(t, f) < 0;
-	bad |= f && fclose(f) != 0;
-	if (fd >= 0 && !f) {
-		(void)close(fd);
-	}
-	if (bad || rename(tmp, pv->view_path) != 0) {
-		int e = errno;
-
-		if (fd >= 0) {
-			(void)unlink(tmp);
-		}
-		if (!pv->view_warned) {
-			(void)fprintf(stderr,
-				      "pcbview: cannot write %s (%s); the view "
-				      "is not kept\n",
-				      pv->view_path, strerror(e));
-		}
-		pv->view_warned = 1;
-		free(t);
-		return;
-	}
-	free(pv->view_kept);
-	pv->view_kept = t;
 }
 
 // The layers named name, of view v, shown or hidden; or with top
@@ -2001,7 +1955,7 @@ static int view_line(struct pcbv *pv, char *s, int *real, int *place)
 // given, are the view's, not fitted.
 static void view_load(struct pcbv *pv)
 {
-	FILE *f = *pv->view_path ? fopen(pv->view_path, "r") : NULL;
+	FILE *f = *pv->vg.view_path ? fopen(pv->vg.view_path, "r") : NULL;
 	char *line = NULL;
 	size_t cap = 0;
 	long bad = 0;
@@ -2022,7 +1976,7 @@ static void view_load(struct pcbv *pv)
 	if (bad) {
 		(void)fprintf(stderr,
 			      "%s:%ld: not a line of the view, passed over\n",
-			      pv->view_path, bad);
+			      pv->vg.view_path, bad);
 	}
 	if (real) {
 		real_key(pv);
@@ -2030,25 +1984,6 @@ static void view_load(struct pcbv *pv)
 	if (place == 3) {
 		pv->vg.fresh = 0;
 	}
-}
-
-// The path of the file of the view: the notes' file's, its .notes
-// (if it has it) made .view; "" with no notes.
-static void view_path(struct pcbv *pv)
-{
-	const char *n = pv->vg.note_path;
-	size_t len = strlen(n);
-	size_t ext = strlen(".notes");
-
-	if (len >= ext && !strcmp(n + len - ext, ".notes")) {
-		len -= ext;
-	}
-	if (!*n || len + sizeof ".view" > sizeof pv->view_path) {
-		*pv->view_path = 0;
-		return;
-	}
-	(void)snprintf(pv->view_path, sizeof pv->view_path, "%.*s.view",
-		       (int)len, n);
 }
 
 static void real_draw(struct pcbv *pv)
@@ -4634,7 +4569,7 @@ int main(int argc, char **argv)
 	free((void *)in);
 	free((void *)buf);
 	mirror(&ctx);
-	view_path(&ctx);
+	vg_view_path(&ctx.vg);
 	if (!ctx.vg.waiting) {
 		real_defaults(&ctx);
 		view_load(&ctx);
