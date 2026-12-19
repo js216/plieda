@@ -215,7 +215,7 @@ first on); Space fit (the layers, not the sheet); Shift+Space
 fit the sheet (with
 .BR \-S ;
 else as Space); F5 reload; Esc
-deselect; o a note, m a move of parts (below); ? help; q quit.
+deselect; o a note, m a move of parts and texts (below); ? help; q quit.
 The search finds nets too, by name.
 Past the designators and names (and nets), it finds a part by its
 value, its symbol or any field but where it is (page, side, rot, at),
@@ -258,32 +258,41 @@ marker, or o over it, opens its box again: OK keeps the text as
 edited, a text emptied or Delete deletes the note.
 Notes print nothing on stdout.
 .PP
-The m key moves parts, in the picture alone, and leaves a note that
-asks for it: the parts selected, or with none selected the one under
+The m key moves parts, texts (text statements of
+.IR pcb (5))
+and designators, in the picture alone, and leaves a note that asks for
+it: the parts and texts selected, or with none selected what is under
 the pointer, follow the pointer, drawn whole, their old place dimmed.
-They move by steps of 0.01 mm; r turns them 90 degrees counterclockwise as seen, as one body,
-about the pointer.
+Under the pointer a text or a designator comes first by its strokes, or
+by its box where no part is; else the part does.
+A designator goes alone, and cannot be selected.
+They move by steps of 0.01 mm; r turns them 90 degrees counterclockwise
+as seen, as one body, about the pointer.
 A left click places them, whatever keys are held; Esc, or m again,
 gives the move up, and nothing is changed or written.
 The wheel, the right button and the keys of the view work meanwhile;
 o, /, n, N, a reload give the move up first.
-The rest of what is selected, the tracks, vias and zones stay where they are, and
-nothing is checked.
+The rest of what is selected, the tracks, vias, zones and lines of the
+silkscreen stay where they are, and nothing is checked.
 Without a file of notes
 .RB ( "\-n \-" )
-no part moves.
+nothing moves.
 .PP
 The note is as one of o, with a text of its own to edit, and names each
-part with its old and new place and rotation as the source writes them
+part, text and designator with its old and new place and rotation as the
+source writes them
 .RI ( plieda\-view (7)).
-While it is open the parts show at the new place, in a dashed box, the
-old dimmed, until the source has a part elsewhere or turned.
-The designator goes with the part and stays upright: where it stands is
-approximate, the source having its place apart.
-Moved again, a part goes from where it shows, and only its last place
-is kept: in the same note if all of that note's parts go along, else in
-a new note, the part taken out of the old one.
-Placed back where the source has it, it is in no note.
+While it is open they show at the new place, in a dashed box, the old
+dimmed, until the source has them elsewhere or turned.
+The designator of a part goes with the part and stays upright: where it
+stands is approximate, the source having its place apart.
+One moved by itself stands where that move has it; if its part moves
+after, it goes along, still upright, its own move changed to say so.
+Moved again, a thing goes from where it shows, and only its last place
+is kept: in the same note if all that note moves goes along, else in a
+new note, the thing taken out of the old one.
+Placed back where the source has it, it is in no note (but a designator
+whose part is moved, which is to stay).
 No source is ever written.
 .PP
 The realistic view shows the side seen as the board will be made,
@@ -556,6 +565,8 @@ note 2 add 2026-12-14T22:17:39Z view top at 152.8330 155.4485 under select fixtu
 note 3 add 2026-12-14T22:17:42Z view bottom at 141.0829 94.7398 under net 15V_GND ; track 15V_GND B.Cu 2.5000 132.0800 101.3460 135.6300 101.3460 ; segment 1 132.0800 101.3460 135.6300 101.3460 text "bottom note"
 note 2 delete 2026-12-14T22:18:02Z view top at 152.8330 155.4485
 note 4 add 2026-12-18T23:35:23Z view bottom at 90.1000 20.4000 sel select main.j ; move main.j J3 bottom from 77.47 29.21 rot 90 to 87.17 18.76 rot 180 by 9.7 -10.45 text "move to the new place, exact or approximate as fits, and rewire or reroute to suit"
+note 5 add 2026-12-19T00:48:24Z view top at 45.0323 5.0210 sel silk F.Silkscreen main.pcb:407 ; move text main.pcb:407 top from 49.1632 24.7824 rot 0 to 45.0076 4.9532 rot 90 by -4.1556 -19.8292 "BLK" text "move to the new place, exact or approximate as fits, and rewire or reroute to suit"
+note 6 add 2026-12-19T00:48:27Z view top at 85.0558 40.0243 sel select main.c ; move ref - top from 73.76 39.65 rot 0 to 85.09 40 rot 90 by 11.33 0.35 main.c C18 text "move to the new place, exact or approximate as fits, and rewire or reroute to suit"
 .fi
 .PP
 The notes stay after the viewer ends.

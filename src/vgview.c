@@ -1888,19 +1888,24 @@ static void notes_watch(struct vg *vg)
 	}
 }
 
-// The moves of parts (m): the parts selected, or the one under the
+// The moves of parts (m), and of a board's text statements and
+// designators: the parts and texts selected, or what is under the
 // pointer, follow it, and a click leaves a note of where they go, its
-// SEL "sel", the parts as a selection's lines, and a line each:
+// SEL "sel", they as a selection's lines, and a line each:
 //
 //	move NAME REF WHERE from X Y rot R to X Y rot R by DX DY
+//	move text FILE:LINE WHERE from X Y rot R to X Y rot R by DX DY "TEXT"
+//	move ref FILE:LINE WHERE from X Y rot R to X Y rot R by DX DY NAME REF
 //
 // WHERE a sheet's "page N [unit UNIT] [mirror]" or a board's "top" or
-// "bottom", the rest in the source's own units and degrees.  While the
-// note is open and the source has the part at the first place, it is
-// drawn at the second (vg_turn_part), its old place dimmed.
+// "bottom", the rest in the source's own units and degrees, a ", \ or ;
+// of TEXT after a \ (so it holds no " ; "), FILE:LINE - for a designator
+// no ref statement places.  While the note is open and the source has
+// the thing at the first place, it is drawn at the second
+// (vg_turn_part), its old place dimmed.
 enum {
-	MOVE_NAME = 256, // Room for the name of a part,
-	MOVE_REF = 64, // its designator and its unit.
+	MOVE_NAME = 256, // Room for the name of a part, for a text and
+	MOVE_REF = 64, // its FILE:LINE; for a designator and a unit.
 	MOVE_UNIT = 32,
 	MOVE_DEG = 90, // A quarter turn, in degrees.
 	MOVE_LINES = 12, // The places moved that get a line, the most.
@@ -1914,13 +1919,17 @@ static const char move_words[] =
 
 struct move {
 	char name[MOVE_NAME], ref[MOVE_REF], unit[MOVE_UNIT];
+	// Of a text statement, or a designator (text ""): its FILE:LINE, or
+	// "-"; of a part "".
+	char text[MOVE_NAME], src[MOVE_NAME];
 	int page, side, mirror; // Side 1 the top, -1 the bottom, of a board.
 	double from[2], to[2];
 	int rot, to_rot;
 };
 
 // A place of a part shown moved or carried: the part, its file and
-// place there (a board's: NULL and -1), its move, and where it was
+// place there (a board's: NULL and -1), or of a text (-1) or a designator
+// its file and its index there (vg_source), its move, and where it was
 // seen as the move under way began.
 struct vg_moved {
 	int part, piece;
@@ -1928,12 +1937,55 @@ struct vg_moved {
 	struct move m;
 	double seen[2];
 	int seen_rot;
+	int upright; // Not turned by r: a designator its part takes along.
 };
+
+// The line t of a SEL into m; whether it is the move of a text or a
+// designator.
+static int move_text(const char *t, struct move *m)
+{
+	static const char head[][sizeof "move text "] = { "move text ",
+							  "move ref " };
+	int ref = !strncmp(t, head[1], strlen(head[1]));
+	const char *s = t + strlen(head[ref]);
+	const char *top = strstr(t, " top from ");
+	const char *f = strstr(t, " bottom from ");
+	size_t k = 0;
+	int n = 0;
+
+	m->side = top && (!f || top < f) ? 1 : -1;
+	f = m->side > 0 ? top : f;
+	if (strncmp(t, head[ref], strlen(head[ref])) != 0 || !f || f <= s ||
+	    (size_t)(f - s) >= sizeof m->src ||
+	    sscanf(strstr(f, "from "),
+		   "from %lf %lf rot %d to %lf %lf rot %d by %*f %*f %n",
+		   &m->from[0], &m->from[1], &m->rot, &m->to[0], &m->to[1],
+		   &m->to_rot, &n) != 6 ||
+	    !n || (m->to_rot - m->rot) % MOVE_DEG != 0) {
+		return 0;
+	}
+	memcpy(m->src, s, (size_t)(f - s));
+	f = strstr(f, "from ") + n;
+	if (ref) {
+		return sscanf(f, "%255s %63s", m->name, m->ref) == 2;
+	}
+	if (*f++ != '"') {
+		return 0;
+	}
+	for (; *f && *f != '"'; f++) {
+		f += *f == '\\' && f[1];
+		if (k + 1 >= sizeof m->text) {
+			return 0;
+		}
+		m->text[k++] = *f;
+	}
+	return k && *f == '"' && !f[1];
+}
 
 // The line s of a SEL into m; whether it is a move.
 static int move_parse(const char *s, size_t k, struct move *m)
 {
-	char t[2 * MOVE_NAME + MOVE_LEN];
+	char t[(3 * MOVE_NAME) + MOVE_LEN]; // A text may double.
 	char *u = NULL;
 	const char *f = NULL;
 	char w[MOVE_REF];
@@ -1941,6 +1993,10 @@ static int move_parse(const char *s, size_t k, struct move *m)
 
 	memset(m, 0, sizeof *m);
 	(void)snprintf(t, sizeof t, "%.*s", (int)k, s);
+	if (k < sizeof t && move_text(t, m)) {
+		return 1;
+	}
+	memset(m, 0, sizeof *m);
 	if (k >= sizeof t ||
 	    sscanf(t, "move %255s %63s %63s %n", m->name, m->ref, w, &n) != 3 ||
 	    !n) {
@@ -2006,7 +2062,11 @@ static void put_number(struct line *l, double v)
 
 static void put_move(struct line *l, const struct move *m)
 {
-	line_put(l, "move %s %s ", m->name, m->ref);
+	if (*m->src) {
+		line_put(l, "move %s %s ", *m->text ? "text" : "ref", m->src);
+	} else {
+		line_put(l, "move %s %s ", m->name, m->ref);
+	}
 	if (m->side) {
 		line_put(l, "%s from", m->side > 0 ? "top" : "bottom");
 	} else {
@@ -2022,26 +2082,43 @@ static void put_move(struct line *l, const struct move *m)
 	line_put(l, " rot %d by", m->to_rot);
 	put_number(l, m->to[0] - m->from[0]);
 	put_number(l, m->to[1] - m->from[1]);
+	if (*m->text) {
+		line_put(l, " \"");
+		for (const char *c = m->text; *c; c++) {
+			line_put(l, strchr("\"\\;", *c) ? "\\%c" : "%c", *c);
+		}
+		line_put(l, "\"");
+	} else if (*m->src) {
+		line_put(l, " %s %s", m->name, m->ref);
+	}
 }
 
-// The SEL of a note of the n moves m: their parts, each once, then they.
+// The SEL of a note of the n moves m: their parts, each once, and their
+// texts, as a selection says them, then they.
 static char *moves_sel(const struct move *m, size_t n)
 {
 	struct line l = { NULL, 0, 0 };
 	int many = 0;
 
 	for (size_t i = 1; i < n; i++) {
-		many |= strcmp(m[i].name, m[0].name) != 0;
+		many |= *m[i].text || strcmp(m[i].name, m[0].name) != 0;
 	}
-	line_put(&l, "sel select");
+	line_put(&l, "sel%s", many || !*m[0].text ? " select" : "");
 	for (size_t i = 0; i < n; i++) {
 		size_t j = 0;
 
 		while (strcmp(m[j].name, m[i].name) != 0) {
 			j++;
 		}
-		if (j == i) {
+		if (j == i && !*m[i].text) {
 			line_put(&l, "%s %s", many ? " ; add" : "", m[i].name);
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (*m[i].text) {
+			line_put(&l, "%s silk %c.Silkscreen %s",
+				 many ? " ;" : "", m[i].side > 0 ? 'F' : 'B',
+				 m[i].src);
 		}
 	}
 	for (size_t i = 0; i < n; i++) {
@@ -3059,12 +3136,68 @@ static struct vg_moved *places_of(const struct vg *vg, int part, size_t *n)
 	return a;
 }
 
+// Where the source has text statement or designator k of f, as places_of.
+static struct vg_moved text_place(const struct vg *vg, struct vg_file *f,
+				  size_t k)
+{
+	const struct vg_source *s = &f->source[k];
+	const char *ref = NULL;
+	const char *fields = NULL;
+	struct vg_moved p;
+
+	memset(&p, 0, sizeof p);
+	p.part = s->part;
+	p.piece = (int)k;
+	p.f = f;
+	if (s->part >= 0) {
+		vg_about(vg, s->part, &ref, &fields);
+		(void)snprintf(p.m.name, sizeof p.m.name, "%s",
+			       vg->parts[s->part]);
+		(void)snprintf(p.m.ref, sizeof p.m.ref, "%s", ref ? ref : "-");
+	}
+	(void)snprintf(p.m.text, sizeof p.m.text, "%s", s->text ? s->text : "");
+	(void)snprintf(p.m.src, sizeof p.m.src, "%s", s->src);
+	p.m.side = f->side;
+	p.m.from[0] = p.m.to[0] = s->x;
+	p.m.from[1] = p.m.to[1] = s->y;
+	p.m.rot = p.m.to_rot = s->rot;
+	return p;
+}
+
+// The places in the source of the text of move m, whichever it is of
+// those of its words on its side, or of its designator, n of them, a new
+// array.
+static struct vg_moved *texts_of(const struct vg *vg, const struct move *m,
+				 size_t *n)
+{
+	struct vg_moved *a = NULL;
+
+	*n = 0;
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		struct vg_file *f = vg->files[i];
+
+		for (size_t k = 0; f->side == m->side && k < f->nsource; k++) {
+			const struct vg_source *s = &f->source[k];
+
+			if (s->part >= 0 ?
+				    !*m->text && !strcmp(vg->parts[s->part],
+							 m->name) :
+				    s->text && !strcmp(s->text, m->text)) {
+				a = xrealloc(a, (*n + 1) * sizeof *a);
+				a[(*n)++] = text_place(vg, f, k);
+			}
+		}
+	}
+	return a;
+}
+
 // Whether the source has the place p as the move m takes it from.
 static int still_at(const struct move *p, const struct move *m)
 {
 	return p->page == m->page && p->side == m->side &&
 	       p->mirror == m->mirror && !strcmp(p->unit, m->unit) &&
-	       p->rot == m->rot && fabs(p->from[0] - m->from[0]) < MOVE_TOL &&
+	       !strcmp(p->text, m->text) && p->rot == m->rot &&
+	       fabs(p->from[0] - m->from[0]) < MOVE_TOL &&
 	       fabs(p->from[1] - m->from[1]) < MOVE_TOL;
 }
 
@@ -3120,6 +3253,56 @@ static void moves_clear(struct vg *vg)
 	vg->nmoved = 0;
 }
 
+// The place among a, n of them, of part p itself on a board, not of its
+// designator; NULL if it is not moved.
+static const struct vg_moved *part_moved(const struct vg_moved *a, size_t n,
+					 int p)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (a[i].part == p && !a[i].f && !stays(&a[i].m)) {
+			return &a[i];
+		}
+	}
+	return NULL;
+}
+
+// Shows the designators no move places where the moves of their parts
+// take them: their middles turned with the part, they as they were.
+static void refs_follow(struct vg *vg)
+{
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		struct vg_file *f = vg->files[i];
+
+		for (size_t k = 0; k < f->nsource; k++) {
+			const struct vg_source *s = &f->source[k];
+			struct vg_turn to = { 0, { 0, 0 }, { 0, 0 } };
+			const struct vg_moved *p = NULL;
+			struct vg_moved own;
+
+			if (s->part < 0) {
+				continue;
+			}
+			own.part = s->part;
+			own.piece = (int)k;
+			own.f = f;
+			if (moved_find(vg->moved_as, vg->nmoved, &own) >= 0) {
+				continue;
+			}
+			p = part_moved(vg->moved_as, vg->nmoved, s->part);
+			if (p) {
+				struct vg_turn on = turn_of(vg, &p->m);
+
+				to.o[0] = s->x;
+				to.o[1] = s->y;
+				vg_turned(&on, to.o, to.t);
+			}
+			if (!vg_same_turn(&to, &s->on)) {
+				vg_turn_part(vg, f, s->part, (int)k, &to);
+			}
+		}
+	}
+}
+
 // Shows the parts where the open notes move them from where the source
 // has them, a later note over an earlier, and where the move under way
 // carries them.
@@ -3135,9 +3318,11 @@ static void moves_show(struct vg *vg)
 
 		while (move_next(&sel, &m)) {
 			size_t np = 0;
-			struct vg_moved *p = NULL;
+			struct vg_moved *p = *m.src ? texts_of(vg, &m, &np) :
+						      NULL;
 
-			for (size_t k = 0; !p && k < vg->nparts; k++) {
+			for (size_t k = 0; !*m.src && !p && k < vg->nparts;
+			     k++) {
 				if (!strcmp(vg->parts[k], m.name)) {
 					p = places_of(vg, (int)k, &np);
 				}
@@ -3174,6 +3359,7 @@ static void moves_show(struct vg *vg)
 	free(vg->moved_as);
 	vg->moved_as = a;
 	vg->nmoved = n;
+	refs_follow(vg);
 }
 
 // The move under way ended with nothing done.
@@ -3225,13 +3411,119 @@ static void carry_follow(struct vg *vg)
 			c->m.to[k] =
 				round(c->m.to[k] * MOVE_ROUND) / MOVE_ROUND;
 		}
-		c->m.to_rot = (c->seen_rot + (MOVE_DEG * vg->carry_q)) %
-			      (4 * MOVE_DEG);
+		c->m.to_rot = c->seen_rot;
+		if (!c->upright) {
+			c->m.to_rot += MOVE_DEG * vg->carry_q;
+			c->m.to_rot %= 4 * MOVE_DEG;
+		}
 	}
 }
 
+// Takes the place p along, from where it is seen.
+static void carry_add(struct vg *vg, struct vg_moved p)
+{
+	long at = moved_find(vg->moved_as, vg->nmoved, &p);
+
+	if (moved_find(vg->carry, vg->ncarry, &p) >= 0) {
+		return;
+	}
+	if (*p.m.src) { // It may follow its part.
+		const struct vg_turn *on = &p.f->source[p.piece].on;
+
+		vg_turned(on, p.m.from, p.m.to);
+		p.m.to_rot = (p.m.rot + (MOVE_DEG * on->q)) % (4 * MOVE_DEG);
+	} else if (at >= 0) {
+		p.m = vg->moved_as[at].m;
+	}
+	memcpy(p.seen, p.m.to, sizeof p.seen);
+	p.seen_rot = p.m.to_rot;
+	vg->carry = xrealloc(vg->carry, (vg->ncarry + 1) * sizeof *vg->carry);
+	vg->carry[vg->ncarry++] = p;
+}
+
+// Takes text statement or designator k of f along; why it cannot go,
+// NULL if it does.
+static const char *carry_text(struct vg *vg, struct vg_file *f, int k)
+{
+	const struct vg_source *s = &f->source[k];
+
+	if ((s->text && strlen(s->text) >= MOVE_NAME) ||
+	    strlen(s->src) >= MOVE_NAME) {
+		return "the text is too long to move";
+	}
+	carry_add(vg, text_place(vg, f, (size_t)k));
+	return NULL;
+}
+
+// Whether the point w is in the box of something a part draws on the
+// side, its courtyard shown or not, texts aside.
+static int on_part(struct vg *vg, struct vg_point w, int side)
+{
+	for (size_t i = 0; i < vg->nfiles; i++) {
+		const struct vg_file *f = vg->files[i];
+		int shown = vg->viewer->shows(vg, f);
+
+		for (size_t k = 0; f->side == side && k < f->nelem; k++) {
+			const struct vg_elem *e = &f->elem[k];
+
+			if ((shown || e->ring) && !(e->size > 0) &&
+			    w.x >= e->b[0] && w.x <= e->b[2] &&
+			    w.y >= e->b[1] && w.y <= e->b[3]) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// The text statement or designator shown under the point w, its file
+// into *f, -1 for none: the one with a stroke nearest within tol, or
+// with box set one whose box holds w, no part there; on the side up
+// first.
+static int text_under(struct vg *vg, struct vg_point w, double tol, int box,
+		      struct vg_file **f)
+{
+	const double p[2] = { w.x, w.y };
+	double best = tol;
+	int at = -1;
+
+	for (int up = 1; at < 0 && up >= 0; up--) {
+		for (size_t i = 0; i < vg->nfiles; i++) {
+			struct vg_file *g = vg->files[i];
+
+			if (!g->nsource || !vg->viewer->shows(vg, g) ||
+			    vg->viewer->first(vg, g) != up ||
+			    (box && on_part(vg, w, g->side))) {
+				continue;
+			}
+			for (size_t k = 0; k < g->nsource; k++) {
+				double b[4] = { FAR, FAR, -FAR, -FAR };
+				double d = 0;
+
+				if (!g->source[k].text &&
+				    g->source[k].part < 0) {
+					continue; // A silk statement.
+				}
+				vg_source_box(g, (int)k, b);
+				d = box ? (w.x >= b[0] && w.x <= b[2] &&
+							   w.y >= b[1] &&
+							   w.y <= b[3] ?
+						   0 :
+						   FAR) :
+					  vg_source_dist(g, (int)k, p);
+				if (d <= best) {
+					best = d;
+					at = (int)k;
+					*f = g;
+				}
+			}
+		}
+	}
+	return at;
+}
+
 // Takes part p along: its places on the page shown, from where they are
-// seen; how many of them.
+// seen, with its designator if a move has it apart; how many of them.
 static size_t carry_take(struct vg *vg, int p)
 {
 	size_t n = 0;
@@ -3239,50 +3531,79 @@ static size_t carry_take(struct vg *vg, int p)
 	struct vg_moved *a = places_of(vg, p, &n);
 
 	for (size_t i = 0; i < n; i++) {
-		long at = moved_find(vg->moved_as, vg->nmoved, &a[i]);
-
 		if (a[i].f && vg->viewer->shows &&
 		    !vg->viewer->shows(vg, a[i].f)) {
 			vg->carry_stay = 1;
 			continue;
 		}
-		if (at >= 0) {
-			a[i].m = vg->moved_as[at].m;
+		carry_add(vg, a[i]);
+	}
+	for (size_t i = 0; n && !a[0].f && i < vg->nmoved; i++) {
+		if (vg->moved_as[i].part == p && vg->moved_as[i].f) {
+			struct vg_moved r =
+				text_place(vg, vg->moved_as[i].f,
+					   (size_t)vg->moved_as[i].piece);
+
+			r.upright = 1;
+			carry_add(vg, r);
 		}
-		memcpy(a[i].seen, a[i].m.to, sizeof a[i].seen);
-		a[i].seen_rot = a[i].m.to_rot;
-		vg->carry = xrealloc(vg->carry,
-				     (vg->ncarry + 1) * sizeof *vg->carry);
-		vg->carry[vg->ncarry++] = a[i];
 	}
 	free(a);
 	return vg->ncarry - had;
 }
 
-// m: the parts selected, or with none the one under the pointer, taken
-// along by it; what stands in the way said.
+// With no part or text selected, what is under the pointer taken along: a
+// text or designator by its strokes, or by its box with no part there,
+// else the part; why none goes, NULL if one does.
+static const char *carry_here(struct vg *vg)
+{
+	const struct vg_viewer *v = vg->viewer;
+	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
+	double tol = PICK_PIXELS / vg->zoom;
+	struct vg_file *f = NULL;
+	int k = text_under(vg, w, tol, 0, &f);
+	int part = -1;
+
+	k = k < 0 ? text_under(vg, w, tol, 1, &f) : k;
+	if (k >= 0) {
+		return carry_text(vg, f, k);
+	}
+	part = v->pick(vg, w.x, w.y, tol);
+	if (part < 0) {
+		return v->text_of ? "no part or text here to move" :
+				    "no part here to move";
+	}
+	return carry_take(vg, part) ?
+		       NULL :
+		       "the drawing does not say where the part stands";
+}
+
+// m: the parts and texts selected, or with none the one under the
+// pointer, taken along by it; what stands in the way said.
 static void carry_start(struct vg *vg)
 {
-	struct vg_point w = vg_point_at(vg, vg->ptr_x, vg->ptr_y);
 	const char *why = "the drawing does not say where the part stands";
+	int chose = vg->nsel > 0;
 
 	vg->carry_q = 0;
 	vg->carry_stay = 0;
 	if (!*vg->note_path) {
-		why = "no file of notes: no part moves";
-	} else if (vg->nsel) {
+		why = "no file of notes: nothing moves";
+	} else {
 		for (size_t p = 0; p < vg->nchosen; p++) {
 			if (vg->chosen[p]) {
 				(void)carry_take(vg, (int)p);
 			}
 		}
-	} else {
-		int part =
-			vg->viewer->pick(vg, w.x, w.y, PICK_PIXELS / vg->zoom);
+		for (size_t i = 0; vg->viewer->text_of && i < vg->nitem; i++) {
+			struct vg_file *f = NULL;
+			int k = vg->viewer->text_of(vg, &vg->item[i], &f);
+			const char *no = k < 0 ? NULL : carry_text(vg, f, k);
 
-		if (part < 0 || !carry_take(vg, part)) {
-			why = part < 0 ? "no part here to move" : why;
+			chose |= k >= 0;
+			why = no ? no : why;
 		}
+		why = chose ? why : carry_here(vg);
 	}
 	if (!vg->ncarry) {
 		(void)snprintf(vg->said, sizeof vg->said, "%s",
@@ -3303,12 +3624,27 @@ static void carry_turn(struct vg *vg)
 	vg->carry_q = (vg->carry_q + (vg->flip ? 3 : 1)) & 3;
 }
 
-// Whether the place of move m, of the part and unit, is one carried.
+// Whether the place of move m, of the part and unit, of the designator
+// or of the text, is one carried: a text is known by its place in the source, or if no
+// other there has its words, by them.
 static int carried(const struct vg *vg, const struct move *m)
 {
+	size_t n = 0;
+
+	if (*m->text) {
+		free(texts_of(vg, m, &n));
+	}
 	for (size_t i = 0; i < vg->ncarry; i++) {
-		if (!strcmp(vg->carry[i].m.name, m->name) &&
-		    !strcmp(vg->carry[i].m.unit, m->unit)) {
+		const struct move *c = &vg->carry[i].m;
+
+		if (*m->text || *c->text) {
+			if (still_at(c, m) || (n == 1 && c->side == m->side &&
+					       !strcmp(c->text, m->text))) {
+				return 1;
+			}
+		} else if (!*m->src == !*c->src &&
+			   !strcmp(vg->carry[i].m.name, m->name) &&
+			   !strcmp(vg->carry[i].m.unit, m->unit)) {
 			return 1;
 		}
 	}
@@ -3393,7 +3729,10 @@ static void carry_place(struct vg *vg)
 		memcpy(was.from, c->seen, sizeof was.from);
 		was.rot = c->seen_rot;
 		same &= stays(&was);
-		if (!stays(&c->m)) {
+		// A designator left where the source has it, its part moved.
+		if (!stays(&c->m) ||
+		    (c->f && c->part >= 0 && *c->m.src &&
+		     part_moved(vg->moved_as, vg->nmoved, c->part))) {
 			m[n++] = c->m;
 		}
 	}
@@ -3459,7 +3798,9 @@ static void carry_say(struct vg *vg)
 	struct line l = { NULL, 0, 0 };
 
 	if (vg->ncarry == 1) {
-		line_put(&l, "moving %s", vg->carry[0].m.ref);
+		const struct move *m = &vg->carry[0].m;
+
+		line_put(&l, "moving %s", *m->text ? m->text : m->ref);
 	} else {
 		line_put(&l, "moving %zu", vg->ncarry);
 	}
@@ -3508,6 +3849,9 @@ static void moves_mark(struct vg *vg)
 				b[2] = fmax(b[2], e->b[2]);
 				b[3] = fmax(b[3], e->b[3]);
 			}
+		}
+		if (*c->m.src) {
+			vg_source_box(c->f, c->piece, b);
 		}
 		if (b[2] < b[0]) {
 			continue;

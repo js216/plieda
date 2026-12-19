@@ -458,6 +458,11 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	free((void *)f->free_fault);
 	free(f->untested);
 	free(f->place);
+	for (size_t i = 0; i < f->nsource; i++) {
+		free(f->source[i].src);
+		free(f->source[i].text);
+	}
+	free(f->source);
 	memset(f, 0, sizeof *f);
 	// No longer one of the files that name parts.
 	for (size_t i = 0; i < vg->nfiles; i++) {
@@ -646,6 +651,62 @@ static void open_place(struct vg *vg)
 	vg->state.piece = (int)f->nplace++;
 }
 
+// What a board draws next is of a statement, or the designator of the
+// part open, src its FILE:LINE, where it stands not yet said.
+static struct vg_source *open_source(struct vg *vg, const char *src)
+{
+	struct vg_file *f = vg->file;
+	struct vg_source *s = NULL;
+
+	f->source = more(f->source, (f->nsource + 1) * sizeof *f->source);
+	s = &f->source[f->nsource];
+	memset(s, 0, sizeof *s);
+	s->part = vg->state.part;
+	s->src = xstrdup(src);
+	vg->state.piece = (int)f->nsource++;
+	return s;
+}
+
+// The records of a board's statements and designators: a source record
+// opens a statement or with none after it ends it; a words record says
+// where its text stands; a ref record where the designator does.
+static void source_record(struct vg *vg, const char *line)
+{
+	struct vg_source *s = NULL;
+	double x = 0;
+	double y = 0;
+	int rot = 0;
+	int n = 0;
+
+	if (vg->sheet) {
+		return;
+	}
+	if (starts(line, "ref ")) {
+		if (vg->state.part >= 0 &&
+		    sscanf(line, "ref %lf %lf %d%n", &x, &y, &rot, &n) == 3 &&
+		    line[n] == ' ') {
+			s = open_source(vg, line + n + 1);
+		}
+	} else if (vg->state.part >= 0) {
+		return;
+	} else if (starts(line, "source ")) {
+		(void)open_source(vg, line + strlen("source "));
+	} else if (!strcmp(line, "source")) {
+		vg->state.piece = -1;
+	} else if (vg->state.piece >= 0 &&
+		   sscanf(line, "words %lf %lf %d%n", &x, &y, &rot, &n) == 3 &&
+		   line[n] == ' ') {
+		s = &vg->file->source[vg->state.piece];
+		free(s->text);
+		s->text = xstrdup(line + n + 1);
+	}
+	if (s) {
+		s->x = x;
+		s->y = y;
+		s->rot = rot;
+	}
+}
+
 // Of a place of a part open: its box (a name record), where the source
 // has it (a place record), and the end of a pin (a pin record).
 static void place_record(struct vg *vg, const char *line)
@@ -675,7 +736,14 @@ static void state_record(struct vg *vg, char *line)
 {
 	char kind = line[0];
 
-	if (starts(line, "page ")) {
+	if (starts(line, "layer ")) {
+		vg->file->side = starts(line, "layer F.") ? 1 :
+				 starts(line, "layer B.") ? -1 :
+							    0;
+	} else if (starts(line, "source") || starts(line, "words ") ||
+		   starts(line, "ref ")) {
+		source_record(vg, line);
+	} else if (starts(line, "page ")) {
 		vg->sheet = 1;
 		vg->state.frame = 1;
 		(void)sscanf(line, "page %*s %*s %d", &vg->file->page);
@@ -710,6 +778,9 @@ static void state_record(struct vg *vg, char *line)
 		text(vg, line);
 		vg->state.text = 0;
 		element(vg, 't');
+		if (!vg->sheet && vg->state.part >= 0) {
+			vg->state.piece = -1; // The designator is drawn.
+		}
 	}
 }
 
@@ -807,7 +878,8 @@ static void unknown(struct vg *vg, const char *line)
 		"line",	  "poly",    "text",	 "page",   "name",  "zone",
 		"end",	  "part",    "field",	 "net",	   "pin",   "flag",
 		"wire",	  "path",    "note",	 "layout", "about", "fault",
-		"source", "warning", "untested", "paper",  "place"
+		"source", "warning", "untested", "paper",  "place", "words",
+		"ref"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;
@@ -871,8 +943,8 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	f->ntri = vg->npt / TRI_FLOATS;
 	f->nseg = vg->nsv / SEG_CORNERS;
 	keep(vg, f);
-	if ((f->nelem || f->nabout) && vg->nfiles < VG_FILES) {
-		vg->files[vg->nfiles++] = f; // It names parts.
+	if ((f->nelem || f->nabout || f->nsource) && vg->nfiles < VG_FILES) {
+		vg->files[vg->nfiles++] = f; // It names parts or statements.
 	}
 	free(line);
 	free(xy);
@@ -1124,7 +1196,7 @@ static void turn_box(double b[4], const struct vg_turn *on,
 	}
 }
 
-static int same_turn(const struct vg_turn *a, const struct vg_turn *b)
+int vg_same_turn(const struct vg_turn *a, const struct vg_turn *b)
 {
 	return a->q == b->q && same(a->o, b->o) && same(a->t, b->t);
 }
@@ -1132,11 +1204,16 @@ static int same_turn(const struct vg_turn *a, const struct vg_turn *b)
 void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		  const struct vg_turn *on)
 {
+	int own = piece >= 0 && (size_t)piece < f->nsource;
+
+	if (own) {
+		f->source[piece].on = *on;
+	}
 	for (size_t i = 0; i < f->nrun; i++) {
 		struct vg_run *r = &f->run[i];
 
 		if (r->part != part || r->piece != piece ||
-		    same_turn(&r->on, on)) {
+		    vg_same_turn(&r->on, on)) {
 			continue;
 		}
 		if (!r->text) { // A text's segments are its element's.
@@ -1156,7 +1233,7 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 			continue;
 		}
 		turn_box(e->b, &e->on, vg_unturned);
-		if (e->size > 0 && on->q &&
+		if (e->size > 0 && on->q && !own &&
 		    (!vg->viewer->text_turn ||
 		     !vg->viewer->text_turn(f, e, on, &to))) {
 			to.q = 0; // Upright, its middle turned.
@@ -1435,6 +1512,15 @@ void vg_net_box(const struct vg_file *f, int n, double b[4])
 	}
 }
 
+void vg_source_box(const struct vg_file *f, int k, double b[4])
+{
+	for (size_t i = 0; i < f->nrun; i++) {
+		if (f->run[i].piece == k) {
+			grow_run(f, &f->run[i], b);
+		}
+	}
+}
+
 // The distance of the point p from box b, 0 inside it.
 static double box_dist(const double p[2], const double b[4])
 {
@@ -1454,6 +1540,28 @@ double vg_seg_dist(const double p[2], const double a[2], const double c[2])
 
 	u = fmin(fmax(u, 0), 1);
 	return hypot(p[0] - a[0] - (u * dx), p[1] - a[1] - (u * dy));
+}
+
+double vg_source_dist(const struct vg_file *f, int k, const double p[2])
+{
+	double d = FAR;
+
+	for (size_t i = 0; i < f->nrun; i++) {
+		const struct vg_run *r = &f->run[i];
+
+		for (int j = 0; r->piece == k && j < r->scount / SEG_CORNERS;
+		     j++) {
+			const float *g =
+				f->seg +
+				((size_t)(r->sfirst / SEG_CORNERS + j) *
+				 SEG_KEPT);
+			const double a[2] = { g[0], g[1] };
+			const double c[2] = { g[2], g[3] };
+
+			d = fmin(d, vg_seg_dist(p, a, c) - g[SEG_ENDS]);
+		}
+	}
+	return fmax(d, 0);
 }
 
 // Whether the segment from a to c crosses the line x = v (axis 0) or

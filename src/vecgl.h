@@ -41,6 +41,20 @@ struct vg_place_rec {
 	double x, y, box[4];
 };
 
+// What a board's silkscreen draws that the source places by itself: a
+// statement (a source record, vec(5)), part -1, FILE:LINE, and of a text
+// statement its text, place and rotation there (a words record), else
+// text NULL; or the designator of a part (a ref record), by its middle,
+// src its ref statement, "-" for none, text NULL.  And how a move shows
+// it.
+struct vg_source {
+	int part;
+	char *src, *text;
+	double x, y;
+	int rot;
+	struct vg_turn on;
+};
+
 // A run: its triangles and segments in the buffers; dark or clear, of a
 // zone's fill, the outline of a zone, a via's hole, the part (-1 none),
 // the net (-1 none, vg_net), of a text record, of a sheet's frame
@@ -51,7 +65,9 @@ enum { VG_FAULT = 1, VG_WARNING = 2 };
 struct vg_run {
 	int first, count, sfirst, scount;
 	int dark, zone, edge, via, part, net, text, frame, gray, fault;
-	int piece; // The place of its part (index into place), -1 none.
+	// The place of its part (index into place), or on a board its
+	// statement or designator (index into source); -1 none.
+	int piece;
 	struct vg_turn on; // How a move shows it (vg_turn_part).
 };
 
@@ -100,6 +116,11 @@ struct vg_file {
 	struct vg_place_rec *place;
 	size_t nplace;
 	int page;
+	// The statements and designators it draws, if a board's, and its
+	// side: 1 the top (a layer F.*), -1 the bottom (B.*), 0 neither.
+	struct vg_source *source;
+	size_t nsource;
+	int side;
 };
 
 struct vg;
@@ -216,6 +237,10 @@ struct vg_viewer {
 	// it is, its middle turned with the part.
 	int (*text_turn)(const struct vg_file *f, const struct vg_elem *e,
 			 const struct vg_turn *on, struct vg_turn *to);
+	// The text statement of item it selected (an index into source of
+	// the file, into *f), -1 for none.  NULL: it moves no texts.
+	int (*text_of)(struct vg *vg, const struct vg_item *it,
+		       struct vg_file **f);
 	// The places after the point of a coordinate it prints (3 for a
 	// sheet's, 4 for a board's mm).
 	int places;
@@ -507,7 +532,10 @@ void vg_turned(const struct vg_turn *on, const double p[2], double r[2]);
 void vg_unturned(const struct vg_turn *on, const double p[2], double r[2]);
 // Whether the turn moves anything.
 int vg_turns(const struct vg_turn *on);
-// Shows what part draws in f at place piece (-1: of none) by the turn on
+int vg_same_turn(const struct vg_turn *a, const struct vg_turn *b);
+// Shows what part (-1 none) draws in f at place piece (-1: of none), on a
+// board its statement or designator piece (index into source), by the
+// turn on
 // from where the file has it: its runs, its elements' boxes and the
 // points off the GPU, so it is picked where it shows.
 void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
@@ -532,6 +560,10 @@ void vg_drawn_boxes(const struct vg_file *f, double (*box)[4]);
 // Grows box b by what the dark runs of net n draw in f (n -1: those of
 // no net).
 void vg_net_box(const struct vg_file *f, int n, double b[4]);
+// What statement or designator k (index into source) draws in f: box b
+// grown by it, and how far the point p is from its strokes, 0 on one.
+void vg_source_box(const struct vg_file *f, int k, double b[4]);
+double vg_source_dist(const struct vg_file *f, int k, const double p[2]);
 // Sets hit[p] for each part p of which anything f draws, its texts
 // aside, touches box b; a width in pixels is px units a pixel.
 void vg_touching(const struct vg_file *f, const double b[4], double px,

@@ -181,20 +181,25 @@ echo "note 5 delete $(date \-u +%FT%TZ) moved to the right edge" >>notes/name.pc
 A viewer running reads the lines added each second and shows them; a
 file cut short or replaced is read anew from its start, as are reloads.
 .SS Moves
-A note made by the m key asks for parts to be moved.
+A note made by the m key asks for parts to be moved, or for text
+statements of a board and designators on its silkscreen.
 Its
 .I SEL
-is that of a selection of the parts, followed by a line for each place
-of a part moved:
+is that of a selection of the parts (for a designator, of its part) and
+texts, followed by a line for each place of a part, each text and each
+designator moved:
 .PP
 .RS
 .nf
 \fBmove\fP \fINAME REF\fP \fBpage\fP \fIN\fP [\fBunit\fP \fIUNIT\fP] [\fBmirror\fP] \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP
 \fBmove\fP \fINAME REF\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP
+\fBmove text\fP \fIFILE\fP:\fILINE\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP \fB"\fP\fITEXT\fP\fB"\fP
+\fBmove ref\fP \fIFILE\fP:\fILINE\fP|\fB\-\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY NAME REF\fP
 .fi
 .RE
 .PP
-the first in schview, the second in pcbview;
+the first in schview, the others in pcbview, which moves a part, a text
+statement and a designator by them;
 .I FROM
 is
 .BI from " X Y " rot " R"
@@ -227,6 +232,34 @@ is
 .I TO
 less
 .IR FROM .
+.PP
+Only the line of a text or of a designator has anything after
+.IR "DX DY" ,
+whatever the name of a part.
+.I TEXT
+is the text as its statement has it, a
+.BR \(dq ,
+a
+.B \e
+and a
+.B ;
+in it each after a
+.BR \e .
+.I FILE:LINE
+is the statement, text or ref, as the source had it when the note was
+written: lines added or taken out since move it, so find a text by
+.IR TEXT ,
+its side and
+.IR FROM .
+With
+.B \-
+no ref statement places the designator: the move asks for one to be
+added.
+.I X Y
+and
+.I R
+of a designator are those of a ref statement: the board's, not the
+part's, in mm, its middle, and the side is that of its silkscreen.
 The text is of the viewer's own until edited; editing it keeps the
 moves.
 .PP
@@ -236,6 +269,9 @@ whoever moves it.
 No two open notes the viewers write move one part's place: a later move
 takes it out of the note that had it, by an edit or a delete of that
 note.
+A text is the same if its words, side and
+.I FROM
+are, or its words and side if the board has them once.
 Should a file hold two, the later note in the order they were added
 counts.
 .PP
@@ -246,8 +282,11 @@ in a dashed box, and dim it at
 They do so only where the source has the part at
 .IR FROM ,
 the place and the rotation, on that page or side, mirrored or not as
-given; once it has not, the part is drawn as the source has it, and the
+given (a text with its words; a designator of no statement where it is
+drawn); once it has not, the part is drawn as the source has it, and the
 note stays open until deleted.
+A part takes its designator along, with no line for it, unless a line
+of its own places the designator.
 .SH SELECTION
 A left drag selects what its box holds of one kind: the parts, or
 with no part there the first kind of the viewer's own there, in the

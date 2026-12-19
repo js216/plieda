@@ -148,7 +148,7 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the view before the last search jump",
 	"/ text Enter    find a part or a net by name; Esc: back",
 	"n N             the next, the previous part found",
-	"m               move the parts selected, else the one here: a note",
+	"m               move the parts, texts selected, else what is here",
 	"m, r Esc click  while moving: turn 90 degrees; give up; place",
 	"o               a note here, for the notes file; on a note, it again",
 	"l               the bar of the layers, on and off",
@@ -287,10 +287,11 @@ struct names {
 // An item of a silkscreen a click selects: the source of a text or
 // silk statement of the board (FILE:LINE), or the part of a line of a
 // footprint's (part, its name); its records, to draw it, and its
-// strokes, each x0 y0 x1 y1 and half its width, n of them.
+// strokes, each x0 y0 x1 y1 and half its width, n of them; and the
+// statement in the layer's file (index into source, vecgl.h), -1 none.
 struct silk_item {
 	char *src;
-	int part;
+	int part, statement;
 	char *recs;
 	double *seg;
 	size_t n;
@@ -2029,8 +2030,19 @@ static void real_draw(struct pcbv *pv)
 	glDisable(GL_STENCIL_TEST);
 }
 
+// How a move shows item it of layer l; NULL as the file has it.
+static const struct vg_turn *item_turn(const struct layer *l,
+				       const struct silk_item *it)
+{
+	const struct vg_turn *on =
+		it->statement >= 0 ? &l->f.source[it->statement].on : NULL;
+
+	return on && vg_turns(on) ? on : NULL;
+}
+
 static void draw(struct vg *vg)
 {
+	static const struct vg_turn unmoved;
 	struct pcbv *pv = vg->user;
 
 	// The nets selected whole and the parts and nets of the note under
@@ -2053,6 +2065,19 @@ static void draw(struct vg *vg)
 	pv->nhint = vg->nparts;
 	for (size_t p = 0; p < pv->nhint; p++) {
 		pv->hint[p] = (unsigned char)vg_note_names(vg, (int)p, -1);
+	}
+	// The texts selected, lit where a move shows them.
+	for (size_t k = 0; k < vg->nitem; k++) {
+		const struct vg_item *it = &vg->item[k];
+		struct own *o = it->own;
+
+		if (it->kind == ITEM_SILK) {
+			const struct layer *l = &pv->ls[it->a];
+			const struct vg_turn *on =
+				item_turn(l, &l->items[it->b]);
+
+			vg_turn_part(vg, &o->f, -1, -1, on ? on : &unmoved);
+		}
 	}
 	sheet_make(pv);
 	if (pv->real) {
@@ -3734,8 +3759,6 @@ static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 				       double tol, size_t *layer)
 {
-	const double p[2] = { x, y };
-
 	sort_layers(pv);
 	for (size_t o = pv->nls; o-- > 0;) {
 		size_t i = pv->order[o];
@@ -3743,6 +3766,12 @@ static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 		for (size_t k = 0; pv->ls[i].shown && k < pv->ls[i].nitems;
 		     k++) {
 			const struct silk_item *it = &pv->ls[i].items[k];
+			const struct vg_turn *on = item_turn(&pv->ls[i], it);
+			double p[2] = { x, y };
+
+			if (on) {
+				vg_unturned(on, p, p);
+			}
 
 			for (size_t j = 0; j < it->n; j++) {
 				const double *s = &it->seg[j * 5];
@@ -3991,8 +4020,20 @@ static int layer_box(struct pcbv *pv, size_t l, int kind, const double b[4],
 	}
 	for (size_t k = 0; kind == ITEM_SILK && k < pv->ls[l].nitems; k++) {
 		const struct silk_item *it = &pv->ls[l].items[k];
+		const struct vg_turn *on = item_turn(&pv->ls[l], it);
+		double p[2] = { b[0], b[1] };
+		double q[2] = { b[2], b[3] };
 
-		if (it->part < 0 && strokes_in(it->seg, it->n, b, cross)) {
+		if (on) { // The box where the file has the item.
+			vg_unturned(on, p, p);
+			vg_unturned(on, q, q);
+		}
+		if (it->part < 0 &&
+		    strokes_in(it->seg, it->n,
+			       (const double[4]){
+				       fmin(p[0], q[0]), fmin(p[1], q[1]),
+				       fmax(p[0], q[0]), fmax(p[1], q[1]) },
+			       cross)) {
 			found(pv, ITEM_SILK, l, k, flip, take, &any);
 		}
 	}
@@ -4257,6 +4298,13 @@ static void load_items(struct pcbv *pv, struct layer *l, FILE *in)
 			memset(it, 0, sizeof *it);
 			it->part = src ? -1 : part;
 			it->src = xstrdup(src ? line + strlen("source ") : "");
+			it->statement = -1;
+			for (size_t k = 0; src && k < l->f.nsource; k++) {
+				if (l->f.source[k].part < 0 &&
+				    !strcmp(l->f.source[k].src, it->src)) {
+					it->statement = (int)k;
+				}
+			}
 		}
 		if (starts(line, "line ") && (src || part >= 0)) {
 			item_line(&l->items[l->nitems - 1], line);
@@ -4308,6 +4356,24 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 		rewind(in);
 		load_items(pv, &pv->ls[i], in);
 	}
+}
+
+// The text statement of item k of layer l, its file into *f; -1 if it
+// is none (a silk statement, a footprint's line).
+static int item_text(struct pcbv *pv, size_t l, size_t k, struct vg_file **f)
+{
+	int s = pv->ls[l].items[k].statement;
+
+	*f = &pv->ls[l].f;
+	return s >= 0 && (*f)->source[s].text ? s : -1;
+}
+
+// The text statement of item it selected, for a move.
+static int text_of(struct vg *vg, const struct vg_item *it, struct vg_file **f)
+{
+	return it->kind == ITEM_SILK ?
+		       item_text(vg->user, (size_t)it->a, (size_t)it->b, f) :
+		       -1;
 }
 
 // The side the board is seen from, as "view top" turns to it.
@@ -4537,6 +4603,7 @@ int main(int argc, char **argv)
 					    .places = 4,
 					    .move_unit = 1,
 					    .move_step = MOVE_STEP,
+					    .text_of = text_of,
 					    .fit_least = FIT_LEAST,
 					    .bg = { 0, 0, 0 },
 					    .help = help,
