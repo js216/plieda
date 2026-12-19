@@ -196,6 +196,13 @@ Start the review only when the board's `make check` passes.
 706. Verify that no op-amp has a long trace on its output, which may cause
      instabilities due to trace capacitance.
 
+707. Check that the inductors of a filter do not couple by stray flux, nor
+     any inductor into a low-level or high-gain node. Neighbors should not
+     be in line or side by side with parallel axes; set them at right
+     angles, with one centered on the other's axis or beside its middle, and
+     spaced apart. This matters most between a filter's input and output,
+     and for unshielded and ceramic-core inductors.
+
 ### 8. PCB: power, thermal, copper
 
 801. Check that core and high-current rails are delivered as planes, or as
