@@ -284,8 +284,8 @@ Start the review only when the board's `make check` passes.
      between a number and its unit. The unit should be capitalized correctly.
      For example: "100 kHz" is correct, but "100KHZ" is not. However, in the
      Value field, there should NOT be a space between the number and unit.
-     Everywhere, including Value field, should use Greek letters and not Latin
-     approximations like "uF".
+     Everywhere, including Value field, units should be in plain ASCII: "uF",
+     "Ohm" and "degC", not Greek letters or symbols.
 
 908. Check that the serial number label is included in the BOM and a space
      reserved for it on the PCB.
