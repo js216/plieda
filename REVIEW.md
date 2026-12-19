@@ -198,8 +198,8 @@ Start the review only when the board's `make check` passes.
 
 ### 8. PCB: power, thermal, copper
 
-801. Check that core and high-current rails are delivered as planes, not narrow
-     tracks.
+801. Check that core and high-current rails are delivered as planes, or as
+     tracks wide enough for their current.
 
 802. Check for thermal vias under regulator tab and EP pads.
 
