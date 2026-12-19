@@ -427,25 +427,39 @@ static void v_pin(void *ctx, struct plot_pin p)
 }
 
 // A designator: a text record, of a negative size if mirrored; its
-// strokes' box into its part's.
+// strokes' box into its part's, after a record of where it stands.
 static void v_text(void *ctx, const struct pcb_text *t, const double box[4])
 {
 	struct vec_out *v = ctx;
 
 	open_brackets(v, 0, box, 2);
+	if (t->line >= 0) {
+		(void)fprintf(v->out, "ref %.10g %.10g %d ", t->mx, t->my,
+			      t->rot);
+		if (t->line) {
+			(void)fprintf(v->out, "%s:%d\n", v->b->file, t->line);
+		} else {
+			(void)fprintf(v->out, "-\n");
+		}
+	}
 	(void)fprintf(v->out, "text %.4f %.4f 0 %.4f %.4f %s\n",
 		      t->mirror ? -t->size : t->size, t->angle, t->x, t->y,
 		      t->text);
 }
 
 // The statement of the source what follows draws: its bracket opened,
-// or with file NULL closed.
-static void v_source(void *ctx, const char *file, int line)
+// and where a text statement has its text, or with file NULL closed.
+static void v_source(void *ctx, const char *file, int line,
+		     const struct pcb_label *text)
 {
 	struct vec_out *v = ctx;
 
 	if (file) {
 		(void)fprintf(v->out, "source %s:%d\n", file, line);
+		if (text) {
+			(void)fprintf(v->out, "words %.10g %.10g %d %s\n",
+				      text->x, text->y, text->rot, text->said);
+		}
 	} else {
 		(void)fprintf(v->out, "source\n");
 	}

@@ -51,6 +51,9 @@ wire FILE:LINE END END TEXT
 path X Y X Y ...        the points of the wire before it
 source FILE:LINE        the records of a statement of the source begin
 source                  and end
+words X Y R TEXT        where the source has the text it draws
+ref X Y R FILE:LINE     where the designator drawn next stands, or - for
+                        FILE:LINE
 note X Y GROUP TEXT     a note of a sheet, for the viewers
 layout X Y GROUP TEXT   a layout note of a sheet, for the viewers
 about GROUP PART...     parts outside the group its notes speak of
@@ -116,6 +119,17 @@ A source bracket draws one item of the source, as its statement at
 FILE:LINE makes it: a text or silk statement of a board, a text
 statement or a field of the title block of a sheet; the viewers select
 it by it.
+A words record, in the source bracket of a board's text statement,
+draws nothing: it gives the statement's X Y and rotation R and its TEXT,
+to the end of the line, as
+.IR pcb (5)
+has them, a $KEY as it stands.
+A ref record, in the part bracket of a board's silkscreen before the
+text record of the part's designator, draws nothing: it gives the X Y
+and rotation R a ref statement of
+.IR pcb (5)
+would place it with, and the statement that does, or - if none does.
+Both are optional.
 A field record says what the part of the name is, a key and its text
 to the end of the line: the value, the symbol, the footprint, the side
 (top or bottom), the rotation (rot, degrees), the place (at X Y), the

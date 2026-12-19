@@ -255,7 +255,8 @@ struct pcb_keep {
 	int line;
 };
 
-// A silk statement's line, and a text statement.
+// A silk statement's line, and a text statement: its text as drawn, and
+// as the statement has it (its $KEYs).
 struct pcb_silkline {
 	double w, *xy;
 	size_t n;
@@ -263,7 +264,7 @@ struct pcb_silkline {
 };
 
 struct pcb_label {
-	char *text;
+	char *text, *said;
 	double x, y, size;
 	int rot, bottom, line;
 };
@@ -518,11 +519,16 @@ struct pcb_stroke {
 	size_t part;
 	int ref, bottom, line;
 };
+// A text: from the left end of its baseline; a designator too by where a
+// ref statement would place it, its middle and turn, and the line of the
+// one that does, 0 for none (-1 of a text that is no designator).
 struct pcb_text {
 	size_t part;
 	int bottom, mirror;
 	const char *text;
 	double size, x, y, angle;
+	double mx, my;
+	int rot, line;
 };
 struct pcb_strokes {
 	struct pcb_stroke *s;

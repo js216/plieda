@@ -825,6 +825,17 @@ static void silk_fills(const struct plotter *pl, int bottom)
 	}
 }
 
+// The text statement on the line, NULL if it has none.
+static const struct pcb_label *label_of(const struct pcb *b, int line)
+{
+	for (size_t i = 0; i < b->nlabel; i++) {
+		if (b->label[i].line == line) {
+			return &b->label[i];
+		}
+	}
+	return NULL;
+}
+
 // The silkscreen of one side, its lines and its fills, cut rule
 // silkgap clear of where the mask opens (round about a round pad) and
 // of the unplated holes.
@@ -851,7 +862,8 @@ static void silk(const struct plotter *pl, int bottom)
 		if (p->source && own &&
 		    (i == 0 || s[i - 1].part != s[i].part ||
 		     s[i - 1].line != s[i].line)) {
-			p->source(pl->ctx, b->file, s[i].line);
+			p->source(pl->ctx, b->file, s[i].line,
+				  label_of(b, s[i].line));
 		}
 		p->part(pl->ctx,
 			s[i].part < b->npart ? b->part[s[i].part].name : NULL);
@@ -867,7 +879,7 @@ static void silk(const struct plotter *pl, int bottom)
 		if (p->source && own &&
 		    (i + 1 == n || s[i + 1].part != s[i].part ||
 		     s[i + 1].line != s[i].line)) {
-			p->source(pl->ctx, NULL, 0);
+			p->source(pl->ctx, NULL, 0, NULL);
 		}
 	}
 	silk_fills(pl, bottom);
@@ -963,10 +975,13 @@ static void fab_text(const struct plotter *pl, const char *t, double x,
 		}
 	}
 	if (pl->p->text) {
-		struct pcb_text tx = {
-			pl->b->npart, 0, 0, t,
-			FAB_H,	      x, y, atan2(uy, ux) * 180 / PI
-		};
+		struct pcb_text tx = { .part = pl->b->npart,
+				       .text = t,
+				       .size = FAB_H,
+				       .x = x,
+				       .y = y,
+				       .angle = atan2(uy, ux) * 180 / PI,
+				       .line = -1 };
 
 		pl->p->text(pl->ctx, &tx, box);
 	}

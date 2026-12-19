@@ -2022,7 +2022,7 @@ static char *with_titles(struct pcb *b, const struct stmt *st, const char *s)
 
 static void st_text(struct pcb *b, const struct stmt *st)
 {
-	struct pcb_label t = { NULL, 0, 0, b->silktext, 0, 0, st->line };
+	struct pcb_label t = { NULL, NULL, 0, 0, b->silktext, 0, 0, st->line };
 	double v[2];
 	int i = 4;
 
@@ -2042,6 +2042,7 @@ static void st_text(struct pcb *b, const struct stmt *st)
 	}
 	rest(b, st, i);
 	t.text = with_titles(b, st, st->w[3]);
+	t.said = pcb_strdup(st->w[3]);
 	b->label = pcb_grow(b->label, b->nlabel, sizeof *b->label);
 	b->label[b->nlabel++] = t;
 }
@@ -2491,6 +2492,7 @@ void pcb_free(struct pcb *b)
 	}
 	for (size_t i = 0; i < b->nlabel; i++) {
 		free(b->label[i].text);
+		free(b->label[i].said);
 	}
 	for (size_t i = 0; i < b->nfp; i++) {
 		free_fp(b->fps[i]);

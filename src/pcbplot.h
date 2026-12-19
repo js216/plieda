@@ -37,7 +37,8 @@ struct plot_pin {
 // designator as a text, box the box of its strokes, for a writer that
 // writes texts (NULL for none: the strokes are lines); and the
 // statement of the source what follows draws, by its file and line
-// (file NULL: no more), for a writer that names them (NULL for none);
+// (file NULL: no more) and, of a text statement, the text (else NULL),
+// for a writer that names them (NULL for none);
 // and that what follows, up to a call of h 0, is of capitals h high
 // and drawn at a sheet's size rather than the board's: with at NULL a
 // block of text laid on its paper, else drawn with the board, scaled
@@ -54,7 +55,8 @@ struct pcb_plot {
 	void (*region)(void *ctx, const double *xy, size_t n);
 	void (*pin)(void *ctx, struct plot_pin p);
 	void (*text)(void *ctx, const struct pcb_text *t, const double box[4]);
-	void (*source)(void *ctx, const char *file, int line);
+	void (*source)(void *ctx, const char *file, int line,
+		       const struct pcb_label *text);
 	void (*paper)(void *ctx, double h, const double *at);
 };
 

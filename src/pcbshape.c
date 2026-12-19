@@ -998,6 +998,10 @@ void pcb_part_silk(const struct pcb *b, size_t q, struct pcb_strokes *ss)
 	ss->t = pcb_grow(ss->t, ss->nt, sizeof *ss->t);
 	ss->t[ss->nt].part = q;
 	ss->t[ss->nt].text = pcb_ref(p);
+	ss->t[ss->nt].mx = at.x;
+	ss->t[ss->nt].my = at.y;
+	ss->t[ss->nt].rot = at.rot;
+	ss->t[ss->nt].line = p->refline;
 	text_strokes(ss, pcb_ref(p), &at, pen, &ss->t[ss->nt++]);
 }
 
