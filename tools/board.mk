@@ -102,10 +102,17 @@ out/datasheets.done: out/$(NAME).nl $(wildcard $(DATASHEETS)/.) \
 	$(DSCHECK) && touch $@
 
 # Each note made in a viewer (o) and not yet deleted: a fault, by its
-# file, so no check passes while one is open.
+# file, so no check passes while one is open. So is a delete that says
+# no time, but not one written before NOTETIMED, when none had to.
+NOTETIMED = 2026-12-19T03:00:00Z
 NOTECHECK = s=0; for f in $$(find . -name '*.notes' -not -path './fab/*'); do \
 	o=$$($(P)/schview -l -n "$$f") || exit 2; \
 	[ -z "$$o" ] || { printf '%s\n' "$$o" | sed "s|^|$$f: open |"; s=1; }; \
+	awk -v from=$(NOTETIMED) '$$1 != "note" { next } \
+		$$4 ~ /^[0-9]+-[0-9]+-[0-9]+T[0-9]+:[0-9]+:[0-9]+Z$$/ { \
+		t = $$4; next } $$3 == "delete" && t >= from { bad = 1; \
+		print FILENAME ":" FNR ": note " $$2 " deleted with no time" } \
+		END { exit bad }' "$$f" || s=1; \
 	done; exit $$s
 
 notes: FORCE

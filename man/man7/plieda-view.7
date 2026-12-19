@@ -96,7 +96,7 @@ never rewritten:
 .RS
 .nf
 \fBnote\fP \fIID OP TIME WHERE\fP \fBat\fP \fIX Y SEL\fP \fBtext "\fP\fITEXT\fP\fB"\fP
-\fBnote\fP \fIID\fP \fBdelete\fP [\fIRESOLUTION\fP]
+\fBnote\fP \fIID\fP \fBdelete\fP \fITIME\fP [\fIRESOLUTION\fP]
 .fi
 .RE
 .PP
@@ -148,10 +148,16 @@ of the line starts it.
 An add or edit record sets note
 .I ID
 (made anew if not yet read); a delete removes it.
-A delete needs nothing after
-.BR delete ;
-what follows it, if anything, is free text the viewers pass over, kept
-in the log: what resolved the note, as a commit or a few words.
+What follows a delete's
+.I TIME
+is free text, kept in the log: what resolved the note, as a commit or
+a few words.
+The viewers pass over all after
+.BR delete ,
+but
+.B make notes
+.RI ( plieda-project (7))
+faults a delete with no time.
 The viewer numbers a new note one past the highest
 .I ID
 read.
@@ -164,9 +170,14 @@ A line that holds no record is told on stderr,
 blank lines aside.
 .PP
 Another program adds a record by appending it, the whole line in one
-write to the file opened with O_APPEND; appending
-.BI "note " ID " delete"
-resolves a note.
+write to the file opened with O_APPEND; a delete resolves a note:
+.PP
+.RS
+.nf
+echo "note 5 delete $(date \-u +%FT%TZ) moved to the right edge" >>notes/name.pcb.notes
+.fi
+.RE
+.PP
 A viewer running reads the lines added each second and shows them; a
 file cut short or replaced is read anew from its start, as are reloads.
 .SS Moves
