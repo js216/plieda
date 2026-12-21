@@ -79,7 +79,8 @@
 // the board far from a test point on a ground (ground_probes).
 // A warning, not a fault, tells a designator or a text statement with
 // a character the stroke font draws as ? (glyphs), and a footprint
-// with a hole of no lead (leads).
+// with a hole of no lead, of a pin 1 its copper does not mark, or of a
+// pin 1 its pads' shape tells and no silkscreen dot marks (leads).
 // With -k each line of a fault begins with a word for its kind, of a
 // note with note, of a warning with warning (and faults of the source
 // on stderr with source, or unplaced for a part not placed).  With -l
@@ -102,6 +103,7 @@
 #define SLACK 1e-6 // What a rule lets go of rounding, in mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define NECK_STEP 0.005 // The step along a neck that measures it.
+#define PIN1_DOT_NEAR 3.0 // A pin 1 dot this near a pad of pin 1, mm.
 enum { MSG_LEN = 2048, NAME_LEN = 600, UNTESTED_LEN = 1024 };
 
 // The check under way: the board, its copper (pcbcopper.h), and the
@@ -3002,9 +3004,97 @@ static void pin1(struct check *ck, const struct pcb_part *p)
 	ck->warned = 1;
 }
 
+// Whether pad a is square cornered: rect or rrect.
+static int square_pad(const struct fp_pad *a)
+{
+	return a->shape == PAD_RECT || a->shape == PAD_RRECT;
+}
+
+// The distance from (x, y) to the box of pad a, W by H about its
+// middle; 0 inside it.
+static double pad_box_dist(const struct fp_pad *a, double x, double y)
+{
+	return hypot(fmax(fabs(x - a->x) - (a->w / 2), 0),
+		     fmax(fabs(y - a->y) - (a->h / 2), 0));
+}
+
+// Whether footprint f tells pin 1 apart by its pads' shape: it has
+// pads of pin 1 and of another pin, each of pin 1 square cornered, none
+// of another pin (pcbfp(5)).
+static int pin1_by_shape(const struct fp *f)
+{
+	int one = 0;
+	int other = 0;
+
+	for (size_t k = 0; k < f->npad; k++) {
+		const struct fp_pad *a = &f->pad[k];
+		int is1 = !strcmp(a->name, "1");
+
+		if (is1 != square_pad(a)) {
+			return 0;
+		}
+		one = one || is1;
+		other = other || !is1;
+	}
+	return one && other;
+}
+
+// Whether the silk line l of footprint f is a dot near pin 1: its
+// points one, within PIN1_DOT_NEAR of the box of a pad of pin 1 and
+// nearer it than the boxes of every pad of another pin (pcbfp(5)).
+static int pin1_dot_at(const struct fp *f, const struct fp_line *l)
+{
+	double x = l->xy[0];
+	double y = l->xy[1];
+	double one = INFINITY;
+	double other = INFINITY;
+
+	for (size_t k = 1; k < l->n; k++) {
+		if (fabs(l->xy[2 * k] - x) > SLACK ||
+		    fabs(l->xy[(2 * k) + 1] - y) > SLACK) {
+			return 0;
+		}
+	}
+	for (size_t k = 0; k < f->npad; k++) {
+		const struct fp_pad *a = &f->pad[k];
+		double d = pad_box_dist(a, x, y);
+
+		if (!strcmp(a->name, "1")) {
+			one = fmin(one, d);
+		} else {
+			other = fmin(other, d);
+		}
+	}
+	return one <= PIN1_DOT_NEAR + SLACK && one < other;
+}
+
+// Warns, at the line of part p, the first of its footprint told, if
+// the footprint tells pin 1 apart by its pads' shape and its
+// silkscreen has no dot near pin 1 (pcbfp(5)).
+static void pin1_dot(struct check *ck, const struct pcb_part *p)
+{
+	const struct fp *f = p->fp;
+
+	if (!pin1_by_shape(f)) {
+		return;
+	}
+	for (size_t i = 0; i < f->nsilk; i++) {
+		if (pin1_dot_at(f, &f->silk[i])) {
+			return;
+		}
+	}
+	printf("%s%s:%d: warning: footprint %s (%s, %s) tells pin 1 by "
+	       "the shape of its pads, but its silkscreen has no dot near "
+	       "pin 1 (%s; pcbfp(5), pin1)\n",
+	       ck->kinds ? "warning " : "", ck->b.file, p->line, f->name,
+	       p->name, pcb_ref(p), f->path);
+	ck->warned = 1;
+}
+
 // Warns of each footprint of a part placed, at the first such part
 // told, with a hole that takes a lead and no lead record says its
-// lead, or of a pin 1 its copper does not mark (pin1); tells each
+// lead, of a pin 1 its copper does not mark (pin1), or of a pin 1 its
+// pads' shape tells and no silkscreen dot marks (pin1_dot); tells each
 // hole whose drill less rule holetol is narrower than its lead across
 // its widest (pcbfp(5)).
 static void leads(struct check *ck)
@@ -3027,6 +3117,7 @@ static void leads(struct check *ck)
 		}
 		seen[nseen++] = f;
 		pin1(ck, p);
+		pin1_dot(ck, p);
 		for (size_t k = 0; k < f->npad; k++) {
 			const struct fp_pad *a = &f->pad[k];
 			double lead = a->leadline ? a->lead : f->lead;

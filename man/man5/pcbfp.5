@@ -107,6 +107,16 @@ its first part.
 pin1 none frees a footprint of this, for a part whose pins may trade
 or whose body fixes its way round; the line before it is a comment
 giving the reason, or it is a fault.
+A footprint tells pin 1 apart by shape when it has pads (pad or hole
+records) of pin 1 and of another pin, each of pin 1 rect or rrect and
+none of another pin rect or rrect; its silkscreen then marks pin 1 with
+a dot near it: a silk record whose points all coincide (a round dot W
+across), its centre at most 3 mm from the box of a pad of pin 1 (W by
+H about its middle, a hole's D by H) and nearer that box than the box of
+every pad of another pin;
+.IR pcbcheck (1)
+warns of a footprint without one, once a footprint, at the line of its
+first part; pin1 none does not free it.
 .PP
 Silk draws lines W wide through the points; under the board's rule
 silkwidth, or within its rule silkgap of a mask opening or an
