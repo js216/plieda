@@ -222,6 +222,43 @@ static void ring(const struct plotter *pl, const struct pg_ring *g)
 	free(xy);
 }
 
+// Draws the npc pieces pc, those that lie in the holes of others after
+// them: each its outline dark and its holes clear, under its net; for
+// dark 0 its outline clear and its holes dark.  Leaves the polarity
+// dark, or clear for dark 0.
+static void pieces(const struct plotter *pl, struct pour_piece *pc, size_t npc,
+		   int dark)
+{
+	for (size_t i = 0; i < npc; i++) {
+		const struct pg_pt *at = &pc[i].set->r[pc[i].ring].p[0];
+
+		for (size_t j = 0; j < npc; j++) {
+			pc[i].depth += j != i &&
+				       pg_in_ring(&pc[j].set->r[pc[j].ring],
+						  (double)at->x * PG_UNIT,
+						  (double)at->y * PG_UNIT);
+		}
+	}
+	if (npc) {
+		qsort(pc, npc, sizeof *pc, by_depth);
+	}
+	for (size_t i = 0; i < npc; i++) {
+		const struct pg_set *s = pc[i].set;
+		size_t h = pc[i].ring + 1;
+
+		pl->p->net(pl->ctx, pc[i].net);
+		ring(pl, &s->r[pc[i].ring]);
+		if (h < s->n && s->r[h].hole) {
+			pl->p->dark(pl->ctx, !dark);
+			for (; h < s->n && s->r[h].hole; h++) {
+				ring(pl, &s->r[h]);
+			}
+		}
+		pl->p->net(pl->ctx, NULL);
+		pl->p->dark(pl->ctx, dark);
+	}
+}
+
 // The pours and planes on layer l but the whole planes, as filled
 // (pcb_pours): of each net the pieces kept of all of them, one copper,
 // each piece its outline dark and its holes clear, under its net; the
@@ -281,34 +318,7 @@ static void pours(const struct plotter *pl, int l)
 			}
 		}
 	}
-	for (size_t i = 0; i < npc; i++) {
-		const struct pg_pt *at = &pc[i].set->r[pc[i].ring].p[0];
-
-		for (size_t j = 0; j < npc; j++) {
-			pc[i].depth += j != i &&
-				       pg_in_ring(&pc[j].set->r[pc[j].ring],
-						  (double)at->x * PG_UNIT,
-						  (double)at->y * PG_UNIT);
-		}
-	}
-	if (npc) {
-		qsort(pc, npc, sizeof *pc, by_depth);
-	}
-	for (size_t i = 0; i < npc; i++) {
-		const struct pg_set *s = pc[i].set;
-		size_t h = pc[i].ring + 1;
-
-		pl->p->net(pl->ctx, pc[i].net);
-		ring(pl, &s->r[pc[i].ring]);
-		if (h < s->n && s->r[h].hole) {
-			pl->p->dark(pl->ctx, 0);
-			for (; h < s->n && s->r[h].hole; h++) {
-				ring(pl, &s->r[h]);
-			}
-		}
-		pl->p->net(pl->ctx, NULL);
-		pl->p->dark(pl->ctx, 1);
-	}
+	pieces(pl, pc, npc, 1);
 	for (size_t k = 0; k < nnet; k++) {
 		pg_free(&net[k]);
 	}
@@ -354,7 +364,7 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 			if (pcb_spoked(b, r, q, k) &&
 			    in_plane(t, c, b->thermalgap)) {
 				struct pg_set rl = pcb_relief(
-					b, r, &pl->pour[r - b->pour], q, k);
+					b, &pl->pour[r - b->pour], q, k);
 
 				clear_set(pl, &rl);
 				pg_free(&rl);
@@ -441,6 +451,37 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 	}
 }
 
+// Clears the whole plane r, dark till now, where opening it by rule
+// fillwidth took its copper off (pcb_pours), and as far as a chord
+// stands off its arc round that, so that none is left between the arcs
+// drawn and the chords it was cut by, but not what it keeps.
+static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
+{
+	const struct pcb_area *a = &pl->pour[r - pl->b->pour];
+	struct pour_piece *pc = NULL;
+	struct pg_set grown;
+	struct pg_set clear;
+	size_t npc = 0;
+
+	if (!a->off.n) {
+		return;
+	}
+	grown = pg_grow(&a->off, PG_CHORD);
+	clear = pg_op(&grown, &a->cut, PG_DIFF);
+	pc = pcb_alloc((clear.npiece + 1) * sizeof *pc);
+	for (size_t i = 0; i < clear.n; i++) {
+		if (!clear.r[i].hole) {
+			pc[npc++] =
+				(struct pour_piece){ pl->b->net[r->net].name,
+						     &clear, i, 0 };
+		}
+	}
+	pieces(pl, pc, npc, 0);
+	free(pc);
+	pg_free(&clear);
+	pg_free(&grown);
+}
+
 // The whole plane r, of its net: the board rule edge in, dark,
 // then cleared round the cutouts by as much, the rule areas forbidding
 // pours on its layer, and round what is not of its net (pcb_pours).
@@ -465,6 +506,8 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	box_outline(t, xy);
 	p->region(pl->ctx, xy, RECT_PTS);
 	p->dark(pl->ctx, 0);
+	plane_off(pl, r);
+	p->net(pl->ctx, b->net[r->net].name);
 	for (size_t k = 0; k < b->ncut; k++) {
 		const double *u = b->cut[k];
 		double cr = b->cutr[k];

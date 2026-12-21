@@ -471,6 +471,18 @@ struct pg_set pg_open(const struct pg_set *s, double r)
 	return out;
 }
 
+struct pg_set pg_grow(const struct pg_set *s, double r)
+{
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set band = edge_band(s, r, NULL);
+	struct pg_set out;
+
+	pg_add(&band, s);
+	out = pg_op(&band, &none, PG_UNION);
+	pg_free(&band);
+	return out;
+}
+
 // Whether each of the points p[i], i from a to b (not b), after a, is
 // within d units of the line through p[a] and p[b] and between them.
 static int all_near(const struct pg_pt *p, size_t n, size_t a, size_t b,

@@ -199,7 +199,7 @@ static void spokes(struct pnr *p)
 			if (!pcb_on_pour(b, o, e->part, e->pad, ra, nra)) {
 				continue;
 			}
-			w = pcb_spoke_width(b, o, e->part, e->pad);
+			w = pcb_spoke_width(b, e->part, e->pad);
 			for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
 				int round = s.shape == PAD_CIRCLE;
 				double a =

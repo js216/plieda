@@ -67,6 +67,8 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 // A disk's arcs are chords outside it, so it takes off up to PG_CHORD
 // more than the disk would.
 struct pg_set pg_open(const struct pg_set *s, double r);
+// The clean set s grown by r: what lies within r of it.
+struct pg_set pg_grow(const struct pg_set *s, double r);
 // Takes from each ring of s the corners it can do without, so that
 // none it drops is more than d units, in whole units, off the edge that
 // passes it: each kept one the farthest on from the last that does so;

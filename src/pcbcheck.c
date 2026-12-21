@@ -368,7 +368,7 @@ static void spokes(struct check *ck, size_t i, const struct pcb_rulearea *ra,
 		pcb_spot(b, &b->part[e->part], e->pad, &s);
 		if (pcb_spoked(b, r, e->part, e->pad) &&
 		    pcb_on_pour(b, r, e->part, e->pad, ra, n)) {
-			int m = pcb_spokes_joined(b, r, a, e->part, e->pad);
+			int m = pcb_spokes_joined(b, a, e->part, e->pad);
 			int need = pcb_spokes_needed(b, e->part);
 			char nm[NAME_LEN];
 
@@ -2664,9 +2664,9 @@ static void pour_joins(const struct check *ck, size_t q, size_t k,
 		}
 		free(on);
 		if (got && pcb_spoked(b, &b->pour[i], q, k)) {
-			int m = pcb_spokes_joined(b, &b->pour[i], a, q, k);
+			int m = pcb_spokes_joined(b, a, q, k);
 
-			j->w += m * pcb_spoke_width(b, &b->pour[i], q, k);
+			j->w += m * pcb_spoke_width(b, q, k);
 			j->spokes += m;
 		} else if (got) {
 			j->w = HUGE_VAL;
