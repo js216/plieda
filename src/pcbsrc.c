@@ -333,8 +333,9 @@ static int hole_rest(char **w, int n, struct fp_pad *p)
 }
 
 // Reads the words of a pad record past its box (w[0] on, n of them:
-// [nopaste] [mask M]) into pad p; returns 0 if they are bad, or if the
-// opening would be no wider or higher than nothing.
+// [nopaste] [mask M|none]) into pad p; returns 0 if they are bad, if
+// the opening would be no wider or higher than nothing, or if a pad of
+// mask none takes paste.
 static int pad_rest(char **w, int n, struct fp_pad *p)
 {
 	int i = 0;
@@ -343,6 +344,10 @@ static int pad_rest(char **w, int n, struct fp_pad *p)
 		p->nopaste = 1;
 		i++;
 	}
+	if (i + 2 == n && !strcmp(w[i], "mask") && !strcmp(w[i + 1], "none")) {
+		p->tent = 1;
+		return p->nopaste;
+	}
 	if (i + 2 == n && !strcmp(w[i], "mask") && number(w[i + 1], &p->mask) &&
 	    fmin(p->w, p->h) + (2 * p->mask) > 0) {
 		i += 2;
@@ -350,10 +355,10 @@ static int pad_rest(char **w, int n, struct fp_pad *p)
 	return i == n;
 }
 
-// Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste] [mask M]) or
-// a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]) of the n
-// words w into p, its mask mask unless it says one; returns 0 if it is
-// neither.
+// Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste]
+// [mask M|none]) or a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]]
+// [keep K]) of the n words w into p, its mask mask unless it says one;
+// returns 0 if it is neither.
 static int pad_record(char **w, int n, struct fp_pad *p, double mask)
 {
 	double v[4];
@@ -2834,7 +2839,8 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 	double mask = b->part[at.part].fp->pad[at.pad].mask;
 
 	pcb_spot(b, &b->part[at.part], at.pad, &s);
-	if (s.layer >= 0 && (s.layer != 0) != bottom) {
+	if (b->part[at.part].fp->pad[at.pad].tent ||
+	    (s.layer >= 0 && (s.layer != 0) != bottom)) {
 		return 0;
 	}
 	box[0] = s.x - (s.w / 2) - mask;

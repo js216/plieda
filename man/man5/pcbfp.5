@@ -15,7 +15,7 @@ Turning and mirroring are as in
 .RS
 .nf
 status tested|untested
-pad NAME rect|rrect|circle X Y W H [nopaste] [mask M]
+pad NAME rect|rrect|circle X Y W H [nopaste] [mask M|none]
 hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]
 drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
@@ -43,6 +43,8 @@ each side (KiCad's pad solder mask margin; negative, narrower), the
 opening wider and higher than nothing; without mask M, the board's
 rule maskmargin
 .RI ( pcb (5)).
+mask none covers the pad with the mask: it has no opening, and is no
+contact pad; it must be nopaste, or it is a fault.
 A hole is plated, drill DRILL, its land on every copper layer, the
 mask open over it, round, D across; or, as KiCad's pads through holes,
 rect (square, or rectangular), rrect (its corners rounded) or oval (a
@@ -234,12 +236,12 @@ pad 2 rect 1.8 0 1.0 1.6
 drill 0 0 2.1
 .fi
 .PP
-A net tie, joining two nets at one point, off the bill of materials
-and the placement list:
+A net tie, joining two nets at one point, under the mask, off the
+bill of materials and the placement list:
 .PP
 .nf
-pad 1 rect -0.5 0 1.0 1.0 nopaste
-pad 2 rect 0.5 0 1.0 1.0 nopaste
+pad 1 rect -0.5 0 1.0 1.0 nopaste mask none
+pad 2 rect 0.5 0 1.0 1.0 nopaste mask none
 tie 1 2
 court -1.25 -0.75 1.25 0.75
 bom no

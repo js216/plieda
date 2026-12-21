@@ -50,14 +50,15 @@ extern const char *const pcb_fab_key[FAB_KEYS];
 // from 1 (0 for none): the footprint's own copper joins the pads of one
 // tie record's pins, of different nets.  Mask is how far the solder
 // mask opens round the pad on each side (mask M, as KiCad's pad solder
-// mask margin; else rule maskmargin).  Hot, its pin sheds the part's
+// mask margin; else rule maskmargin); tent, it has none (mask none),
+// the mask covering it.  Hot, its pin sheds the part's
 // heat into the board (hot NAME...).  Lead is the widest section of
 // the lead its hole takes, of the lead record naming its pin (across
 // the corners of a square or rectangular lead; 0 for none), leadline
 // that record's line.
 struct fp_pad {
 	char *name;
-	int shape, hole, nopaste, joined, tie, hot;
+	int shape, hole, nopaste, joined, tie, hot, tent;
 	double x, y, w, h, drill, keep, mask;
 	double lead;
 	int leadline;
@@ -451,7 +452,8 @@ int pcb_has_plane(const struct pcb *b, int n);
 #define PCB_SMALL_PAD 1.0
 int pcb_heat_pad(const struct pcb *b, size_t q, size_t k);
 // The mask opening of pad at on the side of bottom into box (of a diag
-// pad, the box round it); 0 if it has none there.
+// pad, the box round it); 0 if it has none there (or none at all,
+// tented).
 int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4]);
 

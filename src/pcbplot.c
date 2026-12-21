@@ -736,7 +736,8 @@ static void side_pads(const struct plotter *pl, const struct pad_layer *t)
 			pcb_spot(b, pt, k, &s);
 			if (((s.layer >= 0 && pt->bottom == t->bottom) ||
 			     (s.layer < 0 && !t->smd_only)) &&
-			    !(t->smd_only && pt->fp->pad[k].nopaste)) {
+			    !(t->smd_only && pt->fp->pad[k].nopaste) &&
+			    !(t->grow && pt->fp->pad[k].tent)) {
 				p->part(pl->ctx, pt->name);
 				pad(pl, &s, t->grow ? pt->fp->pad[k].mask : 0);
 				p->part(pl->ctx, NULL);
