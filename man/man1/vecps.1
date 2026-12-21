@@ -47,6 +47,8 @@ vecps \- draw vector files as pages of PostScript
 .BR real:top [: \fIname\fP = \fIvalue\fP [:...]]
 |
 .BR real:bottom [: \fIname\fP = \fIvalue\fP [:...]]
+|
+.BR real:both [: \fIname\fP = \fIvalue\fP [:...]]
 \&...
 .SH DESCRIPTION
 Vecps is an internal tool, which
@@ -104,7 +106,8 @@ holes (layer Drill), drawn on every copper page; neither has a page.
 Every page, a drawing's (a file of layer Fab) too, shows the same
 window (by default everything but the drawing's blocks for paper,
 the drawing's texts counted, what of it is drawn at the sheet's size
-at the scale it gets) at the same scale, turn and place, seen
+at the scale it gets) at the same scale, turn and place (a realistic
+page of both sides the same scale and turn, but its own place), seen
 from the top, nothing mirrored but a realistic page of the bottom: the
 largest
 whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
@@ -162,14 +165,30 @@ The bottom is seen from below: mirrored left for right about the middle
 of the outline, the page's turn after.
 Its fields Layer and View are Realistic and top or bottom, unless given.
 .PP
+A word
+.B real:both
+is one page of both sides, each as on its own page and at the same
+scale and turn, each named above it, TOP VIEW and BOTTOM VIEW, in
+capitals 7.776 points high, 7.776 points clear of it: side by side,
+the top's left, or one above the other, the top's above, whichever
+leaves the wider gaps, even from the room's edges and between them
+(the room below the caption).
+Its fields Layer and View are Realistic and empty, unless given.
+If neither leaves gaps of 8 points or more, it is a page of each side
+instead, the top's then the bottom's, as
+.B real:top
+and
+.B real:bottom
+with the fields given, and the pages are counted so.
+.PP
 Each page of an inner layer of copper (In1.Cu, ...) names the nets of
 its zones beside the board, as the fields $NetLeft, $NetLeftLow,
 $NetRight and $NetRightLow, each unless the page's own fields give it: of
 the four nets at most whose fills' boxes are the largest, from the
 leftmost on the page, the first half (the larger) left, the rest right;
 of two on a side, or of two nets in all, the lower Low.
-Atop the room stand the layer's name, the note of the view, turn and
-scale, and a 10 mm scale bar.
+Atop the room stand the layer's name, the note of the view (but on a
+realistic page of both sides), turn and scale, and a 10 mm scale bar.
 .B \-s
 draws each page on the sheet template
 .I sheet
