@@ -100,7 +100,10 @@ shown or not, for a part on a layer shown; Shift toggles), else a zone
 Before the part, out of the pads of its pins, a click on an item of a
 silkscreen shown selects that item alone: the text or the line of a
 text or silk statement of the board, all of it, or a line of a
-footprint's silkscreen (not a designator, which selects its part).
+footprint's silkscreen.
+A click on a designator of a silkscreen shown selects the designator
+alone, its part not: on a stroke of it before all else (of the side
+up), or in its box before the part, on the part or not.
 A click with Shift takes what a click there selects (a via, a segment
 of a track, an item of a silkscreen, a part, a zone) in or out of the
 selection, the rest kept; a selection holds any number of each together,
@@ -161,6 +164,19 @@ along the points, from 1, and its two ends),
 .I "REF.PIN LAYER X Y"
 .RI [ NET ]
 (the pad of a pin, at its center), in mm.
+A designator prints as its part
+.RB ( select
+.IR NAME ,
+among many
+.B add
+.IR NAME ),
+then
+.B ref
+.I LAYER FILE:LINE NAME REF
+(the ref statement that places it, \- for none, as in a note of m,
+.IR plieda\-view (7));
+its line in the corner is
+.I "FILE:LINE NAME REF".
 An item of a silkscreen prints
 .B silk
 .I "LAYER FILE:LINE"
@@ -261,11 +277,11 @@ Notes print nothing on stdout.
 The m key moves parts, texts (text statements of
 .IR pcb (5))
 and designators, in the picture alone, and leaves a note that asks for
-it: the parts and texts selected, or with none selected what is under
-the pointer, follow the pointer, drawn whole, their old place dimmed.
+it: the parts, texts and designators selected, or with none selected
+what is under the pointer, follow the pointer, drawn whole, their old place dimmed.
 Under the pointer a text or a designator comes first by its strokes, or
-by its box where no part is; else the part does.
-A designator goes alone, and cannot be selected.
+by its box (a text where no part is); else the part does.
+A designator goes alone, selected or under the pointer.
 They move by steps of 0.01 mm; r turns them 90 degrees counterclockwise
 as seen, as one body, about the pointer.
 A left click places them, whatever keys are held; Esc, or m again,

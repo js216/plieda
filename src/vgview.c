@@ -3545,10 +3545,10 @@ static int on_part(struct vg *vg, struct vg_point w, int side)
 	return 0;
 }
 
-// The text statement or designator shown under the point w, its file
-// into *f, -1 for none: the one with a stroke nearest within tol, or
-// with box set one whose box holds w, no part there; on the side up
-// first.
+// The text statement, designator or label shown under the point w, its
+// file into *f, -1 for none: the one with a stroke nearest within tol,
+// or with box set one whose box holds w, a text statement only with no
+// part there; on the side up first.
 static int text_under(struct vg *vg, struct vg_point w, double tol, int box,
 		      struct vg_file **f)
 {
@@ -3559,20 +3559,23 @@ static int text_under(struct vg *vg, struct vg_point w, double tol, int box,
 	for (int up = 1; at < 0 && up >= 0; up--) {
 		for (size_t i = 0; i < vg->nfiles; i++) {
 			struct vg_file *g = vg->files[i];
+			int busy = 0; // A part there, with box.
 
 			if (!g->nsource || !vg->viewer->shows(vg, g) ||
 			    (vg->viewer->first ? vg->viewer->first(vg, g) :
-						 1) != up ||
-			    (box && on_part(vg, w, g->side))) {
+						 1) != up) {
 				continue;
 			}
+			busy = box && on_part(vg, w, g->side);
 			for (size_t k = 0; k < g->nsource; k++) {
 				double b[4] = { FAR, FAR, -FAR, -FAR };
 				double d = 0;
 
-				if (!g->source[k].text &&
-				    g->source[k].part < 0) {
-					continue; // A silk statement, a field.
+				if ((!g->source[k].text &&
+				     g->source[k].part < 0) ||
+				    (busy && g->source[k].part < 0)) {
+					continue; // A silk statement, a field,
+						// a text on a part.
 				}
 				vg_source_box(g, (int)k, b);
 				d = box ? (w.x >= b[0] && w.x <= b[2] &&
@@ -3631,10 +3634,10 @@ static size_t carry_take(struct vg *vg, int p)
 	return vg->ncarry - had;
 }
 
-// With no part or text selected, what is under the pointer taken along: a
-// text or designator by its strokes, or by its box with no part there,
-// else the part; why none goes, NULL if one does.  Items selected none of
-// which moves are said with nothing here.
+// With no part or text selected, what is under the pointer taken along:
+// a text, designator or label by its strokes, or by its box (a text
+// with no part there), else the part; why none goes, NULL if one does.
+// Items selected none of which moves are said with nothing here.
 static const char *carry_here(struct vg *vg)
 {
 	const struct vg_viewer *v = vg->viewer;

@@ -30,8 +30,11 @@
 // Y0 X1 Y1", K counted from 1.  A click on a
 // text of a source bracket (vec(5): a text statement, a field
 // of the title block) out of parts and nets selects it alone, yellow,
-// and prints "text FILE:LINE TEXT".  A click with Ctrl or Shift takes what a
-// click there selects (a part, a net, a text) in or out of the
+// and prints "text FILE:LINE TEXT"; on a label of a part (vec(5) label
+// record) before the part, the label alone, yellow, printing "select
+// NAME" and "label ref|val FILE:LINE NAME REF".  A click with Ctrl or
+// Shift takes what a click there selects (a part, a net, a text, a
+// label) in or out of the
 // selection, the rest kept, and a box takes the parts it holds, or with
 // none the nets of the wires and flags it holds, or with none the texts; a
 // selection of more than one prints
@@ -216,11 +219,15 @@ struct wire {
 
 // The texts of the source (vec(5) a text record in a source bracket:
 // a text statement, a field of the title block), by page: FILE:LINE
-// of the statement, the record, and its box.
+// of the statement, the record, and its box; and the labels of the parts
+// (a label record and the text records after it), label LABEL_REF or
+// LABEL_VAL, its part (vg_part) and its records, a line each.
+enum { LABEL_REF = 1, LABEL_VAL };
 struct item {
 	size_t page;
 	char *src, *rec;
 	double b[4];
+	int label, part;
 };
 
 // The notes (vec(5) note X Y GROUP TEXT, and layout X Y GROUP TEXT of
@@ -642,17 +649,29 @@ static struct vg_file *text_drawn(struct schv *sv, size_t i)
 	return drawn(sv, out);
 }
 
+static int text_of(struct vg *vg, const struct vg_item *it, struct vg_file **f);
+
 // The wires and the texts selected, yellow over their nets, on their
-// pages.
+// pages, a text or a label where a move of its own shows it.
 static void draw_items(struct schv *sv)
 {
+	static const struct vg_turn unmoved;
+
 	for (size_t i = 0; i < sv->vg.nitem; i++) {
 		const struct vg_item *it = &sv->vg.item[i];
 		const struct own *o = it->own;
 		size_t page = it->kind == ITEM_TEXT ? sv->items[it->a].page :
 			      o->wire >= 0	    ? sv->wires[o->wire].page :
 						      sv->npages;
+		struct vg_file *f = NULL;
+		int k = text_of(&sv->vg, it, &f);
 
+		if (k >= 0 && o->f) {
+			const struct vg_turn *on = &f->source[k].on;
+
+			vg_turn_part(&sv->vg, o->f, -1, -1,
+				     vg_turns(on) ? on : &unmoved);
+		}
 		if (o->f && page == sv->now) {
 			vg_draw(&sv->vg, o->f, all, wire_color);
 		}
@@ -707,7 +726,7 @@ static void draw_lit(struct schv *sv)
 		size_t size = strlen(t->src) + strlen(text) + 2;
 		char *name = NULL;
 
-		if (t->page != sv->now) {
+		if (t->page != sv->now || t->label) {
 			continue;
 		}
 		name = malloc(size);
@@ -1196,13 +1215,30 @@ static void net_put(struct schv *sv, int n, long wire, long seg, int flip)
 	free(line);
 }
 
-// Text i of the source into the selection, yellow; with flip, out of it
-// if in.
+// The name of the part of label t and its designator (- none), into s
+// of size n; s.
+static const char *label_who(struct schv *sv, const struct item *t, char *s,
+			     size_t n)
+{
+	const char *ref = NULL;
+	const char *f = NULL;
+
+	vg_about(&sv->vg, t->part, &ref, &f);
+	(void)snprintf(s, n, "%s %s", vg_part_name(&sv->vg, t->part),
+		       ref && *ref ? ref : "-");
+	return s;
+}
+
+// Text i of the source (or a label) into the selection, yellow, with
+// its line: FILE:LINE and its text (of a label, NAME REF); with flip,
+// out of it if in.
 static void text_put(struct schv *sv, size_t i, int flip)
 {
 	long k = vg_item_find(&sv->vg, ITEM_TEXT, (long)i, 0);
 	const struct item *t = &sv->items[i];
-	const char *text = rec_text(t->rec);
+	char who[LINE_LEN]; // Of a label: NAME REF, as it prints.
+	const char *text = t->label ? label_who(sv, t, who, sizeof who) :
+				      rec_text(t->rec);
 	size_t size = strlen(t->src) + strlen(text) + sizeof "  ";
 	char *line = NULL;
 	struct own *o = NULL;
@@ -1220,15 +1256,16 @@ static void text_put(struct schv *sv, size_t i, int flip)
 	}
 	o->wire = o->seg = -1;
 	o->f = text_drawn(sv, i);
-	(void)snprintf(line, size, "%s  %s", t->src, text);
+	(void)snprintf(line, size, "%s%s%s", t->src, t->label ? " " : "  ",
+		       text);
 	vg_item_add(&sv->vg, ITEM_TEXT, (long)i, 0, t->src, line, o);
 	free(line);
 }
 
 static void report_item(struct schv *sv, size_t i);
 
-// The text statement of item it selected, for a move: an index into the
-// source of its page, into *f; -1 for none (a net, a field).
+// The text statement or label of item it selected, for a move: an index
+// into the source of its page, into *f; -1 for none (a net, a field).
 static int text_of(struct vg *vg, const struct vg_item *it, struct vg_file **f)
 {
 	struct schv *sv = vg->user;
@@ -1240,8 +1277,12 @@ static int text_of(struct vg *vg, const struct vg_item *it, struct vg_file **f)
 	t = &sv->items[it->a];
 	*f = sv->pages[t->page];
 	for (size_t k = 0; k < (*f)->nsource; k++) {
-		if ((*f)->source[k].text &&
-		    !strcmp((*f)->source[k].src, t->src)) {
+		const struct vg_source *c = &(*f)->source[k];
+
+		if (t->label ? c->part == t->part && c->place >= 0 &&
+				       !c->val == (t->label == LABEL_REF) &&
+				       !strcmp(c->src, t->src) :
+			       c->text && !strcmp(c->src, t->src)) {
 			return (int)k;
 		}
 	}
@@ -1393,28 +1434,41 @@ static size_t hit_at(const struct schv *sv, double x, double y, double tol)
 	return i;
 }
 
-// The text of the source on the page shown within tol of (x, y);
-// nitems for none.
-static size_t item_at(const struct schv *sv, double x, double y, double tol)
+// The text of the source, or with label the label of a part, on the
+// page shown within tol of (x, y) by its box; nitems for none.
+static size_t item_at(const struct schv *sv, double x, double y, double tol,
+		      int label)
 {
 	size_t i = 0;
 
-	while (i < sv->nitems && (sv->items[i].page != sv->now ||
-				  box_dist(sv->items[i].b, x, y) > tol)) {
+	while (i < sv->nitems &&
+	       (sv->items[i].page != sv->now || !sv->items[i].label != !label ||
+		box_dist(sv->items[i].b, x, y) > tol)) {
 		i++;
 	}
 	return i;
 }
 
-// Text i of the source said: text FILE:LINE TEXT.
+// Text i of the source said: text FILE:LINE TEXT; a label as its part
+// ("select NAME", among many "add NAME"), then "label ref|val FILE:LINE
+// NAME REF".
 static void report_item(struct schv *sv, size_t i)
 {
-	vg_say(&sv->vg, "text %s %s\n", sv->items[i].src,
-	       rec_text(sv->items[i].rec));
+	const struct item *t = &sv->items[i];
+	char who[LINE_LEN];
+
+	if (!t->label) {
+		vg_say(&sv->vg, "text %s %s\n", t->src, rec_text(t->rec));
+		return;
+	}
+	vg_say(&sv->vg, "%s %s\nlabel %s %s %s\n",
+	       sv->vg.many ? "add" : "select", vg_part_name(&sv->vg, t->part),
+	       t->label == LABEL_REF ? "ref" : "val", t->src,
+	       label_who(sv, t, who, sizeof who));
 }
 
 // What is at a point: nothing, a port, a part, a net or a text of the
-// source.
+// source or a label of a part (an item).
 enum { AT_NONE, AT_PORT, AT_PART, AT_NET, AT_TEXT };
 
 // What is there: a port by its flag and the span of its text, a net by
@@ -1443,9 +1497,10 @@ static long flag_round(const struct schv *sv, double x, double y)
 
 // What a click at pixel (px, py) is on, within 3 pixels, into *o: a
 // flag, by its symbol or its name (a port, or the net of a global or a
-// label and the wire to it); a part (its number vgview's to find); a
-// wire, a dot, a pin's end or a name of a net, with its nearest wire; a
-// flag by the rest of its box; a text of the source.
+// label and the wire to it); a label of a part by its box; a part (its
+// number vgview's to find); a wire, a dot, a pin's end or a name of a
+// net, with its nearest wire; a flag by the rest of its box; a text of
+// the source.
 static int find_at(struct schv *sv, int px, int py, struct found *o)
 {
 	struct vg_point w = vg_point_at(&sv->vg, px, py);
@@ -1460,6 +1515,10 @@ static int find_at(struct schv *sv, int px, int py, struct found *o)
 	if (o->flag < 0) {
 		size_t h = hit_at(sv, w.x, w.y, tol);
 
+		o->text = item_at(sv, w.x, w.y, tol, 1);
+		if (o->text < sv->nitems) {
+			return AT_TEXT;
+		}
 		if (pick(&sv->vg, w.x, w.y, tol) >= 0) {
 			return AT_PART;
 		}
@@ -1478,7 +1537,7 @@ static int find_at(struct schv *sv, int px, int py, struct found *o)
 		o->wire = wire_at(sv, o->net, f->x, f->y);
 		return AT_NET;
 	}
-	o->text = item_at(sv, w.x, w.y, tol);
+	o->text = item_at(sv, w.x, w.y, tol, 0);
 	return o->text < sv->nitems ? AT_TEXT : AT_NONE;
 }
 
@@ -1609,7 +1668,7 @@ static void box_items(struct vg *vg, const double b[4], int cross, int flip)
 	}
 	free(seen);
 	for (size_t i = 0; !nets && i < sv->nitems; i++) {
-		if (sv->items[i].page == sv->now &&
+		if (sv->items[i].page == sv->now && !sv->items[i].label &&
 		    vg_box_in(sv->items[i].b, b, cross)) {
 			text_put(sv, i, flip);
 		}
@@ -1728,6 +1787,8 @@ static int starts(const char *s, const char *pre)
 // first wire of the page.
 struct page_reader {
 	size_t pg;
+	int part; // Of the part bracket open, -1 none.
+	long label; // The item of its label open, -1 none.
 	struct span sp[SPANS];
 	double size, w;
 	double body[4]; // Of what the net's bracket draws, its texts aside.
@@ -2078,6 +2139,59 @@ static void page_record(struct schv *sv, struct page_reader *pr, char *line)
 	}
 }
 
+// The records of a label of a part: a label record opens it (an item
+// of the page, of no text yet) and the text records after it are its,
+// up to the next label record or the end of the part.
+static void label_item(struct schv *sv, struct page_reader *pr,
+		       const char *line)
+{
+	struct item *it = NULL;
+	char kind[4];
+	int n = 0;
+
+	if (starts(line, "part") && (!line[4] || line[4] == ' ')) {
+		const char *r = line + strlen("part");
+		char name[LINE_LEN];
+
+		pr->label = -1;
+		pr->part = sscanf(r, "%4095s", name) == 1 ?
+				   vg_part(&sv->vg, name) :
+				   -1;
+		return;
+	}
+	if (pr->part >= 0 && starts(line, "label ") &&
+	    sscanf(line, "label %3s %*f %*f %*s %n", kind, &n) == 1 && n &&
+	    line[n] && (!strcmp(kind, "ref") || !strcmp(kind, "val"))) {
+		sv->items =
+			grow(sv->items, (sv->nitems + 1) * sizeof *sv->items);
+		it = &sv->items[sv->nitems];
+		memset(it, 0, sizeof *it);
+		it->page = pr->pg;
+		it->src = xstrdup(line + n);
+		it->rec = xstrdup("");
+		it->label = kind[0] == 'r' ? LABEL_REF : LABEL_VAL;
+		it->part = pr->part;
+		empty_box(it->b);
+		pr->label = (long)sv->nitems++;
+		return;
+	}
+	if (pr->label >= 0 && starts(line, "text ")) {
+		double b[4];
+		double size = NAN;
+		size_t had = 0;
+
+		it = &sv->items[pr->label];
+		if (!text_box(line, b, &size)) {
+			return;
+		}
+		had = strlen(it->rec);
+		it->rec = grow(it->rec, had + strlen(line) + 2);
+		(void)sprintf(it->rec + had, "%s%s", had ? "\n" : "", line);
+		grow_box(it->b, b[0], b[1], 0);
+		grow_box(it->b, b[2], b[3], 0);
+	}
+}
+
 // A text record in a source bracket: an item of the page.
 static void text_item(struct schv *sv, const struct page_reader *pr,
 		      const char *line)
@@ -2095,6 +2209,8 @@ static void text_item(struct schv *sv, const struct page_reader *pr,
 	it->src = xstrdup(pr->src);
 	it->rec = xstrdup(line);
 	memcpy(it->b, b, sizeof it->b);
+	it->label = 0;
+	it->part = -1;
 }
 
 // Reads what a click finds on page pg of the text buf: the flags and
@@ -2108,6 +2224,8 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 	memset(&pr, 0, sizeof pr);
 	pr.pg = pg;
 	pr.net = -1;
+	pr.part = -1;
+	pr.label = -1;
 	empty_box(pr.body);
 	pr.first = sv->nhits;
 	pr.first_wire = sv->nwires;
@@ -2128,6 +2246,8 @@ static void read_page(struct schv *sv, size_t pg, const char *buf, size_t len)
 					       "");
 		} else if (*pr.src && starts(line, "text ")) {
 			text_item(sv, &pr, line);
+		} else {
+			label_item(sv, &pr, line);
 		}
 		if (!span_record(&pr, line)) {
 			page_record(sv, &pr, line);

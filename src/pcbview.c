@@ -27,7 +27,10 @@
 // out of the pads of its pins, a click on an item of a silkscreen shown
 // (the strokes of a text or silk statement, its vec(5) source bracket,
 // or a line of a footprint's) selects it alone, brightened, and prints
-// "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  A click
+// "silk LAYER FILE:LINE" or "silk LAYER NAME FOOTPRINT".  A click on
+// a designator (its strokes first of all, or its box before the part)
+// selects it alone and prints "select NAME" and "ref LAYER FILE:LINE
+// NAME REF" (- for no ref statement).  A click
 // with Shift (or with Ctrl off the copper) takes what a click there
 // selects in or out of the selection, the rest kept (of a track, a
 // segment), and a box takes the parts it holds, or
@@ -286,9 +289,10 @@ struct names {
 
 // An item of a silkscreen a click selects: the source of a text or
 // silk statement of the board (FILE:LINE), or the part of a line of a
-// footprint's (part, its name); its records, to draw it, and its
-// strokes, each x0 y0 x1 y1 and half its width, n of them; and the
-// statement in the layer's file (index into source, vecgl.h), -1 none.
+// footprint's or of a designator (part, its name); its records, to draw
+// it, and its strokes, each x0 y0 x1 y1 and half its width, n of them
+// (a designator's are its source's); and the statement or designator in
+// the layer's file (index into source, vecgl.h), -1 none.
 struct silk_item {
 	char *src;
 	int part, statement;
@@ -3794,11 +3798,64 @@ static void report_pad(struct pcbv *pv, size_t l, const struct pad *p)
 	       *p->net ? " " : "", p->net);
 }
 
-// The silkscreen item under a point of the board within tol, on the
+// Whether item it is the designator of a part.
+static int is_ref(const struct silk_item *it)
+{
+	return it->part >= 0 && it->statement >= 0;
+}
+
+// The silkscreen item under a point of the board within tol (by its
+// strokes, a designator's those of its text), with refs a designator
+// of the side up (side_up) alone, on the silkscreen shown from the
+// layer on top down, and its layer into *layer; NULL for none.
+static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
+				       double tol, size_t *layer, int refs)
+{
+	int up = side_up(pv);
+
+	sort_layers(pv);
+	for (size_t o = pv->nls; o-- > 0;) {
+		size_t i = pv->order[o];
+
+		if (refs && pv->ls[i].side != up) {
+			continue;
+		}
+		for (size_t k = 0; pv->ls[i].shown && k < pv->ls[i].nitems;
+		     k++) {
+			const struct silk_item *it = &pv->ls[i].items[k];
+			const struct vg_turn *on = item_turn(&pv->ls[i], it);
+			double p[2] = { x, y };
+
+			if (refs && !is_ref(it)) {
+				continue;
+			}
+			if (on) {
+				vg_unturned(on, p, p);
+			}
+			if (is_ref(it) &&
+			    vg_source_dist(&pv->ls[i].f, it->statement, p) <=
+				    tol) {
+				*layer = i;
+				return it;
+			}
+			for (size_t j = 0; !refs && j < it->n; j++) {
+				const double *s = &it->seg[j * 5];
+
+				if (vg_seg_dist(p, s, s + 2) <= s[4] + tol) {
+					*layer = i;
+					return it;
+				}
+			}
+		}
+	}
+	return NULL;
+}
+
+// The designator whose box holds a point of the board, on the
 // silkscreen shown from the layer on top down, and its layer into
 // *layer; NULL for none.
-static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
-				       double tol, size_t *layer)
+static const struct silk_item *ref_box_at(struct pcbv *pv, double x, double y,
+					  size_t *layer)
 {
 	sort_layers(pv);
 	for (size_t o = pv->nls; o-- > 0;) {
@@ -3809,18 +3866,20 @@ static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 			const struct silk_item *it = &pv->ls[i].items[k];
 			const struct vg_turn *on = item_turn(&pv->ls[i], it);
 			double p[2] = { x, y };
+			double b[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					-NONE_YET };
 
+			if (!is_ref(it)) {
+				continue;
+			}
 			if (on) {
 				vg_unturned(on, p, p);
 			}
-
-			for (size_t j = 0; j < it->n; j++) {
-				const double *s = &it->seg[j * 5];
-
-				if (vg_seg_dist(p, s, s + 2) <= s[4] + tol) {
-					*layer = i;
-					return it;
-				}
+			vg_source_box(&pv->ls[i].f, it->statement, b);
+			if (p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] &&
+			    p[1] <= b[3]) {
+				*layer = i;
+				return it;
 			}
 		}
 	}
@@ -3846,8 +3905,9 @@ static void footprint_of(const struct pcbv *pv, int p, char *fp, size_t n)
 	}
 }
 
-// What item it is of: FILE:LINE of its statement, or the name of its
-// part and the footprint, into s.
+// What item it is of: FILE:LINE of its statement, the name of its
+// part and the footprint, or of a designator FILE:LINE of its ref
+// statement (- none), the name of its part and the designator, into s.
 static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
 			size_t n)
 {
@@ -3857,12 +3917,24 @@ static void item_source(struct pcbv *pv, const struct silk_item *it, char *s,
 		(void)snprintf(s, n, "%s", it->src);
 		return;
 	}
+	if (is_ref(it)) {
+		const char *ref = NULL;
+		const char *f = NULL;
+
+		vg_about(&pv->vg, it->part, &ref, &f);
+		(void)snprintf(s, n, "%s %s %s", it->src,
+			       vg_part_name(&pv->vg, it->part),
+			       ref && *ref ? ref : "-");
+		return;
+	}
 	footprint_of(pv, it->part, fp, sizeof fp);
 	(void)snprintf(s, n, "%s %s", vg_part_name(&pv->vg, it->part), fp);
 }
 
 // Item it of layer l, "silk LAYER FILE:LINE" of a statement of the
-// board, "silk LAYER NAME FOOTPRINT" of a footprint.
+// board, "silk LAYER NAME FOOTPRINT" of a footprint; a designator as
+// its part ("select NAME", among many "add NAME"), then "ref LAYER
+// FILE:LINE|- NAME REF".
 static void report_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
 {
 	char layer[LAYER_LEN];
@@ -3870,6 +3942,12 @@ static void report_silk(struct pcbv *pv, size_t l, const struct silk_item *it)
 
 	vg_layer(pv->paths[l], layer, sizeof layer);
 	item_source(pv, it, s, sizeof s);
+	if (is_ref(it)) {
+		vg_say(&pv->vg, "%s %s\nref %s %s\n",
+		       pv->vg.many ? "add" : "select",
+		       vg_part_name(&pv->vg, it->part), layer, s);
+		return;
+	}
 	vg_say(&pv->vg, "silk %s %s\n", layer, s);
 }
 
@@ -3910,20 +3988,25 @@ static void select_item(struct pcbv *pv, int kind, size_t l, size_t b, long seg)
 	}
 }
 
-// What a click at (x, y) of the board hits, as click takes it: a via,
-// a track, out of the pads of the pins an item of a silkscreen, a part
-// (returning ITEM_PART), a zone; its kind, its layer and its index into
-// *l and *b, and of a track the segment nearest the click into *seg (-1
-// else); -1 for none.
+// What a click at (x, y) of the board hits, as click takes it: a
+// designator by its strokes, a via, a track, out of the pads of the
+// pins an item of a silkscreen by its strokes, or a designator by its
+// box, on its part or not, a part (returning ITEM_PART), a zone; its
+// kind, its layer and its index into *l and *b, and of a track the
+// segment nearest the click into *seg (-1 else); -1 for none.
 static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 	       size_t *b, long *seg)
 {
-	const struct via *v = via_at(pv, w.x, w.y, tol, l);
-	const struct track *t = v ? NULL : track_at(pv, w.x, w.y, tol, l);
-	const struct silk_item *s = NULL;
+	const struct silk_item *s = silk_at(pv, w.x, w.y, tol, l, 1);
+	const struct via *v = s ? NULL : via_at(pv, w.x, w.y, tol, l);
+	const struct track *t = s || v ? NULL : track_at(pv, w.x, w.y, tol, l);
 	int z = -1;
 
 	*seg = -1;
+	if (s) {
+		*b = (size_t)(s - pv->ls[*l].items);
+		return ITEM_SILK;
+	}
 	if (v) {
 		*b = (size_t)(v - pv->ls[*l].names->vias);
 		return ITEM_VIA;
@@ -3933,7 +4016,13 @@ static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 		*seg = track_seg(t, w.x, w.y);
 		return ITEM_TRACK;
 	}
-	s = pin_pad_at(pv, w.x, w.y, l) ? NULL : silk_at(pv, w.x, w.y, tol, l);
+	s = pin_pad_at(pv, w.x, w.y, l) ? NULL :
+					  silk_at(pv, w.x, w.y, tol, l, 0);
+	if (s) {
+		*b = (size_t)(s - pv->ls[*l].items);
+		return ITEM_SILK;
+	}
+	s = pin_pad_at(pv, w.x, w.y, l) ? NULL : ref_box_at(pv, w.x, w.y, l);
 	if (s) {
 		*b = (size_t)(s - pv->ls[*l].items);
 		return ITEM_SILK;
@@ -3949,13 +4038,15 @@ static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 	return -1;
 }
 
-// A click: on a key of the bar, as the key; on a via, the via alone
-// selected; on a track, out of the pads, the track alone; else out of
-// the pads of the pins, on an item of the silkscreen, the item alone (a
-// stroke of a text or silk statement, its statement's; a line of a
-// footprint); else on an element of a part (within a courtyard too),
-// the part, and its pad; else on the copper of a zone, out of the pads
-// and vias, the zone; on none, nothing.  Each said as tell says it.
+// A click: on a key of the bar, as the key; on a stroke of a
+// designator, the designator alone selected; on a via, the via alone;
+// on a track, out of the pads, the track alone; else out of the pads of
+// the pins, on an item of the silkscreen, the item alone (a stroke of a
+// text or silk statement, its statement's; a line of a footprint), or
+// in the box of a designator, on its part or not, the designator; else
+// on an element of a part (within a courtyard too), the part, and its
+// pad; else on the copper of a zone, out of the pads and vias, the
+// zone; on none, nothing.  Each said as tell says it.
 static int click(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -4223,11 +4314,15 @@ static int under(struct vg *vg, int x, int y)
 	if (bar_at(pv, x, y)) {
 		return 1;
 	}
-	v = via_at(pv, w.x, w.y, tol, &l);
-	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
-	s = v || t || pin_pad_at(pv, w.x, w.y, &l) ?
-		    NULL :
-		    silk_at(pv, w.x, w.y, tol, &l);
+	s = silk_at(pv, w.x, w.y, tol, &l, 1);
+	v = s ? NULL : via_at(pv, w.x, w.y, tol, &l);
+	t = s || v ? NULL : track_at(pv, w.x, w.y, tol, &l);
+	s = s || v || t || pin_pad_at(pv, w.x, w.y, &l) ?
+		    s :
+		    silk_at(pv, w.x, w.y, tol, &l, 0);
+	s = s || v || t || pin_pad_at(pv, w.x, w.y, &l) ?
+		    s :
+		    ref_box_at(pv, w.x, w.y, &l);
 	part = v || t || s ? -1 : pick(vg, w.x, w.y, tol);
 	if (s) {
 		report_silk(pv, l, s);
@@ -4280,19 +4375,49 @@ static void free_items(struct layer *l)
 	l->nitems = 0;
 }
 
+// Record line added to item it, to draw it by.
+static void item_rec(struct silk_item *it, const char *line)
+{
+	size_t had = it->recs ? strlen(it->recs) : 0;
+
+	it->recs = xrealloc(it->recs, had + strlen(line) + 2);
+	(void)sprintf(it->recs + had, "%s\n", line);
+}
+
+// The designator of part p (of a ref record) as a new item of layer l;
+// whether it is one (its source in l's file known: on a board the only
+// source of a part).
+static int ref_item(struct layer *l, int p)
+{
+	struct silk_item *it = NULL;
+	int k = -1;
+
+	for (size_t i = 0; k < 0 && i < l->f.nsource; i++) {
+		k = l->f.source[i].part == p ? (int)i : -1;
+	}
+	if (k < 0) {
+		return 0;
+	}
+	l->items = xrealloc(l->items, (l->nitems + 1) * sizeof *l->items);
+	it = &l->items[l->nitems++];
+	memset(it, 0, sizeof *it);
+	it->part = p;
+	it->src = xstrdup(l->f.source[k].src);
+	it->statement = k;
+	return 1;
+}
+
 // Record line, a line record, added to item it: its text to draw it
 // by, and its strokes.
 static void item_line(struct silk_item *it, const char *line)
 {
-	size_t had = it->recs ? strlen(it->recs) : 0;
 	char *end = NULL;
 	const char *p = line + strlen("line");
 	double w = strtod(p, &end);
 	double xy[4];
 	int k = 0;
 
-	it->recs = xrealloc(it->recs, had + strlen(line) + 2);
-	(void)sprintf(it->recs + had, "%s\n", line);
+	item_rec(it, line);
 	for (p = end; (xy[2] = strtod(p, &end)), end != p; p = end) {
 		xy[3] = strtod(end, &end);
 		if (k++) {
@@ -4316,6 +4441,7 @@ static void load_items(struct pcbv *pv, struct layer *l, FILE *in)
 	size_t cap = 0;
 	int part = -1;
 	int src = 0;
+	int ref = 0; // In a designator: its text records go to its item.
 
 	free_items(l);
 	while (get_line(&line, &cap, in) > 0) {
@@ -4326,8 +4452,17 @@ static void load_items(struct pcbv *pv, struct layer *l, FILE *in)
 			r += *r == ' ';
 			r[strcspn(r, " ")] = 0;
 			part = *r ? vg_part(&pv->vg, r) : -1;
+			ref = 0;
 		} else if (starts(line, "source")) {
 			src = line[strlen("source")] == ' ';
+		}
+		if (starts(line, "ref ") && part >= 0 && !src) {
+			ref = ref_item(l, part);
+			continue;
+		}
+		if (ref && starts(line, "text ")) {
+			item_rec(&l->items[l->nitems - 1], line);
+			continue;
 		}
 		if ((starts(line, "source ") ||
 		     (starts(line, "line ") && !src && part >= 0))) {
@@ -4399,14 +4534,16 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 	}
 }
 
-// The text statement of item k of layer l, its file into *f; -1 if it
-// is none (a silk statement, a footprint's line).
+// The text statement or designator of item k of layer l, its file
+// into *f; -1 if it is none (a silk statement, a footprint's line).
 static int item_text(struct pcbv *pv, size_t l, size_t k, struct vg_file **f)
 {
 	int s = pv->ls[l].items[k].statement;
 
 	*f = &pv->ls[l].f;
-	return s >= 0 && (*f)->source[s].text ? s : -1;
+	return s >= 0 && ((*f)->source[s].text || (*f)->source[s].part >= 0) ?
+		       s :
+		       -1;
 }
 
 // The text statement of item it selected, for a move.

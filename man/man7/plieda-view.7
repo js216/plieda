@@ -363,6 +363,24 @@ each has its
 and
 .B track
 lines before it.
+A click on a label of a part (schview) or on a designator (pcbview)
+selects it alone, not its part: it prints as its part does
+.RB ( select
+.IR NAME ,
+or
+.B add
+.IR NAME ),
+so the other viewer selects the part, then
+.PP
+.RS
+.nf
+\fBlabel ref\fP|\fBval\fP \fIFILE\fP:\fILINE NAME REF\fP
+\fBref\fP \fILAYER FILE\fP:\fILINE\fP|\fB\-\fP \fINAME REF\fP
+.fi
+.RE
+.PP
+the first in schview, the second in pcbview, FILE:LINE as in its line
+of a move (above).
 .I NAME
 is a part's name, its dotted name in the schematic.
 .SH RULER
