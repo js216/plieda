@@ -240,6 +240,18 @@ or, of a polarized part placed by assembly, without it the
 silkscreen would mark no way round
 .RI ( pcb (5),
 Parts).
+A number in the TEXT of a fab statement
+.RI ( pcb (5),
+Fabrication notes) with no unit after it, at once or after a blank (a
+unit as
+.IR pcbgerber (1)
+keeps its case): of Thickness any number, of the other keys a number
+with a decimal point; the numbers of a range (1.5-1.7 mm) take the
+unit after the last; a number begins after no letter, digit,
+underscore or point.
+At the line of the statement the number is in:
+FILE:LINE: warning: fab KEY: NUMBER has no unit at X0 Y0 of the
+board statement.
 .SS Options
 .TP
 .BI \-g " group"

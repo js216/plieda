@@ -455,6 +455,9 @@ a word of at most three letters right after a number, at once or after
 a blank (100kHz, 35 um, 1 oz, 10 mA), or alone in parentheses ((mm));
 a longer word (6 layers) in capitals too; a number and its unit after
 it on one line; Impedance as Impedance control.
+A dimension carries its unit (1.6 mm, not 1.6);
+.IR pcbcheck (1)
+warns of a number without one.
 A board must say Material, Thickness, Copper, Finish, Solder mask,
 Silkscreen and Impedance; Stackup if it has more than 2 copper layers
 (each layer, its copper weight, the thickness of each dielectric
@@ -528,7 +531,7 @@ text 13 20 "5V REG A" size 1.2
 silk 9.5 18.8 16.5 18.8
 
 fab Material FR-4
-fab Thickness 1.6
+fab Thickness 1.6 mm
 fab Copper 1 oz
 fab Finish lead-free HASL
 fab Solder mask green, both sides

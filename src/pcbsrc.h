@@ -273,6 +273,13 @@ struct pcb_label {
 	int rot, bottom, line;
 };
 
+// A fab statement: its key, its line and where its text begins in the
+// joined text of its key.
+struct pcb_fabst {
+	int key, line;
+	size_t at;
+};
+
 struct pcb {
 	const char *file;
 	char **lib; // The footprint directories, the source's own first.
@@ -337,6 +344,10 @@ struct pcb {
 	size_t nlayout;
 	// The text of the fab statements of each key, joined; NULL for none.
 	char *fab[FAB_KEYS];
+	// The fab statements in their order: of each its key, its line and
+	// where its text begins in fab[key].
+	struct pcb_fabst *fabst;
+	size_t nfabst;
 	// The net of each pad (pcb_net_of): of part q's pad k netat[netbase[q]
 	// + k], -1 for none.
 	int *netat;

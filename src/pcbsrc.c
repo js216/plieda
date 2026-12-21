@@ -2149,6 +2149,10 @@ static void st_fab(struct pcb *b, const struct stmt *st)
 		return;
 	}
 	len = b->fab[k] ? strlen(b->fab[k]) : 0;
+	b->fabst = pcb_grow(b->fabst, b->nfabst, sizeof *b->fabst);
+	b->fabst[b->nfabst].key = (int)k;
+	b->fabst[b->nfabst].line = st->line;
+	b->fabst[b->nfabst++].at = len + (len > 0);
 	for (int i = n + 1; i < st->n; i++) {
 		size_t m = strlen(st->w[i]);
 
@@ -2564,6 +2568,7 @@ void pcb_free(struct pcb *b)
 	for (size_t k = 0; k < FAB_KEYS; k++) {
 		free(b->fab[k]);
 	}
+	free(b->fabst);
 	free(b->decaps);
 	free((void *)b->fps);
 	free((void *)b->lib);

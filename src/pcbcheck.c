@@ -86,7 +86,8 @@
 // A warning, not a fault, tells a designator or a text statement with
 // a character the stroke font draws as ? (glyphs), a mark of pin 1 or
 // of the way round in the silkscreen of a part overedge off the board
-// (overedge_marks), and a footprint
+// (overedge_marks), a dimension of a fab statement with no unit
+// (fab_units), and a footprint
 // with a hole of no lead, of a pin 1 its copper does not mark, or of a
 // pin 1 its pads' shape tells and no silkscreen dot marks (leads).
 // With -k each line of a fault begins with a word for its kind, of a
@@ -99,6 +100,7 @@
 // fault of the board or of the source, of those told.
 
 #include "pcbcopper.h"
+#include "pcbplot.h"
 #include "pcbsrc.h"
 #include "stroke.h"
 #include <ctype.h>
@@ -3526,6 +3528,77 @@ static void fab_notes(struct check *ck)
 	}
 }
 
+// Whether the number at t + i, of the text t, begins there: a digit,
+// or a point before one, not after a letter, a digit, an underscore
+// or a point (In1_Cu, TG155 have none).
+static int number_at(const char *t, size_t i)
+{
+	unsigned char c = i ? (unsigned char)t[i - 1] : ' ';
+
+	return (isdigit((unsigned char)t[i]) ||
+		(t[i] == '.' && isdigit((unsigned char)t[i + 1]))) &&
+	       !isalnum(c) && c != '_' && c != '.';
+}
+
+// The end of the number at t + i, whether it has a decimal point into
+// *dec.
+static size_t number_end(const char *t, size_t i, int *dec)
+{
+	while (isdigit((unsigned char)t[i])) {
+		i++;
+	}
+	*dec = t[i] == '.' && isdigit((unsigned char)t[i + 1]);
+	if (*dec) {
+		i++;
+		while (isdigit((unsigned char)t[i])) {
+			i++;
+		}
+	}
+	return i;
+}
+
+// Warns of each number of a fab statement's text with no unit
+// (plot_unit) after it, at once or after a blank: of Thickness every
+// one, of the others each with a decimal point, a dimension.  The
+// numbers of a range (1.5-1.7 mm) take the unit after the last.
+static void fab_units(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (int k = 0; k < FAB_KEYS; k++) {
+		const char *t = b->fab[k];
+
+		for (size_t i = 0; t && t[i]; i++) {
+			size_t e = i;
+			int dec = 0;
+			int any = 0;
+
+			if (!number_at(t, i)) {
+				continue;
+			}
+			do {
+				e = number_end(t, e + (e > i), &dec);
+				any |= dec || k == FAB_THICKNESS;
+			} while (t[e] == '-' && number_at(t, e + 1));
+			if (any && !plot_unit(t, e) &&
+			    !(t[e] == ' ' && plot_unit(t, e + 1))) {
+				int line = 0;
+
+				for (size_t m = 0; m < b->nfabst; m++) {
+					if (b->fabst[m].key == k &&
+					    b->fabst[m].at <= i) {
+						line = b->fabst[m].line;
+					}
+				}
+				warn_at(ck, line, b->board[0], b->board[1],
+					"fab %s: %.*s has no unit",
+					pcb_fab_key[k], (int)(e - i), t + i);
+			}
+			i = e - 1;
+		}
+	}
+}
+
 // Prints each net's track length and vias.
 static void lengths(const struct check *ck)
 {
@@ -4121,6 +4194,7 @@ int main(int argc, char **argv)
 	overedge_marks(&ck);
 	untested(&ck);
 	fab_notes(&ck);
+	fab_units(&ck);
 	leads(&ck);
 	aspect(&ck);
 	open_vias(&ck);

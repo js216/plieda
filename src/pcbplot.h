@@ -124,6 +124,12 @@ struct plot_drill *plot_drills(const struct pcb *b, size_t *nrow,
 // frees the lines.
 char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
 		      size_t **note, size_t *nnote);
+#define PLOT_UNIT_LETTERS 3 // A unit after a number has no more letters.
+// Whether the word at s + i, of the text s, is a unit (pcbgerber(1)):
+// of at most PLOT_UNIT_LETTERS letters, and right after a number, at
+// once or after a blank (100kHz, 35 um), or alone in parentheses
+// ((mm)).
+int plot_unit(const char *s, size_t i);
 void plot_free_lines(char **s, size_t n);
 // Draws the fabrication drawing of b (the file fab, FabricationDrawing):
 // the outline as pcb_plot draws it, at each hole the symbol of its row

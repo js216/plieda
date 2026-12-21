@@ -18,7 +18,6 @@
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
 // The first note: the unit of the sizes of the notes and the table.
 #define UNITS_NOTE "All dimensions are in millimeters (mm)."
-#define UNIT_LETTERS 3 // A unit after a number has no more letters.
 enum {
 	NAME_LEN = 300 // Room for the name of a file.
 };
@@ -154,16 +153,13 @@ static size_t letters(const char *s, size_t *len)
 	return n;
 }
 
-// Whether the word at s + i, of the text s, is a unit: of at most
-// UNIT_LETTERS letters, and right after a number, at once or after a
-// blank (100kHz, 35 um), or alone in parentheses ((mm)).
-static int unit(const char *s, size_t i)
+int plot_unit(const char *s, size_t i)
 {
 	size_t len = 0;
 
 	if (!word_char((unsigned char)s[i]) ||
 	    (i && word_char((unsigned char)s[i - 1])) ||
-	    letters(s + i, &len) > UNIT_LETTERS) {
+	    letters(s + i, &len) > PLOT_UNIT_LETTERS) {
 		return 0;
 	}
 	return (i && isdigit((unsigned char)s[i - 1])) ||
@@ -183,7 +179,7 @@ static void capitals(char *s)
 			continue;
 		}
 		if (!i || !word_char((unsigned char)s[i - 1])) {
-			keep = unit(s, i);
+			keep = plot_unit(s, i);
 		}
 		if (!keep) {
 			s[i] = (char)toupper(c);
@@ -213,7 +209,8 @@ static void note_line(struct lines *ls, int wide, size_t cols, size_t num,
 	while (*at) {
 		size_t n = strcspn(at, " ");
 
-		if (at[n] == ' ' && unit(all, (size_t)(at - all) + n + 1)) {
+		if (at[n] == ' ' &&
+		    plot_unit(all, (size_t)(at - all) + n + 1)) {
 			n += 1 + strcspn(at + n + 1, " ");
 		}
 		if (strlen(s) + 1 + n > cols) {
