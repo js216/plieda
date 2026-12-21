@@ -876,9 +876,8 @@ static int beside(const double e[4], double x, double y, double w, double h)
 // The free span of area across the box x0 y1 - w h, along x (axis 0)
 // or y (1): from the nearest edge of ko or area before it to the
 // nearest after it, of the boxes of ko that share its rows (columns).
-static void free_span(const struct keep_off *ko, const double area[4],
-		      int axis, double x, double y, double w, double h,
-		      double span[2])
+static void free_span(const struct keep_off *ko, const double area[4], int axis,
+		      double x, double y, double w, double h, double span[2])
 {
 	const double lo = axis ? y - h : x;
 	const double hi = axis ? y : x + w;
@@ -1050,8 +1049,7 @@ void pcb_upright(double v[5], int align, const char *t, const struct pcb_fit *f)
 // a gap, so that the gaps from the room's edge to the blocks, from them
 // to the window and from it to the room's other edge are even, if not
 // under PCB_BLOCK_GAP.
-static void spread(const struct pcb_sheet *s, struct pcb_fit *f,
-		   FILE *drawing)
+static void spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
 {
 	const struct pcb_fields none = { .page = "", .pages = "", .file = "" };
 	char why[PCB_WHY_LEN] = "";
