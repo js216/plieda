@@ -5488,6 +5488,18 @@ static void watch(struct vg *vg)
 	vg->seen = h;
 }
 
+// The index of the part of the name s that a file read names; -1 for
+// none, which selects nothing.
+static int known_part(const struct vg *vg, const char *s)
+{
+	for (size_t i = 0; i < vg->nparts; i++) {
+		if (!strcmp(vg->parts[i], s)) {
+			return (int)i;
+		}
+	}
+	return -1;
+}
+
 // A command of stdin: of the other viewer, or of a script.  What it
 // selects is not printed, so two viewers do not echo each other.
 // select and net NAME clear the selection first; add NAME and add net
@@ -5497,7 +5509,7 @@ static void command(struct vg *vg, const char *s)
 	if (!strcmp(s, "select")) {
 		vg_select(vg, -1);
 	} else if (!strncmp(s, "select ", strlen("select "))) {
-		vg_select(vg, vg_part(vg, s + strlen("select ")));
+		vg_select(vg, known_part(vg, s + strlen("select ")));
 	} else if (!strncmp(s, "net ", strlen("net "))) {
 		struct vg_place from = vg_here(vg);
 
@@ -5512,7 +5524,7 @@ static void command(struct vg *vg, const char *s)
 		}
 	} else if (!strncmp(s, "add ", strlen("add ")) &&
 		   strncmp(s, "add via ", strlen("add via ")) != 0) {
-		choose(vg, vg_part(vg, s + strlen("add ")), 1);
+		choose(vg, known_part(vg, s + strlen("add ")), 1);
 	} else if (!strcmp(s, "center")) {
 		center(vg, 1);
 	} else if (!strncmp(s, "shot ", strlen("shot "))) {
