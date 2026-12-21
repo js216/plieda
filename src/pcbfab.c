@@ -295,7 +295,7 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 	struct plot_drill *r = plot_drills(b, &n, &h, &nh);
 	int wd = (int)strlen("Diam");
 	int wp = (int)strlen("Plate");
-	int wc = (int)strlen("Count");
+	int wc = (int)strlen("#");
 
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
@@ -308,7 +308,7 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 	}
 	put(ls, "%s", "");
 	put(ls, "%-*s%-*s  %-*s  %*s", PLOT_SYM_COLS, "Sym", wd, "Diam", wp,
-	    "Plate", wc, "Count");
+	    "Plate", wc, "#");
 	for (size_t k = 0; k < n; k++) {
 		char d[NAME_LEN];
 

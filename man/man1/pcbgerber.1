@@ -81,7 +81,7 @@ finished hole size of the drill files, vias (VIA, a footprint's too),
 other plated holes (PTH) and unplated holes (NPTH) apart, by size, of
 a size VIA, PTH, NPTH: its symbol under the heading Sym, the size under
 Diam (to 0.001, at least two decimals) from column 6, VIA, PTH or NPTH
-under Plate, and the number of its holes right-aligned under Count;
+under Plate, and the number of its holes right-aligned under #;
 each column as wide as its widest entry, heading included, two blanks
 between.
 A board of no holes has the row no holes.
@@ -240,11 +240,11 @@ symbols of its drill table drawn here as x, +, <> and []:
 11. HOLES: PTH DIAM AFTER PLATING; THE 2.1 mm LIGHT HOLES UNDER THE
     BOTTOM-SIDE LEDS MUST STAY UNPLATED AND UNMASKED
 
-SYM  DIAM   PLATE  COUNT
- x   0.80   PTH        2
- +   1.00   PTH       22
- <>  2.10   NPTH       5
- []  3.175  PTH        2
+SYM  DIAM   PLATE   #
+ x   0.80   PTH     2
+ +   1.00   PTH    22
+ <>  2.10   NPTH    5
+ []  3.175  PTH     2
 .fi
 .SH SEE ALSO
 pcb(5), gbrvec(1), netlist(5), sch(5), pcbfp(5)
