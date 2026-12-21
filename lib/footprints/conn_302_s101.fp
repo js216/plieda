@@ -21,5 +21,6 @@ silk 0.15 -4.43 -2.25 -3.6 -2.25 -3.6 2.25 -4.43 2.25
 silk 0.15 3.4 6.9 2.6 6.4 3.4 5.9 3.4 6.9
 # lead: 0.64 square, On Shore's 302-S drawing
 lead 0.64 square
-# pin 1 marked by a dot outside the body beside it
-silk 0.5 -5.05 5.08 -5.05 5.08
+# pin 1 marked by a dot inside the body just above it, not outside on
+# the key side, which may hang over a board's edge
+silk 0.5 -1.27 6.9 -1.27 6.9
