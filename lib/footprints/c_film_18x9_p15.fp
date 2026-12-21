@@ -8,7 +8,7 @@ silk 0.15 -1.62 4.62 16.62 4.62
 silk 0.15 -1.62 -4.62 -1.62 4.62
 silk 0.15 16.62 4.62 16.62 -4.62
 silk 0.15 16.62 -4.62 -1.62 -4.62
-# lead: 0.8 round, the usual box film capacitor's of 15 mm pitch (no datasheet)
+# lead: 0.8 round, as the B32522 datasheet gives it at 15 mm pitch
 lead 0.8
 # pin1 none: non-polar, its two leads may trade
 pin1 none
