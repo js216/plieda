@@ -41,12 +41,12 @@ struct vg_place_rec {
 	double x, y, box[4];
 };
 
-// What a board's silkscreen draws that the source places by itself: a
-// statement (a source record, vec(5)), part -1, FILE:LINE, and of a text
-// statement its text, place and rotation there (a words record), else
-// text NULL; or the designator of a part (a ref record), by its middle,
-// src its ref statement, "-" for none, text NULL.  And how a move shows
-// it.
+// What a board's silkscreen or a sheet draws that the source places by
+// itself: a statement (a source record, vec(5)), part -1, FILE:LINE, and
+// of a text statement its text, place and rotation there (a words
+// record), else text NULL; or the designator of a part on a board (a ref
+// record), by its middle, src its ref statement, "-" for none, text
+// NULL.  And how a move shows it.
 struct vg_source {
 	int part;
 	char *src, *text;
@@ -116,7 +116,7 @@ struct vg_file {
 	struct vg_place_rec *place;
 	size_t nplace;
 	int page;
-	// The statements and designators it draws, if a board's, and its
+	// The statements (and a board's designators) it draws, and its
 	// side: 1 the top (a layer F.*), -1 the bottom (B.*), 0 neither.
 	struct vg_source *source;
 	size_t nsource;
@@ -533,9 +533,8 @@ void vg_unturned(const struct vg_turn *on, const double p[2], double r[2]);
 // Whether the turn moves anything.
 int vg_turns(const struct vg_turn *on);
 int vg_same_turn(const struct vg_turn *a, const struct vg_turn *b);
-// Shows what part (-1 none) draws in f at place piece (-1: of none), on a
-// board its statement or designator piece (index into source), by the
-// turn on
+// Shows what part (-1 none) draws in f at place piece (-1: of none), or
+// its statement or designator piece (index into source), by the turn on
 // from where the file has it: its runs, its elements' boxes and the
 // points off the GPU, so it is picked where it shows.
 void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,

@@ -667,9 +667,10 @@ static struct vg_source *open_source(struct vg *vg, const char *src)
 	return s;
 }
 
-// The records of a board's statements and designators: a source record
-// opens a statement or with none after it ends it; a words record says
-// where its text stands; a ref record where the designator does.
+// The records of the statements and designators of a board, and of the
+// statements of a sheet: a source record opens a statement or with none
+// after it ends it; a words record says where its text stands; a ref
+// record of a board where the designator does.
 static void source_record(struct vg *vg, const char *line)
 {
 	struct vg_source *s = NULL;
@@ -678,11 +679,8 @@ static void source_record(struct vg *vg, const char *line)
 	int rot = 0;
 	int n = 0;
 
-	if (vg->sheet) {
-		return;
-	}
 	if (starts(line, "ref ")) {
-		if (vg->state.part >= 0 &&
+		if (!vg->sheet && vg->state.part >= 0 &&
 		    sscanf(line, "ref %lf %lf %d%n", &x, &y, &rot, &n) == 3 &&
 		    line[n] == ' ') {
 			s = open_source(vg, line + n + 1);
@@ -1204,7 +1202,8 @@ int vg_same_turn(const struct vg_turn *a, const struct vg_turn *b)
 void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		  const struct vg_turn *on)
 {
-	int own = piece >= 0 && (size_t)piece < f->nsource;
+	int own = piece >= 0 && (size_t)piece < f->nsource &&
+		  f->source[piece].part == part;
 
 	if (own) {
 		f->source[piece].on = *on;
@@ -1216,7 +1215,8 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		    vg_same_turn(&r->on, on)) {
 			continue;
 		}
-		if (!r->text) { // A text's segments are its element's.
+		// A text's segments are its element's, but of no part.
+		if (!r->text || part < 0) {
 			turn_points(f->tri + (2 * (size_t)r->first),
 				    (size_t)r->count, &r->on, on);
 			turn_segs(f, (size_t)r->sfirst / SEG_CORNERS,
@@ -1291,7 +1291,7 @@ static void draw_moved(struct vg *vg, const struct vg_file *f,
 			continue;
 		}
 		each(vg, r);
-		if (!r->text) {
+		if (!r->text || r->part < 0) { // Else by its elements.
 			draw_at(vg, f, r, r->sfirst, r->scount, &r->on);
 			continue;
 		}
@@ -1515,7 +1515,8 @@ void vg_net_box(const struct vg_file *f, int n, double b[4])
 void vg_source_box(const struct vg_file *f, int k, double b[4])
 {
 	for (size_t i = 0; i < f->nrun; i++) {
-		if (f->run[i].piece == k) {
+		if (f->run[i].piece == k &&
+		    f->run[i].part == f->source[k].part) {
 			grow_run(f, &f->run[i], b);
 		}
 	}
@@ -1549,7 +1550,8 @@ double vg_source_dist(const struct vg_file *f, int k, const double p[2])
 	for (size_t i = 0; i < f->nrun; i++) {
 		const struct vg_run *r = &f->run[i];
 
-		for (int j = 0; r->piece == k && j < r->scount / SEG_CORNERS;
+		for (int j = 0; r->piece == k && r->part == f->source[k].part &&
+				j < r->scount / SEG_CORNERS;
 		     j++) {
 			const float *g =
 				f->seg +

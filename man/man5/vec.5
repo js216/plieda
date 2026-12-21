@@ -119,10 +119,12 @@ A source bracket draws one item of the source, as its statement at
 FILE:LINE makes it: a text or silk statement of a board, a text
 statement or a field of the title block of a sheet; the viewers select
 it by it.
-A words record, in the source bracket of a board's text statement,
-draws nothing: it gives the statement's X Y and rotation R and its TEXT,
-to the end of the line, as
+A words record, in the source bracket of a text statement of a board
+or a sheet, draws nothing: it gives the statement's X Y and rotation R
+(0 on a sheet) and its TEXT, to the end of the line, as
 .IR pcb (5)
+or
+.IR sch (5)
 has them, a $KEY as it stands.
 A ref record, in the part bracket of a board's silkscreen before the
 text record of the part's designator, draws nothing: it gives the X Y

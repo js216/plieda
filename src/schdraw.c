@@ -1218,9 +1218,10 @@ static void write_marks(const struct sch *s, size_t k)
 			       y - NC_HALF);
 			break;
 		case SCH_TEXT:
-			printf("source %s:%d\ntext %.3f 0 0 %.3f %.3f %s\n"
-			       "source\n",
-			       s->file, m->line, TEXT, x, y, m->text);
+			printf("source %s:%d\nwords %.10g %.10g 0 %s\n"
+			       "text %.3f 0 0 %.3f %.3f %s\nsource\n",
+			       s->file, m->line, m->x, m->y, m->text, TEXT, x,
+			       y, m->text);
 			break;
 		default:
 			printf("%s %.3f %.3f %s %s\n",

@@ -1950,11 +1950,19 @@ static int move_text(const char *t, struct move *m)
 	const char *s = t + strlen(head[ref]);
 	const char *top = strstr(t, " top from ");
 	const char *f = strstr(t, " bottom from ");
+	const char *pg = ref ? NULL : strstr(t, " page ");
 	size_t k = 0;
 	int n = 0;
 
 	m->side = top && (!f || top < f) ? 1 : -1;
 	f = m->side > 0 ? top : f;
+	if (pg && (!f || pg < f) &&
+	    sscanf(pg, " page %d from%n", &m->page, &n) == 1 && n &&
+	    pg[n] == ' ') {
+		m->side = 0; // A sheet's.
+		f = pg;
+	}
+	n = 0;
 	if (strncmp(t, head[ref], strlen(head[ref])) != 0 || !f || f <= s ||
 	    (size_t)(f - s) >= sizeof m->src ||
 	    sscanf(strstr(f, "from "),
@@ -2116,7 +2124,10 @@ static char *moves_sel(const struct move *m, size_t n)
 		}
 	}
 	for (size_t i = 0; i < n; i++) {
-		if (*m[i].text) {
+		if (*m[i].text && !m[i].side) {
+			line_put(&l, "%s text %s %s", many ? " ;" : "",
+				 m[i].src, m[i].text);
+		} else if (*m[i].text) {
 			line_put(&l, "%s silk %c.Silkscreen %s",
 				 many ? " ;" : "", m[i].side > 0 ? 'F' : 'B',
 				 m[i].src);
@@ -3159,6 +3170,8 @@ static struct vg_moved text_place(const struct vg *vg, struct vg_file *f,
 	(void)snprintf(p.m.text, sizeof p.m.text, "%s", s->text ? s->text : "");
 	(void)snprintf(p.m.src, sizeof p.m.src, "%s", s->src);
 	p.m.side = f->side;
+	p.m.page = f->page;
+	p.upright = !f->side; // A sheet's text does not turn.
 	p.m.from[0] = p.m.to[0] = s->x;
 	p.m.from[1] = p.m.to[1] = s->y;
 	p.m.rot = p.m.to_rot = s->rot;
@@ -3177,7 +3190,9 @@ static struct vg_moved *texts_of(const struct vg *vg, const struct move *m,
 	for (size_t i = 0; i < vg->nfiles; i++) {
 		struct vg_file *f = vg->files[i];
 
-		for (size_t k = 0; f->side == m->side && k < f->nsource; k++) {
+		for (size_t k = 0;
+		     f->side == m->side && f->page == m->page && k < f->nsource;
+		     k++) {
 			const struct vg_source *s = &f->source[k];
 
 			if (s->part >= 0 ?
@@ -3430,8 +3445,12 @@ static void carry_add(struct vg *vg, struct vg_moved p)
 	}
 	if (*p.m.src) { // It may follow its part.
 		const struct vg_turn *on = &p.f->source[p.piece].on;
+		double u = vg->viewer->move_unit;
+		double a[2] = { p.m.from[0] * u, p.m.from[1] * u };
 
-		vg_turned(on, p.m.from, p.m.to);
+		vg_turned(on, a, p.m.to);
+		p.m.to[0] /= u;
+		p.m.to[1] /= u;
 		p.m.to_rot = (p.m.rot + (MOVE_DEG * on->q)) % (4 * MOVE_DEG);
 	} else if (at >= 0) {
 		p.m = vg->moved_as[at].m;
@@ -3493,7 +3512,8 @@ static int text_under(struct vg *vg, struct vg_point w, double tol, int box,
 			struct vg_file *g = vg->files[i];
 
 			if (!g->nsource || !vg->viewer->shows(vg, g) ||
-			    vg->viewer->first(vg, g) != up ||
+			    (vg->viewer->first ? vg->viewer->first(vg, g) :
+						 1) != up ||
 			    (box && on_part(vg, w, g->side))) {
 				continue;
 			}
@@ -3503,7 +3523,7 @@ static int text_under(struct vg *vg, struct vg_point w, double tol, int box,
 
 				if (!g->source[k].text &&
 				    g->source[k].part < 0) {
-					continue; // A silk statement.
+					continue; // A silk statement, a field.
 				}
 				vg_source_box(g, (int)k, b);
 				d = box ? (w.x >= b[0] && w.x <= b[2] &&
@@ -3555,7 +3575,8 @@ static size_t carry_take(struct vg *vg, int p)
 
 // With no part or text selected, what is under the pointer taken along: a
 // text or designator by its strokes, or by its box with no part there,
-// else the part; why none goes, NULL if one does.
+// else the part; why none goes, NULL if one does.  Items selected none of
+// which moves are said with nothing here.
 static const char *carry_here(struct vg *vg)
 {
 	const struct vg_viewer *v = vg->viewer;
@@ -3571,8 +3592,9 @@ static const char *carry_here(struct vg *vg)
 	}
 	part = v->pick(vg, w.x, w.y, tol);
 	if (part < 0) {
-		return v->text_of ? "no part or text here to move" :
-				    "no part here to move";
+		return !v->text_of ? "no part here to move" :
+		       vg->nitem ? "no part or text selected or here to move" :
+				   "no part or text here to move";
 	}
 	return carry_take(vg, part) ?
 		       NULL :
@@ -3639,8 +3661,9 @@ static int carried(const struct vg *vg, const struct move *m)
 		const struct move *c = &vg->carry[i].m;
 
 		if (*m->text || *c->text) {
-			if (still_at(c, m) || (n == 1 && c->side == m->side &&
-					       !strcmp(c->text, m->text))) {
+			if (still_at(c, m) ||
+			    (n == 1 && c->side == m->side &&
+			     c->page == m->page && !strcmp(c->text, m->text))) {
 				return 1;
 			}
 		} else if (!*m->src == !*c->src &&

@@ -166,7 +166,7 @@ static const char *const help[] = {
 	"Alt+BackSpace   back to the page and view before the last jump",
 	"/ text Enter    find a part or a net by name or text; Esc: back",
 	"n N             the next, the previous part found",
-	"m               move the parts selected, else the one here: a note",
+	"m               move the parts, texts selected, else what is here",
 	"m, r Esc click  while moving: turn 90 degrees; give up; place",
 	"o               a note here, for the notes file; on a note, it again",
 	"?               this help, on and off",
@@ -1226,6 +1226,27 @@ static void text_put(struct schv *sv, size_t i, int flip)
 }
 
 static void report_item(struct schv *sv, size_t i);
+
+// The text statement of item it selected, for a move: an index into the
+// source of its page, into *f; -1 for none (a net, a field).
+static int text_of(struct vg *vg, const struct vg_item *it, struct vg_file **f)
+{
+	struct schv *sv = vg->user;
+	const struct item *t = NULL;
+
+	if (it->kind != ITEM_TEXT) {
+		return -1;
+	}
+	t = &sv->items[it->a];
+	*f = sv->pages[t->page];
+	for (size_t k = 0; k < (*f)->nsource; k++) {
+		if ((*f)->source[k].text &&
+		    !strcmp((*f)->source[k].src, t->src)) {
+			return (int)k;
+		}
+	}
+	return -1;
+}
 
 // Says item it as a click says it: a net and its wire (report_net), a
 // text (report_item).
@@ -2665,6 +2686,7 @@ int main(int argc, char **argv)
 					    .move_unit = SCH_GRID,
 					    .move_step = 1,
 					    .text_turn = text_turn,
+					    .text_of = text_of,
 					    .ruler = VG_RULER_PT,
 					    .group_at = group_at,
 					    .shows = shows,

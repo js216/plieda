@@ -170,7 +170,7 @@ reload, Alt+BackSpace back to the page and view before the last jump
 light view (the drawing black on white, as printed) on and off, u the
 marking of what is untested (the amber and the box's untested line)
 and of what the board does not place (the blue) off and on, o a
-note, m a move of parts (below), ? help, q quit.
+note, m a move of parts and texts (below), ? help, q quit.
 The view starts dark, what is untested or unplaced marked.
 The search finds nets too, by name or by the text of a flag or label.
 Past the designators and names (and nets), it finds a part by its
@@ -234,37 +234,43 @@ marker, or o over it, opens its box again: OK keeps the text as
 edited, a text emptied or Delete deletes the note.
 Notes print nothing on stdout.
 .PP
-The m key moves parts, in the picture alone, and leaves a note that
-asks for it: the parts selected, or with none selected the one under
-the pointer, follow the pointer, drawn whole, their old place dimmed.
-The parts move by whole units of the grid of
+The m key moves parts and texts (text statements of
+.IR sch (5)),
+in the picture alone, and leaves a note that asks for it: the parts
+and texts selected, or with none selected what is under the pointer,
+follow the pointer, drawn whole, their old place dimmed.
+Under the pointer a text comes first by its strokes, or by its box
+where no part is; else the part does.
+The designator, value and fields of a part go with the part alone.
+They move by whole units of the grid of
 .IR sch (5);
 r turns them 90 degrees counterclockwise as seen, as one body,
-about the point of the grid nearest the pointer.
+about the point of the grid nearest the pointer, a text upright.
 A left click places them, whatever keys are held; Esc, or m again,
 gives the move up, and nothing is changed or written.
 The wheel, the right button and the keys of the view work meanwhile;
 o, /, n, N, a reload and a turned page give the move up first.
 Only the units of a part on the page shown move; with others on other
 pages, the line at the bottom right says so.
-The rest of what is selected, the wires and flags stay where they are, and
-nothing is checked.
+The rest of what is selected, the wires, flags and the title block stay
+where they are, and nothing is checked.
 Without a file of notes
 .RB ( "\-n \-" )
-no part moves.
+nothing moves.
 .PP
 The note is as one of o, with a text of its own to edit, and names each
-part with its old and new place and rotation as the source writes them
+part and text with its old and new place and rotation as the source
+writes them
 .RI ( plieda\-view (7)).
-While it is open the parts show at the new place, in a dashed box, the
-old dimmed, until the source has a part elsewhere or turned.
+While it is open they show at the new place, in a dashed box, the old
+dimmed, until the source has them elsewhere or turned.
 Of a part turned, the designator, the value and the numbers and names of
 the pins stand about where a drawing of the source would have them, one
 the source places (its ref and val) as it lies to the part; they are
 approximate.
-Moved again, a part goes from where it shows, and only its last place
-is kept: in the same note if all of that note's parts go along, else in
-a new note, the part taken out of the old one.
+Moved again, a thing goes from where it shows, and only its last place
+is kept: in the same note if all that note moves goes along, else in a
+new note, the thing taken out of the old one.
 Placed back where the source has it, it is in no note.
 No source is ever written.
 .PP
