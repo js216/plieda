@@ -863,6 +863,45 @@ static int spot(const struct keep_off *ko, const double area[4], double w,
 	return found;
 }
 
+// Which side of the board's drawing e (points) a box x0 y1 - w h lies
+// beside, its rows sharing the drawing's: -1 left, 1 right, 0 neither.
+static int beside(const double e[4], double x, double y, double w, double h)
+{
+	if (!(y - h < e[3] && y > e[1])) {
+		return 0;
+	}
+	return x + w <= e[0] ? -1 : x >= e[2] ? 1 : 0;
+}
+
+// Moves the box x0 y1 - w h at xy, free of ko in area, if it lies beside
+// the drawing board (mm) of a board fitted f on s: across the gap from
+// the room's edge to the drawing, centred, its top level with the
+// board's (f->board), if it is free there.
+static void lay_beside(const struct pcb_sheet *s, const struct pcb_fit *f,
+		       const struct keep_off *ko, const double area[4],
+		       const double board[4], double w, double h, double xy[2])
+{
+	double e[4];
+	double o[4];
+	double x = 0;
+	int side = 0;
+
+	fit_box(f, board, e);
+	fit_box(f, f->board, o);
+	side = beside(e, xy[0], xy[1], w, h);
+	if (!side) {
+		return;
+	}
+	x = side < 0 ? (s->room[0] + e[0] - w) / 2 :
+		       (e[2] + s->room[2] - w) / 2;
+	if (free_at(ko, area, x, o[3], w, h)) {
+		xy[0] = x;
+		xy[1] = o[3];
+	} else if (free_at(ko, area, x, xy[1], w, h)) {
+		xy[0] = x;
+	}
+}
+
 int pcb_sheet_place(const struct pcb_sheet *s, const struct pcb_fit *f,
 		    char *const *rec, size_t n, const double board[4],
 		    const struct pcb_blocks *b, double (*at)[2])
@@ -917,6 +956,7 @@ int pcb_sheet_place(const struct pcb_sheet *s, const struct pcb_fit *f,
 		if (!spot(&ko, area, w, h, xy)) {
 			continue;
 		}
+		lay_beside(s, f, &ko, area, board, w, h, xy);
 		for (size_t c = 0; c < nc; c++) {
 			double e[4];
 
@@ -951,6 +991,60 @@ void pcb_upright(double v[5], int align, const char *t, const struct pcb_fit *f)
 	}
 }
 
+// Narrows the room f draws the board in when the drawing's blocks for
+// paper lie beside it on s (its fields none filled): by the blocks and
+// a gap, so that the gaps from the room's edge to the blocks, from them
+// to the window and from it to the room's other edge are even, if not
+// under PCB_BLOCK_GAP.
+static void spread(const struct pcb_sheet *s, struct pcb_fit *f,
+		   FILE *drawing)
+{
+	const struct pcb_fields none = { .page = "", .pages = "", .file = "" };
+	char why[PCB_WHY_LEN] = "";
+	struct pcb_blocks b;
+	double board[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	double nb[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+	double(*at)[2] = NULL;
+	char **rec = NULL;
+	size_t n = 0;
+
+	rewind(drawing);
+	pcb_blocks_read(drawing, &b);
+	rewind(drawing);
+	pcb_extent_at(drawing, board, 1, f->grow);
+	rec = pcb_sheet_fill(s, f, &none, &n, why);
+	at = xmalloc((b.n ? b.n : 1) * sizeof *at);
+	if (b.n && rec && pcb_sheet_place(s, f, rec, n, board, &b, at)) {
+		double k = b.h > 0 ? PCB_BLOCK_PT / b.h : 1;
+		double e[4];
+		double nw = 0;
+		double g = 0;
+		int side = 0;
+
+		for (size_t i = 0; i < b.n; i++) {
+			const double c[4] = { (k * b.box[i][0]) + at[i][0],
+					      (k * b.box[i][1]) + at[i][1],
+					      (k * b.box[i][2]) + at[i][0],
+					      (k * b.box[i][3]) + at[i][1] };
+
+			box_add(nb, c);
+		}
+		fit_box(f, f->win, e);
+		nw = nb[2] - nb[0];
+		side = beside(e, nb[0], nb[3], nw, nb[3] - nb[1]);
+		g = (s->room[2] - s->room[0] - nw - (e[2] - e[0])) / 3;
+		if (side && g >= PCB_BLOCK_GAP) {
+			f->drawn[side < 0 ? 0 : 2] += side * -(g + nw);
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		free(rec[i]);
+	}
+	free((void *)rec);
+	free((void *)at);
+	pcb_blocks_free(&b);
+}
+
 void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
 			   FILE *drawing, int turn, struct pcb_fit *f)
 {
@@ -975,4 +1069,7 @@ void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
 		*f = g;
 	}
 	memcpy(f->board, win, sizeof f->board);
+	if (drawing) {
+		spread(s, f, drawing);
+	}
 }

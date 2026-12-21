@@ -49,7 +49,8 @@ struct pcb_sheet {
 };
 
 // A board fitted to the room of a template: the room it is drawn in
-// (below the caption of a template of no $Scale), its enlargement and
+// (below the caption of a template of no $Scale, and beside a
+// drawing's blocks for paper laid beside it), its enlargement and
 // ratio, whether it is turned a quarter counterclockwise, the window
 // of the board (in mm) whose middle sits at the middle of that room,
 // and the board's own window in it (mm; as given to the fit), which
@@ -123,7 +124,12 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 // Fits window win (mm) grown by the extent of the drawing (NULL none)
 // as pcb_sheet_fit does, what of it is drawn at the sheet's size
 // counted at the enlargement it gets, the fit tried again until it
-// holds.
+// holds; if the drawing's blocks for paper, laid as pcb_sheet_place
+// lays them (s's fields none filled), lie beside the window, its rows
+// sharing theirs, the room it is drawn in narrowed by them and a gap,
+// so that the gaps from the room's edge to them, from them to the
+// window and from it to the room's other edge are even, unless that
+// gap would be under PCB_BLOCK_GAP.
 void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
 			   FILE *drawing, int turn, struct pcb_fit *f);
 
@@ -139,7 +145,10 @@ void pcb_upright(double v[5], int align, const char *t,
 // them, one under another, in the fewest columns side by side (their
 // tops level, of heights as even as may be, each column of blocks in
 // order) that a free spot of the paper holds, the topmost such spot,
-// then the leftmost; free is inside the paper's margin (the room's
+// then the leftmost; if that lies beside board, its rows sharing its
+// rows, moved across the gap from the room's edge to board, centred,
+// its top level with the top of f->board, where that is free; free is
+// inside the paper's margin (the room's
 // narrowest), PCB_BLOCK_GAP from the board, the caption and each
 // record but a frame (one round all the room).  Block i's point p (mm)
 // goes to k p + at[i] on the paper (points), k PCB_BLOCK_PT / b->h.
