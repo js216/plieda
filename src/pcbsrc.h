@@ -101,10 +101,12 @@ struct fp_keep {
 };
 
 // A piece of a courtyard: a box, x0 y0 x1 y1, or, round, a circle,
-// x y r.
+// x y r; where it stands, a box of a part turned by an odd multiple of
+// 45 degrees is diag (pcb_box_corners).
 struct fp_court {
 	int round;
 	double v[4];
+	int diag;
 };
 
 struct fp {
@@ -375,15 +377,33 @@ int pcb_in_group(const char *name, const char *g);
 int pcb_net_of(const struct pcb *b, size_t q, size_t k);
 // The point (x, y) of the footprint of q on the board.
 struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
+// Whether q is turned by an odd multiple of 45 degrees: the boxes of its
+// footprint stand diag.
+int pcb_diag(const struct pcb_part *q);
+// A box c, x0 y0 x1 y1, diag: turned 45 degrees counterclockwise about
+// its middle, its side x1 - x0 along (1, 1) and y1 - y0 along (-1, 1).
+// Its corners, counterclockwise, x and y by turns, into k; the box round
+// them into out; the point (x, y) turned back with it, where the box
+// unturned holds it as the turned box holds (x, y); and returned, a
+// point so turned back taken where it stands again.
+void pcb_box_corners(const double c[4], int diag, double k[8]);
+void pcb_box_bounds(const double c[4], int diag, double out[4]);
+struct pcb_pt pcb_unturn(const double c[4], double x, double y);
+struct pcb_pt pcb_returned(const double c[4], double x, double y);
 
 // A pad where it stands: its center, size along x and y, drill (of a
-// hole), layer (-1 every layer, of a hole) and shape.
+// hole), layer (-1 every layer, of a hole) and shape; diag, the box of
+// its center and size turned 45 degrees (pcb_box_corners), w along
+// (1, 1) and h along (-1, 1).
 struct pcb_spot {
 	double x, y, w, h, drill;
-	int layer, shape;
+	int layer, shape, diag;
 };
 void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	      struct pcb_spot *s);
+// The box round pad s, x0 y0 x1 y1 (of a diag pad round its corners),
+// into t.
+void pcb_spot_box(const struct pcb_spot *s, double t[4]);
 // The radius of the corners of pad s: of an rrect, a quarter of its
 // shorter side, at most 0.25 mm; else 0.
 double pcb_spot_corner(const struct pcb_spot *s);
@@ -414,12 +434,13 @@ int pcb_has_plane(const struct pcb *b, int n);
 // with none.
 #define PCB_SMALL_PAD 1.0
 int pcb_heat_pad(const struct pcb *b, size_t q, size_t k);
-// The mask opening of pad at on the side of bottom into box; 0 if it
-// has none there.
+// The mask opening of pad at on the side of bottom into box (of a diag
+// pad, the box round it); 0 if it has none there.
 int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 		double box[4]);
 
-// The courtyard of q: its box, its pieces where they stand, and whether
+// The courtyard of q: its box (round its pieces, diag or not), its
+// pieces where they stand, and whether
 // two parts' courtyards overlap by more than eps.
 void pcb_court(const struct pcb_part *q, double c[4]);
 size_t pcb_ncourt(const struct pcb_part *q);
@@ -427,8 +448,9 @@ struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
 int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
 		    double eps);
 double pcb_court_dist(const struct pcb_part *q, double x, double y);
-// The distance of a box (box 1, s x0 y0 x1 y1) or a segment (box 0,
-// s x0 y0 x1 y1) grown by r to the edge, the outline and the cutouts,
+// The distance of a box (box 1, s x0 y0 x1 y1; box 2, s that box diag,
+// pcb_box_corners) or a segment (box 0, s x0 y0 x1 y1) grown by r to
+// the edge, the outline and the cutouts,
 // negative past it; its point nearest the edge into at, if not NULL.
 double pcb_edge_dist(const struct pcb *b, int box, const double s[4], double r,
 		     double at[2]);

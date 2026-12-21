@@ -347,6 +347,39 @@ void pg_box(struct pg_set *s, const double c[4], double r)
 	add_ring(s, p, n);
 }
 
+void pg_box_diag(struct pg_set *s, const double c[4], double r)
+{
+	const double k[4][2] = {
+		{ c[2], c[1] }, { c[2], c[3] }, { c[0], c[3] }, { c[0], c[1] }
+	};
+	double mx = (c[0] + c[2]) / 2;
+	double my = (c[1] + c[3]) / 2;
+	double h = sqrt(0.5);
+	size_t n = 0;
+	struct pg_pt *p = NULL;
+
+	if (c[2] < c[0] || c[3] < c[1] ||
+	    (r <= 0 && (c[2] <= c[0] || c[3] <= c[1]))) {
+		return;
+	}
+	p = xmalloc(4 * (chords(r, QUARTER_TURN) + 2) * sizeof *p);
+	for (int i = 0; i < 4; i++) {
+		double dx = k[i][0] - mx;
+		double dy = k[i][1] - my;
+		const double at[2] = { mx + (h * (dx - dy)),
+				       my + (h * (dx + dy)) };
+
+		if (r > 0) {
+			arc(p, &n, at, r,
+			    ((i - 1) * QUARTER_TURN) + (QUARTER_TURN / 2),
+			    QUARTER_TURN);
+		} else {
+			p[n++] = (struct pg_pt){ unit(at[0]), unit(at[1]) };
+		}
+	}
+	add_ring(s, p, n);
+}
+
 void pg_add(struct pg_set *s, const struct pg_set *o)
 {
 	for (size_t i = 0; i < o->n; i++) {

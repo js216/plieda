@@ -22,12 +22,14 @@ enum { PCB_PAD, PCB_SEG, PCB_VIA }; // The kinds of pieces of copper.
 
 // A piece of copper: a segment from a to b (a point, for a round pad or
 // a via) grown by r, or with rect the box a-b grown by r, its corners
-// round (r 0, square); its box; on a layer (-1
+// round (r 0, square), with diag that box turned 45 degrees about its
+// middle (pcb_box_corners, of a pad of a part so turned); its box,
+// round it all; on a layer (-1
 // every layer); its net; the drill of a plated hole at its middle; the
 // line of its statement; and what it is: a pad (part and pad), a
 // segment of a track (track, and its end point seg), or a via.
 struct pcb_item {
-	int kind, net, layer, rect, line;
+	int kind, net, layer, rect, diag, line;
 	double ax, ay, bx, by, r, drill;
 	double box[4];
 	size_t part, pad, track, seg, via;

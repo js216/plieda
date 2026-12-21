@@ -2018,7 +2018,8 @@ static int move_parse(const char *s, size_t k, struct move *m)
 	return sscanf(f, "from %lf %lf rot %d to %lf %lf rot %d", &m->from[0],
 		      &m->from[1], &m->rot, &m->to[0], &m->to[1],
 		      &m->to_rot) == 6 &&
-	       m->rot % MOVE_DEG == 0 && m->to_rot % MOVE_DEG == 0;
+	       m->rot % (MOVE_DEG / 2) == 0 &&
+	       (m->to_rot - m->rot) % MOVE_DEG == 0;
 }
 
 // The next move of *sel (sel_next) into m; 0 for none.

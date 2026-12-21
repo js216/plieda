@@ -616,6 +616,13 @@ static double depth_in(const struct pcb_item *t, double x, double y)
 	const double b[2] = { t->bx, t->by };
 	double at[2];
 
+	if (t->rect && t->diag) {
+		const double c[4] = { t->ax, t->ay, t->bx, t->by };
+		struct pcb_pt u = pcb_unturn(c, x, y);
+
+		x = u.x;
+		y = u.y;
+	}
 	if (t->rect) {
 		double dx = fmax(fmax(t->ax - x, x - t->bx), 0);
 		double dy = fmax(fmax(t->ay - y, y - t->by), 0);
@@ -675,7 +682,7 @@ static void holes_and_edge(struct check *ck)
 	for (size_t i = 0; i < ck->cu.nit; i++) {
 		const struct pcb_item *x = &ck->cu.it[i];
 		double at[2];
-		double d = pcb_edge_dist(b, x->rect,
+		double d = pcb_edge_dist(b, x->rect ? 1 + x->diag : 0,
 					 (const double[4]){ x->ax, x->ay, x->bx,
 							    x->by },
 					 x->r, at);
@@ -1003,7 +1010,8 @@ static void parts(struct check *ck)
 			const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
 			double d = c.round ?
 					   pcb_edge_dist(b, 0, s, c.v[2], at) :
-					   pcb_edge_dist(b, 1, c.v, 0, at);
+					   pcb_edge_dist(b, 1 + c.diag, c.v, 0,
+							 at);
 
 			if (d < -SLACK) {
 				fault(ck, "court", p->line, at[0], at[1],
@@ -2006,15 +2014,17 @@ static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 	}
 	(void)item_name(ck, at, nm);
 	if (k == PCB_EXIT_AXIS) {
-		static const char *const ways[] = { "", "0 or 180", "90 or 270",
-						    "0, 90, 180 or 270" };
+		static const char *const ways[2][4] = {
+			{ "", "0 or 180", "90 or 270", "0, 90, 180 or 270" },
+			{ "", "45 or 225", "135 or 315", "45, 135, 225 or 315" }
+		};
 		struct pcb_spot s = pcb_spot_of(&ck->cu, at);
 
 		(void)snprintf(msg, sizeof msg,
 			       "a track of %s leaves %s at %.1f degrees, off "
 			       "its axis (%s degrees)",
 			       ck->b.net[t->net].name, nm, degrees(d[0], d[1]),
-			       ways[pcb_exit_axes(&s, t->w, p)]);
+			       ways[s.diag][pcb_exit_axes(&s, t->w, p)]);
 	} else {
 		(void)snprintf(
 			msg, sizeof msg,
@@ -2324,8 +2334,13 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 			struct pcb_item y;
 			double at[2];
 
+			struct pcb_pt m =
+				a.diag ? pcb_unturn(a.v, mid[0], mid[1]) :
+					 (struct pcb_pt){ mid[0], mid[1] };
+
 			memset(&y, 0, sizeof y);
 			y.rect = !a.round;
+			y.diag = a.diag && !a.round;
 			y.ax = a.v[0];
 			y.ay = a.v[1];
 			y.bx = a.round ? a.v[0] : a.v[2];
@@ -2334,11 +2349,11 @@ static void probe_room(struct check *ck, size_t q, size_t o)
 			memcpy(y.box, a.v, sizeof y.box);
 			g = fmin(g, pcb_gap(x, &y, at));
 			under = under ||
-				(a.round ? hypot(mid[0] - a.v[0],
-						 mid[1] - a.v[1]) < a.v[2] :
-					   mid[0] > a.v[0] && mid[0] < a.v[2] &&
-						   mid[1] > a.v[1] &&
-						   mid[1] < a.v[3]);
+				(a.round ?
+					 hypot(mid[0] - a.v[0],
+					       mid[1] - a.v[1]) < a.v[2] :
+					 m.x > a.v[0] && m.x < a.v[2] &&
+						 m.y > a.v[1] && m.y < a.v[3]);
 		}
 		(void)item_name(ck, ck->cu.padbase[q] + k, nm);
 		if (under) {
@@ -2603,7 +2618,7 @@ static void even_joins(const struct check *ck)
 // The area of pad a, in mm2.
 static double pad_area(const struct fp_pad *a)
 {
-	struct pcb_spot s = { 0, 0, a->w, a->h, 0, 0, a->shape };
+	struct pcb_spot s = { 0, 0, a->w, a->h, 0, 0, a->shape, 0 };
 	double r = pcb_spot_corner(&s);
 
 	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 :
@@ -2765,6 +2780,7 @@ static struct pcb_item court_item(const struct fp_court *c)
 	y.bx = c->round ? c->v[0] : c->v[2];
 	y.by = c->round ? c->v[1] : c->v[3];
 	y.r = c->round ? c->v[2] : 0;
+	y.diag = c->diag && !c->round;
 	memcpy(y.box, c->v, sizeof y.box);
 	return y;
 }

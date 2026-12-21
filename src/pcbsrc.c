@@ -18,8 +18,9 @@
 #include <string.h>
 
 enum {
-	TURN = 360, // A whole turn, and a quarter, in degrees.
+	TURN = 360, // A whole turn, a quarter and an eighth, in degrees.
 	QUARTER = 90,
+	EIGHTH = 45,
 	POLY_LEAST = 3, // The least corners of a polygon.
 	MOST_LAYERS = 32, // The most copper layers.
 	LAYER_NAME = 16, // Room for the name of a layer.
@@ -37,6 +38,7 @@ enum {
 #define EPS 1e-9 // Lengths closer than this are one, in mm.
 #define RRECT_CORNER 0.25 // An rrect's corner radius, to its shorter side,
 #define RRECT_MOST 0.25 // and the most it is, mm.
+#define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
 
 void *pcb_alloc(size_t n)
 {
@@ -472,7 +474,7 @@ static void box_grow(double c[4], double x0, double y0, double x1, double y1)
 // is bad.
 static int court_record(struct fp *f, char **w, int n)
 {
-	struct fp_court c = { 0, { 0, 0, 0, 0 } };
+	struct fp_court c = { 0, { 0, 0, 0, 0 }, 0 };
 
 	if (n != COURT_REC_WORDS) {
 		return 0;
@@ -1315,11 +1317,11 @@ static long net_named(const struct pcb *b, const char *name)
 
 // Reads a turn, 0, 90, 180 or 270, of the word w into r; returns 0 if
 // it is none.
-static int turn_word(const char *w, int *r)
+static int turn_word(const char *w, int step, int *r)
 {
 	double v = 0;
 
-	if (!number(w, &v) || fmod(v, QUARTER) != 0 || v < 0 || v >= TURN) {
+	if (!number(w, &v) || fmod(v, step) != 0 || v < 0 || v >= TURN) {
 		return 0;
 	}
 	*r = (int)v;
@@ -1367,16 +1369,22 @@ static int option(struct pcb *b, const struct stmt *st, int *i,
 }
 
 // Reads the option rot R of words st->w[*i] on into *r, a fault if R
-// is no turn; returns 0 if word *i is not rot.
-static int rot_option(struct pcb *b, const struct stmt *st, int *i, int *r)
+// is no turn of a multiple of step degrees (QUARTER, or EIGHTH of a
+// part); returns 0 if word *i is not rot.
+static int rot_option(struct pcb *b, const struct stmt *st, int *i, int step,
+		      int *r)
 {
 	double v = 0;
 
 	if (!option(b, st, i, "rot", 1, &v)) {
 		return 0;
 	}
-	if (!turn_word(st->w[*i - 1], r)) {
-		pcb_fault(b, NULL, st->line, "%s: rot 0, 90, 180 or 270",
+	if (!turn_word(st->w[*i - 1], step, r)) {
+		pcb_fault(b, NULL, st->line,
+			  step == QUARTER ?
+				  "%s: rot 0, 90, 180 or 270" :
+				  "%s: rot 0, 45, 90, 135, 180, 225, 270 or "
+				  "315",
 			  st->w[0]);
 	}
 	return 1;
@@ -1595,7 +1603,7 @@ static void st_part(struct pcb *b, const struct stmt *st)
 			p->solid = 1;
 		} else if (option(b, st, &i, "overedge", 0, v)) {
 			p->overedge = 1;
-		} else if (!rot_option(b, st, &i, &p->rot)) {
+		} else if (!rot_option(b, st, &i, EIGHTH, &p->rot)) {
 			break;
 		}
 	}
@@ -1648,7 +1656,7 @@ static void st_ref(struct pcb *b, const struct stmt *st)
 		} else if (option(b, st, &i, "bottom", 0, v)) {
 			p->refside = 2;
 		} else if (!option(b, st, &i, "size", 1, &p->refsize) &&
-			   !rot_option(b, st, &i, &p->refrot)) {
+			   !rot_option(b, st, &i, QUARTER, &p->refrot)) {
 			break;
 		}
 	}
@@ -2039,7 +2047,7 @@ static void st_text(struct pcb *b, const struct stmt *st)
 		if (option(b, st, &i, "bottom", 0, v)) {
 			t.bottom = 1;
 		} else if (!option(b, st, &i, "size", 1, &t.size) &&
-			   !rot_option(b, st, &i, &t.rot)) {
+			   !rot_option(b, st, &i, QUARTER, &t.rot)) {
 			break;
 		}
 	}
@@ -2540,10 +2548,17 @@ void pcb_free(struct pcb *b)
 
 // ---- Where the parts' things stand
 
-// The point p turned by rot degrees, a multiple of 90.
+// The point p turned by rot degrees, a multiple of 45.
 static struct pcb_pt turn(int rot, struct pcb_pt p)
 {
-	switch (((rot % TURN) + TURN) % TURN) {
+	int r = ((rot % TURN) + TURN) % TURN;
+
+	if (r % QUARTER) {
+		p = (struct pcb_pt){ ROOT_HALF * (p.x - p.y),
+				     ROOT_HALF * (p.x + p.y) };
+		r -= EIGHTH;
+	}
+	switch (r) {
 	case QUARTER:
 		return (struct pcb_pt){ -p.y, p.x };
 	case 2 * QUARTER:
@@ -2553,6 +2568,60 @@ static struct pcb_pt turn(int rot, struct pcb_pt p)
 	default:
 		return p;
 	}
+}
+
+int pcb_diag(const struct pcb_part *q)
+{
+	return ((q->rot % TURN) + TURN) % TURN % QUARTER != 0;
+}
+
+void pcb_box_corners(const double c[4], int diag, double k[8])
+{
+	const double v[8] = { c[0], c[1], c[2], c[1], c[2], c[3], c[0], c[3] };
+	double mx = (c[0] + c[2]) / 2;
+	double my = (c[1] + c[3]) / 2;
+
+	for (int i = 0; i < 4; i++) {
+		double dx = v[2 * i] - mx;
+		double dy = v[(2 * i) + 1] - my;
+
+		k[2 * i] = diag ? mx + (ROOT_HALF * (dx - dy)) : v[2 * i];
+		k[(2 * i) + 1] = diag ? my + (ROOT_HALF * (dx + dy)) :
+					v[(2 * i) + 1];
+	}
+}
+
+void pcb_box_bounds(const double c[4], int diag, double out[4])
+{
+	double k[8];
+
+	pcb_box_corners(c, diag, k);
+	out[0] = fmin(fmin(k[0], k[2]), fmin(k[4], k[6]));
+	out[1] = fmin(fmin(k[1], k[3]), fmin(k[5], k[7]));
+	out[2] = fmax(fmax(k[0], k[2]), fmax(k[4], k[6]));
+	out[3] = fmax(fmax(k[1], k[3]), fmax(k[5], k[7]));
+}
+
+struct pcb_pt pcb_unturn(const double c[4], double x, double y)
+{
+	double mx = (c[0] + c[2]) / 2;
+	double my = (c[1] + c[3]) / 2;
+	double dx = x - mx;
+	double dy = y - my;
+
+	return (struct pcb_pt){ mx + (ROOT_HALF * (dx + dy)),
+				my + (ROOT_HALF * (dy - dx)) };
+}
+
+struct pcb_pt pcb_returned(const double c[4], double x, double y)
+{
+	double mx = (c[0] + c[2]) / 2;
+	double my = (c[1] + c[3]) / 2;
+	double dx = x - mx;
+	double dy = y - my;
+
+	return (struct pcb_pt){ mx + (ROOT_HALF * (dx - dy)),
+				my + (ROOT_HALF * (dx + dy)) };
 }
 
 struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y)
@@ -2570,7 +2639,7 @@ void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 {
 	const struct fp_pad *p = &q->fp->pad[k];
 	struct pcb_pt d = pcb_part_pt(q, p->x, p->y);
-	int quarter = (q->rot / QUARTER) % 2;
+	int quarter = ((((q->rot % TURN) + TURN) % TURN) / QUARTER) % 2;
 
 	s->x = d.x;
 	s->y = d.y;
@@ -2578,9 +2647,22 @@ void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	s->h = quarter ? p->w : p->h;
 	s->drill = p->drill;
 	s->shape = p->shape;
+	s->diag = pcb_diag(q);
 	s->layer = q->bottom ? (int)b->nlayer - 1 : 0;
 	if (p->hole) {
 		s->layer = -1;
+	}
+}
+
+void pcb_spot_box(const struct pcb_spot *s, double t[4])
+{
+	t[0] = s->x - (s->w / 2);
+	t[1] = s->y - (s->h / 2);
+	t[2] = s->x + (s->w / 2);
+	t[3] = s->y + (s->h / 2);
+	if (s->diag) {
+		pcb_box_bounds((const double[4]){ t[0], t[1], t[2], t[3] }, 1,
+			       t);
 	}
 }
 
@@ -2602,6 +2684,17 @@ int pcb_spot_oval(const struct pcb_spot *s, double xy[4], double *r)
 		u = 0;
 	}
 	*r = (s->shape == PAD_CIRCLE ? s->w : fmin(s->w, s->h)) / 2;
+	if (s->diag) {
+		// Its length along (1, 1), or (-1, 1).
+		double ux = (s->w > s->h ? u : -u) * ROOT_HALF;
+		double uy = u * ROOT_HALF;
+
+		xy[0] = s->x - ux;
+		xy[1] = s->y - uy;
+		xy[2] = s->x + ux;
+		xy[3] = s->y + uy;
+		return 1;
+	}
 	xy[0] = s->x - (s->w > s->h ? u : 0);
 	xy[1] = s->y - (s->w > s->h ? 0 : u);
 	xy[2] = s->x + (s->w > s->h ? u : 0);
@@ -2717,19 +2810,52 @@ int pcb_opening(const struct pcb *b, struct pcb_end at, int bottom,
 	box[1] = s.y - (s.h / 2) - mask;
 	box[2] = s.x + (s.w / 2) + mask;
 	box[3] = s.y + (s.h / 2) + mask;
+	if (s.diag) {
+		pcb_box_bounds((const double[4]){ box[0], box[1], box[2],
+						  box[3] },
+			       1, box);
+	}
 	return 1;
+}
+
+// The box v of the footprint of q where it stands, x0 y0 x1 y1 into
+// out: turned 45 degrees (pcb_box_corners) where the part is, *diag
+// set.
+static void place_box(const struct pcb_part *q, const double v[4],
+		      double out[4], int *diag)
+{
+	struct pcb_pt a = pcb_part_pt(q, v[0], v[1]);
+	struct pcb_pt e = pcb_part_pt(q, v[2], v[3]);
+
+	*diag = pcb_diag(q);
+	if (*diag) {
+		int quarter = ((((q->rot % TURN) + TURN) % TURN) / QUARTER) % 2;
+		double hw = fabs(v[2] - v[0]) / 2;
+		double hh = fabs(v[3] - v[1]) / 2;
+		struct pcb_pt m =
+			pcb_part_pt(q, (v[0] + v[2]) / 2, (v[1] + v[3]) / 2);
+
+		out[0] = m.x - (quarter ? hh : hw);
+		out[1] = m.y - (quarter ? hw : hh);
+		out[2] = m.x + (quarter ? hh : hw);
+		out[3] = m.y + (quarter ? hw : hh);
+		return;
+	}
+	out[0] = fmin(a.x, e.x);
+	out[1] = fmin(a.y, e.y);
+	out[2] = fmax(a.x, e.x);
+	out[3] = fmax(a.y, e.y);
 }
 
 void pcb_court(const struct pcb_part *q, double c[4])
 {
-	const double *k = q->fp->court;
-	struct pcb_pt a = pcb_part_pt(q, k[0], k[1]);
-	struct pcb_pt e = pcb_part_pt(q, k[2], k[3]);
+	int diag = 0;
 
-	c[0] = fmin(a.x, e.x);
-	c[1] = fmin(a.y, e.y);
-	c[2] = fmax(a.x, e.x);
-	c[3] = fmax(a.y, e.y);
+	place_box(q, q->fp->court, c, &diag);
+	if (diag) {
+		pcb_box_bounds((const double[4]){ c[0], c[1], c[2], c[3] }, 1,
+			       c);
+	}
 }
 
 size_t pcb_ncourt(const struct pcb_part *q)
@@ -2742,26 +2868,21 @@ size_t pcb_ncourt(const struct pcb_part *q)
 
 struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i)
 {
-	struct fp_court c = { 0, { 0, 0, 0, 0 } };
-	struct pcb_pt a;
-	struct pcb_pt e;
+	struct fp_court c = { 0, { 0, 0, 0, 0 }, 0 };
 
 	if (!q->fp->ncourt) {
-		pcb_court(q, c.v);
+		place_box(q, q->fp->court, c.v, &c.diag);
 		return c;
 	}
 	c = q->fp->court_piece[i];
-	a = pcb_part_pt(q, c.v[0], c.v[1]);
 	if (c.round) {
+		struct pcb_pt a = pcb_part_pt(q, c.v[0], c.v[1]);
+
 		c.v[0] = a.x;
 		c.v[1] = a.y;
 		return c;
 	}
-	e = pcb_part_pt(q, c.v[2], c.v[3]);
-	c.v[0] = fmin(a.x, e.x);
-	c.v[1] = fmin(a.y, e.y);
-	c.v[2] = fmax(a.x, e.x);
-	c.v[3] = fmax(a.y, e.y);
+	place_box(q, q->fp->court_piece[i].v, c.v, &c.diag);
 	return c;
 }
 
@@ -2775,8 +2896,39 @@ static double box_dist(const double c[4], double x, double y)
 // The distance from (x, y) to piece c, 0 inside it.
 static double piece_dist(const struct fp_court *c, double x, double y)
 {
+	struct pcb_pt p = c->diag ? pcb_unturn(c->v, x, y) :
+				    (struct pcb_pt){ x, y };
+
 	return c->round ? fmax(hypot(x - c->v[0], y - c->v[1]) - c->v[2], 0) :
-			  box_dist(c->v, x, y);
+			  box_dist(c->v, p.x, p.y);
+}
+
+// Whether the convex polygons k and l of 4 corners each, counterclockwise,
+// overlap: no side of either has the other wholly on or past it.
+static int quads_overlap(const double k[8], const double l[8])
+{
+	for (int s = 0; s < 2; s++) {
+		const double *p = s ? l : k;
+		const double *o = s ? k : l;
+
+		for (int i = 0; i < 4; i++) {
+			const double *u = &p[2 * i];
+			const double *v = &p[2 * ((i + 1) % 4)];
+			int out = 1;
+
+			for (int j = 0; j < 4 && out; j++) {
+				out = ((v[0] - u[0]) *
+				       (o[(2 * j) + 1] - u[1])) -
+					      ((v[1] - u[1]) *
+					       (o[2 * j] - u[0])) <=
+				      0;
+			}
+			if (out) {
+				return 0;
+			}
+		}
+	}
+	return 1;
 }
 
 // Whether pieces a and c overlap by more than eps.
@@ -2791,7 +2943,23 @@ static int pieces_meet(const struct fp_court *a, const struct fp_court *c,
 		const struct fp_court *o = a->round ? a : c;
 		const struct fp_court *x = a->round ? c : a;
 
-		return box_dist(x->v, o->v[0], o->v[1]) < o->v[2] - eps;
+		return piece_dist(x, o->v[0], o->v[1]) < o->v[2] - eps;
+	}
+	if (a->diag || c->diag) {
+		// Each less eps / 2 round, overlapping.
+		double h = eps / 2;
+		double k[8];
+		double l[8];
+
+		pcb_box_corners((const double[4]){ a->v[0] + h, a->v[1] + h,
+						   a->v[2] - h, a->v[3] - h },
+				a->diag, k);
+		pcb_box_corners((const double[4]){ c->v[0] + h, c->v[1] + h,
+						   c->v[2] - h, c->v[3] - h },
+				c->diag, l);
+		return a->v[2] - a->v[0] > eps && a->v[3] - a->v[1] > eps &&
+		       c->v[2] - c->v[0] > eps && c->v[3] - c->v[1] > eps &&
+		       quads_overlap(k, l);
 	}
 	return a->v[0] < c->v[2] - eps && c->v[0] < a->v[2] - eps &&
 	       a->v[1] < c->v[3] - eps && c->v[1] < a->v[3] - eps;
@@ -2843,9 +3011,38 @@ static double seg_near(double x, double y, const double *a, const double *b,
 }
 
 // The distance from p to a shape v of n corners, a segment (2) or a
-// filled box (4 in turn), 0 inside; its point nearest into at.
+// filled box (4 in turn, counterclockwise), 0 inside; its point
+// nearest into at.
 static double shape_near(const double *v, int n, struct pcb_pt p, double at[2])
 {
+	if (n == 4 && (v[1] != v[3] || v[2] != v[4])) {
+		// Turned: its nearest side, or p inside it.
+		double best = HUGE_VAL;
+		int in = 1;
+
+		for (int i = 0; i < 4; i++) {
+			const double *u = &v[2 * i];
+			const double *w = &v[2 * ((i + 1) % 4)];
+			double q[2];
+			double d = seg_near(p.x, p.y, u, w, q);
+
+			in = in &&
+			     ((w[0] - u[0]) * (p.y - u[1])) -
+					     ((w[1] - u[1]) * (p.x - u[0])) >=
+				     0;
+			if (d < best) {
+				best = d;
+				at[0] = q[0];
+				at[1] = q[1];
+			}
+		}
+		if (in) {
+			at[0] = p.x;
+			at[1] = p.y;
+			return 0;
+		}
+		return best;
+	}
 	if (n == 4) {
 		const double *far = v + 4; // The corner across from v.
 
@@ -2922,7 +3119,9 @@ static double edge_dist(const struct pcb *b, int box, const double s[4],
 	int n = box ? 4 : 2;
 
 	at = at ? at : here;
-	if (box) {
+	if (box == 2) {
+		pcb_box_corners(s, 1, v);
+	} else if (box) {
 		const double c[8] = { s[0], s[1], s[2], s[1],
 				      s[2], s[3], s[0], s[3] };
 
@@ -2958,7 +3157,7 @@ static double edge_dist(const struct pcb *b, int box, const double s[4],
 		// Apart along x or y by well over best or lim: not nearer.
 		// edges_meet meets edges only within 1e-6 of each other
 		// where each is a point or longer than 1e-3.
-		if (in[2] - in[0] > 1e-3 && in[5] - in[1] > 1e-3 &&
+		if (box != 2 && in[2] - in[0] > 1e-3 && in[5] - in[1] > 1e-3 &&
 		    edge_long(far[0] - v[0], n == 4 ? 0 : far[1] - v[1]) &&
 		    edge_long(n == 4 ? 0 : far[0] - v[0], far[1] - v[1])) {
 			double gx = fmax(in[0] - fmax(v[0], far[0]),

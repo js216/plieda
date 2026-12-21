@@ -73,7 +73,7 @@ static void net_copper(const struct pcb *b, int t, double g, struct pg_set *s)
 			continue;
 		}
 		pcb_spot(b, &b->part[e->part], e->pad, &sp);
-		if (g > 0 || sp.shape != PAD_RECT) {
+		if (g > 0 || sp.shape != PAD_RECT || sp.diag) {
 			pad_grown(s, &sp, g);
 		} else {
 			const double xy[8] = {
@@ -270,6 +270,8 @@ static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
 		pg_disk(s, sp->x, sp->y, (sp->w / 2) + g);
 	} else if (pcb_spot_oval(sp, xy, &ro)) {
 		pg_stadium(s, xy, ro + g);
+	} else if (sp->diag) {
+		pg_box_diag(s, t, fmax(c + g, 0));
 	} else {
 		pg_box(s, t, fmax(c + g, 0));
 	}
@@ -302,10 +304,7 @@ static void part_cuts(const struct pcb *b, const struct pcb_pour *r, size_t q,
 				pg_disk(s, d.x, d.y, d.r);
 			}
 		}
-		t[0] = sp.x - (sp.w / 2);
-		t[1] = sp.y - (sp.h / 2);
-		t[2] = sp.x + (sp.w / 2);
-		t[3] = sp.y + (sp.h / 2);
+		pcb_spot_box(&sp, t);
 		if ((sp.layer >= 0 && sp.layer != r->layer) || n == r->net ||
 		    !boxes_meet(t, g + fmax(b->holegap, b->viaholegap), c)) {
 			continue;
@@ -389,19 +388,23 @@ static double spoke_width(const struct pcb *b, const struct pcb_pour *r,
 }
 
 // Spoke i of the thermal relief of pad s, w wide, along x and y, or of
-// a round pad at 45 degrees: its polygon into xy, the middle of its gap
-// into in and a point past the gap into out.
+// a round or diag pad at 45 degrees (along a diag pad's sides): its
+// polygon into xy, the middle of its gap into in and a point past the
+// gap into out.
 static void spoke(const struct pcb *b, const struct pcb_spot *s, int i,
 		  double w, double xy[2 * BOX_PTS], double in[2], double out[2])
 {
 	int round = s->shape == PAD_CIRCLE;
 	double g = b->thermalgap;
-	double a = (i * HALF_PI) + (round ? HALF_PI / 2 : 0);
+	double a = (i * HALF_PI) + (round || s->diag ? HALF_PI / 2 : 0);
+	double al = s->diag && !round ? i * HALF_PI : a; // Along the pad.
 	double dx = cos(a);
 	double dy = sin(a);
 	double e = round ? s->w / 2 :
-			   fmin(fabs(dx) > EPS ? s->w / 2 / fabs(dx) : FAR,
-				fabs(dy) > EPS ? s->h / 2 / fabs(dy) : FAR);
+			   fmin(fabs(cos(al)) > EPS ? s->w / 2 / fabs(cos(al)) :
+						      FAR,
+				fabs(sin(al)) > EPS ? s->h / 2 / fabs(sin(al)) :
+						      FAR);
 	double len = e + g + w;
 
 	xy[0] = s->x - (dy * w / 2);
@@ -484,10 +487,7 @@ static void pour_reliefs(const struct pcb *b, const struct pcb_pour *r,
 				continue;
 			}
 			pcb_spot(b, &b->part[q], k, &sp);
-			t[0] = sp.x - (sp.w / 2);
-			t[1] = sp.y - (sp.h / 2);
-			t[2] = sp.x + (sp.w / 2);
-			t[3] = sp.y + (sp.h / 2);
+			pcb_spot_box(&sp, t);
 			if (boxes_meet(t, b->thermalgap, c)) {
 				relief(b, r, q, k, &gap, &spokes);
 			}
@@ -569,10 +569,11 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	// The pad a little inside its edge, so a piece that only grazes it
 	// does not count.
 	d = fmin(b->clearance, fmin(s.w, s.h) / 4);
-	c[0] = s.x - (s.w / 2) + d;
-	c[1] = s.y - (s.h / 2) + d;
-	c[2] = s.x + (s.w / 2) - d;
-	c[3] = s.y + (s.h / 2) - d;
+	pcb_spot_box(&s, c);
+	c[0] += d;
+	c[1] += d;
+	c[2] -= d;
+	c[3] -= d;
 	pad_grown(&core, &s, -d);
 	for (size_t i = 0; i < cut->n; i++) {
 		struct pg_set piece = { &cut->r[i], 1, 1 };

@@ -839,10 +839,7 @@ static int on_way(const struct pnr *p, const struct pnr_hint *h, double x,
 		struct pcb_spot s;
 
 		pcb_spot(&p->b, &p->b.part[h->pin[0].part], h->pin[0].pad, &s);
-		c[0] = s.x - (s.w / 2);
-		c[1] = s.y - (s.h / 2);
-		c[2] = s.x + (s.w / 2);
-		c[3] = s.y + (s.h / 2);
+		pcb_spot_box(&s, c);
 	} else {
 		pcb_court(&p->b.part[h->thing], c);
 	}
@@ -1834,6 +1831,11 @@ static void add_court(struct ref_keep **k, size_t *n, const struct pcb_part *pt)
 			r = a.v[2];
 			a.v[2] = a.v[0];
 			a.v[3] = a.v[1];
+		} else if (a.diag) {
+			// Turned: the box round it.
+			pcb_box_bounds((const double[4]){ a.v[0], a.v[1],
+							  a.v[2], a.v[3] },
+				       1, a.v);
 		}
 		add_keep(k, n, a.v, r, !a.round, 1, SIZE_MAX);
 	}

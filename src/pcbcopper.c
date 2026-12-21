@@ -10,6 +10,7 @@
 #define STEP 0.05 // The step along a track that finds the pours it is on.
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
 #define LOAD_PINS 3 // A part of this many pads or more is a load.
+#define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
 
 // ---- Distances
 
@@ -102,6 +103,87 @@ double pcb_seg_box(const double a[2], const double b[2], const double c[4],
 	return best;
 }
 
+// The box of rect item t, x0 y0 x1 y1, not grown.
+static void item_core(const struct pcb_item *t, double k[4])
+{
+	k[0] = t->ax;
+	k[1] = t->ay;
+	k[2] = t->bx;
+	k[3] = t->by;
+}
+
+// The gap between items a and c, one of them a diag box d: all taken
+// with d's box turned back square (pcb_unturn), the other's corners
+// with it; a point between into at.
+static double diag_gap(const struct pcb_item *a, const struct pcb_item *c,
+		       double at[2])
+{
+	const struct pcb_item *d = a->rect && a->diag ? a : c;
+	const struct pcb_item *o = d == a ? c : a;
+	double k[4];
+	double p[8];
+	double g = HUGE_VAL;
+	double q[2] = { 0, 0 };
+	struct pcb_pt back;
+
+	item_core(d, k);
+	if (o->rect && o->diag) {
+		// Square with it too: its box about its middle turned back.
+		struct pcb_pt m =
+			pcb_unturn(k, (o->ax + o->bx) / 2, (o->ay + o->by) / 2);
+		double hx = (o->bx - o->ax) / 2;
+		double hy = (o->by - o->ay) / 2;
+		const double e[4] = { m.x - hx, m.y - hy, m.x + hx, m.y + hy };
+		double dx = fmax(0, fmax(e[0] - k[2], k[0] - e[2]));
+		double dy = fmax(0, fmax(e[1] - k[3], k[1] - e[3]));
+
+		q[0] = (fmax(k[0], e[0]) + fmin(k[2], e[2])) / 2;
+		q[1] = (fmax(k[1], e[1]) + fmin(k[3], e[3])) / 2;
+		g = hypot(dx, dy);
+	} else if (o->rect) {
+		// A diamond: the least of its sides to the box, 0 where the
+		// box lies in it.
+		double e[4];
+
+		item_core(o, e);
+		pcb_box_corners(e, 0, p);
+		for (int i = 0; i < 4; i++) {
+			struct pcb_pt v =
+				pcb_unturn(k, p[2 * i], p[(2 * i) + 1]);
+
+			p[2 * i] = v.x;
+			p[(2 * i) + 1] = v.y;
+		}
+		for (int i = 0; i < 4 && g > 0; i++) {
+			double w[2];
+			double h = pcb_seg_box(&p[2 * i], &p[2 * ((i + 1) % 4)],
+					       k, w);
+
+			if (h < g) {
+				g = h;
+				q[0] = w[0];
+				q[1] = w[1];
+			}
+		}
+		if (g > 0 && pcb_in_poly(p, 4, k[0], k[1])) {
+			g = 0;
+			q[0] = k[0];
+			q[1] = k[1];
+		}
+	} else {
+		struct pcb_pt u = pcb_unturn(k, o->ax, o->ay);
+		struct pcb_pt v = pcb_unturn(k, o->bx, o->by);
+
+		g = pcb_seg_box((const double[2]){ u.x, u.y },
+				(const double[2]){ v.x, v.y }, k, q);
+	}
+	// The point back where it stands: turned forward about the middle.
+	back = pcb_returned(k, q[0], q[1]);
+	at[0] = back.x;
+	at[1] = back.y;
+	return fmax(g - a->r - c->r, 0);
+}
+
 double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
 {
 	const double a0[2] = { a->ax, a->ay };
@@ -109,6 +191,9 @@ double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
 	const double c0[2] = { c->ax, c->ay };
 	const double c1[2] = { c->bx, c->by };
 
+	if ((a->rect && a->diag) || (c->rect && c->diag)) {
+		return diag_gap(a, c, at);
+	}
 	if (a->rect && c->rect) {
 		const double p[4] = { a->ax, a->ay, a->bx, a->by };
 		const double q[4] = { c->ax, c->ay, c->bx, c->by };
@@ -140,6 +225,7 @@ double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c)
 		return HUGE_VAL;
 	}
 	d.rect = 0;
+	d.diag = 0;
 	d.ax = d.bx = (h->ax + h->bx) / 2;
 	d.ay = d.by = (h->ay + h->by) / 2;
 	d.r = h->drill / 2;
@@ -201,6 +287,17 @@ int pcb_in_poly(const double *xy, size_t n, double x, double y)
 
 void pcb_item_box(struct pcb_item *t)
 {
+	if (t->rect && t->diag) {
+		double k[4];
+
+		item_core(t, k);
+		pcb_box_bounds(k, 1, t->box);
+		t->box[0] -= t->r;
+		t->box[1] -= t->r;
+		t->box[2] += t->r;
+		t->box[3] += t->r;
+		return;
+	}
 	t->box[0] = fmin(t->ax, t->bx) - t->r;
 	t->box[1] = fmin(t->ay, t->by) - t->r;
 	t->box[2] = fmax(t->ax, t->bx) + t->r;
@@ -238,6 +335,7 @@ struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k)
 		t.by = xy[3];
 	} else {
 		t.rect = 1;
+		t.diag = s.diag;
 		t.r = pcb_spot_corner(&s);
 		t.ax = s.x - (s.w / 2) + t.r;
 		t.ay = s.y - (s.h / 2) + t.r;
@@ -704,14 +802,24 @@ int pcb_in_area(const struct pcb_item *x, const double *xy, size_t n)
 	// A box comes in past touching: its sides PCB_TOUCH in.
 	double in = fmax(PCB_TOUCH - x->r, 0);
 	const double k[4] = { x->ax + in, x->ay + in, x->bx - in, x->by - in };
+	const int diag = x->rect && x->diag;
 
-	if (pcb_in_poly(xy, n, x->ax, x->ay) ||
-	    pcb_in_poly(xy, n, x->bx, x->by)) {
+	if (diag ? pcb_in_poly(xy, n, (x->ax + x->bx) / 2,
+			       (x->ay + x->by) / 2) :
+		   pcb_in_poly(xy, n, x->ax, x->ay) ||
+			    pcb_in_poly(xy, n, x->bx, x->by)) {
 		return 1;
 	}
 	for (size_t i = 0; i < n; i++) {
-		const double *e0 = &xy[2 * i];
-		const double *e1 = &xy[2 * ((i + 1) % n)];
+		struct pcb_pt u =
+			diag ? pcb_unturn(k, xy[2 * i], xy[(2 * i) + 1]) :
+			       (struct pcb_pt){ xy[2 * i], xy[(2 * i) + 1] };
+		size_t j = (i + 1) % n;
+		struct pcb_pt v =
+			diag ? pcb_unturn(k, xy[2 * j], xy[(2 * j) + 1]) :
+			       (struct pcb_pt){ xy[2 * j], xy[(2 * j) + 1] };
+		const double e0[2] = { u.x, u.y };
+		const double e1[2] = { v.x, v.y };
 		double at[2];
 
 		if (x->rect ? pcb_seg_box(e0, e1, k, at) <=
@@ -824,6 +932,14 @@ struct pcb_item pcb_opening_item(const struct pcb *b, const struct pcb_item *x)
 // The distance from (x, y) to the box of pad s, 0 inside.
 static double spot_dist(const struct pcb_spot *s, double x, double y)
 {
+	if (s->diag) {
+		const double c[4] = { s->x - (s->w / 2), s->y - (s->h / 2),
+				      s->x + (s->w / 2), s->y + (s->h / 2) };
+		struct pcb_pt p = pcb_unturn(c, x, y);
+
+		x = p.x;
+		y = p.y;
+	}
 	return hypot(fmax(fabs(x - s->x) - (s->w / 2), 0),
 		     fmax(fabs(y - s->y) - (s->h / 2), 0));
 }
@@ -1006,6 +1122,14 @@ int pcb_is_decap(const struct pcb_copper *cu, size_t q, int any,
 	dc->net = dc->pad ? n1 : n0;
 	pcb_spot(b, p, 0, &s0);
 	pcb_spot(b, p, 1, &s1);
+	if (s0.diag) {
+		// Along its own sides: s1 turned back about s0.
+		const double c[4] = { s0.x, s0.y, s0.x, s0.y };
+		struct pcb_pt t = pcb_unturn(c, s1.x, s1.y);
+
+		s1.x = t.x;
+		s1.y = t.y;
+	}
 	dc->len = fmax(fabs(s0.x - s1.x) + ((s0.w + s1.w) / 2),
 		       fabs(s0.y - s1.y) + ((s0.h + s1.h) / 2));
 	return decap_pin(cu, dc, (s0.x + s1.x) / 2, (s0.y + s1.y) / 2);
@@ -1036,9 +1160,12 @@ struct pcb_spot pcb_spot_of(const struct pcb_copper *cu, size_t i)
 // another either way.
 int pcb_exit_axes(const struct pcb_spot *s, double w, const double p[2])
 {
+	const double c[4] = { s->x, s->y, s->x, s->y };
+	struct pcb_pt u = s->diag ? pcb_unturn(c, p[0], p[1]) :
+				    (struct pcb_pt){ p[0], p[1] };
 	int alx = s->w > s->h;
 	double len = fmax(s->w, s->h);
-	double off = fabs(alx ? p[0] - s->x : p[1] - s->y);
+	double off = fabs(alx ? u.x - s->x : u.y - s->y);
 
 	if (s->shape == PAD_CIRCLE || len < 2 * fmin(s->w, s->h)) {
 		return 3;
@@ -1073,6 +1200,9 @@ int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t)
 	}
 	s[0] = pcb_spot_of(cu, at[0]);
 	s[1] = pcb_spot_of(cu, at[1]);
+	if (s[0].diag || s[1].diag) {
+		return 0; // Its run is along x or y, not their sides.
+	}
 	if (hypot(p[0] - s[0].x, p[1] - s[0].y) >= PCB_SQUARE ||
 	    hypot(q[0] - s[1].x, q[1] - s[1].y) >= PCB_SQUARE) {
 		return 0;
@@ -1098,6 +1228,8 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	int axes = 0;
 	double dx = 0;
 	double dy = 0;
+	double ex = 0;
+	double ey = 0;
 
 	*cross = 0;
 	if (!pcb_pad_at(cu, t->net, t->layer, in[0], in[1], pad)) {
@@ -1122,8 +1254,11 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	axes = pcb_exit_axes(&s, t->w, in);
 	dx = out[0] - in[0];
 	dy = out[1] - in[1];
-	if (!((axes & 1) && fabs(dy) < PCB_SQUARE) &&
-	    !((axes & 2) && fabs(dx) < PCB_SQUARE)) {
+	// Of a diag pad, along its sides: the run turned back 45 degrees.
+	ex = s.diag ? ROOT_HALF * (dx + dy) : dx;
+	ey = s.diag ? ROOT_HALF * (dy - dx) : dy;
+	if (!((axes & 1) && fabs(ey) < PCB_SQUARE) &&
+	    !((axes & 2) && fabs(ex) < PCB_SQUARE)) {
 		at[0] = in[0];
 		at[1] = in[1];
 		d[0] = dx;

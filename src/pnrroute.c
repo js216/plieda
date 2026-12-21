@@ -1230,6 +1230,13 @@ static int cells_of(const struct lat *a, double x0, double y0, double x1,
 // its r of its segment or box.
 static double pt_dist(const struct pcb_item *o, double x, double y)
 {
+	if (o->rect && o->diag) {
+		const double c[4] = { o->ax, o->ay, o->bx, o->by };
+		struct pcb_pt u = pcb_unturn(c, x, y);
+
+		x = u.x;
+		y = u.y;
+	}
 	if (o->rect) {
 		return hypot(fmax(fmax(o->ax - x, x - o->bx), 0),
 			     fmax(fmax(o->ay - y, y - o->by), 0)) -
@@ -1435,12 +1442,13 @@ static int via_fits(struct lat *a, size_t k)
 }
 
 // The way pad s may be left along x (1), y (2) or both (3), for a
-// track of width w from its middle.
+// track of width w from its middle; none (0) of a diag pad, whose sides
+// run at 45 degrees to the lattice's rays.
 static int pad_ways(const struct pcb_spot *s, double w)
 {
 	const double mid[2] = { s->x, s->y };
 
-	return pcb_exit_axes(s, w, mid);
+	return s->diag ? 0 : pcb_exit_axes(s, w, mid);
 }
 
 // How far a track out of pad s along direction d (0, 2, 4, 6) must run
@@ -3705,7 +3713,7 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		struct fp_court c = pcb_court_piece(pt, i);
 		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
 		if (c.round ? pcb_edge_near(b, 0, s, c.v[2], 1e-6) :
-			      pcb_edge_near(b, 1, c.v, 0, 1e-6)) {
+			      pcb_edge_near(b, 1 + c.diag, c.v, 0, 1e-6)) {
 			return 0;
 		}
 	}
@@ -3778,7 +3786,7 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		c[2] = x.box[2] + reach;
 		c[3] = x.box[3] + reach;
 		if (!pt->overedge &&
-		    pcb_edge_near(b, x.rect,
+		    pcb_edge_near(b, x.rect ? 1 + x.diag : 0,
 				  (const double[4]){ x.ax, x.ay, x.bx, x.by },
 				  x.r, b->edge)) {
 			ok = 0;

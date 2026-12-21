@@ -45,7 +45,8 @@ Statements may come in any order.
 .SS Coordinates
 Lengths are mm, x right and y up, seen from the top, from an origin
 of your choosing (the outline's lower left corner, say).
-R is 0, 90, 180 or 270, degrees counterclockwise.
+R is 0, 90, 180 or 270, degrees counterclockwise; of a part, also 45,
+135, 225 or 315.
 .SS The board
 netlist names the
 .IR netlist (5)
@@ -217,9 +218,11 @@ A point x y of the footprint stands at
 .nf
 rot 0:    X + x, Y + y        rot 180:  X \- x, Y \- y
 rot 90:   X \- y, Y + x        rot 270:  X + y, Y \- x
+rot 45:   X + (x \- y)/sqrt(2), Y + (x + y)/sqrt(2)
 .fi
 .RE
 .PP
+and at 135, 225 and 315 as at 45, then turned as at 90, 180 and 270;
 on the top; with bottom the part is on the bottom side, its footprint
 first mirrored, y for \-y, then turned as above, and its pads are on
 the bottom layer.
@@ -364,10 +367,13 @@ long as wide or more and not round, along its length, or across it,
 through a long side, where that side is three times the track's width
 or more and the track a width in from its ends; of any other, a round
 one too, either way.
+Of a pad of a part at 45, 135, 225 or 315, the same turned 45 degrees:
+the run goes at 45, 135, 225 or 315 degrees, never along x or y.
 The run that crosses the pad's edge goes straight on past the edge by
 the track's width before it turns, unless it ends there, or on a via
 it reaches.
-Two pads of one net may be joined by a bridge, square though it leaves
+Two pads of one net, neither of a part at 45, 135, 225 or 315, may be
+joined by a bridge, square though it leaves
 a long pad across its length: one straight run along x or y from the
 middle of one to the middle of the other, across a gap no longer than
 either pad along the run, the track no wider than either across it.

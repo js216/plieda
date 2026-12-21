@@ -38,6 +38,7 @@
 #define UNITS 1e6 // The units of a coordinate in a mm: format 4.6.
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
 #define OUTLINE_W 0.05 // The width a line of width 0 is drawn, in mm.
+#define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
 enum {
 	D_FIRST = 10, // The number of the first aperture.
 	TOOLS_MAX = 64, // The most drill sizes.
@@ -45,10 +46,12 @@ enum {
 };
 
 // An aperture: its shape (0 a circle, 1 a rectangle), size and the
-// radius of its corners (0, square).
+// radius of its corners (0, square), and whether it is turned 45
+// degrees counterclockwise (plot_flash).
 struct ap {
 	int shape;
 	double w, h, r;
+	int diag;
 };
 
 // KiCad's macro of a rectangle with round corners: $1 their radius, $2
@@ -71,6 +74,14 @@ static const char round_rect[] =
 	"20,1,$1+$1,$6,$7,$8,$9,0*\n"
 	"20,1,$1+$1,$8,$9,$2,$3,0*%\n";
 
+// A macro of a rectangle turned, by its corners: $1 to $8 their x and
+// y, about the box.
+static const char turned_rect[] =
+	"%AMTurnedRect*\n"
+	"0 Rectangle by its corners*\n"
+	"0 $1 $2 $3 $4 $5 $6 $7 $8 X,Y pos of 4 corners*\n"
+	"4,1,4,$1,$2,$3,$4,$5,$6,$7,$8,$1,$2,0*%\n";
+
 // The Gerbers under way: of the board b, into the directory dir; the
 // apertures of the file out, whether it has the macro round_rect, and
 // whether object attributes are set.
@@ -81,7 +92,7 @@ struct gerber_out {
 	struct ap *aps;
 	size_t naps;
 	FILE *out;
-	int rounds, attrs;
+	int rounds, turns, attrs;
 };
 
 // The drill sizes of a board.
@@ -169,6 +180,7 @@ static void g_begin(void *ctx, struct plot_file f)
 	g->aps = NULL;
 	g->naps = 0;
 	g->rounds = 0;
+	g->turns = 0;
 	(void)fprintf(g->out,
 		      "%%TF.GenerationSoftware,PliEDA,pcbgerber,"
 		      "%s*%%\n",
@@ -197,7 +209,7 @@ static void aperture(struct gerber_out *g, struct ap a)
 	size_t i = 0;
 
 	for (i = 0; g->aps && i < g->naps; i++) {
-		if (g->aps[i].shape == a.shape &&
+		if (g->aps[i].shape == a.shape && g->aps[i].diag == a.diag &&
 		    fabs(g->aps[i].w - a.w) < SAME &&
 		    fabs(g->aps[i].h - a.h) < SAME &&
 		    fabs(g->aps[i].r - a.r) < SAME) {
@@ -210,11 +222,47 @@ static void aperture(struct gerber_out *g, struct ap a)
 
 		g->aps = pcb_grow(g->aps, g->naps, sizeof *g->aps);
 		g->aps[g->naps++] = a;
-		if (a.shape && a.r > 0 && !g->rounds) {
+		if (a.shape && !a.diag && a.r > 0 && !g->rounds) {
 			(void)fputs(round_rect, g->out);
 			g->rounds = 1;
 		}
-		if (a.shape && a.r > 0) {
+		if (a.shape && a.diag) {
+			// The corners, x y turned 45 degrees: (x - y, x + y)
+			// by the cosine of 45.
+			const double k[8] = { -x, -y, x, -y, x, y, -x, y };
+			double c[8];
+
+			for (int j = 0; j < 4; j++) {
+				c[2 * j] =
+					ROOT_HALF * (k[2 * j] - k[(2 * j) + 1]);
+				c[(2 * j) + 1] =
+					ROOT_HALF * (k[2 * j] + k[(2 * j) + 1]);
+			}
+			if (a.r > 0 && !g->rounds) {
+				(void)fputs(round_rect, g->out);
+				g->rounds = 1;
+			}
+			if (!(a.r > 0) && !g->turns) {
+				(void)fputs(turned_rect, g->out);
+				g->turns = 1;
+			}
+			if (a.r > 0) {
+				(void)fprintf(g->out,
+					      "%%ADD%zuRoundRect,%.6fX%.6fX%.6f"
+					      "X%.6fX%.6fX%.6fX%.6fX%.6fX%.6f*"
+					      "%%\n",
+					      i + D_FIRST, a.r, c[0], c[1],
+					      c[2], c[3], c[4], c[5], c[6],
+					      c[7]);
+			} else {
+				(void)fprintf(
+					g->out,
+					"%%ADD%zuTurnedRect,%.6fX%.6fX%.6f"
+					"X%.6fX%.6fX%.6fX%.6fX%.6f*%%\n",
+					i + D_FIRST, c[0], c[1], c[2], c[3],
+					c[4], c[5], c[6], c[7]);
+			}
+		} else if (a.shape && a.r > 0) {
 			(void)fprintf(g->out,
 				      "%%ADD%zuRoundRect,%.6fX%.6fX%.6fX%.6f"
 				      "X%.6fX%.6fX%.6fX%.6fX%.6f*%%\n",
@@ -262,7 +310,8 @@ static void g_net(void *ctx, const char *name)
 static void g_flash(void *ctx, struct plot_flash f)
 {
 	struct gerber_out *g = ctx;
-	struct ap a = { f.rect, f.w, f.rect ? f.h : 0, f.rect ? f.r : 0 };
+	struct ap a = { f.rect, f.w, f.rect ? f.h : 0, f.rect ? f.r : 0,
+			f.rect && f.diag };
 
 	aperture(g, a);
 	(void)fprintf(g->out, "X%ldY%ldD03*\n", mm(f.x), mm(f.y));
@@ -272,7 +321,7 @@ static void g_flash(void *ctx, struct plot_flash f)
 static void g_line(void *ctx, double w, const double *xy, size_t n)
 {
 	struct gerber_out *g = ctx;
-	struct ap a = { 0, w > 0 ? w : OUTLINE_W, 0, 0 };
+	struct ap a = { 0, w > 0 ? w : OUTLINE_W, 0, 0, 0 };
 
 	aperture(g, a);
 	(void)fprintf(g->out, "X%ldY%ldD02*\n", mm(xy[0]), mm(xy[1]));
@@ -443,7 +492,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbgerber [-L LIB]... [-n NAME] -o DIR board.pcb";
 	struct pcb b;
-	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0, 0 };
+	struct gerber_out g = { &b, NULL, NULL, NULL, 0, NULL, 0, 0, 0 };
 	int i = 1;
 
 	memset(&b, 0, sizeof b);

@@ -18,10 +18,12 @@ struct plot_file {
 };
 
 // A flash of a circle (rect 0) or a rectangle w by h at (x, y), its
-// corners rounded to radius r (0, square).
+// corners rounded to radius r (0, square), with diag turned 45 degrees
+// counterclockwise about (x, y) (pcb_box_corners).
 struct plot_flash {
 	int rect;
 	double x, y, w, h, r;
+	int diag;
 };
 
 // Where a pad of a copper layer is: its pin (REF.PIN) and its center.

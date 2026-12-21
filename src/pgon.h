@@ -55,6 +55,9 @@ void pg_stadium(struct pg_set *s, const double xy[4], double r);
 // Adds the box c (x0 y0 x1 y1) grown by r, its corners round; a box of
 // no width is a stadium, and nothing is added for r 0.
 void pg_box(struct pg_set *s, const double c[4], double r);
+// Adds the box c turned 45 degrees counterclockwise about its middle,
+// grown by r, as pg_box.
+void pg_box_diag(struct pg_set *s, const double c[4], double r);
 // Adds the rings of o as they are.
 void pg_add(struct pg_set *s, const struct pg_set *o);
 // The clean set of a union, a less b, or a common part.
