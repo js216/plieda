@@ -452,13 +452,15 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 }
 
 // Clears the whole plane r, dark till now, where opening it by rule
-// fillwidth took its copper off (pcb_pours), and as far as a chord
-// stands off its arc round that, so that none is left between the arcs
-// drawn and the chords it was cut by, but not what it keeps.
+// fillwidth took its copper off and where it drops pieces (pcb_pours),
+// and as far as a chord stands off its arc round that, so that none is
+// left between the arcs drawn and the chords it was cut by, but not
+// what it keeps.
 static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 {
 	const struct pcb_area *a = &pl->pour[r - pl->b->pour];
 	struct pour_piece *pc = NULL;
+	struct pg_set keep = { NULL, 0, 0 };
 	struct pg_set grown;
 	struct pg_set clear;
 	size_t npc = 0;
@@ -466,8 +468,16 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 	if (!a->off.n) {
 		return;
 	}
+	for (size_t i = 0; i < a->cut.n; i++) {
+		struct pg_set one = { &a->cut.r[i], 1, 0 };
+
+		if (a->kept[a->cut.r[i].piece]) {
+			pg_add(&keep, &one);
+		}
+	}
 	grown = pg_grow(&a->off, PG_CHORD);
-	clear = pg_op(&grown, &a->cut, PG_DIFF);
+	clear = pg_op(&grown, &keep, PG_DIFF);
+	pg_free(&keep);
 	pc = pcb_alloc((clear.npiece + 1) * sizeof *pc);
 	for (size_t i = 0; i < clear.n; i++) {
 		if (!clear.r[i].hole) {

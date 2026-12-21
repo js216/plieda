@@ -663,6 +663,28 @@ static void keep_joined(const struct pcb *b, const struct pcb_pour *r,
 	}
 }
 
+// Adds to off, of the copper a of a whole plane, the pieces of it not
+// kept.
+static void off_dropped(struct pcb_area *a)
+{
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set all = { NULL, 0, 0 };
+
+	for (size_t i = 0; i < a->cut.n; i++) {
+		struct pg_set one = { &a->cut.r[i], 1, 0 };
+
+		if (!a->kept[a->cut.r[i].piece]) {
+			pg_add(&all, &one);
+		}
+	}
+	if (all.n) {
+		pg_add(&all, &a->off);
+		pg_free(&a->off);
+		a->off = pg_op(&all, &none, PG_UNION);
+	}
+	pg_free(&all);
+}
+
 // The spokes of pad k of q in a pour (of copper a) that join it: bit
 // i of the result spoke i, joined where the middle of its gap and its
 // end beyond lie in one kept piece of a.
@@ -793,7 +815,8 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	pour_kept_out(b, r, &less);
 	a.cut = pg_op(&on, &less, PG_DIFF);
 	// No copper narrower than rule fillwidth: what a disk of that width
-	// inside it covers; of a whole plane, what that took off kept.
+	// inside it covers; of a whole plane, what that took off kept in
+	// off, with the pieces dropped.
 	if (b->fillwidth > 0) {
 		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
 
@@ -806,10 +829,9 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 		a.cut = wide;
 	}
 	a.kept = pcb_alloc(a.cut.npiece + 1);
-	if (r->plane) {
-		memset(a.kept, 1, a.cut.npiece + 1);
-	} else {
-		keep_joined(b, r, &a);
+	keep_joined(b, r, &a);
+	if (r->plane == PCB_WHOLE) {
+		off_dropped(&a);
 	}
 	pg_free(&shape);
 	pg_free(&edge);

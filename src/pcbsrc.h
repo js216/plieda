@@ -511,11 +511,12 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // pad or via of its net is dropped.  A plane is its polygon (whole, the
 // board), rule edge in from the outline and the cutouts, less the
 // same clearances and reliefs and the rule areas, then opened by rule
-// fillwidth; every piece of it is kept, none dropped, and no zonegap
-// cut from it; a pour is cut round a plane before it too.
+// fillwidth; a piece of it holding no pad, via or track of its net is
+// dropped, as of a pour, and no zonegap cut from it; a pour is cut
+// round a plane before it too.
 // mask[q][k], where mask and mask[q] are not NULL, the spokes pad k of
 // part q has, bit i spoke i (pcb(5), part spokes); else all.  off, of a
-// whole plane, what the opening took off it.
+// whole plane, what the opening took off it and the pieces dropped.
 struct pcb_area {
 	struct pg_set cut;
 	char *kept;
