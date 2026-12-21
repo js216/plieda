@@ -39,6 +39,7 @@ struct vg_place_rec {
 	int part, rot, mirror, said;
 	char ref[64], unit[32], sides[5];
 	double x, y, box[4];
+	struct vg_turn on; // How a move shows it.
 };
 
 // What a board's silkscreen or a sheet draws that the source places by
@@ -46,12 +47,15 @@ struct vg_place_rec {
 // of a text statement its text, place and rotation there (a words
 // record), else text NULL; or the designator of a part on a board (a ref
 // record), by its middle, src its ref statement, "-" for none, text
-// NULL.  And how a move shows it.
+// NULL; or a label of a part on a sheet (a label record), its ref or
+// (val set) its val, at place (else -1), src the part's statement, x y
+// and just as that has them, text NULL.  And how a move shows it, a
+// label's by its own move alone.
 struct vg_source {
 	int part;
 	char *src, *text;
 	double x, y;
-	int rot;
+	int rot, place, val, just;
 	struct vg_turn on;
 };
 
@@ -69,6 +73,7 @@ struct vg_run {
 	// statement or designator (index into source); -1 none.
 	int piece;
 	struct vg_turn on; // How a move shows it (vg_turn_part).
+	int lone; // A text of a label a move of its own shows.
 };
 
 // An element of a part, for picking: the box of what it draws (a body,
@@ -88,6 +93,7 @@ struct vg_elem {
 	// and the end of the pin whose record was the last before it.
 	double size, angle, x, y, w, pin[2];
 	int just, label;
+	int source; // Of a label of a sheet, its index into source; else -1.
 };
 
 struct vg_file {
@@ -539,6 +545,9 @@ int vg_same_turn(const struct vg_turn *a, const struct vg_turn *b);
 // points off the GPU, so it is picked where it shows.
 void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		  const struct vg_turn *on);
+// The shift of label k of f (a label source) as it shows from where the
+// file has it, its box's middle, into d.
+void vg_label_shift(const struct vg_file *f, int k, double d[2]);
 // Draws the runs of f that want takes, each in the color each sets; one
 // moved at its old place, dimmed, and at the new over the others.
 void vg_draw(struct vg *vg, const struct vg_file *f,

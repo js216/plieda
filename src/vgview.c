@@ -1923,6 +1923,7 @@ struct move {
 	// "-"; of a part "".
 	char text[MOVE_NAME], src[MOVE_NAME];
 	int page, side, mirror; // Side 1 the top, -1 the bottom, of a board.
+	int val, just; // A label of a sheet: its val, else ref; its alignment.
 	double from[2], to[2];
 	int rot, to_rot;
 };
@@ -1940,17 +1941,20 @@ struct vg_moved {
 	int upright; // Not turned by r: a designator its part takes along.
 };
 
-// The line t of a SEL into m; whether it is the move of a text or a
-// designator.
+// The line t of a SEL into m; whether it is the move of a text, a
+// designator or a label.
 static int move_text(const char *t, struct move *m)
 {
 	static const char head[][sizeof "move text "] = { "move text ",
-							  "move ref " };
-	int ref = !strncmp(t, head[1], strlen(head[1]));
+							  "move ref ",
+							  "move val " };
+	int ref = !strncmp(t, head[1], strlen(head[1])) ? 1 :
+		  !strncmp(t, head[2], strlen(head[2])) ? 2 :
+							  0;
 	const char *s = t + strlen(head[ref]);
 	const char *top = strstr(t, " top from ");
 	const char *f = strstr(t, " bottom from ");
-	const char *pg = ref ? NULL : strstr(t, " page ");
+	const char *pg = strstr(t, " page ");
 	size_t k = 0;
 	int n = 0;
 
@@ -1974,8 +1978,21 @@ static int move_text(const char *t, struct move *m)
 	}
 	memcpy(m->src, s, (size_t)(f - s));
 	f = strstr(f, "from ") + n;
+	m->val = ref == 2;
 	if (ref) {
-		return sscanf(f, "%255s %63s", m->name, m->ref) == 2;
+		static const char *const justs[] = { "left", "middle",
+						     "right" };
+		char just[8] = "";
+
+		n = sscanf(f, "%255s %63s %7s", m->name, m->ref, just);
+		while (m->just < 3 && strcmp(just, justs[m->just]) != 0) {
+			m->just++;
+		}
+		if (m->side) {
+			m->just = 0;
+			return n == 2 && !m->val;
+		}
+		return n == 3 && m->just < 3;
 	}
 	if (*f++ != '"') {
 		return 0;
@@ -2072,7 +2089,11 @@ static void put_number(struct line *l, double v)
 static void put_move(struct line *l, const struct move *m)
 {
 	if (*m->src) {
-		line_put(l, "move %s %s ", *m->text ? "text" : "ref", m->src);
+		line_put(l, "move %s %s ",
+			 *m->text ? "text" :
+			 m->val	  ? "val" :
+				    "ref",
+			 m->src);
 	} else {
 		line_put(l, "move %s %s ", m->name, m->ref);
 	}
@@ -2099,6 +2120,12 @@ static void put_move(struct line *l, const struct move *m)
 		line_put(l, "\"");
 	} else if (*m->src) {
 		line_put(l, " %s %s", m->name, m->ref);
+	}
+	if (*m->src && !*m->text && !m->side) {
+		line_put(l, " %s",
+			 m->just == 1 ? "middle" :
+			 m->just == 2 ? "right" :
+					"left");
 	}
 }
 
@@ -3171,7 +3198,9 @@ static struct vg_moved text_place(const struct vg *vg, struct vg_file *f,
 	(void)snprintf(p.m.src, sizeof p.m.src, "%s", s->src);
 	p.m.side = f->side;
 	p.m.page = f->page;
-	p.upright = !f->side; // A sheet's text does not turn.
+	p.m.val = s->val;
+	p.m.just = s->just;
+	p.upright = !f->side; // A sheet's text or label does not turn.
 	p.m.from[0] = p.m.to[0] = s->x;
 	p.m.from[1] = p.m.to[1] = s->y;
 	p.m.rot = p.m.to_rot = s->rot;
@@ -3196,8 +3225,9 @@ static struct vg_moved *texts_of(const struct vg *vg, const struct move *m,
 			const struct vg_source *s = &f->source[k];
 
 			if (s->part >= 0 ?
-				    !*m->text && !strcmp(vg->parts[s->part],
-							 m->name) :
+				    !*m->text && s->val == m->val &&
+					    !strcmp(vg->parts[s->part],
+						    m->name) :
 				    s->text && !strcmp(s->text, m->text)) {
 				a = xrealloc(a, (*n + 1) * sizeof *a);
 				a[(*n)++] = text_place(vg, f, k);
@@ -3210,10 +3240,10 @@ static struct vg_moved *texts_of(const struct vg *vg, const struct move *m,
 // Whether the source has the place p as the move m takes it from.
 static int still_at(const struct move *p, const struct move *m)
 {
-	return p->page == m->page && p->side == m->side &&
-	       p->mirror == m->mirror && !strcmp(p->unit, m->unit) &&
-	       !strcmp(p->text, m->text) && p->rot == m->rot &&
-	       fabs(p->from[0] - m->from[0]) < MOVE_TOL &&
+	return p->page == m->page && p->side == m->side && p->val == m->val &&
+	       p->just == m->just && p->mirror == m->mirror &&
+	       !strcmp(p->unit, m->unit) && !strcmp(p->text, m->text) &&
+	       p->rot == m->rot && fabs(p->from[0] - m->from[0]) < MOVE_TOL &&
 	       fabs(p->from[1] - m->from[1]) < MOVE_TOL;
 }
 
@@ -3238,6 +3268,15 @@ static struct vg_turn turn_of(const struct vg *vg, const struct move *m)
 static void show_at(const struct vg *vg, const struct vg_moved *p,
 		    const struct vg_turn *on)
 {
+	struct vg_source *s = p->f && *p->m.src ? &p->f->source[p->piece] :
+						  NULL;
+
+	if (s && s->place >= 0) { // A label, its place shown anew.
+		s->on = *on;
+		vg_turn_part(vg, p->f, p->part, s->place,
+			     &p->f->place[s->place].on);
+		return;
+	}
 	for (size_t i = 0; i < vg->nfiles; i++) {
 		if (!p->f || vg->files[i] == p->f) {
 			vg_turn_part(vg, vg->files[i], p->part, p->piece, on);
@@ -3251,7 +3290,7 @@ static long moved_find(const struct vg_moved *a, size_t n,
 {
 	for (size_t i = 0; i < n; i++) {
 		if (a[i].part == p->part && a[i].f == p->f &&
-		    a[i].piece == p->piece) {
+		    a[i].piece == p->piece && !*a[i].m.src == !*p->m.src) {
 			return (long)i;
 		}
 	}
@@ -3269,13 +3308,13 @@ static void moves_clear(struct vg *vg)
 	vg->nmoved = 0;
 }
 
-// The place among a, n of them, of part p itself on a board, not of its
-// designator; NULL if it is not moved.
+// The place among a, n of them, of part p itself, not of its designator
+// or a label; NULL if it is not moved.
 static const struct vg_moved *part_moved(const struct vg_moved *a, size_t n,
 					 int p)
 {
 	for (size_t i = 0; i < n; i++) {
-		if (a[i].part == p && !a[i].f && !stays(&a[i].m)) {
+		if (a[i].part == p && !*a[i].m.src && !stays(&a[i].m)) {
 			return &a[i];
 		}
 	}
@@ -3295,12 +3334,15 @@ static void refs_follow(struct vg *vg)
 			const struct vg_moved *p = NULL;
 			struct vg_moved own;
 
-			if (s->part < 0) {
-				continue;
+			if (s->part < 0 || s->place >= 0) {
+				continue; // A label follows by vg_turn_part.
 			}
+			memset(&own, 0, sizeof own);
 			own.part = s->part;
 			own.piece = (int)k;
 			own.f = f;
+			(void)snprintf(own.m.src, sizeof own.m.src, "%s",
+				       s->src);
 			if (moved_find(vg->moved_as, vg->nmoved, &own) >= 0) {
 				continue;
 			}
@@ -3443,7 +3485,14 @@ static void carry_add(struct vg *vg, struct vg_moved p)
 	if (moved_find(vg->carry, vg->ncarry, &p) >= 0) {
 		return;
 	}
-	if (*p.m.src) { // It may follow its part.
+	if (*p.m.src && p.f->source[p.piece].place >= 0) { // A label.
+		double u = vg->viewer->move_unit;
+		double d[2];
+
+		vg_label_shift(p.f, p.piece, d);
+		p.m.to[0] = p.m.from[0] + (d[0] / u);
+		p.m.to[1] = p.m.from[1] + (d[1] / u);
+	} else if (*p.m.src) { // It may follow its part.
 		const struct vg_turn *on = &p.f->source[p.piece].on;
 		double u = vg->viewer->move_unit;
 		double a[2] = { p.m.from[0] * u, p.m.from[1] * u };
@@ -3559,11 +3608,20 @@ static size_t carry_take(struct vg *vg, int p)
 		}
 		carry_add(vg, a[i]);
 	}
-	for (size_t i = 0; n && !a[0].f && i < vg->nmoved; i++) {
-		if (vg->moved_as[i].part == p && vg->moved_as[i].f) {
+	for (size_t i = 0; i < vg->nmoved; i++) {
+		const struct vg_moved *t = &vg->moved_as[i];
+		const struct vg_source *s =
+			t->f && *t->m.src ? &t->f->source[t->piece] : NULL;
+		int with = 0; // Its place taken along.
+
+		for (size_t k = 0; s && k < n; k++) {
+			with |= !a[k].f ||
+				(a[k].f == t->f && a[k].piece == s->place &&
+				 vg->viewer->shows(vg, t->f));
+		}
+		if (t->part == p && with) {
 			struct vg_moved r =
-				text_place(vg, vg->moved_as[i].f,
-					   (size_t)vg->moved_as[i].piece);
+				text_place(vg, t->f, (size_t)t->piece);
 
 			r.upright = 1;
 			carry_add(vg, r);
@@ -3666,9 +3724,10 @@ static int carried(const struct vg *vg, const struct move *m)
 			     c->page == m->page && !strcmp(c->text, m->text))) {
 				return 1;
 			}
-		} else if (!*m->src == !*c->src &&
+		} else if (!*m->src == !*c->src && c->val == m->val &&
 			   !strcmp(vg->carry[i].m.name, m->name) &&
-			   !strcmp(vg->carry[i].m.unit, m->unit)) {
+			   !strcmp(vg->carry[i].m.unit, m->unit) &&
+			   (m->side || !*m->src || still_at(c, m))) {
 			return 1;
 		}
 	}
@@ -3860,7 +3919,8 @@ static void moves_mark(struct vg *vg)
 		for (size_t k = 0; k < vg->nfiles; k++) {
 			const struct vg_file *f = vg->files[k];
 
-			for (size_t j = 0; (!c->f || c->f == f) && j < f->nelem;
+			for (size_t j = 0;
+			     !*c->m.src && (!c->f || c->f == f) && j < f->nelem;
 			     j++) {
 				const struct vg_elem *e = &f->elem[j];
 

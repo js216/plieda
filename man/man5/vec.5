@@ -52,6 +52,8 @@ path X Y X Y ...        the points of the wire before it
 source FILE:LINE        the records of a statement of the source begin
 source                  and end
 words X Y R TEXT        where the source has the text it draws
+label ref|val X Y JUST FILE:LINE
+                        where the label drawn next stands
 ref X Y R FILE:LINE     where the designator drawn next stands, or - for
                         FILE:LINE
 note X Y GROUP TEXT     a note of a sheet, for the viewers
@@ -126,6 +128,14 @@ or a sheet, draws nothing: it gives the statement's X Y and rotation R
 or
 .IR sch (5)
 has them, a $KEY as it stands.
+A label record, in the part bracket of a sheet after its place record,
+draws nothing: the text records after it, to the next label record or
+the end of the part, are one label of the part, the text a ref or a val
+option of its statement at FILE:LINE places
+.RI ( sch (5)),
+and X Y and JUST (left, middle or right) are that option's, as the
+source has it or as it would need to be to place the label where it is
+drawn.
 A ref record, in the part bracket of a board's silkscreen before the
 text record of the part's designator, draws nothing: it gives the X Y
 and rotation R a ref statement of

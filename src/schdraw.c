@@ -870,18 +870,35 @@ static size_t label_lines(const struct sch *s, const struct sch_place *pl,
 	return n;
 }
 
-// Writes the text of pl, its body box b.
+// Writes the label record of the block of the m lines of pl from l:
+// where a ref or a val option (val set) would place it.
+static void write_block(const struct sch *s, const struct sch_place *pl,
+			const struct label_line *l, size_t m, int val)
+{
+	static const char *const justs[] = { "left", "middle", "right" };
+	double y = l->y - (block_height(m) / 2) + TEXT;
+
+	printf("label %s %.10g %.10g %s %s:%d\n", val ? "val" : "ref", l->x / G,
+	       y / G, justs[l->just], s->file, pl->line);
+}
+
+// Writes the text of pl, its body box b, each block after its label
+// record.
 static void write_label(const struct sch *s, const struct sch_place *pl,
 			const double b[4])
 {
 	struct label_line l[LABEL_LINES];
 	size_t n = label_lines(s, pl, b, l);
+	size_t nd = pl->has_val ? 1 : n;
 
 	for (size_t i = 0; i < n; i++) {
 		struct text t = {
 			l[i].text, TEXT, l[i].x, l[i].y, 0, l[i].just
 		};
 
+		if (!i || i == nd) {
+			write_block(s, pl, l + i, i ? n - nd : nd, i > 0);
+		}
 		put_text(&t);
 	}
 }

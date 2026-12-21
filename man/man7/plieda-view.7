@@ -182,13 +182,13 @@ A viewer running reads the lines added each second and shows them; a
 file cut short or replaced is read anew from its start, as are reloads.
 .SS Moves
 A note made by the m key asks for parts to be moved, or for text
-statements of a sheet or a board and designators on a board's
-silkscreen.
+statements of a sheet or a board, the labels of a part on a sheet and
+designators on a board's silkscreen.
 Its
 .I SEL
-is that of a selection of the parts (for a designator, of its part) and
-texts, followed by a line for each place of a part, each text and each
-designator moved:
+is that of a selection of the parts (for a designator or a label, of
+its part) and texts, followed by a line for each place of a part, each
+text, each label and each designator moved:
 .PP
 .RS
 .nf
@@ -196,12 +196,13 @@ designator moved:
 \fBmove\fP \fINAME REF\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP
 \fBmove text\fP \fIFILE\fP:\fILINE\fP \fBpage\fP \fIN\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP \fB"\fP\fITEXT\fP\fB"\fP
 \fBmove text\fP \fIFILE\fP:\fILINE\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY\fP \fB"\fP\fITEXT\fP\fB"\fP
+\fBmove ref\fP|\fBval\fP \fIFILE\fP:\fILINE\fP \fBpage\fP \fIN\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY NAME REF\fP \fBleft\fP|\fBmiddle\fP|\fBright\fP
 \fBmove ref\fP \fIFILE\fP:\fILINE\fP|\fB\-\fP \fBtop\fP|\fBbottom\fP \fIFROM\fP \fBto\fP \fITO\fP \fBby\fP \fIDX DY NAME REF\fP
 .fi
 .RE
 .PP
-the first two in schview, the others in pcbview, which moves a part, a
-text statement and a designator by them;
+the first three in schview, the others in pcbview, which moves a part,
+a text statement, a label and a designator by them;
 .I FROM
 is
 .BI from " X Y " rot " R"
@@ -235,7 +236,7 @@ is
 less
 .IR FROM .
 .PP
-Only the line of a text or of a designator has anything after
+Only the line of a text, a label or a designator has anything after
 .IR "DX DY" ,
 whatever the name of a part.
 .I TEXT
@@ -254,7 +255,25 @@ written: lines added or taken out since move it, so find a text by
 its page or side and
 .IR FROM .
 .I R
-of a text of a sheet is 0, before and after: it has no rotation.
+of a text or a label of a sheet is 0, before and after: it has no
+rotation.
+A label is the text the
+.B ref
+option of the part's statement places
+.RI ( sch (5)),
+its designator, with its value and the fields shown unless a
+.B val
+option places those apart; or
+.BR val ,
+that the val option places.
+.I FILE:LINE
+of a label is the part's statement (of the unit, of a part of units);
+.I X Y
+and the alignment after
+.I REF
+are those of the option, in grid units: what the statement has, or,
+with no such option, what one would need to place the label where it
+is drawn.
 With
 .B \-
 no ref statement places the designator: the move asks for one to be
@@ -289,8 +308,8 @@ the place and the rotation, on that page or side, mirrored or not as
 given (a text with its words; a designator of no statement where it is
 drawn); once it has not, the part is drawn as the source has it, and the
 note stays open until deleted.
-A part takes its designator along, with no line for it, unless a line
-of its own places the designator.
+A part takes its designator and its labels along, with no line for
+them, unless a line of its own places one.
 .SH SELECTION
 A left drag selects what its box holds of one kind: the parts, or
 with no part there the first kind of the viewer's own there, in the

@@ -487,6 +487,7 @@ static void start_file(struct vg *vg, struct vg_file *f)
 	vg->state.piece = -1;
 	vg->cur = vg->state;
 	memset(&vg->read, 0, sizeof vg->read);
+	vg->read.source = -1;
 	for (int i = 0; i < 4; i++) {
 		f->box[i] = vg->rb[i] = i < 2 ? FAR : -FAR;
 	}
@@ -641,6 +642,7 @@ static void open_place(struct vg *vg)
 	struct vg_file *f = vg->file;
 
 	vg->read.label = 0;
+	vg->read.source = -1;
 	vg->state.piece = -1;
 	if (!vg->sheet || vg->state.part < 0) {
 		return;
@@ -662,9 +664,49 @@ static struct vg_source *open_source(struct vg *vg, const char *src)
 	s = &f->source[f->nsource];
 	memset(s, 0, sizeof *s);
 	s->part = vg->state.part;
+	s->place = -1;
 	s->src = xstrdup(src);
 	vg->state.piece = (int)f->nsource++;
 	return s;
+}
+
+// A label record of a place of a part on a sheet: the text records after
+// it, to the next or the end of the part, are the label.
+static void label_record(struct vg *vg, const char *line)
+{
+	static const char *const justs[] = { "left", "middle", "right" };
+	struct vg_file *f = vg->file;
+	struct vg_source *s = NULL;
+	char kind[4];
+	char just[8];
+	double x = 0;
+	double y = 0;
+	int n = 0;
+	int j = 0;
+
+	if (!vg->sheet || vg->state.part < 0 || vg->state.piece < 0 ||
+	    sscanf(line, "label %3s %lf %lf %7s %n", kind, &x, &y, just, &n) !=
+		    4 ||
+	    !n || !line[n] || (strcmp(kind, "ref") && strcmp(kind, "val"))) {
+		return;
+	}
+	while (j < 3 && strcmp(just, justs[j]) != 0) {
+		j++;
+	}
+	if (j == 3) {
+		return;
+	}
+	f->source = more(f->source, (f->nsource + 1) * sizeof *f->source);
+	s = &f->source[f->nsource];
+	memset(s, 0, sizeof *s);
+	s->part = vg->state.part;
+	s->place = vg->state.piece;
+	s->val = kind[0] == 'v';
+	s->just = j;
+	s->x = x;
+	s->y = y;
+	s->src = xstrdup(line + n);
+	vg->read.source = (int)f->nsource++;
 }
 
 // The records of the statements and designators of a board, and of the
@@ -757,6 +799,8 @@ static void state_record(struct vg *vg, char *line)
 		vg->state.frame = 0;
 		vg->open_elem = -1;
 		open_place(vg);
+	} else if (starts(line, "label ")) {
+		label_record(vg, line);
 	} else if (starts(line, "name ") || starts(line, "pin ") ||
 		   starts(line, "place ")) {
 		place_record(vg, line);
@@ -877,7 +921,7 @@ static void unknown(struct vg *vg, const char *line)
 		"end",	  "part",    "field",	 "net",	   "pin",   "flag",
 		"wire",	  "path",    "note",	 "layout", "about", "fault",
 		"source", "warning", "untested", "paper",  "place", "words",
-		"ref"
+		"ref",	  "label"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;
@@ -1203,10 +1247,14 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		  const struct vg_turn *on)
 {
 	int own = piece >= 0 && (size_t)piece < f->nsource &&
-		  f->source[piece].part == part;
+		  f->source[piece].part == part && f->source[piece].place < 0;
+	int lone = 0;
 
 	if (own) {
 		f->source[piece].on = *on;
+	} else if (piece >= 0 && (size_t)piece < f->nplace &&
+		   f->place[piece].part == part) {
+		f->place[piece].on = *on;
 	}
 	for (size_t i = 0; i < f->nrun; i++) {
 		struct vg_run *r = &f->run[i];
@@ -1233,9 +1281,12 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 			continue;
 		}
 		turn_box(e->b, &e->on, vg_unturned);
-		if (e->size > 0 && on->q && !own &&
-		    (!vg->viewer->text_turn ||
-		     !vg->viewer->text_turn(f, e, on, &to))) {
+		if (e->source >= 0 && vg_turns(&f->source[e->source].on)) {
+			to = f->source[e->source].on; // Its own move.
+			lone = 1;
+		} else if (e->size > 0 && on->q && !own &&
+			   (!vg->viewer->text_turn ||
+			    !vg->viewer->text_turn(f, e, on, &to))) {
 			to.q = 0; // Upright, its middle turned.
 			to.o[0] = (e->b[0] + e->b[2]) / 2;
 			to.o[1] = (e->b[1] + e->b[3]) / 2;
@@ -1246,6 +1297,41 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 		}
 		turn_box(e->b, &to, vg_turned);
 		e->on = to;
+	}
+	for (size_t i = 0; i < f->nrun; i++) {
+		struct vg_run *r = &f->run[i];
+
+		if (r->part == part && r->piece == piece && r->text) {
+			r->lone = lone;
+		}
+	}
+}
+
+void vg_label_shift(const struct vg_file *f, int k, double d[2])
+{
+	double a[4] = { FAR, FAR, -FAR, -FAR };
+	double b[4] = { FAR, FAR, -FAR, -FAR };
+
+	d[0] = d[1] = 0;
+	for (size_t i = 0; i < f->nelem; i++) {
+		const struct vg_elem *e = &f->elem[i];
+		double u[4];
+
+		if (e->source != k) {
+			continue;
+		}
+		memcpy(u, e->b, sizeof u);
+		turn_box(u, &e->on, vg_unturned);
+		for (int j = 0; j < 2; j++) {
+			a[j] = fmin(a[j], u[j]);
+			a[j + 2] = fmax(a[j + 2], u[j + 2]);
+			b[j] = fmin(b[j], e->b[j]);
+			b[j + 2] = fmax(b[j + 2], e->b[j + 2]);
+		}
+	}
+	if (b[2] >= b[0]) {
+		d[0] = ((b[0] + b[2]) - (a[0] + a[2])) / 2;
+		d[1] = ((b[1] + b[3]) - (a[1] + a[3])) / 2;
 	}
 }
 
@@ -1287,7 +1373,7 @@ static void draw_moved(struct vg *vg, const struct vg_file *f,
 	for (size_t i = 0; i < f->nrun; i++) {
 		const struct vg_run *r = &f->run[i];
 
-		if (!vg_turns(&r->on) || !want(vg, r)) {
+		if ((!vg_turns(&r->on) && !r->lone) || !want(vg, r)) {
 			continue;
 		}
 		each(vg, r);
@@ -1325,7 +1411,7 @@ void vg_draw(struct vg *vg, const struct vg_file *f,
 		if (!want(vg, r)) {
 			continue;
 		}
-		vg->dim = vg_turns(&r->on);
+		vg->dim = vg_turns(&r->on) || r->lone;
 		each(vg, r);
 		vg->dim = 0;
 		draw_at(vg, f, r, r->sfirst, r->scount, NULL);
@@ -1514,7 +1600,15 @@ void vg_net_box(const struct vg_file *f, int n, double b[4])
 
 void vg_source_box(const struct vg_file *f, int k, double b[4])
 {
-	for (size_t i = 0; i < f->nrun; i++) {
+	for (size_t i = 0; f->source[k].place >= 0 && i < f->nelem; i++) {
+		if (f->elem[i].source == k) {
+			const double *e = f->elem[i].b;
+
+			grow(b, e[0], e[1], 0);
+			grow(b, e[2], e[3], 0);
+		}
+	}
+	for (size_t i = 0; f->source[k].place < 0 && i < f->nrun; i++) {
 		if (f->run[i].piece == k &&
 		    f->run[i].part == f->source[k].part) {
 			grow_run(f, &f->run[i], b);
@@ -1547,7 +1641,18 @@ double vg_source_dist(const struct vg_file *f, int k, const double p[2])
 {
 	double d = FAR;
 
-	for (size_t i = 0; i < f->nrun; i++) {
+	for (size_t i = 0; f->source[k].place >= 0 && i < f->nelem; i++) {
+		const struct vg_elem *e = &f->elem[i];
+
+		for (size_t j = e->s0; e->source == k && j < e->s1; j++) {
+			const float *g = f->seg + (j * SEG_KEPT);
+			const double a[2] = { g[0], g[1] };
+			const double c[2] = { g[2], g[3] };
+
+			d = fmin(d, vg_seg_dist(p, a, c) - g[SEG_ENDS]);
+		}
+	}
+	for (size_t i = 0; f->source[k].place < 0 && i < f->nrun; i++) {
 		const struct vg_run *r = &f->run[i];
 
 		for (int j = 0; r->piece == k && r->part == f->source[k].part &&
