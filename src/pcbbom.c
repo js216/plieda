@@ -6,9 +6,9 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the bill of materials as CSV (RFC 4180): a row for each set of parts
-// of one symbol, value, footprint and fields, the parts of the bill of
-// materials alone (board no) among them, but none the schematic leaves
-// off it (bom no).
+// bought alike, of one value, footprint, fields and mpns whatever their
+// symbols, the parts of the bill of materials alone (board no) among
+// them, but none the schematic leaves off it (bom no).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
 // designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity,
@@ -19,7 +19,7 @@
 // mpn, by rank: its name and subfields.  The rows are in the order of
 // their first parts in the netlist, and the designators of a row too;
 // the rows of the parts not fitted (dnp) come last, their Quantity DNP.
-// No field is interpreted; the mpns of a row are its first part's.
+// No field is interpreted.
 // The last column, Status, is tested, or untested and what of the
 // row's parts is (their symbols, pin tables, footprints).
 
@@ -64,15 +64,34 @@ static const char *footprint_of(const struct pcb_part *q)
 	return q->fp ? q->fp->name : "";
 }
 
-// Whether p and q go in one row: of one symbol, pin table, value,
-// footprint and fields, both fitted or neither.
+// Whether the n mpns m and the o mpns l are alike, word for word.
+static int same_mpns(const struct mpn *m, size_t n, const struct mpn *l,
+		     size_t o)
+{
+	if (n != o) {
+		return 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		for (int k = 0; k < MPN_KEYS; k++) {
+			const char *a = m[i].v[k];
+			const char *c = l[i].v[k];
+
+			if ((!a != !c) || (a && strcmp(a, c) != 0)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// Whether p and q go in one row, bought alike: of one value, footprint,
+// fields and mpns, both fitted or neither, whatever their symbols.
 static int same_row(const struct bom *m, const struct pcb_part *p,
 		    const struct pcb_part *q)
 {
-	if (p->dnp != q->dnp || strcmp(p->type, q->type) != 0 ||
-	    strcmp(p->table ? p->table : "", q->table ? q->table : "") != 0 ||
-	    strcmp(value_of(p), value_of(q)) != 0 ||
-	    strcmp(footprint_of(p), footprint_of(q)) != 0) {
+	if (p->dnp != q->dnp || strcmp(value_of(p), value_of(q)) != 0 ||
+	    strcmp(footprint_of(p), footprint_of(q)) != 0 ||
+	    !same_mpns(p->mpn, p->nmpn, q->mpn, q->nmpn)) {
 		return 0;
 	}
 	for (size_t k = 0; k < m->nname; k++) {

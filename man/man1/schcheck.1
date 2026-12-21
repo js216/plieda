@@ -19,11 +19,11 @@ from the file or stdin, and tells on a line each pin on no net not
 marked nc or typed nc, each net of one pin, each part with all pins on
 one net, each net of two classes, each part, but one dnp yes or
 bom no, without an mpn, or without a field its require record names,
-or with it empty, and each part of a line of the
-bill of materials (of one type, table, value, footprint and fields, both dnp
-yes or neither; a part of bom no is of none) with other mpns,
+or with it empty, and each part of other mpns,
 .IR sch (5),
-than the first part of the line, by its line; and what the sections
+than the first part alike to it in the bill of materials (of one value,
+footprint and fields, both dnp yes or neither, whatever their types; a
+part of bom no is alike to none), by its line; and what the sections
 below tell.
 .PP
 Of a part with a pin table of pins (its key tablepins) it tells each pin
@@ -163,7 +163,7 @@ sheet.nl: C102 has all its pins on net GND
 sheet.nl:12: net N is of class power and of class signal
 sheet.nl: R101 has no field rating
 sheet.nl: R101 has no mpn
-sheet.nl:9: R102 is of the line of R101 in the bill of materials, of other mpns
+sheet.nl:9: R102 is alike to R101 in the bill of materials, of other mpns
 sheet.nl: net N joins out U401.6 and out U402.6
 sheet.nl: warning: net N joins tri U401.6 and out U402.6
 sheet.nl: net N: input U401.3, and no driver

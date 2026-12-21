@@ -24,9 +24,9 @@
 //   a pin typed nc on no net needs no nc of the source;
 //   a part, but one marked dnp yes or bom no, without an mpn, or
 //   without a field the require record names, or with it empty;
-//   a part of other mpns than the first of its line of the bill of
-//   materials (of one type, value, footprint and fields, both dnp yes
-//   or neither; a part of bom no on none).
+//   a part of other mpns than the first part alike to it in the bill
+//   of materials (of one value, footprint and fields, both dnp yes or
+//   neither, whatever their types; a part of bom no alike to none).
 // The exit status is 1 on a fault, 2 if the file cannot be read.
 
 #include "util.h"
@@ -629,13 +629,12 @@ static int same_text(const char *a, const char *b)
 	return a == b || (a && b && !strcmp(a, b));
 }
 
-// Whether the parts p and q are of one line of the bill of materials:
-// of one type, table, value, footprint and fields, both dnp yes or
-// neither.
+// Whether the parts p and q are alike for the bill of materials: of
+// one value, footprint and fields, both dnp yes or neither, whatever
+// their types.
 static int same_line(const struct part *p, const struct part *q)
 {
 	if (p->dnp != q->dnp || p->nfields != q->nfields ||
-	    !same_text(p->type, q->type) || !same_text(p->table, q->table) ||
 	    !same_text(p->value, q->value) ||
 	    !same_text(p->footprint, q->footprint)) {
 		return 0;
@@ -654,7 +653,7 @@ static int same_line(const struct part *p, const struct part *q)
 }
 
 // Each part of the bill of materials of other mpns than the first part
-// of its line, told by its line.
+// alike to it, told by its line.
 static void check_lines(struct check *ck)
 {
 	for (size_t i = 0; i < ck->nparts; i++) {
@@ -669,7 +668,7 @@ static void check_lines(struct check *ck)
 		    same_text(ck->parts[j].mpns, q->mpns)) {
 			continue;
 		}
-		printf("%s:%d: %.1000s is of the line of %.1000s in the bill of "
+		printf("%s:%d: %.1000s is alike to %.1000s in the bill of "
 		       "materials, of other mpns\n",
 		       ck->file, q->line, q->ref, ck->parts[j].ref);
 		ck->faults = 1;
