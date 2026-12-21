@@ -224,10 +224,11 @@ out/prefab.done: $(FABSRC)
 # the dated bills of materials of builds ordered in FABDIR kept. Built
 # in one place for every FABDIR: ps2pdf puts the path of a PDF into
 # its ID, and fab and prefab must make the same bytes.
-# The board's drawing has the same pages for every board: the board as
-# made from the top and from the bottom, the copper from the top
-# through each inner layer there is to the bottom, the silkscreens,
-# masks and pastes, the outline, the holes, the fabrication drawing.
+# The board's drawing has the same pages for every board: the
+# fabrication drawing, the copper from the top through each inner layer
+# there is to the bottom, the silkscreens, masks and pastes, and the
+# board as made from the top and from the bottom, on one page if the
+# two fit there side by side or one above the other, else on two.
 FABDIR = fab
 fabset:
 	rm -rf out/fab
@@ -240,14 +241,14 @@ fabset:
 	mkdir -p out/vec
 	$(P)/pcbvec $(L) -o out/vec $(BOARD)
 	cd out/vec && $(P)/vecps -b -s $(abspath $(PCBSHEET)) \
-	    $(call SHEETOPTS,$(REV)) real:top real:bottom top.vec:Layer=F.Cu \
+	    $(call SHEETOPTS,$(REV)) fab.vec:Layer=Fab top.vec:Layer=F.Cu \
 	    $$(n=1; while [ -f in$$n.vec ]; do \
 	    echo in$$n.vec:Layer=In$$n.Cu; n=$$((n + 1)); done) \
 	    bottom.vec:Layer=B.Cu \
 	    topsilk.vec:Layer=F.Silkscreen bottomsilk.vec:Layer=B.Silkscreen \
 	    topmask.vec:Layer=F.Mask bottommask.vec:Layer=B.Mask \
 	    toppaste.vec:Layer=F.Paste bottompaste.vec:Layer=B.Paste \
-	    edge.vec drill.vec fab.vec:Layer=Fab > ../pcb.ps
+	    edge.vec drill.vec real:both > ../pcb.ps
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
 	cd out/fab/gerber && touch -d "$(DATE)" * && \
 	    zip -q -X ../$(F)-gerber.zip *
