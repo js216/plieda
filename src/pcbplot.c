@@ -24,6 +24,8 @@
 // their overshoot past it and its value's gap above it, by the capital
 // height; its arrowheads as long as the capital height,
 #define FAB_ARROW_W (1.0 / 3) // as wide as this of their length.
+// A dimension line's most distance, of the board's depth across it.
+#define FAB_DIM_DEPTH (1.0 / 3)
 #define WEB_SLACK 1e-6 // What rule maskweb lets go of rounding, in mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
@@ -998,18 +1000,21 @@ static void sized(const struct plotter *pl, const double *at)
 }
 
 // Draws the dimension of the side of the board from (x0, y0) to (x1,
-// y1), a level or upright line: its extension lines out along the unit
-// vector (nx, ny), its dimension line FAB_DIM out with an arrowhead at
-// each end, and its length over it, centred, reading along the side,
-// up to the side's left as one reads.
+// y1), a level or upright line, the board depth deep across it: its
+// extension lines out along the unit vector (nx, ny), its dimension
+// line FAB_DIM out, or FAB_DIM_DEPTH of depth if that is less (its
+// gaps shrunk alike), with an arrowhead at each end, and its length
+// over it, centred, reading along the side, up to the side's left as
+// one reads.
 static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
-		    double y1, double nx, double ny)
+		    double y1, double nx, double ny, double depth)
 {
 	double len = hypot(x1 - x0, y1 - y0);
 	double ux = (x1 - x0) / len;
 	double uy = (y1 - y0) / len;
-	double d = FAB_DIM * FAB_H;
-	double g = FAB_DIM_GAP * FAB_H;
+	double shrink = fmin(1, FAB_DIM_DEPTH * depth / (FAB_DIM * FAB_H));
+	double d = shrink * FAB_DIM * FAB_H;
+	double g = shrink * FAB_DIM_GAP * FAB_H;
 	double a = FAB_H;
 	double w = FAB_ARROW_W * FAB_H / 2;
 	double ax = x0 + (d * nx);
@@ -1166,8 +1171,10 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 
 	p->begin(ctx, (struct plot_file){ "fab", "FabricationDrawing" });
 	outline(&pl);
-	fab_dim(&pl, b->board[0], b->board[1], b->board[2], b->board[1], 0, -1);
-	fab_dim(&pl, b->board[0], b->board[1], b->board[0], b->board[3], -1, 0);
+	fab_dim(&pl, b->board[0], b->board[1], b->board[2], b->board[1], 0, -1,
+		b->board[3] - b->board[1]);
+	fab_dim(&pl, b->board[0], b->board[1], b->board[0], b->board[3], -1, 0,
+		b->board[2] - b->board[0]);
 	for (size_t i = 0; i < nh; i++) {
 		fab_symbol(&pl, h[i].row, h[i].x, h[i].y,
 			   fmax(FAB_SYM, r[h[i].row].d), FAB_SYM_W);
