@@ -133,23 +133,89 @@ static void put(struct lines *ls, const char *fmt, ...)
 	PUSH(ls->s, ls->n, ls->cap, s);
 }
 
+// Whether c is of a word: a letter, or a byte of a character past
+// ASCII.
+static int word_char(unsigned char c)
+{
+	return isalpha(c) || c >= 0x80;
+}
+
+// The letters of the word at s, a character past ASCII one letter;
+// its bytes into *len.
+static size_t letters(const char *s, size_t *len)
+{
+	size_t n = 0;
+	size_t k = 0;
+
+	for (; word_char((unsigned char)s[k]); k++) {
+		n += ((unsigned char)s[k] & 0xC0) != 0x80;
+	}
+	*len = k;
+	return n;
+}
+
+// Whether the word at s + i, of the text s, is a unit: of at most
+// UNIT_LETTERS letters, and right after a number, at once or after a
+// blank (100kHz, 35 um), or alone in parentheses ((mm)).
+static int unit(const char *s, size_t i)
+{
+	size_t len = 0;
+
+	if (!word_char((unsigned char)s[i]) ||
+	    (i && word_char((unsigned char)s[i - 1])) ||
+	    letters(s + i, &len) > UNIT_LETTERS) {
+		return 0;
+	}
+	return (i && isdigit((unsigned char)s[i - 1])) ||
+	       (i > 1 && s[i - 1] == ' ' && isdigit((unsigned char)s[i - 2])) ||
+	       (i && s[i - 1] == '(' && s[i + len] == ')');
+}
+
+// Puts s in capitals, but each unit keeps its case.
+static void capitals(char *s)
+{
+	int keep = 0;
+
+	for (size_t i = 0; s[i]; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (!word_char(c)) {
+			continue;
+		}
+		if (!i || !word_char((unsigned char)s[i - 1])) {
+			keep = unit(s, i);
+		}
+		if (!keep) {
+			s[i] = (char)toupper(c);
+		}
+	}
+}
+
 // The lines of note number num of key (NULL for none), its text t,
-// into ls: the number right-aligned in wide columns, a period, the key
-// and a colon and its text, wrapped at column cols, each line it goes
-// on starting under the key.
+// into ls, in capitals but its units: the number right-aligned in wide
+// columns, a period, the key and a colon and its text, wrapped at
+// column cols between words, a number and its unit after a blank kept
+// together, each line it goes on starting under the key.
 static void note_line(struct lines *ls, int wide, size_t cols, size_t num,
 		      const char *key, const char *t)
 {
 	char *s = NULL;
+	char *all = xstrdup(t);
+	const char *at = all;
 	int indent = wide + 2;
 
+	capitals(all);
 	add(&s, NULL, "%*zu.", wide, num);
 	if (key) {
 		add(&s, NULL, " %s:", key);
+		capitals(s);
 	}
-	while (*t) {
-		size_t n = strcspn(t, " ");
+	while (*at) {
+		size_t n = strcspn(at, " ");
 
+		if (at[n] == ' ' && unit(all, (size_t)(at - all) + n + 1)) {
+			n += 1 + strcspn(at + n + 1, " ");
+		}
 		if (strlen(s) + 1 + n > cols) {
 			PUSH(ls->s, ls->n, ls->cap, s);
 			s = NULL;
@@ -157,11 +223,12 @@ static void note_line(struct lines *ls, int wide, size_t cols, size_t num,
 		} else {
 			add(&s, NULL, " ");
 		}
-		add(&s, NULL, "%.*s", (int)n, t);
-		t += n;
-		t += strspn(t, " ");
+		add(&s, NULL, "%.*s", (int)n, at);
+		at += n;
+		at += strspn(at, " ");
 	}
 	PUSH(ls->s, ls->n, ls->cap, s);
+	free(all);
 }
 
 // A hole under way: its center, size, whether plated, whether a via.
@@ -323,49 +390,6 @@ static void drill_table(const struct pcb *b, struct lines *ls)
 	free(r);
 }
 
-// Whether c is of a word: a letter, or a byte of a character past
-// ASCII.
-static int word_char(unsigned char c)
-{
-	return isalpha(c) || c >= 0x80;
-}
-
-// The letters of the word at s, a character past ASCII one letter.
-static size_t letters(const char *s)
-{
-	size_t n = 0;
-
-	for (; word_char((unsigned char)*s); s++) {
-		n += ((unsigned char)*s & 0xC0) != 0x80;
-	}
-	return n;
-}
-
-// Puts s in capitals, but each word of at most UNIT_LETTERS letters
-// that follows a number, after a blank or at once (35 um, 100kHz): a
-// unit keeps its case.
-static void capitals(char *s)
-{
-	int keep = 0;
-
-	for (size_t i = 0; s[i]; i++) {
-		unsigned char c = (unsigned char)s[i];
-
-		if (!word_char(c)) {
-			continue;
-		}
-		if (!i || !word_char((unsigned char)s[i - 1])) {
-			keep = ((i && isdigit((unsigned char)s[i - 1])) ||
-				(i > 1 && s[i - 1] == ' ' &&
-				 isdigit((unsigned char)s[i - 2]))) &&
-			       letters(s + i) <= UNIT_LETTERS;
-		}
-		if (!keep) {
-			s[i] = (char)toupper(c);
-		}
-	}
-}
-
 char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
 		      size_t **note, size_t *nnote)
 {
@@ -382,9 +406,6 @@ char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
 			note_vias(b, &s[k]);
 		} else if (k == FAB_HOLES) {
 			note_holes(b, &s[k]);
-		}
-		for (char *c = s[k]; c && *c; c++) {
-			*c = (char)toupper((unsigned char)*c);
 		}
 		if (b->fab[k]) {
 			add(&s[k], "; ", "%s", b->fab[k]);
@@ -410,7 +431,7 @@ char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
 	}
 	*row = ls.n + 2;
 	drill_table(b, &ls);
-	for (size_t i = 0; i < ls.n; i++) {
+	for (size_t i = *row - 1; i < ls.n; i++) {
 		capitals(ls.s[i]);
 	}
 	*n = ls.n;

@@ -55,9 +55,10 @@ It writes fab.gbr too, the fabrication drawing (file function
 FabricationDrawing): the outline as edge.gbr draws it, at each hole
 of the drill files the symbol of its row of the drill table, and right
 of the outline, its top line level with the board's top edge, the
-fabrication notes and the drill table, in capitals but each word of
-at most three letters that follows a number in a fab statement's text
-(a unit: 35 um, 1 oz, 100kHz), in the stroke font, capitals 2.5 mm
+fabrication notes and the drill table, in capitals but each unit in
+its own case (a word of at most three letters right after a number, at
+once or after a blank, or alone in parentheses: 100kHz, 35 um, 1 oz,
+(mm)), in the stroke font, capitals 2.5 mm
 high, a line every 4 mm, each character advancing 2.083 mm.
 The outline's overall width is dimensioned below it and its overall
 height left of it, each a dimension line 7.5 mm off the outline, or
@@ -72,7 +73,8 @@ line of each key of the
 .IR pcb (5)
 fab statement that has a text, in its order, numbered from 1: the
 number, right-aligned to the width of the last, a period, a blank,
-the key (Impedance as Impedance control), a colon, a blank and the text, wrapped at column 72, each line
+the key (Impedance as Impedance control), a colon, a blank and the text, wrapped at column 72
+between words, never between a number and its unit after it, each line
 it goes on starting under the key (the first note has no key).
 The text of Layers, Vias, Holes and Outline is what the board
 says, and the fab statements' after it;
@@ -230,7 +232,7 @@ The lines of the fabrication drawing of a two-layer board, the
 symbols of its drill table drawn here as x, +, <> and []:
 .PP
 .nf
- 1. ALL DIMENSIONS ARE IN MILLIMETERS (MM).
+ 1. ALL DIMENSIONS ARE IN MILLIMETERS (mm).
  2. LAYERS: 2
  3. MATERIAL: FR-4, TG 130-140
  4. THICKNESS: 1.6

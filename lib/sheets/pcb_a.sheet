@@ -72,5 +72,5 @@ text 7.776 0 2 0 0 $NetLeft
 text 7.776 0 2 0 0 $NetLeftLow
 text 7.776 0 0 0 0 $NetRight
 text 7.776 0 0 0 0 $NetRightLow
-text 3.24 0 2 760 576 10 MM
+text 3.24 0 2 760 576 10 mm
 text 4.536 0 2 742 576 $Bar
