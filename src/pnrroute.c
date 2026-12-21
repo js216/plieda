@@ -173,11 +173,14 @@ static void add_item(struct pnr *p, struct pcb_item t, size_t piece)
 	bucket_add(p, p->nit++);
 }
 
-// The spokes of each thermal of each pour: from the pad's middle out
-// past the gap, so a track of another net keeps clear of them.
+// The spokes of each thermal of each pour, of each pad on it
+// (pcb_on_pour): from the pad's middle out past the gap, so a track of
+// another net keeps clear of them.
 static void spokes(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
+	size_t nra = 0;
+	struct pcb_rulearea *ra = pcb_ruleareas(b, &nra);
 
 	for (size_t r = 0; r < b->npour; r++) {
 		const struct pcb_pour *o = &b->pour[r];
@@ -193,7 +196,7 @@ static void spokes(struct pnr *p)
 				continue;
 			}
 			pcb_spot(b, &b->part[e->part], e->pad, &s);
-			if (!pcb_in_poly(o->xy, o->n, s.x, s.y)) {
+			if (!pcb_on_pour(b, o, e->part, e->pad, ra, nra)) {
 				continue;
 			}
 			w = fmin(b->spokewidth, fmin(s.w, s.h));
@@ -228,6 +231,7 @@ static void spokes(struct pnr *p)
 			}
 		}
 	}
+	pcb_free_ruleareas(ra, nra);
 }
 
 static void disk_add(struct pnr *p, const struct pcb_disk *h, int keep, int net)

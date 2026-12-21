@@ -323,6 +323,9 @@ by a thermal relief: a gap of rule thermalgap round the pad, crossed
 by 4 spokes of rule spokewidth (no wider than the pad) from its middle
 along x and y (of a round pad at 45 degrees); with solid, or a part's
 solid, the pad joins it whole.
+A pad whose middle lies outside the polygon, or in a keepout area
+forbidding pours on the pour's layer, is not on the pour: the pour
+joins it by no spokes and needs none there.
 A piece of the fill that touches no pad, via or track of its net is
 dropped.
 A pour joins its net's vias and tracks it touches.

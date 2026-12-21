@@ -46,8 +46,8 @@
 //   soldered pad of its net; mask openings, or an opening and a via,
 //   nearer than rule maskweb; an opening nearer a track, pour or
 //   plane of another net on its side than rule masktrack;
-//   a pad a pour joins by thermal spokes joined by fewer than rule
-//   spokes (a starved thermal);
+//   a pad on a pour (pcb_on_pour) it joins by thermal spokes joined
+//   by fewer than rule spokes (a starved thermal);
 //   two courtyards of one side overlapping; a courtyard, a via, or a
 //   track of an outer layer of another net, in the keep-out of a screw
 //   hole; a courtyard past the edge (but of a part overedge); a track
@@ -342,8 +342,10 @@ static const char *kind_word(const struct pcb_pour *r)
 	return r->plane ? "plane" : "pour";
 }
 
-// Tells each pad pour i joins by spokes joined by fewer than the rule.
-static void spokes(struct check *ck, size_t i)
+// Tells each pad on pour i (pcb_on_pour, of the n rule areas ra) it
+// joins by spokes joined by fewer than the rule.
+static void spokes(struct check *ck, size_t i, const struct pcb_rulearea *ra,
+		   size_t n)
 {
 	const struct pcb *b = &ck->b;
 	const struct pcb_pour *r = &b->pour[i];
@@ -359,11 +361,11 @@ static void spokes(struct check *ck, size_t i)
 		}
 		pcb_spot(b, &b->part[e->part], e->pad, &s);
 		if (pcb_spoked(b, r, e->part, e->pad) &&
-		    pcb_in_poly(r->xy, r->n, s.x, s.y)) {
-			int n = pcb_spokes_joined(b, r, a, e->part, e->pad);
+		    pcb_on_pour(b, r, e->part, e->pad, ra, n)) {
+			int m = pcb_spokes_joined(b, r, a, e->part, e->pad);
 			char nm[NAME_LEN];
 
-			if (n < b->spokes) {
+			if (m < b->spokes) {
 				fault(ck, "thermal", r->line, s.x, s.y,
 				      "%s joins the %s by %d spoke%s, under "
 				      "rule spokes %d: a starved thermal",
@@ -371,7 +373,7 @@ static void spokes(struct check *ck, size_t i)
 						ck->cu.padbase[e->part] +
 							e->pad,
 						nm),
-				      kind_word(r), n, n == 1 ? "" : "s",
+				      kind_word(r), m, m == 1 ? "" : "s",
 				      b->spokes);
 			}
 		}
@@ -3949,6 +3951,8 @@ int main(int argc, char **argv)
 	struct check ck;
 	char **group = NULL;
 	size_t ngroup = 0;
+	struct pcb_rulearea *ra = NULL;
+	size_t nra = 0;
 	int lens = 0;
 	int i = 1;
 
@@ -3982,10 +3986,12 @@ int main(int argc, char **argv)
 	}
 	pcb_gather(&ck.cu, &ck.b);
 	pours(&ck);
+	ra = pcb_ruleareas(&ck.b, &nra);
 	for (size_t k = 0; k < ck.b.npour; k++) {
 		pcb_join_pour(&ck.cu, k);
-		spokes(&ck, k);
+		spokes(&ck, k, ra, nra);
 	}
+	pcb_free_ruleareas(ra, nra);
 	pcb_pairs(&ck.cu, pair, &ck);
 	pcb_joined_pins(&ck.cu);
 	nets(&ck);

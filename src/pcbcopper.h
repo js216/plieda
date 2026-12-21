@@ -93,6 +93,11 @@ double pcb_disk_gap(const struct pcb_item *c, double x, double y, double r);
 int pcb_same_layer(const struct pcb_item *a, const struct pcb_item *c);
 // Whether (x, y) lies inside the polygon xy of n corners.
 int pcb_in_poly(const double *xy, size_t n, double x, double y);
+// Whether pad k of placed part q is on pour r: of its net, on its layer
+// or a hole, its middle in the pour's polygon and in none of the n rule
+// areas a (pcb_ruleareas) forbidding pours on the pour's layer.
+int pcb_on_pour(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		size_t k, const struct pcb_rulearea *a, size_t n);
 
 // ---- The pieces and what joins
 

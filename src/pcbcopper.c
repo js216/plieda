@@ -283,6 +283,31 @@ int pcb_in_poly(const double *xy, size_t n, double x, double y)
 	return in;
 }
 
+int pcb_on_pour(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		size_t k, const struct pcb_rulearea *a, size_t n)
+{
+	struct pcb_spot s;
+
+	if (!b->part[q].placed || pcb_net_of(b, q, k) != r->net) {
+		return 0;
+	}
+	pcb_spot(b, &b->part[q], k, &s);
+	if ((s.layer >= 0 && s.layer != r->layer) ||
+	    !pcb_in_poly(r->xy, r->n, s.x, s.y)) {
+		return 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if ((a[i].forbid & PCB_KEEP_POURS) &&
+		    (a[i].layer < 0 || a[i].layer == r->layer) &&
+		    s.x >= a[i].box[0] && s.x <= a[i].box[2] &&
+		    s.y >= a[i].box[1] && s.y <= a[i].box[3] &&
+		    pcb_in_poly(a[i].xy, a[i].n, s.x, s.y)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // ---- The pieces of copper and what joins
 
 void pcb_item_box(struct pcb_item *t)
