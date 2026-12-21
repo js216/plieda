@@ -15,7 +15,10 @@ hole 2 2.54 0 1.65 1.10
 court -1.52 -3.43 4.06 2.79
 silk 0.15 -1.27 -3.18 3.81 -3.18 3.81 2.54 -1.27 2.54 -1.27 -3.18
 silk 0.15 -1.27 -2.5 3.81 -2.5
-assembly at 1.27 -0.32 rot 0
+# placed by the middle of the pin row, where the supplier's footprint
+# of the part has its origin; its housing outline matches ours at
+# zero (the 3.18 mm side at -y), so no turn
+assembly at 1.27 0 rot 0
 # pin 1 marked by a dot outside the housing beside it
 silk 0.5 -1.90 0.00 -1.90 0.00
 # lead: .025 in (0.635) square post, TE's 640456 drawing
