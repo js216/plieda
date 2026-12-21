@@ -1562,8 +1562,8 @@ static void st_class(struct pcb *b, const struct stmt *st)
 	c->line = st->line;
 }
 
-// part NAME X Y [rot R] [bottom] [solid] [overedge], of the footprint
-// the netlist gives the part.
+// part NAME X Y [rot R] [bottom] [solid] [overedge] [spokewidth W]
+// [spokes N], of the footprint the netlist gives the part.
 static void st_part(struct pcb *b, const struct stmt *st)
 {
 	long q = st->n >= 4 ? part_named(b, st->w[1]) : -1;
@@ -1581,7 +1581,9 @@ static void st_part(struct pcb *b, const struct stmt *st)
 		return;
 	}
 	if (st->n < 4 || !numbers(st->w + 2, 2, v)) {
-		bad(b, st, "part NAME X Y [rot R] [bottom] [solid] [overedge]");
+		bad(b, st,
+		    "part NAME X Y [rot R] [bottom] [solid] [overedge] "
+		    "[spokewidth W] [spokes N]");
 		return;
 	}
 	if (q < 0) {
@@ -1605,6 +1607,22 @@ static void st_part(struct pcb *b, const struct stmt *st)
 			p->solid = 1;
 		} else if (option(b, st, &i, "overedge", 0, v)) {
 			p->overedge = 1;
+		} else if (option(b, st, &i, "spokewidth", 1, v)) {
+			if (v[0] <= 0) {
+				pcb_fault(b, NULL, st->line,
+					  "part %s: spokewidth %s, not over 0",
+					  p->name, st->w[i - 1]);
+			}
+			p->spokewidth = fmax(v[0], 0);
+		} else if (option(b, st, &i, "spokes", 1, v)) {
+			if (v[0] < 1 || v[0] > PCB_SPOKES ||
+			    fmod(v[0], 1) != 0) {
+				pcb_fault(b, NULL, st->line,
+					  "part %s: spokes %s, not 1 to %d",
+					  p->name, st->w[i - 1], PCB_SPOKES);
+			} else {
+				p->spokes = (int)v[0];
+			}
 		} else if (!rot_option(b, st, &i, EIGHTH, &p->rot)) {
 			break;
 		}

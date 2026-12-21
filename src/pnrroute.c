@@ -199,8 +199,8 @@ static void spokes(struct pnr *p)
 			if (!pcb_on_pour(b, o, e->part, e->pad, ra, nra)) {
 				continue;
 			}
-			w = fmin(b->spokewidth, fmin(s.w, s.h));
-			for (int i = 0; i < PCB_SPOKES; i++) {
+			w = pcb_spoke_width(b, o, e->part, e->pad);
+			for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
 				int round = s.shape == PAD_CIRCLE;
 				double a =
 					(i * M_PI / 2) + (round ? M_PI / 4 : 0);
@@ -216,7 +216,9 @@ static void spokes(struct pnr *p)
 					s.y + (dy * (len - (w / 2))));
 				struct pnr_spoke k;
 
-				if (pc < 0 || !p->cu.pours[r].kept[pc]) {
+				if (pc < 0 || !p->cu.pours[r].kept[pc] ||
+				    !pcb_has_spoke(&p->cu.pours[r], e->part,
+						   e->pad, i)) {
 					continue; // No copper there to join.
 				}
 				k.xy[0] = s.x;

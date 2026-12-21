@@ -352,7 +352,8 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 			pcb_spot_box(&s, c);
 			if (pcb_spoked(b, r, q, k) &&
 			    in_plane(t, c, b->thermalgap)) {
-				struct pg_set rl = pcb_relief(b, r, q, k);
+				struct pg_set rl = pcb_relief(
+					b, r, &pl->pour[r - b->pour], q, k);
 
 				clear_set(pl, &rl);
 				pg_free(&rl);

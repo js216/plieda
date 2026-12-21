@@ -376,15 +376,27 @@ static void pour_cuts(const struct pcb *b, const struct pcb_pour *r,
 	}
 }
 
-// The width of the spokes of a thermal relief of pad s in pour r, no
-// wider than the pad; of a pour 0 for none, narrower than rule
-// fillwidth.
-static double spoke_width(const struct pcb *b, const struct pcb_pour *r,
-			  const struct pcb_spot *s)
+double pcb_spoke_width(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		       size_t k)
 {
-	double w = fmin(b->spokewidth, fmin(s->w, s->h));
+	const struct pcb_part *p = &b->part[q];
+	struct pcb_spot s;
+	double w = 0;
 
+	pcb_spot(b, p, k, &s);
+	w = fmin(p->spokewidth > 0 ? p->spokewidth : b->spokewidth,
+		 fmin(s.w, s.h));
 	return !r->plane && b->fillwidth > 0 && w < b->fillwidth ? 0 : w;
+}
+
+int pcb_spokes_needed(const struct pcb *b, size_t q)
+{
+	return b->part[q].spokes > 0 ? b->part[q].spokes : b->spokes;
+}
+
+int pcb_has_spoke(const struct pcb_area *a, size_t q, size_t k, int i)
+{
+	return !a || !a->mask || !a->mask[q] || (a->mask[q][k] >> i) & 1;
 }
 
 // Spoke i of the thermal relief of pad s, w wide, along x and y, or of
@@ -421,35 +433,38 @@ static void spoke(const struct pcb *b, const struct pcb_spot *s, int i,
 	out[1] = s->y + (dy * (e + g + (w / 2)));
 }
 
-// Takes the thermal relief of pad k of q in pour r: its gap round the
-// pad into gap, its spokes into spokes.
-static void relief(const struct pcb *b, const struct pcb_pour *r, size_t q,
-		   size_t k, struct pg_set *gap, struct pg_set *spokes)
+// Takes the thermal relief of pad k of q in pour r, of the spokes a
+// gives it: its gap round the pad into gap, its spokes into spokes.
+static void relief(const struct pcb *b, const struct pcb_pour *r,
+		   const struct pcb_area *a, size_t q, size_t k,
+		   struct pg_set *gap, struct pg_set *spokes)
 {
 	struct pcb_spot s;
 	double w = 0;
 
 	pcb_spot(b, &b->part[q], k, &s);
 	pad_grown(gap, &s, b->thermalgap);
-	w = spoke_width(b, r, &s);
+	w = pcb_spoke_width(b, r, q, k);
 	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
-		double xy[2 * BOX_PTS];
-		double in[2];
-		double out[2];
+		if (pcb_has_spoke(a, q, k, i)) {
+			double xy[2 * BOX_PTS];
+			double in[2];
+			double out[2];
 
-		spoke(b, &s, i, w, xy, in, out);
-		pg_poly(spokes, xy, BOX_PTS);
+			spoke(b, &s, i, w, xy, in, out);
+			pg_poly(spokes, xy, BOX_PTS);
+		}
 	}
 }
 
 struct pg_set pcb_relief(const struct pcb *b, const struct pcb_pour *r,
-			 size_t q, size_t k)
+			 const struct pcb_area *a, size_t q, size_t k)
 {
 	struct pg_set gap = { NULL, 0, 0 };
 	struct pg_set spokes = { NULL, 0, 0 };
 	struct pg_set s;
 
-	relief(b, r, q, k, &gap, &spokes);
+	relief(b, r, a, q, k, &gap, &spokes);
 	s = pg_op(&gap, &spokes, PG_DIFF);
 	pg_free(&gap);
 	pg_free(&spokes);
@@ -469,10 +484,12 @@ int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
 	return s.layer < 0 || s.layer == r->layer;
 }
 
-// Takes into s the thermal reliefs of pour r near box c: of each pad it
-// joins by spokes, its gap less the spokes of them all.
+// Takes into s the thermal reliefs of pour r near box c, of the spokes
+// a gives them: of each pad it joins by spokes, its gap less the spokes
+// of them all.
 static void pour_reliefs(const struct pcb *b, const struct pcb_pour *r,
-			 const double c[4], struct pg_set *s)
+			 const struct pcb_area *a, const double c[4],
+			 struct pg_set *s)
 {
 	struct pg_set gap = { NULL, 0, 0 };
 	struct pg_set spokes = { NULL, 0, 0 };
@@ -489,7 +506,7 @@ static void pour_reliefs(const struct pcb *b, const struct pcb_pour *r,
 			pcb_spot(b, &b->part[q], k, &sp);
 			pcb_spot_box(&sp, t);
 			if (boxes_meet(t, b->thermalgap, c)) {
-				relief(b, r, q, k, &gap, &spokes);
+				relief(b, r, a, q, k, &gap, &spokes);
 			}
 		}
 	}
@@ -648,11 +665,102 @@ static void keep_joined(const struct pcb *b, const struct pcb_pour *r,
 	}
 }
 
-// The copper of pour r as filled, done[i] that of each pour before it.
-static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
-			    const struct pcb_area *done)
+// The spokes of pad k of q in pour r (of copper a) that join it: bit
+// i of the result spoke i, joined where the middle of its gap and its
+// end beyond lie in one kept piece of a.
+static int spokes_joined(const struct pcb *b, const struct pcb_pour *r,
+			 const struct pcb_area *a, size_t q, size_t k)
 {
-	struct pcb_area a = { { NULL, 0, 0 }, NULL };
+	struct pcb_spot s;
+	double w = pcb_spoke_width(b, r, q, k);
+	int held = 0;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
+		double xy[2 * BOX_PTS];
+		double in[2];
+		double out[2];
+		long p = 0;
+
+		if (!pcb_has_spoke(a, q, k, i)) {
+			continue;
+		}
+		spoke(b, &s, i, w, xy, in, out);
+		p = pg_piece_at(&a->cut, in[0], in[1]);
+		if (p >= 0 && p == pg_piece_at(&a->cut, out[0], out[1]) &&
+		    a->kept[p]) {
+			held |= 1 << i;
+		}
+	}
+	return held;
+}
+
+// Puts back into cut, the copper of pour r near box c opened by rule
+// fillwidth, each spoke (of those a gives) the opening took though no
+// narrower than the rule: one whole in before, the copper before it was
+// opened, whose end lies in cut.
+static void spokes_kept(const struct pcb *b, const struct pcb_pour *r,
+			const struct pcb_area *a, const double c[4],
+			const struct pg_set *before, struct pg_set *cut)
+{
+	struct pg_set back = { NULL, 0, 0 };
+
+	for (size_t q = 0; q < b->npart; q++) {
+		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
+		     k++) {
+			struct pcb_spot sp;
+			double t[4];
+			double w = 0;
+
+			if (!pcb_spoked(b, r, q, k)) {
+				continue;
+			}
+			pcb_spot(b, &b->part[q], k, &sp);
+			pcb_spot_box(&sp, t);
+			w = pcb_spoke_width(b, r, q, k);
+			for (int i = 0;
+			     w > 0 && boxes_meet(t, b->thermalgap, c) &&
+			     i < PCB_SPOKES;
+			     i++) {
+				struct pg_set one = { NULL, 0, 0 };
+				struct pg_set off;
+				double xy[2 * BOX_PTS];
+				double in[2];
+				double out[2];
+				long p = 0;
+
+				spoke(b, &sp, i, w, xy, in, out);
+				p = pg_piece_at(cut, out[0], out[1]);
+				if (!pcb_has_spoke(a, q, k, i) || p < 0 ||
+				    p == pg_piece_at(cut, in[0], in[1])) {
+					continue;
+				}
+				pg_poly(&one, xy, BOX_PTS);
+				off = pg_op(&one, before, PG_DIFF);
+				if (!off.n) {
+					pg_add(&back, &one);
+				}
+				pg_free(&off);
+				pg_free(&one);
+			}
+		}
+	}
+	if (back.n) {
+		struct pg_set more = pg_op(cut, &back, PG_UNION);
+
+		pg_free(cut);
+		*cut = more;
+	}
+	pg_free(&back);
+}
+
+// The copper of pour r as filled, done[i] that of each pour before it,
+// of the spokes m gives its pads (NULL all).
+static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
+			    const struct pcb_area *done,
+			    const struct pcb_area *m)
+{
+	struct pcb_area a = { { NULL, 0, 0 }, NULL, NULL };
 	struct pg_set shape = { NULL, 0, 0 };
 	struct pg_set edge = { NULL, 0, 0 };
 	struct pg_set less = { NULL, 0, 0 };
@@ -675,7 +783,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 		pg_box(&less, box, cr + e);
 	}
 	pour_cuts(b, r, c, &less);
-	pour_reliefs(b, r, c, &less);
+	pour_reliefs(b, r, m, c, &less);
 	for (const struct pcb_pour *o = b->pour; !r->plane && o < r; o++) {
 		const struct pcb_area *d = &done[o - b->pour];
 
@@ -692,6 +800,7 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 		struct pg_set wide = pg_open(&a.cut, b->fillwidth / 2);
 
 		pg_straighten(&wide, 1);
+		spokes_kept(b, r, m, c, &a.cut, &wide);
 		pg_free(&a.cut);
 		a.cut = wide;
 	}
@@ -708,12 +817,155 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	return a;
 }
 
+// The area of piece p of the clean set s, its outline's, in units
+// squared.
+static double piece_area(const struct pg_set *s, long p)
+{
+	double sum = 0;
+
+	for (size_t i = 0; i < s->n; i++) {
+		const struct pg_ring *g = &s->r[i];
+
+		for (size_t j = 0; !g->hole && (long)g->piece == p && j < g->n;
+		     j++) {
+			const struct pg_pt *u = &g->p[j];
+			const struct pg_pt *v = &g->p[(j + 1) % g->n];
+
+			sum += ((double)u->x * (double)v->y) -
+			       ((double)v->x * (double)u->y);
+		}
+	}
+	return fabs(sum) / 2;
+}
+
+// Of the spokes held of pad k of q in pour r (bit i spoke i), the n to
+// keep, by the pieces of the copper a less the pad's thermal relief
+// that they join: one into each piece before a second into any, the
+// larger piece first, then in the order +x, -x, +y, -y.
+static unsigned char spokes_chosen(const struct pcb *b,
+				   const struct pcb_pour *r,
+				   const struct pcb_area *a, size_t q, size_t k,
+				   int held, int n)
+{
+	static const int order[PCB_SPOKES] = { 0, 2, 1, 3 };
+	unsigned char got = 0;
+	long piece[PCB_SPOKES] = { -1, -1, -1, -1 };
+	double area[PCB_SPOKES] = { 0, 0, 0, 0 };
+	double w = pcb_spoke_width(b, r, q, k);
+	struct pg_set gap = { NULL, 0, 0 };
+	struct pg_set less;
+	struct pcb_spot s;
+
+	pcb_spot(b, &b->part[q], k, &s);
+	pad_grown(&gap, &s, b->thermalgap);
+	less = pg_op(&a->cut, &gap, PG_DIFF);
+	for (int i = 0; i < PCB_SPOKES; i++) {
+		if ((held >> i) & 1) {
+			double xy[2 * BOX_PTS];
+			double in[2];
+			double out[2];
+
+			spoke(b, &s, i, w, xy, in, out);
+			piece[i] = pg_piece_at(&less, out[0], out[1]);
+			area[i] = piece_area(&less, piece[i]);
+		}
+	}
+	pg_free(&gap);
+	pg_free(&less);
+	for (int c = 0; c < n; c++) {
+		int best = -1;
+		int best_new = 0;
+		double best_area = 0;
+
+		for (int o = 0; o < PCB_SPOKES; o++) {
+			int i = order[o];
+			int fresh = 1;
+			double ar = 0;
+
+			if (!((held >> i) & 1) || ((got >> i) & 1)) {
+				continue;
+			}
+			for (int j = 0; j < PCB_SPOKES; j++) {
+				fresh &= !((got >> j) & 1) ||
+					 piece[j] != piece[i];
+			}
+			ar = area[i];
+			if (best < 0 || fresh > best_new ||
+			    (fresh == best_new && ar > best_area)) {
+				best = i;
+				best_new = fresh;
+				best_area = ar;
+			}
+		}
+		if (best < 0) {
+			break;
+		}
+		got |= (unsigned char)(1 << best);
+	}
+	return got;
+}
+
+// The spokes of the pads of pour r, of copper a with all their spokes,
+// whose parts have fewer (pcb(5), part spokes): of each, as many of
+// those joining it as its part's spokes (spokes_chosen); NULL if no
+// part has fewer.
+static unsigned char **spoke_masks(const struct pcb *b,
+				   const struct pcb_pour *r,
+				   const struct pcb_area *a)
+{
+	unsigned char **m = NULL;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && p->spokes > 0 &&
+				   p->spokes < PCB_SPOKES && k < p->fp->npad;
+		     k++) {
+			int held = 0;
+
+			if (!pcb_spoked(b, r, q, k)) {
+				continue;
+			}
+			if (!m) {
+				m = pcb_alloc(b->npart * sizeof *m);
+			}
+			if (!m[q]) {
+				m[q] = pcb_alloc(p->fp->npad);
+				memset(m[q], (1 << PCB_SPOKES) - 1,
+				       p->fp->npad);
+			}
+			held = spokes_joined(b, r, a, q, k);
+			m[q][k] = spokes_chosen(b, r, a, q, k, held, p->spokes);
+		}
+	}
+	return m;
+}
+
+// Frees the copper of a pour.
+static void free_area(const struct pcb *b, struct pcb_area *a)
+{
+	pg_free(&a->cut);
+	free(a->kept);
+	for (size_t q = 0; a->mask && q < b->npart; q++) {
+		free(a->mask[q]);
+	}
+	free(a->mask);
+}
+
 struct pcb_area *pcb_pours(const struct pcb *b)
 {
 	struct pcb_area *a = pcb_alloc((b->npour + 1) * sizeof *a);
 
 	for (size_t i = 0; i < b->npour; i++) {
-		a[i] = pour(b, &b->pour[i], a);
+		struct pcb_area m = { { NULL, 0, 0 }, NULL, NULL };
+
+		a[i] = pour(b, &b->pour[i], a, NULL);
+		m.mask = spoke_masks(b, &b->pour[i], &a[i]);
+		if (m.mask) {
+			free_area(b, &a[i]);
+			a[i] = pour(b, &b->pour[i], a, &m);
+			a[i].mask = m.mask;
+		}
 	}
 	return a;
 }
@@ -721,8 +973,7 @@ struct pcb_area *pcb_pours(const struct pcb *b)
 void pcb_free_pours(const struct pcb *b, struct pcb_area *a)
 {
 	for (size_t i = 0; a && i < b->npour; i++) {
-		pg_free(&a[i].cut);
-		free(a[i].kept);
+		free_area(b, &a[i]);
 	}
 	free(a);
 }
@@ -730,24 +981,13 @@ void pcb_free_pours(const struct pcb *b, struct pcb_area *a)
 int pcb_spokes_joined(const struct pcb *b, const struct pcb_pour *r,
 		      const struct pcb_area *a, size_t q, size_t k)
 {
-	struct pcb_spot s;
-	double w = 0;
-	int held = 0;
+	int held = spokes_joined(b, r, a, q, k);
+	int n = 0;
 
-	pcb_spot(b, &b->part[q], k, &s);
-	w = spoke_width(b, r, &s);
-	for (int i = 0; w > 0 && i < PCB_SPOKES; i++) {
-		double xy[2 * BOX_PTS];
-		double in[2];
-		double out[2];
-		long p = 0;
-
-		spoke(b, &s, i, w, xy, in, out);
-		p = pg_piece_at(&a->cut, in[0], in[1]);
-		held += p >= 0 && p == pg_piece_at(&a->cut, out[0], out[1]) &&
-			a->kept[p];
+	for (int i = 0; i < PCB_SPOKES; i++) {
+		n += (held >> i) & 1;
 	}
-	return held;
+	return n;
 }
 
 // ---- The silkscreen

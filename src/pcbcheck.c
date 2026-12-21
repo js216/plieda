@@ -47,7 +47,8 @@
 //   nearer than rule maskweb; an opening nearer a track, pour or
 //   plane of another net on its side than rule masktrack;
 //   a pad on a pour (pcb_on_pour) it joins by thermal spokes joined
-//   by fewer than rule spokes (a starved thermal);
+//   by fewer than its part's spokes or rule spokes (a starved
+//   thermal);
 //   two courtyards of one side overlapping; a courtyard, a via, or a
 //   track of an outer layer of another net, in the keep-out of a screw
 //   hole; a courtyard past the edge (but of a part overedge); a track
@@ -343,7 +344,7 @@ static const char *kind_word(const struct pcb_pour *r)
 }
 
 // Tells each pad on pour i (pcb_on_pour, of the n rule areas ra) it
-// joins by spokes joined by fewer than the rule.
+// joins by spokes joined by fewer than its part's or the rule's.
 static void spokes(struct check *ck, size_t i, const struct pcb_rulearea *ra,
 		   size_t n)
 {
@@ -363,18 +364,21 @@ static void spokes(struct check *ck, size_t i, const struct pcb_rulearea *ra,
 		if (pcb_spoked(b, r, e->part, e->pad) &&
 		    pcb_on_pour(b, r, e->part, e->pad, ra, n)) {
 			int m = pcb_spokes_joined(b, r, a, e->part, e->pad);
+			int need = pcb_spokes_needed(b, e->part);
 			char nm[NAME_LEN];
 
-			if (m < b->spokes) {
+			if (m < need) {
 				fault(ck, "thermal", r->line, s.x, s.y,
 				      "%s joins the %s by %d spoke%s, under "
-				      "rule spokes %d: a starved thermal",
+				      "%s spokes %d: a starved thermal",
 				      item_name(ck,
 						ck->cu.padbase[e->part] +
 							e->pad,
 						nm),
 				      kind_word(r), m, m == 1 ? "" : "s",
-				      b->spokes);
+				      b->part[e->part].spokes ? "its part's" :
+								"rule",
+				      need);
 			}
 		}
 	}
@@ -2634,9 +2638,7 @@ static void pour_joins(const struct check *ck, size_t q, size_t k,
 	const struct pcb *b = &ck->b;
 	const struct pcb_end e = { q, k };
 	int n = pcb_net_of(b, q, k);
-	struct pcb_spot s;
 
-	pcb_spot(b, &b->part[q], k, &s);
 	for (size_t i = 0; n >= 0 && i < b->npour; i++) {
 		const struct pcb_area *a = &ck->cu.pours[i];
 		char *on = NULL;
@@ -2655,7 +2657,7 @@ static void pour_joins(const struct check *ck, size_t q, size_t k,
 		if (got && pcb_spoked(b, &b->pour[i], q, k)) {
 			int m = pcb_spokes_joined(b, &b->pour[i], a, q, k);
 
-			j->w += m * fmin(b->spokewidth, fmin(s.w, s.h));
+			j->w += m * pcb_spoke_width(b, &b->pour[i], q, k);
 			j->spokes += m;
 		} else if (got) {
 			j->w = HUGE_VAL;

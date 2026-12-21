@@ -166,6 +166,9 @@ struct pcb_part {
 	double x, y;
 	int rot, bottom, placed, line;
 	int solid, overedge;
+	// Its spokewidth and spokes, 0 for the rules'.
+	double spokewidth;
+	int spokes;
 	int refmode, refrot, refside, refline;
 	double refx, refy, refsize;
 };
@@ -497,9 +500,12 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // same clearances and reliefs (its spokes never too narrow) and the
 // rule areas; every piece of it is kept, nothing opened or dropped, and
 // no zonegap cut from it; a pour is cut round a plane before it too.
+// mask[q][k], where mask and mask[q] are not NULL, the spokes pad k of
+// part q has, bit i spoke i (pcb(5), part spokes); else all.
 struct pcb_area {
 	struct pg_set cut;
 	char *kept;
+	unsigned char **mask;
 };
 #define PCB_SPOKES 4
 struct pcb_area *pcb_pours(const struct pcb *b);
@@ -508,14 +514,24 @@ void pcb_free_pours(const struct pcb *b, struct pcb_area *a);
 // layer or a hole, neither the part nor the pour solid.
 int pcb_spoked(const struct pcb *b, const struct pcb_pour *r, size_t q,
 	       size_t k);
+// The width of the spokes of pad k of q in pour r: of its part's
+// spokewidth or the rule's, no wider than the pad; of a pour 0 for none
+// where narrower than rule fillwidth.
+double pcb_spoke_width(const struct pcb *b, const struct pcb_pour *r, size_t q,
+		       size_t k);
+// The fewest spokes that may join pad k of q: of its part's spokes or
+// the rule's.
+int pcb_spokes_needed(const struct pcb *b, size_t q);
+// Whether pad k of q has spoke i in the copper a of a pour.
+int pcb_has_spoke(const struct pcb_area *a, size_t q, size_t k, int i);
 // How many spokes of pad k of q join a kept piece of the copper a of
 // pour r.
 int pcb_spokes_joined(const struct pcb *b, const struct pcb_pour *r,
 		      const struct pcb_area *a, size_t q, size_t k);
-// The thermal relief of pad k of q in pour r: its gap round the pad
-// less its spokes, a clean set freed by the caller.
+// The thermal relief of pad k of q in pour r, of copper a: its gap
+// round the pad less its spokes, a clean set freed by the caller.
 struct pg_set pcb_relief(const struct pcb *b, const struct pcb_pour *r,
-			 size_t q, size_t k);
+			 const struct pcb_area *a, size_t q, size_t k);
 // The clearance between copper of pour r and of net n (-1 none): the
 // larger of their nets'.
 double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n);

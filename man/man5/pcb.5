@@ -24,7 +24,7 @@ rule NAME VALUE
 rule via DIA DRILL
 class CLASS clearance D
 decap CAP.PIN PIN L
-part PART X Y [rot R] [bottom] [solid] [overedge]
+part PART X Y [rot R] [bottom] [solid] [overedge] [spokewidth W] [spokes N]
 ref PART X Y [size H] [rot R] [top|bottom]
 ref PART off
 track NET LAYER X Y X Y... [width W]
@@ -241,6 +241,15 @@ solid joins the part's pads to the pours of their nets solid, not by
 thermal spokes (a screw hole, a hot tab); overedge lets the part, its
 pads and its silkscreen stand over the outline or a cutout (a
 connector overhanging the edge).
+spokewidth W (over 0) and spokes N (1 to 4) stand for rules
+spokewidth and spokes at the part's pads that pours and planes join by
+spokes: each such pad has spokes W wide (no wider than the pad), and
+with spokes N, of its 4 spokes that join the copper only N, the others
+left out of its relief: one into each piece of the copper outside the
+relief before a second into any, into the larger piece first, then in
+the order +x, \-x, +y, \-y (each turned 45 degrees counterclockwise
+where its spokes are at 45 degrees); fewer than N joining it is a
+starved thermal.
 overlap lets the courtyards of the two parts overlap (a capacitor
 under an inductor's body).
 A fiducial, a part of the symbol fiducial, has the middle of each of
@@ -321,8 +330,11 @@ opened so none of it is narrower than rule fillwidth.
 It joins each pad of its net it covers on its layer (and each hole)
 by a thermal relief: a gap of rule thermalgap round the pad, crossed
 by 4 spokes of rule spokewidth (no wider than the pad) from its middle
-along x and y (of a round pad at 45 degrees); with solid, or a part's
-solid, the pad joins it whole.
+along x and y (of a round pad at 45 degrees), or as its part's
+spokewidth and spokes say; with solid, or a part's solid, the pad
+joins it whole.
+A spoke narrower than rule fillwidth is left out; one as wide, or
+wider, is kept whole where the fill holds it before it is opened.
 A pad whose middle lies outside the polygon, or in a keepout area
 forbidding pours on the pour's layer, is not on the pour: the pour
 joins it by no spokes and needs none there.
