@@ -24,3 +24,7 @@ court -3.05 -6.6 3.05 6.6
 lead 0.4 square
 # pin 1 marked by a dot outside the shroud beside it
 silk 0.5 -3.75 2.54 -3.75 2.54
+# the supplier's footprint of the part has the rows across, pin 1
+# bottom left: a quarter turn counterclockwise from this zero, about
+# the same centre
+assembly at 0 0 rot -90
