@@ -19,3 +19,6 @@ joined 7
 silk 0.15 -1.45 0.45 -1.45 0.9
 court -1.55 -1.25 1.55 1.25
 hot 7
+# the supplier's placement stands the part with its rows across: a
+# quarter turn counterclockwise from this zero
+assembly at 0 0 rot -90

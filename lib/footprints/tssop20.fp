@@ -23,3 +23,6 @@ pad 20 rrect 2.8625 2.925 1.475 0.4
 # pin 1: a bar inside the rows beside pin 1
 silk 0.15 -1.75 2.3 -1.75 3.1
 court -3.85 -3.375 3.85 3.375
+# the supplier's placement stands the part with its rows across: a
+# quarter turn counterclockwise from this zero
+assembly at 0 0 rot -90
