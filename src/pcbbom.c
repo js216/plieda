@@ -6,20 +6,20 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the bill of materials as CSV (RFC 4180): a row for each set of parts
-// bought alike, of one value, footprint, fields and mpns whatever their
-// symbols, the parts of the bill of materials alone (board no) among
+// bought alike, of one value, footprint, fields (but note) and mpns
+// whatever their symbols, the parts of the bill of materials alone (board no) among
 // them, but none the schematic leaves off it (bom no).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
 // designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity,
 // MPN and Supplier Part # (the name and supplier of the chosen mpn, the
 // first tested, else the first), then one for each name of a field of
-// any part, headed by the name, in the order the netlist first gives
-// them, a part without the field leaving it empty, and six for each
+// any part but note, headed by the name, in the order the netlist
+// first gives them, a part without the field leaving it empty, and six for each
 // mpn, by rank: its name and subfields.  The rows are in the order of
 // their first parts in the netlist, and the designators of a row too;
 // the rows of the parts not fitted (dnp) come last, their Quantity DNP.
-// No field is interpreted.
+// No field is interpreted but note, which is left off.
 // The last column, Status, is tested, or untested and what of the
 // row's parts is (their symbols, pin tables, footprints).
 
@@ -142,6 +142,9 @@ static void gather(const struct pcb *b, struct bom *m)
 			const char *name = q->field[2 * f];
 			size_t k = 0;
 
+			if (!strcmp(name, "note")) {
+				continue; // Drawn on the schematic, not bought.
+			}
 			while (k < m->nname && strcmp(m->name[k], name) != 0) {
 				k++;
 			}

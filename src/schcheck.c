@@ -629,19 +629,22 @@ static int same_text(const char *a, const char *b)
 	return a == b || (a && b && !strcmp(a, b));
 }
 
-// Whether the parts p and q are alike for the bill of materials: of
-// one value, footprint and fields, both dnp yes or neither, whatever
-// their types.
-static int same_line(const struct part *p, const struct part *q)
+// Whether the field f (NAME=VALUE) is a note, drawn on the schematic
+// and left off the bill of materials.
+static int note_field(const char *f)
 {
-	if (p->dnp != q->dnp || p->nfields != q->nfields ||
-	    !same_text(p->value, q->value) ||
-	    !same_text(p->footprint, q->footprint)) {
-		return 0;
-	}
+	return !strncmp(f, "note=", 5);
+}
+
+// Whether each field of p but its note is one of q's.
+static int fields_in(const struct part *p, const struct part *q)
+{
 	for (size_t f = 0; f < p->nfields; f++) {
 		size_t g = 0;
 
+		if (note_field(p->fields[f])) {
+			continue;
+		}
 		while (g < q->nfields && strcmp(p->fields[f], q->fields[g])) {
 			g++;
 		}
@@ -650,6 +653,16 @@ static int same_line(const struct part *p, const struct part *q)
 		}
 	}
 	return 1;
+}
+
+// Whether the parts p and q are alike for the bill of materials: of
+// one value, footprint and fields but their notes, both dnp yes or
+// neither, whatever their types.
+static int same_line(const struct part *p, const struct part *q)
+{
+	return p->dnp == q->dnp && same_text(p->value, q->value) &&
+	       same_text(p->footprint, q->footprint) && fields_in(p, q) &&
+	       fields_in(q, p);
 }
 
 // Each part of the bill of materials of other mpns than the first part

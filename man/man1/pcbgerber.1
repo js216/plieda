@@ -148,7 +148,7 @@ of the row's chosen mpn,
 .IR sch (5),
 the first tested, else the first; Supplier Part # empty if it has no
 supplier: the row is not assembled by the supplier), then one for each field
-name of any part, headed by the name, in the order the netlist first
+name of any part but note, headed by the name, in the order the netlist first
 gives it, empty where a part lacks the field, then six for each mpn,
 by preference, as many as the most of a part: MPN
 .IR n ,
@@ -172,11 +172,12 @@ or
 and what of the row's parts is, each once (symbol:NAME, table:NAME,
 footprint:NAME, a comma between;
 .IR schsym (5)).
-A row holds the parts bought alike: of one value, footprint, fields and
-mpns (each with its subfields), whatever their symbols and pin tables;
+A row holds the parts bought alike: of one value, footprint, fields
+(but note) and mpns (each with its subfields), whatever their symbols and pin tables;
 rows are in netlist order; parts not fitted (dnp) are in rows of their own, last,
 with Quantity DNP.
-No field is interpreted.
+No field is interpreted but note, which is drawn on the schematic and
+left off the bill of materials.
 .SS pcbcpl
 .I Pcbcpl
 writes a row for each part on the board, through-hole parts too, in
