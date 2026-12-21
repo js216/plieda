@@ -22,7 +22,9 @@ which it never builds.
 Generated files go in
 .IR out/ ;
 the set for the fab in
-.IR fab/ .
+.IR fab/ ,
+and the same set, before the review, in
+.IR out/prefab/ .
 Commands are not echoed: a target prints only what its programs tell.
 .SH TARGETS
 .TP
@@ -256,6 +258,26 @@ and moved in place whole, with the dated bills of materials of
 Submitting a build): a run that fails leaves
 .I fab/
 as it was.
+.TP
+.B prefab
+.IR out/prefab/ :
+the files
+.B fab
+would make, by the same names and the same bytes;
+remade as
+.BR fab ,
+and only when the same checks pass but
+.BR review ,
+which it does not demand.
+Built as
+.B fab
+builds
+.IR fab/ ,
+with the dated bills of materials of
+.I out/prefab
+kept;
+.I fab/
+is never touched.
 .TP
 .B clean
 removes

@@ -193,26 +193,42 @@ pcbview: layers
 
 # fab/ is rebuilt whenever the board, its footprints, the netlist or the
 # schematic change, and only when the board's checks pass with no
-# warning and its whole review passes; it is built
-# aside in out/fab and swapped in whole, the dated bills of materials of
-# builds ordered kept.
+# warning and its whole review passes. prefab builds the same set into
+# out/prefab, by the same gates but the review, and never touches fab/.
+FABSRC = $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
+	out/datasheets.done $(P)/schcheck \
+	$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
+define FABGATES
+$(NOTECHECK)
+$(P)/schcheck -w out/$(NAME).nl
+$(call PCBCHECK,-w)
+endef
+# The set into the folder $(1), its revision the netlist's.
+FABINTO = rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
+	$(MAKE) --no-print-directory fabset REV=$$rev FABDIR=$(1)
+
 fab: out/fab.done
-out/fab.done: $(PCBSRC) out/$(NAME).nl out/$(NAME).pdf $(wildcard $(PCBSHEET)) \
-		out/datasheets.done $(PLIEDA)/REVIEW.md $(PLIEDA)/tools/review.sh \
-		$(P)/schcheck \
-		$(P)/pcbcheck $(P)/pcbgerber $(P)/pcbbom $(P)/pcbvec $(P)/vecps
-	$(NOTECHECK)
-	$(P)/schcheck -w out/$(NAME).nl
-	$(call PCBCHECK,-w)
+out/fab.done: $(FABSRC) $(PLIEDA)/REVIEW.md $(PLIEDA)/tools/review.sh
+	$(FABGATES)
 	$(call REVCHECK)
-	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl) && test -n "$$rev" && \
-	$(MAKE) --no-print-directory fabset REV=$$rev
+	$(call FABINTO,fab)
 	touch $@
 
+prefab: out/prefab.done
+out/prefab.done: $(FABSRC)
+	$(FABGATES)
+	$(call FABINTO,out/prefab)
+	touch $@
+
+# The set, into FABDIR: built aside in out/fab and swapped in whole,
+# the dated bills of materials of builds ordered in FABDIR kept. Built
+# in one place for every FABDIR: ps2pdf puts the path of a PDF into
+# its ID, and fab and prefab must make the same bytes.
 # The board's drawing has the same pages for every board: the board as
 # made from the top and from the bottom, the copper from the top
 # through each inner layer there is to the bottom, the silkscreens,
 # masks and pastes, the outline, the holes, the fabrication drawing.
+FABDIR = fab
 fabset:
 	rm -rf out/fab
 	mkdir -p out/fab/gerber
@@ -235,9 +251,9 @@ fabset:
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
 	cd out/fab/gerber && touch -d "$(DATE)" * && \
 	    zip -q -X ../$(F)-gerber.zip *
-	for f in fab/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
+	for f in $(FABDIR)/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
 	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done
-	rm -rf fab && mv out/fab fab
+	d='$(FABDIR)' && rm -rf "$${d:?}" && mv out/fab "$$d"
 
 # The viewers' notes stay: they are open work, not output.
 clean:
@@ -248,4 +264,4 @@ FORCE:
 
 .PHONY: all vec ps pdf netlist check datasheets notes review \
 	review-status hooks view pcbcheck gerbers bom cpl layers pcbview \
-	fab fabset clean FORCE
+	fab prefab fabset clean FORCE
