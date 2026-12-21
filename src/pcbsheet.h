@@ -147,8 +147,9 @@ void pcb_upright(double v[5], int align, const char *t,
 // order) that a free spot of the paper holds, the topmost such spot,
 // then the leftmost; if that lies beside board, its rows sharing its
 // rows, moved across the gap from the room's edge to board, centred,
-// its top level with the top of f->board, where that is free; free is
-// inside the paper's margin (the room's
+// its top level with the top of f->board, else centred in the free
+// span of its columns up and down, then in that of its rows so moved
+// across, where that is free; free is inside the paper's margin (the room's
 // narrowest), PCB_BLOCK_GAP from the board, the caption and each
 // record but a frame (one round all the room).  Block i's point p (mm)
 // goes to k p + at[i] on the paper (points), k PCB_BLOCK_PT / b->h.

@@ -873,6 +873,31 @@ static int beside(const double e[4], double x, double y, double w, double h)
 	return x + w <= e[0] ? -1 : x >= e[2] ? 1 : 0;
 }
 
+// The free span of area across the box x0 y1 - w h, along x (axis 0)
+// or y (1): from the nearest edge of ko or area before it to the
+// nearest after it, of the boxes of ko that share its rows (columns).
+static void free_span(const struct keep_off *ko, const double area[4],
+		      int axis, double x, double y, double w, double h,
+		      double span[2])
+{
+	const double lo = axis ? y - h : x;
+	const double hi = axis ? y : x + w;
+
+	span[0] = area[axis];
+	span[1] = area[axis + 2];
+	for (size_t i = 0; i < ko->n; i++) {
+		const double *o = ko->box[i];
+		int across = axis ? x < o[2] && x + w > o[0] :
+				    y - h < o[3] && y > o[1];
+
+		if (across && o[axis + 2] <= lo) {
+			span[0] = fmax(span[0], o[axis + 2]);
+		} else if (across && o[axis] >= hi) {
+			span[1] = fmin(span[1], o[axis]);
+		}
+	}
+}
+
 // Moves the box x0 y1 - w h at xy, free of ko in area, if it lies beside
 // the drawing board (mm) of a board fitted f on s: across the gap from
 // the room's edge to the drawing, centred, its top level with the
@@ -899,6 +924,35 @@ static void lay_beside(const struct pcb_sheet *s, const struct pcb_fit *f,
 		xy[1] = o[3];
 	} else if (free_at(ko, area, x, xy[1], w, h)) {
 		xy[0] = x;
+	}
+}
+
+// Moves the box x0 y1 - w h at xy, free of ko in area, if it is free
+// there: if it lies beside the drawing board (mm) of a board fitted f
+// on s, across the gap from the room's edge to the drawing, centred,
+// its top level with the board's (f->board); else centred in the free
+// span of its columns up and down, then in that of its rows so moved
+// across.
+static void lay_free(const struct pcb_sheet *s, const struct pcb_fit *f,
+		     const struct keep_off *ko, const double area[4],
+		     const double board[4], double w, double h, double xy[2])
+{
+	double e[4];
+	double v[2];
+	double u[2];
+	double y = 0;
+
+	fit_box(f, board, e);
+	if (beside(e, xy[0], xy[1], w, h)) {
+		lay_beside(s, f, ko, area, board, w, h, xy);
+		return;
+	}
+	free_span(ko, area, 1, xy[0], xy[1], w, h, v);
+	y = (v[0] + v[1] + h) / 2;
+	free_span(ko, area, 0, xy[0], y, w, h, u);
+	if (free_at(ko, area, (u[0] + u[1] - w) / 2, y, w, h)) {
+		xy[0] = (u[0] + u[1] - w) / 2;
+		xy[1] = y;
 	}
 }
 
@@ -956,7 +1010,7 @@ int pcb_sheet_place(const struct pcb_sheet *s, const struct pcb_fit *f,
 		if (!spot(&ko, area, w, h, xy)) {
 			continue;
 		}
-		lay_beside(s, f, &ko, area, board, w, h, xy);
+		lay_free(s, f, &ko, area, board, w, h, xy);
 		for (size_t c = 0; c < nc; c++) {
 			double e[4];
 
