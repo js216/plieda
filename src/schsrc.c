@@ -1315,6 +1315,7 @@ static void st_part(struct reader *rd)
 
 	memset(&o, 0, sizeof o);
 	o.side = -1;
+	o.hotvias = -1;
 	memset(&q, 0, sizeof q);
 	memset(&pl, 0, sizeof pl);
 	pl.page = cur_page(rd);

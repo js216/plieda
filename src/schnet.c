@@ -130,7 +130,7 @@ static void write_part(const struct sch_part *q)
 	if (y->table) {
 		printf(" table %s", y->table);
 	}
-	if (q->hotvias) {
+	if (q->hotvias >= 0) {
 		printf(" hotvias %d", q->hotvias);
 	}
 	if (q->dnp) {

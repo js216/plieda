@@ -83,7 +83,7 @@ char *stream_text(FILE *f);
 int scan(const char **in, const char *fmt, ...);
 
 // Reads the count of a part's hotvias (sch(5)), all of word w, into
-// *v: a whole number, 1 or more, of decimal digits alone; returns 0 if
+// *v: a whole number, 0 or more, of decimal digits alone; returns 0 if
 // it is none.
 int hot_vias(const char *w, int *v);
 

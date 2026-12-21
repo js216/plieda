@@ -941,6 +941,7 @@ static void netlist_part(struct pcb *b, const char *path, int at, char **w,
 	int off = 0;
 
 	memset(&q, 0, sizeof q);
+	q.hotvias = -1;
 	q.ref = pcb_strdup(w[1]);
 	q.type = pcb_strdup(w[2]);
 	q.name = pcb_strdup(w[1]);

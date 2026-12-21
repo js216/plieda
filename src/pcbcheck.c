@@ -55,8 +55,9 @@
 //   than rule fidedge, fewer fiducials than rule fiducials
 //   (fiducials); a courtyard of a part on the surface nearer that of a
 //   through-hole connector than rule conngap
-//   (connectors); a hot pad with too few vias under it, a part of
-//   hotvias of no hot pad (hot_pads); a
+//   (connectors); a hot pad with too few vias under it, or of hotvias
+//   0 joined solid to no pour of its net, a part of hotvias of no hot
+//   pad (hot_pads); a
 //   polarized part whose footprint's silkscreen marks no way round
 //   (polarity);
 //   silkscreen narrower than rule silkwidth, text lower than rule
@@ -2606,12 +2607,32 @@ static double pad_area(const struct fp_pad *a)
 					(a->w * a->h) - ((4 - M_PI) * r * r);
 }
 
+// Tells hot pad x of part q, of hotvias 0, that no pour or plane of
+// its net on its layer joins solid, saying how it is joined instead.
+static void sunk_pad(struct check *ck, size_t q, size_t x)
+{
+	const struct pcb_item *y = &ck->cu.it[x];
+	double w = pour_join(ck, q, y->pad);
+	char nm[NAME_LEN];
+
+	if (isinf(w)) {
+		return;
+	}
+	fault(ck, "hot", ck->b.part[q].line, (y->ax + y->bx) / 2,
+	      (y->ay + y->by) / 2,
+	      "hot %s, of hotvias 0, is joined solid to no pour or plane of "
+	      "its net on its layer: %s (sch(5))",
+	      item_name(ck, x, nm),
+	      w > 0 ? "one joins it by thermal spokes" : "none joins it");
+}
+
 // Tells each part of hotvias (sch(5)) whose footprint has no hot pad,
 // and each hot pin (pcbfp(5)) whose largest pad (not a hole) has fewer
 // vias under it, vias of its net and plated holes of its pin or net
 // whose middle lies in the pad, than its part's hotvias, or, of a part
 // of none, than one for each whole square of rule hotpitch in its area,
-// and at least one.
+// and at least one; of hotvias 0, a pad no pour or plane of its net on
+// its layer joins solid (sunk_pad).
 static void hot_pads(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -2626,7 +2647,7 @@ static void hot_pads(struct check *ck)
 		for (size_t k = 0; f && k < f->npad; k++) {
 			hot |= f->pad[k].hot;
 		}
-		if (f && p->hotvias && !hot) {
+		if (f && p->hotvias >= 0 && !hot) {
 			fault(ck, "hot", p->line, p->x, p->y,
 			      "%s (%s) has hotvias %d, but its footprint %s has "
 			      "no hot pad (sch(5))",
@@ -2652,7 +2673,11 @@ static void hot_pads(struct check *ck)
 			if (!largest) {
 				continue;
 			}
-			if (p->hotvias) {
+			if (p->hotvias == 0) {
+				sunk_pad(ck, q, ck->cu.padbase[q] + k);
+				continue;
+			}
+			if (p->hotvias > 0) {
 				need = (size_t)p->hotvias;
 			} else if (sq > 0 && area / sq >= 2) {
 				need = (size_t)floor((area / sq) + SLACK);
@@ -2673,7 +2698,7 @@ static void hot_pads(struct check *ck)
 					has++;
 				}
 			}
-			if (has < need && p->hotvias) {
+			if (has < need && p->hotvias > 0) {
 				fault(ck, "hot", p->line, (x->ax + x->bx) / 2,
 				      (x->ay + x->by) / 2,
 				      "hot %s has %zu via%s under it, under the "

@@ -321,7 +321,7 @@ int hot_vias(const char *w, int *v)
 		n = (n * DECIMAL_BASE) + (*c - '0');
 	}
 	*v = (int)n;
-	return n > 0 && n <= MOST;
+	return n <= MOST;
 }
 
 int field_unput(char *s)
