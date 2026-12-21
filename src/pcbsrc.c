@@ -352,12 +352,13 @@ static int pad_rest(char **w, int n, struct fp_pad *p)
 
 // Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste] [mask M]) or
 // a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]) of the n
-// words w into p; returns 0 if it is neither.
-static int pad_record(char **w, int n, struct fp_pad *p)
+// words w into p, its mask mask unless it says one; returns 0 if it is
+// neither.
+static int pad_record(char **w, int n, struct fp_pad *p, double mask)
 {
 	double v[4];
 
-	p->mask = PCB_MASK_GROW;
+	p->mask = mask;
 	if (!strcmp(w[0], "pad") && n >= PAD_REC_WORDS &&
 	    numbers(w + 3, 4, v)) {
 		p->w = v[2];
@@ -742,7 +743,7 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at,
 	int ok = 1;
 
 	memset(&p, 0, sizeof p);
-	if (pad_record(w, n, &p)) {
+	if (pad_record(w, n, &p, b->maskmargin)) {
 		p.name = pcb_strdup(w[1]);
 		f->pad = pcb_grow(f->pad, f->npad, sizeof *f->pad);
 		f->pad[f->npad++] = p;
@@ -1476,7 +1477,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"conngap",     "hotpitch",     "gndprobe",   "viadrillgap",
 		"viaholegap",  "unplatedring", "ringnote",   "holenote",
 		"viaringnote", "holetol",      "holepos",    "aspect",
-		"tentdrill",   "padgap",
+		"tentdrill",   "padgap",       "maskmargin", "masktrack",
 	};
 	double *const at[] = {
 		&b->clearance,	 &b->track,	 &b->trackmin,
@@ -1491,7 +1492,8 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->viadrillgap, &b->viaholegap, &b->unplatedring,
 		&b->ringnote,	 &b->holenote,	 &b->viaringnote,
 		&b->holetol,	 &b->holepos,	 &b->aspect,
-		&b->tentdrill,	 &b->padgap,
+		&b->tentdrill,	 &b->padgap,	 &b->maskmargin,
+		&b->masktrack,
 	};
 	double v[2];
 
@@ -2259,6 +2261,8 @@ static void defaults(struct pcb *b)
 	b->edge = 0.5;
 	b->viagap = 0.3;
 	b->maskweb = 0.1;
+	b->maskmargin = 0.05;
+	b->masktrack = 0.09;
 	b->drillgap = 0.45;
 	b->viadrillgap = 0.2;
 	b->holegap = 0.28;

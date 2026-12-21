@@ -40,7 +40,9 @@ pin1 none
 A pad is soldered copper; nopaste makes a contact pad.
 The solder mask opens over a pad in its shape, M wider than it on
 each side (KiCad's pad solder mask margin; negative, narrower), the
-opening wider and higher than nothing; without mask M, 0.05.
+opening wider and higher than nothing; without mask M, the board's
+rule maskmargin
+.RI ( pcb (5)).
 A hole is plated, drill DRILL, its land on every copper layer, the
 mask open over it, round, D across; or, as KiCad's pads through holes,
 rect (square, or rectangular), rrect (its corners rounded) or oval (a

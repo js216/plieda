@@ -38,7 +38,6 @@ enum {
 	FAB_KEYS
 };
 extern const char *const pcb_fab_key[FAB_KEYS];
-#define PCB_MASK_GROW 0.05 // How far the mask opens round a pad, in mm.
 
 // A pad of a footprint: its name (the pin number), its shape and its
 // box from the origin of the footprint, as seen from the top; a hole
@@ -51,7 +50,7 @@ extern const char *const pcb_fab_key[FAB_KEYS];
 // from 1 (0 for none): the footprint's own copper joins the pads of one
 // tie record's pins, of different nets.  Mask is how far the solder
 // mask opens round the pad on each side (mask M, as KiCad's pad solder
-// mask margin; else PCB_MASK_GROW).  Hot, its pin sheds the part's
+// mask margin; else rule maskmargin).  Hot, its pin sheds the part's
 // heat into the board (hot NAME...).  Lead is the widest section of
 // the lead its hole takes, of the lead record naming its pin (across
 // the corners of a square or rectangular lead; 0 for none), leadline
@@ -284,6 +283,8 @@ struct pcb {
 	// The rules (pcb(5)).
 	double clearance, track, trackmin, via_dia, via_drill, edge;
 	double padgap; // A pad to copper of another net, at least.
+	double maskmargin; // How far the mask opens round a pad of none.
+	double masktrack; // A mask opening to copper of another net.
 	double viagap, maskweb, drillgap, holegap;
 	double ring, viaring, drillmin, unplated;
 	double viadrillgap, viaholegap, unplatedring;

@@ -44,7 +44,8 @@
 //   a net at one point, two drills' walls nearer than rule drillgap
 //   (two vias', rule viadrillgap); a via within rule viagap of a
 //   soldered pad of its net; mask openings, or an opening and a via,
-//   nearer than rule maskweb;
+//   nearer than rule maskweb; an opening nearer a track, pour or
+//   plane of another net on its side than rule masktrack;
 //   a pad a pour joins by thermal spokes joined by fewer than rule
 //   spokes (a starved thermal);
 //   two courtyards of one side overlapping; a courtyard, a via, or a
@@ -859,6 +860,65 @@ static void drills(struct check *ck)
 	free(d);
 }
 
+// Whether boxes p and q stand apart along x or y by more than d, so
+// that no distance between shapes in them is less than d.
+static int boxes_apart(const double p[4], const double q[4], double d)
+{
+	return fmax(fmax(q[0] - p[2], p[0] - q[2]),
+		    fmax(q[1] - p[3], p[1] - q[3])) > d + 1e-6;
+}
+
+// The gap from the filled polygon s (a clean set) to item x, 0 where
+// they meet: from the edges of its rings, or 0 with the point (px, py)
+// of x inside it; of the pieces kept holds (all where it is NULL).
+static double fill_gap(const struct pg_set *s, const char *kept,
+		       const struct pcb_item *x, double px, double py,
+		       double at[2])
+{
+	double best = HUGE_VAL;
+	long in = pg_piece_at(s, px, py);
+
+	if (in >= 0 && (!kept || kept[in])) {
+		at[0] = px;
+		at[1] = py;
+		return 0;
+	}
+	for (size_t r = 0; r < s->n; r++) {
+		const int64_t *o = s->r[r].box;
+		double *xy = NULL;
+
+		if ((kept && !kept[s->r[r].piece]) ||
+		    hypot(fmax(fmax((double)o[0] * PG_UNIT - x->box[2],
+				    x->box[0] - (double)o[2] * PG_UNIT),
+			       0),
+			  fmax(fmax((double)o[1] * PG_UNIT - x->box[3],
+				    x->box[1] - (double)o[3] * PG_UNIT),
+			       0)) > best) {
+			continue;
+		}
+		xy = pg_ring_xy(&s->r[r]);
+		for (size_t k = 0; k < s->r[r].n; k++) {
+			struct pcb_item e;
+			double q[2];
+			double g = 0;
+
+			memset(&e, 0, sizeof e);
+			e.ax = xy[2 * k];
+			e.ay = xy[(2 * k) + 1];
+			e.bx = xy[(2 * k) + 2];
+			e.by = xy[(2 * k) + 3];
+			g = pcb_gap(&e, x, q);
+			if (g < best) {
+				best = g;
+				at[0] = q[0];
+				at[1] = q[1];
+			}
+		}
+		free(xy);
+	}
+	return best;
+}
+
 // Tells mask openings nearer each other than rule maskweb (but of the
 // pads of one pin of a part, of one tie record, or of one part whose
 // footprint has maskbridge), and an opening nearer a via.
@@ -923,6 +983,75 @@ static void mask(struct check *ck)
 					ck->with = 0;
 				}
 			}
+		}
+	}
+}
+
+// Tells a mask opening nearer than rule masktrack to a track, pour or
+// plane of another net on the copper layer of its side.
+static void mask_copper(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char n1[NAME_LEN];
+	char n2[NAME_LEN];
+
+	for (int side = 0; side < 2; side++) {
+		int layer = side ? (int)b->nlayer - 1 : 0;
+
+		for (size_t i = 0; i < ck->cu.nit; i++) {
+			const struct pcb_item *x = &ck->cu.it[i];
+			struct pcb_end e = { x->part, x->pad };
+			struct pcb_item ox;
+			double o[4];
+			double at[2];
+			double g = 0;
+
+			if (x->kind != PCB_PAD || !pcb_opening(b, e, side, o)) {
+				continue;
+			}
+			ox = pcb_opening_item(b, x);
+			ck->with = x->line;
+			for (size_t j = 0; j < ck->cu.nit; j++) {
+				const struct pcb_item *y = &ck->cu.it[j];
+
+				if (y->kind != PCB_SEG || y->layer != layer ||
+				    y->net == x->net ||
+				    boxes_apart(ox.box, y->box, b->masktrack)) {
+					continue;
+				}
+				g = pcb_gap(&ox, y, at);
+				if (g < b->masktrack - SLACK) {
+					fault(ck, "mask", y->line, at[0], at[1],
+					      "%s is %.3f mm from the mask "
+					      "opening of %s (line %d), under "
+					      "rule masktrack %.3f",
+					      item_name(ck, j, n2), g,
+					      item_name(ck, i, n1), x->line,
+					      b->masktrack);
+				}
+			}
+			for (size_t k = 0; k < b->npour; k++) {
+				const struct pcb_pour *r = &b->pour[k];
+
+				if (r->layer != layer || r->net == x->net) {
+					continue;
+				}
+				g = fill_gap(&ck->cu.pours[k].cut,
+					     ck->cu.pours[k].kept, &ox,
+					     (ox.ax + ox.bx) / 2,
+					     (ox.ay + ox.by) / 2, at);
+				if (g < b->masktrack - SLACK) {
+					fault(ck, "mask", r->line, at[0], at[1],
+					      "the %s of %s is %.3f mm from the "
+					      "mask opening of %s (line %d), "
+					      "under rule masktrack %.3f",
+					      kind_word(r),
+					      net_name(ck, r->net), g,
+					      item_name(ck, i, n1), x->line,
+					      b->masktrack);
+				}
+			}
+			ck->with = 0;
 		}
 	}
 }
@@ -1141,14 +1270,6 @@ static int one_thing(const struct pcb_stroke *s, const struct pcb_stroke *t)
 	return s->part == t->part && s->ref == t->ref && s->line == t->line;
 }
 
-// Whether boxes p and q stand apart along x or y by more than d, so
-// that no distance between shapes in them is less than d.
-static int boxes_apart(const double p[4], const double q[4], double d)
-{
-	return fmax(fmax(q[0] - p[2], p[0] - q[2]),
-		    fmax(q[1] - p[3], p[1] - q[3])) > d + 1e-6;
-}
-
 // Tells ink within rule silkgap of each mask opening and unplated hole
 // of its side.
 static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
@@ -1218,44 +1339,6 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 	}
 }
 
-// The gap from the filled polygon s (a clean set) to item x, 0 where
-// they meet: from the edges of its rings, or 0 with the point (px, py)
-// of x inside it.
-static double fill_gap(const struct pg_set *s, const struct pcb_item *x,
-		       double px, double py, double at[2])
-{
-	double best = HUGE_VAL;
-
-	if (pg_piece_at(s, px, py) >= 0) {
-		at[0] = px;
-		at[1] = py;
-		return 0;
-	}
-	for (size_t r = 0; r < s->n; r++) {
-		double *xy = pg_ring_xy(&s->r[r]);
-
-		for (size_t k = 0; k < s->r[r].n; k++) {
-			struct pcb_item e;
-			double q[2];
-			double g = 0;
-
-			memset(&e, 0, sizeof e);
-			e.ax = xy[2 * k];
-			e.ay = xy[(2 * k) + 1];
-			e.bx = xy[(2 * k) + 2];
-			e.by = xy[(2 * k) + 3];
-			g = pcb_gap(&e, x, q);
-			if (g < best) {
-				best = g;
-				at[0] = q[0];
-				at[1] = q[1];
-			}
-		}
-		free(xy);
-	}
-	return best;
-}
-
 // What fill i of part p is, for a message, into buf.
 static const char *fill_name(const struct pcb_part *p, size_t i, char *buf)
 {
@@ -1318,7 +1401,8 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 			continue;
 		}
 		x = pcb_opening_item(b, &x);
-		g = fill_gap(s, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, at);
+		g = fill_gap(s, NULL, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2,
+			     at);
 		if (g < b->silkgap - SLACK) {
 			ck->with = x.line;
 			fault(ck, "silk", b->part[q].line, at[0], at[1],
@@ -1342,7 +1426,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 			x.ax = x.bx = h.x;
 			x.ay = x.by = h.y;
 			x.r = h.r;
-			if (fill_gap(s, &x, h.x, h.y, at) <
+			if (fill_gap(s, NULL, &x, h.x, h.y, at) <
 			    b->silkgap - SLACK) {
 				ck->with = p->line;
 				fault(ck, "silk", b->part[q].line, at[0], at[1],
@@ -1380,7 +1464,7 @@ static void fill_under_text(struct check *ck, size_t q, size_t i,
 		x.bx = t->x1;
 		x.by = t->y1;
 		x.r = fmax((t->w / 2) - INK, 0);
-		if (fill_gap(s, &x, t->x0, t->y0, at) <= PCB_TOUCH) {
+		if (fill_gap(s, NULL, &x, t->x0, t->y0, at) <= PCB_TOUCH) {
 			ck->with = b->part[q].line;
 			fault(ck, "silk", t->line, at[0], at[1],
 			      "%s overlaps %s (line %d)", ink_name(ck, t, n1),
@@ -3881,6 +3965,7 @@ int main(int argc, char **argv)
 	holes_and_edge(&ck);
 	drills(&ck);
 	mask(&ck);
+	mask_copper(&ck);
 	parts(&ck);
 	keepouts(&ck);
 	shapes(&ck);
