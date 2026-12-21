@@ -9,3 +9,6 @@ assembly at 2.54 0 rot 0
 lead 0.72 rect 0.5
 # pin1 none: a resistor, its two leads may trade
 pin1 none
+# silk: the body, 10.1 mm wide and 4.0 deep (its leads 2.25 from the
+# tab's face), drawn the same either way round, as the part may turn
+silk 0.15 -2.52 -2.3 7.6 -2.3 7.6 2.3 -2.52 2.3 -2.52 -2.3
