@@ -283,6 +283,7 @@ struct pcb {
 	size_t nlayer; // Copper layers: top, in1, ..., bottom.
 	// The rules (pcb(5)).
 	double clearance, track, trackmin, via_dia, via_drill, edge;
+	double padgap; // A pad to copper of another net, at least.
 	double viagap, maskweb, drillgap, holegap;
 	double ring, viaring, drillmin, unplated;
 	double viadrillgap, viaholegap, unplatedring;

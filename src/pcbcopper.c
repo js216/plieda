@@ -425,11 +425,22 @@ void pcb_gather(struct pcb_copper *cu, const struct pcb *b)
 	for (size_t i = 0; i < b->nvia; i++) {
 		pcb_cu_add(cu, pcb_via_item(b, i));
 	}
-	cu->reach = fmax(fmax(b->clearance, fmax(b->holegap, b->holenote)),
+	cu->reach = fmax(fmax(fmax(b->clearance, b->padgap),
+			      fmax(b->holegap, b->holenote)),
 			 fmax(b->viaholegap, b->viagap));
 	for (size_t n = 0; n < b->nnet; n++) {
 		cu->reach = fmax(cu->reach, b->net[n].clearance);
 	}
+}
+
+double pcb_clearance(const struct pcb *b, const struct pcb_item *x,
+		     const struct pcb_item *y)
+{
+	double d = fmax(x->net >= 0 ? b->net[x->net].clearance : b->clearance,
+			y->net >= 0 ? b->net[y->net].clearance : b->clearance);
+
+	return x->kind == PCB_PAD || y->kind == PCB_PAD ? fmax(d, b->padgap) :
+							  d;
 }
 
 size_t pcb_find(const struct pcb_copper *cu, size_t i)

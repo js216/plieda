@@ -69,6 +69,11 @@ double pcb_seg_box(const double a[2], const double b[2], const double c[4],
 		   double at[2]);
 // The gap between items a and c, 0 where they touch; a point between
 // into at.
+// The clearance between items x and y of two nets: the larger of their
+// nets' (rule clearance of no net), and rule padgap where either is a
+// pad.
+double pcb_clearance(const struct pcb *b, const struct pcb_item *x,
+		     const struct pcb_item *y);
 double pcb_gap(const struct pcb_item *a, const struct pcb_item *c,
 	       double at[2]);
 // The gap from the wall of the plated hole of item h to the copper of

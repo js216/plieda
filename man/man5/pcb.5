@@ -66,6 +66,8 @@ number of copper layers), or KiCad's where looser:
 .RS
 .nf
 clearance 0.2   copper of two nets
+padgap          a pad to copper of another net, where larger
+                than the clearance; rule clearance by default
 track 0.25      a track's width where it says none
 trackmin 0.15   the narrowest track
 via 0.6 0.3     a via's diameter and drill where it says none
@@ -304,7 +306,7 @@ crossing, with copper of NET on LAYER, as
 draws it:
 the polygon, rule edge in from the outline and the cutouts, less the
 net's clearance round the pads, tracks and vias of other nets on the
-layer (rule holegap round the drills of parts' holes, rule viaholegap
+layer (round the pads rule padgap at least; rule holegap round the drills of parts' holes, rule viaholegap
 round vias' drills and unplated holes, and on the top and bottom the keep-out of a screw hole), less rule zonegap
 round each pour or plane before it of another net there (the one said
 first wins), less the keepout areas forbidding pours, then
@@ -324,7 +326,8 @@ corners.
 plane fills LAYER with copper of NET: the whole layer, or the polygon
 given (three corners or more, its edges not crossing), rule edge in
 from the outline and the cutouts, less the net's clearance round the
-pads, tracks and vias of other nets on the layer (rule holegap round
+pads, tracks and vias of other nets on the layer (round the pads rule
+padgap at least; rule holegap round
 the drills of parts' holes, rule viaholegap round vias' drills and
 unplated holes), less the keepout areas
 forbidding pours.

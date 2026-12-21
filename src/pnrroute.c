@@ -418,11 +418,14 @@ static size_t spokes_near(struct pnr *p, const double c[4], double r)
 
 // ---- Rules of a piece of new copper
 
-// The clearance between copper of nets n and m (-1 none).
-static double clear_of(const struct pcb *b, int n, int m)
+// The clearance between copper of nets n and m (-1 none), rule padgap
+// at least where one is a pad.
+static double clear_of(const struct pcb *b, int n, int m, int pad)
 {
-	return fmax(n >= 0 ? b->net[n].clearance : b->clearance,
-		    m >= 0 ? b->net[m].clearance : b->clearance);
+	double d = fmax(n >= 0 ? b->net[n].clearance : b->clearance,
+			m >= 0 ? b->net[m].clearance : b->clearance);
+
+	return pad ? fmax(d, b->padgap) : d;
 }
 
 static int outer(const struct pcb *b, int l)
@@ -473,7 +476,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			}
 			continue;
 		}
-		if (g < clear_of(b, o->net, x->net) + m ||
+		if (g < clear_of(b, o->net, x->net, o->kind == PCB_PAD) + m ||
 		    !pcb_holes_keep(b, o, x, m)) {
 			return 0;
 		}
@@ -548,7 +551,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		const struct pnr_spoke *s = &p->sp[p->sgot[si]];
 		struct pcb_item k;
 
-		double cl = clear_of(b, s->net, x->net) + m + s->r;
+		double cl = clear_of(b, s->net, x->net, 0) + m + s->r;
 
 		if (s->net == x->net || (!via && s->layer != x->layer) ||
 		    fmin(s->xy[0], s->xy[2]) - cl > x->box[2] ||
@@ -565,7 +568,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		k.r = s->r;
 		k.layer = s->layer;
 		pcb_item_box(&k);
-		if (pcb_gap(&k, x, at) < clear_of(b, s->net, x->net) + m) {
+		if (pcb_gap(&k, x, at) < clear_of(b, s->net, x->net, 0) + m) {
 			return 0;
 		}
 	}
@@ -1314,7 +1317,8 @@ static void cell_test(struct lat *a, size_t k)
 				continue;
 			}
 			if (pt_dist(o, x, y) - hw <
-			    clear_of(b, o->net, a->net) + MARGIN) {
+			    clear_of(b, o->net, a->net, o->kind == PCB_PAD) +
+				    MARGIN) {
 				bad |= on;
 			}
 			if (o->drill > 0 &&
@@ -1356,7 +1360,7 @@ static void cell_test(struct lat *a, size_t k)
 		if (pcb_seg_dist((const double[2]){ x, y }, sp->xy, sp->xy + 2,
 				 (double[2]){ 0, 0 }) -
 			    sp->r - hw <
-		    clear_of(b, sp->net, a->net) + MARGIN) {
+		    clear_of(b, sp->net, a->net, 0) + MARGIN) {
 			bad |= 1UL << sp->layer;
 		}
 	}
@@ -3801,7 +3805,8 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			}
 			if (pcb_same_layer(o, &x) &&
 			    !(o->net == x.net && x.net >= 0) &&
-			    (pcb_gap(o, &x, at) < clear_of(b, o->net, x.net) ||
+			    (pcb_gap(o, &x, at) <
+				     clear_of(b, o->net, x.net, 1) ||
 			     !pcb_holes_keep(b, o, &x, 0))) {
 				ok = 0;
 			}

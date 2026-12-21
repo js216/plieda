@@ -17,7 +17,8 @@
 //   copper of two nets touching (a short, or a track or via on the
 //   wrong net; a net tie's pin on no net or on another tied pin's), or
 //   nearer than their clearance (the larger of the two
-//   nets' class clearance and rule clearance), or than rule holegap
+//   nets' class clearance and rule clearance; rule padgap at least
+//   where one is a pad), or than rule holegap
 //   from the wall of a part's plated hole of the other net (a via's,
 //   rule viaholegap); copper of any net within rule viaholegap of an
 //   unplated hole, but a land of its part's on it, whose ring under
@@ -297,13 +298,16 @@ static void pair(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 		ck->with = 0;
 		return;
 	}
-	d = fmax(x->net >= 0 ? ck->b.net[x->net].clearance : ck->b.clearance,
-		 y->net >= 0 ? ck->b.net[y->net].clearance : ck->b.clearance);
+	d = pcb_clearance(&ck->b, x, y);
 	if (g < d - SLACK) {
+		int pad = d > fmax(x->net >= 0 ? ck->b.net[x->net].clearance :
+						 ck->b.clearance,
+				   y->net >= 0 ? ck->b.net[y->net].clearance :
+						 ck->b.clearance);
+
 		fault(ck, "clearance", y->line, at[0], at[1],
-		      "%s is %.3f mm from %s (line %d), under the clearance "
-		      "%.3f",
-		      n2, g, n1, x->line, d);
+		      "%s is %.3f mm from %s (line %d), under %s %.3f", n2, g,
+		      n1, x->line, pad ? "rule padgap" : "the clearance", d);
 	}
 	for (int e = 0; e < 2; e++) {
 		const struct pcb_item *o = e ? x : y;
@@ -2147,8 +2151,7 @@ static int run_fits(const struct check *ck, size_t i, double ax, double ay,
 		if (o->net == t->net || !pcb_same_layer(o, &c)) {
 			continue;
 		}
-		d = fmax(o->net >= 0 ? b->net[o->net].clearance : b->clearance,
-			 b->net[t->net].clearance);
+		d = pcb_clearance(b, o, &c);
 		if (pcb_gap(o, &c, at) < d - SLACK ||
 		    !pcb_holes_keep(b, o, &c, -SLACK)) {
 			return 0;

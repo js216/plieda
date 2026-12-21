@@ -1181,7 +1181,10 @@ static void blocker(const struct pnr *p, size_t a, size_t c, int n, char *buf,
 		const struct pcb_item *o = &p->it[i];
 		double d = 0;
 
-		if (o->net == n || pcb_gap(o, &l, at) >= p->b.clearance) {
+		if (o->net == n ||
+		    pcb_gap(o, &l, at) >=
+			    fmax(p->b.clearance,
+				 o->kind == PCB_PAD ? p->b.padgap : 0)) {
 			continue;
 		}
 		d = hypot(at[0] - l.ax, at[1] - l.ay);

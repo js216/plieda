@@ -1476,7 +1476,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"conngap",     "hotpitch",     "gndprobe",   "viadrillgap",
 		"viaholegap",  "unplatedring", "ringnote",   "holenote",
 		"viaringnote", "holetol",      "holepos",    "aspect",
-		"tentdrill",
+		"tentdrill",   "padgap",
 	};
 	double *const at[] = {
 		&b->clearance,	 &b->track,	 &b->trackmin,
@@ -1491,7 +1491,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->viadrillgap, &b->viaholegap, &b->unplatedring,
 		&b->ringnote,	 &b->holenote,	 &b->viaringnote,
 		&b->holetol,	 &b->holepos,	 &b->aspect,
-		&b->tentdrill,
+		&b->tentdrill,	 &b->padgap,
 	};
 	double v[2];
 
@@ -2251,6 +2251,7 @@ static void defaults(struct pcb *b)
 {
 	b->nlayer = 2;
 	b->clearance = 0.2;
+	b->padgap = -1; // The clearance (layer_rules).
 	b->track = 0.25;
 	b->trackmin = 0.15;
 	b->via_dia = 0.6;
@@ -2293,10 +2294,13 @@ static void defaults(struct pcb *b)
 	b->tentdrill = 0.5;
 }
 
-// The defaults of the rules that go by the number of copper layers,
-// where the source sets none.
+// The defaults of the rules that go by the number of copper layers or
+// by other rules, where the source sets none.
 static void layer_rules(struct pcb *b)
 {
+	if (b->padgap < 0) {
+		b->padgap = b->clearance;
+	}
 	if (b->ring < 0) {
 		b->ring = b->nlayer > 2 ? 0.15 : 0.18;
 	}
