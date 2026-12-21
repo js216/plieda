@@ -514,7 +514,8 @@ static void brighten(const double c[3], double s[3])
 
 // The color of a run: brightened for a selected part or of the net
 // selected whole (its pads, tracks and vias; its zones are drawn
-// apart), a via's hole's, or the layer's.
+// apart), a via's hole's, or the layer's; opaque, a layer's opacity
+// being the blend's (translucent).
 static void color(struct vg *vg, const struct vg_run *r)
 {
 	struct pcbv *pv = vg->user;
@@ -526,7 +527,7 @@ static void color(struct vg *vg, const struct vg_run *r)
 		  (picked(pv, r->part) || (whole(pv, r->net) && !r->zone));
 
 	brighten(c, s);
-	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, pv->now->rgba[3]);
+	vg_color(&pv->vg, lit && br >= DARK_MOST ? s : c, 1);
 }
 
 // The color of the selected track: its layer's, brightened.
@@ -548,14 +549,42 @@ static void seg_ink(struct vg *vg, const struct vg_run *r)
 	vg_color(vg, amber, 1);
 }
 
+// Ink drawn from now at opacity a, the blend's constant, and its soft
+// edges as the coverage of the samples, not as opacity: each sample
+// the stencil lets through takes the color once at a, so where strokes
+// overlap, one's faint edge over the core of the next, it shows no
+// darker or lighter than either.  The ink's own alpha is to be 1.
+static void translucent(double a)
+{
+	glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
+	glBlendColor(0, 0, 0, (float)a);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+}
+
+// The blend as before translucent.
+static void opaque_again(void)
+{
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
+}
+
 // Draws layer l at depth, a clear record erasing what came before it
 // alone (vec(5)): its runs alike in polarity one after another, from the
 // last such group to the first, each where none drawn after it has gone
 // (the stencil set), a dark one in its color, a clear one only into the
-// stencil; then the stencil cleared.
+// stencil; then the stencil cleared.  A layer not opaque is drawn as the
+// names are (draw_names): each sample once, at the layer's opacity, so
+// strokes that overlap do not show darker where they meet.
 static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 {
+	int clear = l->rgba[3] < 1;
+
 	pv->now = l;
+	if (clear) {
+		translucent(l->rgba[3]);
+	}
 	glDepthRange(depth, depth);
 	if (pv->smask) {
 		glStencilFunc(GL_EQUAL, (GLint)pv->sref, 1 | pv->smask);
@@ -580,6 +609,9 @@ static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 	}
 	glColorMask(1, 1, 1, 1);
 	glClear(GL_STENCIL_BUFFER_BIT);
+	if (clear) {
+		opaque_again();
+	}
 }
 
 // The names, at the depth of their layer, so the copper above hides
@@ -599,15 +631,10 @@ static void name_ink(struct vg *vg, const struct vg_run *r)
 
 static void draw_names(struct pcbv *pv, const struct vg_file *f)
 {
-	glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-	glEnable(GL_SAMPLE_ALPHA_TO_ONE);
-	glBlendColor(0, 0, 0, (float)pv->name_color[3]);
-	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+	translucent(pv->name_color[3]);
 	glStencilFunc(GL_NOTEQUAL, 1, 1);
 	vg_draw(&pv->vg, f, dark, name_ink);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
+	opaque_again();
 }
 
 // The way the board is seen, as the names are made for it (VIEWS).
@@ -1631,7 +1658,7 @@ static int lit_run(const struct vg *vg, const struct vg_run *r)
 static void lit_ink(struct vg *vg, const struct vg_run *r)
 {
 	(void)r;
-	vg_color(vg, hilite, hilite[3]);
+	vg_color(vg, hilite, 1); // At its opacity as translucent draws.
 }
 
 // File f (a track or a zone selected, the zones of a net) in color c
@@ -1652,10 +1679,14 @@ static void real_lit(struct pcbv *pv, const struct vg_file *f,
 // tracks, vias, zones and silk items selected.
 static void real_selected(struct pcbv *pv)
 {
-	// Over all, whatever test the stencil was left with: that of the
-	// last layer of the board as made (real_layers) passes nowhere
-	// once its bits are cleared.
-	glDisable(GL_STENCIL_TEST);
+	// Over all, each sample once (the stencil's first bit, cleared),
+	// whatever layers overlap there.
+	glEnable(GL_STENCIL_TEST);
+	glStencilMask(~0U);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	glStencilFunc(GL_NOTEQUAL, 1, 1);
+	translucent(hilite[3]);
 	for (size_t i = 0; i < pv->nls; i++) {
 		int k = pv->ls[i].key;
 
@@ -1663,8 +1694,8 @@ static void real_selected(struct pcbv *pv)
 			vg_draw(&pv->vg, &pv->ls[i].f, lit_run, lit_ink);
 		}
 	}
-	glEnable(GL_STENCIL_TEST);
-	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	opaque_again();
+	glClear(GL_STENCIL_BUFFER_BIT);
 	for (size_t k = 0; k < pv->vg.nitem; k++) {
 		const struct vg_item *it = &pv->vg.item[k];
 		const struct own *o = it->own;
