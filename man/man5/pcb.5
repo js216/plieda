@@ -418,10 +418,12 @@ unit: 35 um, 1 oz, 100kHz, 10 mA), in its own case; a longer word
 A board must say Material, Thickness, Copper, Finish, Solder mask,
 Silkscreen and Impedance; Stackup if it has more than 2 copper layers
 (each layer, its copper weight, the thickness of each dielectric
-between); Vias if it has vias, and whether they are filled, plugged or
-capped (its TEXT holding a word of fill, plug or cap, filled or
-capping, no not or no before it in its clause, up to a comma,
-semicolon or period: unfilled, or not filled or plugged, says none).
+between); Vias if it has vias, saying whether they are filled, plugged
+or capped: its TEXT holds a word of fill, plug or cap (fill, filled,
+capping and the like).
+Such a word says they are, but with not or no before it in its
+clause (up to a comma, semicolon or period), or un in front
+(unfilled), it says they are not; tented alone says neither.
 Thickness's first number is the board's thickness in mm (rule aspect).
 Vias in a pad given paste, the board's or a footprint's, need Vias to
 say they are filled, plugged or capped.

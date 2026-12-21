@@ -2859,14 +2859,16 @@ static int closing(const char *w)
 	return 0;
 }
 
-// Whether the board's fab Vias says the vias are filled, plugged or
-// capped (pcb(5)): a word of closing, with no not or no before it in
-// its clause (up to a comma, semicolon or period); unfilled and the
-// like are not closing.
-static int vias_closed(const struct pcb *b)
+// What the board's fab Vias says of the vias' closing (pcb(5)): 2 that
+// they are filled, plugged or capped, a word of closing with no not or
+// no before it in its clause (up to a comma, semicolon or period); 1
+// that they are not, a word of closing only after a not or no, or with
+// un before it (unfilled); 0 nothing, no word of closing.
+static int vias_said(const struct pcb *b)
 {
 	const char *t = b->fab[FAB_VIAS];
 	int neg = 0; // A not or no before, in the clause.
+	int said = 0;
 
 	while (t && *t) {
 		char w[NAME_LEN];
@@ -2889,10 +2891,13 @@ static int vias_closed(const struct pcb *b)
 		if (!strcmp(w, "not") || !strcmp(w, "no")) {
 			neg = 1;
 		} else if (closing(w) && !neg) {
-			return 1;
+			return 2;
+		} else if (closing(w) ||
+			   (!strncmp(w, "un", 2) && closing(w + 2))) {
+			said = 1;
 		}
 	}
-	return 0;
+	return said;
 }
 
 // Whether hole k of part p takes a lead: a plated hole, but a via of
@@ -3113,7 +3118,7 @@ static void open_vias(struct check *ck)
 	char n1[NAME_LEN + 8];
 	char n2[NAME_LEN];
 
-	if (vias_closed(b)) {
+	if (vias_said(b) == 2) {
 		return;
 	}
 	for (size_t i = 0; i < ck->cu.nit; i++) {
@@ -3160,8 +3165,8 @@ static void open_vias(struct check *ck)
 
 // Faults each key of the fabrication notes only the designer knows
 // that no fab statement says (pcb(5)), Stackup above two layers and
-// Vias on a board of vias, and a Vias that says not whether they are
-// filled, plugged or capped.
+// Vias on a board of vias, and a Vias that says nothing of whether
+// they are filled, plugged or capped (vias_said).
 static void fab_notes(struct check *ck)
 {
 	static const int need[] = { FAB_STACKUP, FAB_MATERIAL,	FAB_THICKNESS,
@@ -3180,7 +3185,7 @@ static void fab_notes(struct check *ck)
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "no fab %s for the fabrication notes (pcb(5))",
 			      pcb_fab_key[need[i]]);
-		} else if (need[i] == FAB_VIAS && !vias_closed(b)) {
+		} else if (need[i] == FAB_VIAS && !vias_said(b)) {
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "fab Vias says not whether the vias are filled, "
 			      "plugged or capped (pcb(5))");
