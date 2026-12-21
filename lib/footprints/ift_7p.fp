@@ -25,3 +25,5 @@ silk 0.15 -1.61 -6.11 -1.61 -3.95
 # thickness, 0.3, is a usual can's (not given)
 lead 0.5
 lead 1 rect 0.3 S
+# pin 1 marked by a dot outside the can beside it
+silk 0.5 0.00 2.25 0.00 2.25

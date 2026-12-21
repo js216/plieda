@@ -16,3 +16,5 @@ assembly at 2.5 -1.7 rot 0
 # the body's ends, clear of the lands
 silk 0.15 -1.1 0.05 -2.05 0.05 -2.05 -3.45 -1.1 -3.45
 silk 0.15 6.1 0.05 7.05 0.05 7.05 -3.45 6.1 -3.45
+# pin 1 marked by a dot outside the body beside it
+silk 0.5 0.00 1.35 0.00 1.35

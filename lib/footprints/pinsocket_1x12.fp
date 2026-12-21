@@ -19,3 +19,5 @@ silk 0.15 1.33 -1.27 1.33 -29.27 -1.33 -29.27 -1.33 -1.27 1.33 -1.27
 silk 0.15 0 1.33 1.33 1.33 1.33 0
 # lead: 0.64 by 0.4, the Kinghelm KH-2.54FH drawing
 lead 0.64 rect 0.4
+# pin 1 marked by a dot off the corner by it, outside the body
+silk 0.5 -2.10 2.20 -2.10 2.20

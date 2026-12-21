@@ -10,3 +10,5 @@ silk 0.15 -1.33 -1.27 -1.33 -6.41 1.33 -6.41 1.33 -1.27 -1.33 -1.27
 silk 0.15 0 1.33 -1.33 1.33 -1.33 0
 # lead: 0.64 square, the BOOMELE 2.54-1xNA drawing
 lead 0.64 square
+# pin 1 marked by a dot outside the body beside it
+silk 0.5 -1.95 0.00 -1.95 0.00

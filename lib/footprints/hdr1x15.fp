@@ -23,3 +23,5 @@ silk 0.15 -1.6 1.27 -1.6 -1.27
 assembly at 0 -17.78 rot 0
 # lead: 0.64 square, the usual 2.54 mm socket tail (Sullins gives none)
 lead 0.64 square
+# pin 1 marked by a dot outside the body beside it
+silk 0.5 -2.20 0.00 -2.20 0.00

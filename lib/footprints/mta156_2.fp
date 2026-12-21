@@ -9,3 +9,5 @@ assembly at 1.9812 7.6454 rot 0
 silk 0.15 -1.85 -0.8 -1.85 0.8
 # lead: .045 in (1.14) square post, TE's 640389 drawing
 lead 1.14 square
+# pin 1 marked by a dot below it, outside the body
+silk 0.5 0.00 -1.80 0.00 -1.80

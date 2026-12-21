@@ -22,3 +22,5 @@ silk 0.15 -3.15 3 -3.15 2.1
 court -3.05 -6.6 3.05 6.6
 # lead: 0.4 square, the usual 1.27 mm header tail (Samtec gives none)
 lead 0.4 square
+# pin 1 marked by a dot outside the shroud beside it
+silk 0.5 -3.75 2.54 -3.75 2.54

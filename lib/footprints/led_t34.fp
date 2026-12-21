@@ -9,3 +9,5 @@ court -2.42 -1.3 2.42 1.3
 silk 0.15 -1.27 1.5 -1.27 1.2
 # lead: 0.45 square, LiteOn LTL-709Y
 lead 0.45 square
+# pin 1 marked by a dot outside the body beside it
+silk 0.5 -2.85 0.00 -2.85 0.00
