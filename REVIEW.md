@@ -354,9 +354,9 @@ Start the review only when the board's `make check` passes.
       spacing match the current mechanical-drawing revision, and the board with
       its tall and edge components fits the enclosure.
 
-1011. Check that the silkscreen carries the board part number, revision,
-      engineer initials, and date. These values should agree with the values on
-      the schematics and PCB design sheets.
+1011. Check that the silkscreen carries the company logo, board part number,
+      revision, engineer initials, and date. These values should agree with the
+      values on the schematics and PCB design sheets.
 
 1012. Check that silkscreen is clear of pads, and that polarized parts and IC
       pin 1 are marked. [auto: pcbcheck silk polarity]
