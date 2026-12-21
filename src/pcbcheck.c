@@ -63,7 +63,9 @@
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
-//   board; a silk fill (pcbfp(5)) off the board, within rule silkgap
+//   board (past the outline or over a cutout; of the silk of a part
+//   overedge, a warning); a silk fill (pcbfp(5)) off the board (of a
+//   part overedge, a warning), within rule silkgap
 //   of a mask opening or an unplated hole, under a designator or a
 //   text, or narrower than rule silkwidth;
 //   a key of the fabrication notes the board needs and no fab
@@ -78,7 +80,8 @@
 // small part of two pins joined unevenly (even_joins), and a point of
 // the board far from a test point on a ground (ground_probes).
 // A warning, not a fault, tells a designator or a text statement with
-// a character the stroke font draws as ? (glyphs), and a footprint
+// a character the stroke font draws as ? (glyphs), the silkscreen of a
+// part overedge off the board (silk), and a footprint
 // with a hole of no lead, of a pin 1 its copper does not mark, or of a
 // pin 1 its pads' shape tells and no silkscreen dot marks (leads).
 // With -k each line of a fault begins with a word for its kind, of a
@@ -148,23 +151,26 @@ static int shown(const struct check *ck, int line)
 	       ck->scope[line] != SCOPE_OUT;
 }
 
-// Prints a fault of line at (x, y): of words said of that line before,
-// only the first place.
-static void fault(struct check *ck, const char *kind, int line, double x,
-		  double y, const char *fmt, ...)
+// Prints a fault, or with warn a warning, of line at (x, y): of words
+// said of that line before, only the first place.
+static void vtell(struct check *ck, const char *kind, int warn, int line,
+		  double x, double y, const char *fmt, va_list ap)
 {
 	char msg[MSG_LEN];
 	char all[MSG_LEN + NAME_LEN];
-	va_list ap;
 
 	if (!shown(ck, line)) {
 		return;
 	}
-	va_start(ap, fmt);
 	(void)vsnprintf(msg, sizeof msg, fmt, ap);
-	va_end(ap);
-	(void)snprintf(all, sizeof all, "%s:%d: %s", ck->b.file, line, msg);
-	ck->faults = 1;
+	(void)snprintf(all, sizeof all, "%s:%d: %s%s", ck->b.file, line,
+		       warn ? "warning: " : "", msg);
+	if (warn) {
+		ck->warned = 1;
+		kind = "warning";
+	} else {
+		ck->faults = 1;
+	}
 	for (size_t i = 0; i < ck->ntold; i++) {
 		if (!strcmp(ck->told[i], all)) {
 			return;
@@ -175,6 +181,28 @@ static void fault(struct check *ck, const char *kind, int line, double x,
 	ck->told[ck->ntold++] = pcb_strdup(all);
 	printf("%s%s%s at %.3f %.3f\n", ck->kinds ? kind : "",
 	       ck->kinds ? " " : "", all, x, y);
+}
+
+// Prints a fault of line at (x, y), as vtell.
+static void fault(struct check *ck, const char *kind, int line, double x,
+		  double y, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vtell(ck, kind, 0, line, x, y, fmt, ap);
+	va_end(ap);
+}
+
+// Prints a warning of line at (x, y), as vtell.
+static void warn_at(struct check *ck, int line, double x, double y,
+		    const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vtell(ck, "warning", 1, line, x, y, fmt, ap);
+	va_end(ap);
 }
 
 static const char *net_name(const struct check *ck, int n)
@@ -1233,7 +1261,8 @@ static const char *fill_name(const struct pcb_part *p, size_t i, char *buf)
 }
 
 // Tells the fill s, fill i of part q, past the outline or in a cutout:
-// an edge of it off the board, or a cutout's middle inside it.
+// an edge of it off the board, or a cutout's middle inside it; of a
+// part overedge, as a warning.
 static void fill_edge(struct check *ck, size_t q, size_t i,
 		      const struct pg_set *s)
 {
@@ -1255,7 +1284,10 @@ static void fill_edge(struct check *ck, size_t q, size_t i,
 		at[1] = (b->cut[c][1] + b->cut[c][3]) / 2;
 		off = pg_piece_at(s, at[0], at[1]) >= 0;
 	}
-	if (off) {
+	if (off && b->part[q].overedge) {
+		warn_at(ck, b->part[q].line, at[0], at[1],
+			"%s is off the board", fill_name(&b->part[q], i, nm));
+	} else if (off) {
 		fault(ck, "silk", b->part[q].line, at[0], at[1],
 		      "%s is off the board", fill_name(&b->part[q], i, nm));
 	}
@@ -1420,7 +1452,7 @@ static void fill_width(struct check *ck, size_t q, size_t i,
 }
 
 // Tells the faults of the silkscreen's fills (pcbfp(5), silk fill): off
-// the board (but of a part overedge), within rule silkgap of a mask
+// the board (fill_edge), within rule silkgap of a mask
 // opening or an unplated hole, under a designator or a text, narrower
 // than rule silkwidth.
 static void fills(struct check *ck, const struct pcb_strokes *ss)
@@ -1433,9 +1465,7 @@ static void fills(struct check *ck, const struct pcb_strokes *ss)
 		for (size_t i = 0; p->placed && i < p->fp->nfill; i++) {
 			struct pg_set s = pcb_fill_set(p, i);
 
-			if (!p->overedge) {
-				fill_edge(ck, q, i, &s);
-			}
+			fill_edge(ck, q, i, &s);
 			fill_on_pads(ck, q, i, &s);
 			fill_under_text(ck, q, i, &s, ss);
 			fill_width(ck, q, i, &s);
@@ -1483,8 +1513,9 @@ static void glyphs(struct check *ck, const struct pcb_strokes *ss)
 }
 
 // Tells the silkscreen's faults: thin lines, low text, ink on pads, a
-// text over other ink, ink off the board; its fills' (fills); and
-// warns of texts drawn with ? (glyphs).
+// text over other ink, ink off the board (a warning of the silk of a
+// part overedge); its fills' (fills); and warns of texts drawn with ?
+// (glyphs).
 static void silk(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -1518,14 +1549,21 @@ static void silk(struct check *ck)
 		const struct pcb_stroke *s = &ss.s[i];
 		const double e[4] = { s->x0, s->y0, s->x1, s->y1 };
 		double at[2];
-		int over = s->part < b->npart && b->part[s->part].overedge;
+		// The silk of a part overedge, not its designator.
+		int over = !s->ref && s->part < b->npart &&
+			   b->part[s->part].overedge;
 
 		if (!s->ref && s->w < b->silkwidth - SLACK) {
 			fault(ck, "silk", s->line, s->x0, s->y0,
 			      "%s is %.3f mm wide, under rule silkwidth %.3f",
 			      ink_name(ck, s, n1), s->w, b->silkwidth);
 		}
-		if (!over && pcb_edge_dist(b, 0, e, s->w / 2, at) < -SLACK) {
+		int off = pcb_edge_dist(b, 0, e, s->w / 2, at) < -SLACK;
+
+		if (off && over) {
+			warn_at(ck, s->line, at[0], at[1],
+				"%s is off the board", ink_name(ck, s, n1));
+		} else if (off) {
 			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s is off the board", ink_name(ck, s, n1));
 		}
