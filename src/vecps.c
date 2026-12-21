@@ -106,6 +106,7 @@
 #define TICK_PT 3.0
 #define PAPER_LIGHT 0.5 // The brightest color of a layer on paper.
 #define RGB_MAX 255.0 // A component of a color, at full.
+#define STROKE_JOIN 5e-5 // Ends of strokes nearer than this are one point.
 #define HELV_CAP 0.718 // The capital height of Helvetica, by its size.
 #define FAULT_RING 6.0 // A fault's ring, its radius, in points of the
 #define FAULT_LW 1.0 // drawing, its line, and the capitals of its text;
@@ -131,6 +132,12 @@ enum {
 	TEXT_FIELDS = 5, // The numbers of a text record,
 	NAME_FIELDS = 5 // and the fields of a name record.
 };
+
+// Whether the paths are drawn for a board's pages: thinned, a run of
+// chords of an arc as the arc (put_pts), strokes of a text joined
+// (strokes); a round corner or a circle a curve of the PDF rather than
+// the many short lines of its record.
+static int curves;
 
 // Copies the first n bytes of src, or as many as fit, into dst.
 static void copy_prefix(char *dst, size_t size, const char *src, size_t n)
@@ -257,8 +264,14 @@ static void strokes(const char *t, double size, double a, int align, double x,
 	       x, y, a, mirror, -stroke_width(t, size) * align / 2,
 	       STROKE_PEN * size);
 	for (size_t j = 0; j < n; j++) {
-		printf(" %.4f %.4f moveto %.4f %.4f lineto", sg[4 * j],
-		       sg[(4 * j) + 1], sg[(4 * j) + 2], sg[(4 * j) + 3]);
+		// On a board's pages a stroke that goes on from where the last
+		// ended goes on its path: a round join is a round cap there.
+		if (!curves || !j ||
+		    fabs(sg[4 * j] - sg[(4 * j) - 2]) > STROKE_JOIN ||
+		    fabs(sg[(4 * j) + 1] - sg[(4 * j) - 1]) > STROKE_JOIN) {
+			printf(" %.4f %.4f moveto", sg[4 * j], sg[(4 * j) + 1]);
+		}
+		printf(" %.4f %.4f lineto", sg[(4 * j) + 2], sg[(4 * j) + 3]);
 	}
 	printf(" stroke");
 	if (*t) {
@@ -417,6 +430,13 @@ static void port_links(const struct pen *pn, struct pt at, int k)
 // How a file is drawn: its color, filled or outlined, the capital
 // height of its names (0: none), its page (0 all), and whether its
 // ports link.
+struct clip;
+
+// A run of records, i up to j.
+struct run {
+	size_t i, j;
+};
+
 struct look {
 	const double *rgb;
 	int outline;
@@ -431,6 +451,8 @@ struct look {
 	double grow;
 	// A drawing's fit on its page, its texts kept upright (NULL none).
 	const struct pcb_fit *fit;
+	// The shapes it is drawn in, their union (NULL: all the page).
+	const struct clip *in;
 };
 
 // Keeps the texts before a flag of a port as its spans, and writes the
@@ -461,11 +483,6 @@ static void track_port(char *buf, const struct look *lk, struct pen *pn)
 	}
 	pn->nsp = 0;
 }
-
-// Whether put_points draws a run of chords of one circle as its arc (a
-// board's pages): a round corner or a circle as a curve of the PDF,
-// rather than as the many short lines of its record.
-static int curves;
 
 // The points of a record, read.
 struct pts {
@@ -507,12 +524,6 @@ static double between(double ux, double uy, double vx, double vy)
 	return atan2((ux * vy) - (uy * vx), (ux * vx) + (uy * vy));
 }
 
-// The turn from chord a-b to chord b-c.
-static double turn(struct pt a, struct pt b, struct pt c)
-{
-	return between(b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y);
-}
-
 // The angle about o from a to b.
 static double sweep(struct pt o, struct pt a, struct pt b)
 {
@@ -538,65 +549,174 @@ static int circle_of(struct pt a, struct pt b, struct pt c, struct pt *o)
 	return 1;
 }
 
-#define ARC_TURN 0.53 // The most a chord of an arc turns, in radians,
-#define ARC_SAME 0.25 // and its turn and length off the first's, a share.
-#define ARC_OFF 2e-4 // The most a point stands off the arc, in units,
-#define ARC_OFF_R 2e-3 // and in a share of its radius.
-enum { ARC_CHORDS = 3 }; // The fewest chords of an arc.
+#define AREA_NONE 1e-6 // A poly of no more area draws nothing, in units^2.
+#define BOX_GROW 0.1 // How far a clip's box reaches past what it clips.
+#define SET_GAP 0.02 // The least gap between the shapes of a set, in units.
+#define NEAR 0.002 // How far a point dropped stands off the path drawn,
+#define ARC_OFF 0.006 // and the path off an arc drawn for it, in units.
+#define ARC_STEP 1.6 // The most a chord of an arc turns, in radians.
+#define ARC_MOST_R 1000.0 // The largest radius of an arc, in units.
+enum {
+	ARC_CHORDS = 3, // The fewest chords of an arc,
+	ARC_MOST = 256, // and the most.
+	NEAR_MOST = 64 // The most points dropped in a row.
+};
 
-// The arc from point i of ps: how many chords of one circle follow it,
-// each turning alike, at least ARC_CHORDS, with its center and radius
-// in o and *r; 0 if none.
-static size_t arc_at(const struct pts *ps, size_t i, struct pt *o, double *r)
+// The distance from point p to segment a-b.
+static double to_segment(struct pt p, struct pt a, struct pt b)
+{
+	double dx = b.x - a.x;
+	double dy = b.y - a.y;
+	double l2 = (dx * dx) + (dy * dy);
+	double t = l2 > 0 ? (((p.x - a.x) * dx) + ((p.y - a.y) * dy)) / l2 : 0;
+	struct pt q = { 0, 0 };
+
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	q.x = a.x + (t * dx);
+	q.y = a.y + (t * dy);
+	return dist(p, q);
+}
+
+// Takes the points of ps into q but those that stand within NEAR of a
+// segment between the points kept about them: the same point again,
+// or a point on a straight run; the first and the last are kept.
+static void thin(const struct pts *ps, struct pts *q)
 {
 	const struct pt *p = ps->p;
-	double len = 0;
-	double t0 = 0;
-	size_t j = i + 1;
-	size_t m = 0;
-	int whole = 0;
 
-	if (i + ARC_CHORDS >= ps->n) {
-		return 0;
+	q->n = 0;
+	if (!ps->n) {
+		return;
 	}
-	len = dist(p[i], p[i + 1]);
-	t0 = turn(p[i], p[i + 1], p[i + 2]);
-	if (!(len > 4 * ARC_OFF) || fabs(t0) > ARC_TURN || fabs(t0) < 1e-6) {
-		return 0;
+	PUSH(q->p, q->n, q->cap, p[0]);
+	for (size_t k = 1; k < ps->n;) {
+		struct pt a = q->p[q->n - 1];
+		size_t e = k;
+
+		// The farthest point e whose segment from a passes near all
+		// the points between.
+		while (e + 1 < ps->n && e + 1 - k <= NEAR_MOST) {
+			int all = 1;
+
+			for (size_t m = k; m <= e && all; m++) {
+				all = to_segment(p[m], a, p[e + 1]) <= NEAR;
+			}
+			if (!all) {
+				break;
+			}
+			e++;
+		}
+		PUSH(q->p, q->n, q->cap, p[e]);
+		k = e + 1;
 	}
-	// The chords as long as the first, each turning as it does.
-	while (j + 1 < ps->n &&
-	       fabs(dist(p[j], p[j + 1]) - len) <= ARC_SAME * len &&
-	       fabs(turn(p[j - 1], p[j], p[j + 1]) - t0) <=
-		       ARC_SAME * fabs(t0)) {
-		j++;
+}
+
+// Whether the chords of p from i to j, about o, stand within ARC_OFF of
+// one arc about it, at their ends and middles, each turning the same
+// way by at most ARC_STEP, less than a turn in all; its radius, the
+// middle of theirs, into *r.
+static int fits(const struct pt *p, size_t i, size_t j, struct pt o, double *r)
+{
+	double all = 0;
+	double lo = dist(o, p[i]);
+	double hi = lo;
+
+	for (size_t m = i; m < j; m++) {
+		struct pt h = { (p[m].x + p[m + 1].x) / 2,
+				(p[m].y + p[m + 1].y) / 2 };
+		double s = sweep(o, p[m], p[m + 1]);
+
+		lo = fmin(lo, fmin(dist(o, h), dist(o, p[m + 1])));
+		hi = fmax(hi, fmax(dist(o, h), dist(o, p[m + 1])));
+		if (hi - lo > 2 * ARC_OFF || !(fabs(s) > 1e-9) ||
+		    fabs(s) > ARC_STEP || (m > i && (s > 0) != (all > 0))) {
+			return 0;
+		}
+		all += s;
 	}
-	if (j - i < ARC_CHORDS) {
-		return 0;
-	}
-	// Through its ends and middle; a whole circle, which ends where it
-	// starts, through points a third of the way round apart.
-	whole = dist(p[i], p[j]) < len;
-	m = (j - i) / (whole ? 3 : 2);
+	*r = (lo + hi) / 2;
+	return fabs(all) <= 2 * PI + 1e-6;
+}
+
+// The circle through p from i to j: through its ends and middle; a
+// whole circle, which ends where it starts, through points a third of
+// the way round apart.  Its center into o and radius into *r; 0 if
+// none.
+static int circle_at(const struct pt *p, size_t i, size_t j, struct pt *o,
+		     double *r)
+{
+	int whole = dist(p[i], p[j]) <= ARC_OFF;
+	size_t m = (j - i) / (whole ? 3 : 2);
+
 	if (!circle_of(p[i], p[i + m], p[whole ? i + (2 * m) : j], o)) {
 		return 0;
 	}
 	*r = dist(*o, p[i]);
-	for (size_t k = i; k <= j; k++) {
-		if (fabs(dist(*o, p[k]) - *r) > ARC_OFF + (ARC_OFF_R * *r)) {
-			return 0;
-		}
-	}
-	return j - i;
+	return *r <= ARC_MOST_R;
 }
 
-// Writes the points ps as a path, with curves each run of chords of an
-// arc as the arc.
-static void put_pts(const struct pts *ps)
+// The arc from point i of ps: how many chords after it stand within
+// ARC_OFF of one arc (fits, at least ARC_CHORDS), with its center and
+// radius in o and *r; 0 if none.
+static size_t arc_at(const struct pts *ps, size_t i, struct pt *o, double *r)
 {
 	const struct pt *p = ps->p;
+	size_t best = 0;
 
-	for (size_t i = 0; i < ps->n;) {
+	for (size_t j = i + ARC_CHORDS; j < ps->n && j - i <= ARC_MOST; j++) {
+		struct pt c = { 0, 0 };
+		double cr = 0;
+
+		if (!circle_at(p, i, j, &c, &cr) || !fits(p, i, j, c, &cr)) {
+			break;
+		}
+		best = j - i;
+		*o = c;
+		*r = cr;
+	}
+	return best;
+}
+
+// Writes the arc about o of radius r from angle a0 through a (radians,
+// counterclockwise positive) as curves from the current point, on it
+// or by it: a quarter turn at most each, and no line joining it.
+static void put_arc(struct pt o, double r, double a0, double a)
+{
+	int n = (int)ceil(fabs(a) / (PI / 2) - 1e-9);
+	double d = 0;
+	double k = 0;
+
+	n = n < 1 ? 1 : n;
+	d = a / n;
+	k = 4.0 / 3.0 * tan(d / 4) * r;
+	for (int i = 0; i < n; i++) {
+		double s = a0 + (d * i);
+		double e = s + d;
+
+		printf(" %.4f %.4f %.4f %.4f %.4f %.4f curveto",
+		       o.x + (r * cos(s)) - (k * sin(s)),
+		       o.y + (r * sin(s)) + (k * cos(s)),
+		       o.x + (r * cos(e)) + (k * sin(e)),
+		       o.y + (r * sin(e)) - (k * cos(e)), o.x + (r * cos(e)),
+		       o.y + (r * sin(e)));
+	}
+}
+
+// Writes the points ps as a path; on a board's pages thinned (thin),
+// each run of chords of an arc drawn as the arc.
+static void put_pts(const struct pts *ps)
+{
+	static struct pts tp;
+	const struct pt *p = ps->p;
+	size_t n = ps->n;
+
+	if (curves) {
+		thin(ps, &tp);
+		ps = &tp;
+		p = tp.p;
+		n = tp.n;
+	}
+	for (size_t i = 0; i < n;) {
 		struct pt o = { 0, 0 };
 		double r = 0;
 		size_t k = 0;
@@ -612,11 +732,9 @@ static void put_pts(const struct pts *ps)
 			for (size_t m = i; m < i + k; m++) {
 				a += sweep(o, p[m], p[m + 1]);
 			}
-			printf(" %.4f %.4f %.4f %.4f %.4f %s", o.x, o.y, r,
-			       a0 * HALF_TURN / PI, (a0 + a) * HALF_TURN / PI,
-			       a > 0 ? "arc" : "arcn");
+			put_arc(o, r, a0, a);
 			i += k;
-		} else if (i + 1 < ps->n) {
+		} else if (i + 1 < n) {
 			printf(" %.4f %.4f lineto", p[i + 1].x, p[i + 1].y);
 			i++;
 		} else {
@@ -851,10 +969,11 @@ struct shape {
 	double v[5];
 	double b[4];
 	size_t m, set;
+	struct pts ps; // A poly's points.
 };
 
 // What a clip takes off: shapes in sets, the shapes of a set each
-// clear of the others' boxes, so the even-odd interior of the box Cbox
+// clear of the others, so the even-odd interior of the box Cbox
 // and their outlines, one clip, is Cbox less them all.
 struct clip {
 	struct shape *sh;
@@ -866,7 +985,8 @@ struct clip {
 static void add_shapes(struct clip *c, const char *buf, size_t m)
 {
 	const char *s = buf + strcspn(buf, " \n");
-	struct shape h = { 0, s, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0 }, m, 0 };
+	struct shape h = { 0, s, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0 },
+			   m, 0, { NULL, 0, 0 } };
 	char *end = NULL;
 
 	if (starts(buf, "disk")) {
@@ -881,21 +1001,29 @@ static void add_shapes(struct clip *c, const char *buf, size_t m)
 		h.b[3] = h.v[1] + h.v[2];
 		PUSH(c->sh, c->n, c->cap, h);
 	} else if (starts(buf, "poly")) {
-		struct pts ps = { NULL, 0, 0 };
+		double area = 0;
 
-		(void)read_points(s, &ps);
+		(void)read_points(s, &h.ps);
 		h.kind = 'p';
 		h.b[0] = h.b[1] = NONE_YET;
 		h.b[2] = h.b[3] = -NONE_YET;
-		for (size_t i = 0; i < ps.n; i++) {
-			h.b[0] = fmin(h.b[0], ps.p[i].x);
-			h.b[1] = fmin(h.b[1], ps.p[i].y);
-			h.b[2] = fmax(h.b[2], ps.p[i].x);
-			h.b[3] = fmax(h.b[3], ps.p[i].y);
+		for (size_t i = 0; i < h.ps.n; i++) {
+			h.b[0] = fmin(h.b[0], h.ps.p[i].x);
+			h.b[1] = fmin(h.b[1], h.ps.p[i].y);
+			h.b[2] = fmax(h.b[2], h.ps.p[i].x);
+			h.b[3] = fmax(h.b[3], h.ps.p[i].y);
 		}
-		free(ps.p);
-		if (ps.n) {
+		for (size_t i = 0; i < h.ps.n; i++) {
+			struct pt a = h.ps.p[i];
+			struct pt b = h.ps.p[(i + 1) % h.ps.n];
+
+			area += (a.x * b.y) - (b.x * a.y);
+		}
+		// A sliver of no area to see takes nothing off.
+		if (fabs(area / 2) > AREA_NONE) {
 			PUSH(c->sh, c->n, c->cap, h);
+		} else {
+			free(h.ps.p);
 		}
 	} else if (starts(buf, "line")) {
 		struct pts ps = { NULL, 0, 0 };
@@ -922,6 +1050,130 @@ static void add_shapes(struct clip *c, const char *buf, size_t m)
 	}
 }
 
+static void free_clip(struct clip *c)
+{
+	for (size_t i = 0; i < c->n; i++) {
+		free(c->sh[i].ps.p);
+	}
+	free(c->sh);
+}
+
+// The core of shape h, its i-th segment (of n into *n), and how far
+// around it the shape reaches: a disk its center, a segment of a line
+// itself, a poly its edges (reaching nowhere: its inside is between
+// them).
+static double core(const struct shape *h, size_t i, size_t *n, struct pt *a,
+		   struct pt *b)
+{
+	if (h->kind == 'p') {
+		*n = h->ps.n;
+		*a = h->ps.p[i];
+		*b = h->ps.p[(i + 1) % h->ps.n];
+		return 0;
+	}
+	*n = 1;
+	a->x = h->v[0];
+	a->y = h->v[1];
+	*b = h->kind == 'd' ? *a : (struct pt){ h->v[2], h->v[3] };
+	return h->kind == 'd' ? h->v[2] : h->v[4] / 2;
+}
+
+// Whether segments a-b and c-d cross (touching, they are near).
+static int crossing(struct pt a, struct pt b, struct pt c, struct pt d)
+{
+	double d1 = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+	double d2 = ((b.x - a.x) * (d.y - a.y)) - ((b.y - a.y) * (d.x - a.x));
+	double d3 = ((d.x - c.x) * (a.y - c.y)) - ((d.y - c.y) * (a.x - c.x));
+	double d4 = ((d.x - c.x) * (b.y - c.y)) - ((d.y - c.y) * (b.x - c.x));
+
+	return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+	       ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+// Whether point q is inside the poly h, by parity.
+static int in_poly(struct pt q, const struct shape *h)
+{
+	int in = 0;
+
+	for (size_t i = 0, j = h->ps.n - 1; i < h->ps.n; j = i++) {
+		struct pt a = h->ps.p[i];
+		struct pt b = h->ps.p[j];
+
+		if ((a.y > q.y) != (b.y > q.y) &&
+		    q.x < a.x + ((q.y - a.y) * (b.x - a.x) / (b.y - a.y))) {
+			in = !in;
+		}
+	}
+	return in;
+}
+
+// Whether the edges of shapes h and o (core) come within SET_GAP of each
+// other, their reach counted.
+static int edges_near(const struct shape *h, const struct shape *o)
+{
+	size_t nh = 1;
+	size_t no = 1;
+	struct pt a, b, c, d;
+
+	for (size_t i = 0; i < nh; i++) {
+		double r = core(h, i, &nh, &a, &b) + SET_GAP;
+
+		for (size_t j = 0; j < no; j++) {
+			double q = core(o, j, &no, &c, &d) + r;
+
+			if (fmax(a.x, b.x) + q < fmin(c.x, d.x) ||
+			    fmax(c.x, d.x) + q < fmin(a.x, b.x) ||
+			    fmax(a.y, b.y) + q < fmin(c.y, d.y) ||
+			    fmax(c.y, d.y) + q < fmin(a.y, b.y)) {
+				continue; // Their boxes are apart.
+			}
+			if (crossing(a, b, c, d) ||
+			    fmin(fmin(to_segment(a, c, d), to_segment(b, c, d)),
+				 fmin(to_segment(c, a, b),
+				      to_segment(d, a, b))) <= q) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether shape h is inside the poly o, SET_GAP in from its edges.
+static int within(const struct shape *h, const struct shape *o)
+{
+	size_t n = 1;
+	struct pt a, b;
+
+	if (o->kind != 'p' || h->b[0] < o->b[0] || h->b[1] < o->b[1] ||
+	    h->b[2] > o->b[2] || h->b[3] > o->b[3] || edges_near(h, o)) {
+		return 0;
+	}
+	(void)core(h, 0, &n, &a, &b);
+	return in_poly(a, o);
+}
+
+// Whether shapes h and o come within SET_GAP of each other, or may: so
+// the outlines drawn for them, off the records by less than half of
+// it, may overlap.
+static int shapes_meet(const struct shape *h, const struct shape *o)
+{
+	size_t nh = 1;
+	size_t no = 1;
+	struct pt a, b, c, d;
+
+	if (!(o->b[0] <= h->b[2] + SET_GAP && h->b[0] <= o->b[2] + SET_GAP &&
+	      o->b[1] <= h->b[3] + SET_GAP && h->b[1] <= o->b[3] + SET_GAP)) {
+		return 0;
+	}
+	if (edges_near(h, o)) {
+		return 1;
+	}
+	(void)core(h, 0, &nh, &a, &b);
+	(void)core(o, 0, &no, &c, &d);
+	return (o->kind == 'p' && in_poly(a, o)) ||
+	       (h->kind == 'p' && in_poly(c, h));
+}
+
 static int by_left(const void *a, const void *b)
 {
 	const struct shape *p = *(const struct shape *const *)a;
@@ -939,8 +1191,8 @@ struct reach {
 	size_t n, cap;
 };
 
-// Puts each shape of c in the first set where its box touches none of
-// the others' boxes, sweeping them from the left.
+// Puts each shape of c in the first set where it meets none of the
+// others (shapes_meet), sweeping them from the left.
 static void sort_sets(struct clip *c)
 {
 	struct shape **by = xmalloc((c->n + 1) * sizeof *by);
@@ -964,12 +1216,11 @@ static void sort_sets(struct clip *c)
 			for (size_t q = 0; q < r->n; q++) {
 				const struct shape *o = r->sh[q];
 
-				if (o->b[2] < h->b[0]) {
+				if (o->b[2] + SET_GAP < h->b[0]) {
 					continue; // Left of all the rest.
 				}
 				r->sh[kept++] = o;
-				meet |= o->b[1] <= h->b[3] &&
-					h->b[1] <= o->b[3];
+				meet = meet || shapes_meet(h, o);
 			}
 			r->n = kept;
 			if (!meet) {
@@ -1013,9 +1264,10 @@ static struct clip clip_of(const struct lines *ls, int all)
 	return c;
 }
 
-// Writes the points of a poly record from s as a path counterclockwise:
-// reversed if they go round the other way.
-static void put_ccw(const char *s)
+// Writes the points of a poly record from s as a path going round as
+// turn has it (1 counterclockwise, -1 clockwise): reversed if they go
+// round the other way.
+static void put_turned(const char *s, int turn)
 {
 	static struct pts ps;
 	double area = 0;
@@ -1027,7 +1279,7 @@ static void put_ccw(const char *s)
 
 		area += (a.x * b.y) - (b.x * a.y);
 	}
-	for (size_t i = 0; area < 0 && i < ps.n / 2; i++) {
+	for (size_t i = 0; area * turn < 0 && i < ps.n / 2; i++) {
 		struct pt t = ps.p[i];
 
 		ps.p[i] = ps.p[ps.n - 1 - i];
@@ -1036,58 +1288,109 @@ static void put_ccw(const char *s)
 	put_pts(&ps);
 }
 
-// Writes the outline of shape h, a closed path; with ccw, going round
-// counterclockwise.
-static void put_shape(const struct shape *h, int ccw)
+// Writes the outline of shape h, a closed path, going round as turn has
+// it: 1 counterclockwise, -1 clockwise, 0 as the record has it (a disk
+// or a segment counterclockwise).
+static void put_shape(const struct shape *h, int turn)
 {
 	const double *v = h->v;
+	double u = turn < 0 ? -1 : 1;
 
 	if (h->kind == 'd') {
-		printf(" %.4f %.4f moveto %.4f %.4f %.4f 0 360 arc closepath\n",
-		       v[0] + v[2], v[1], v[0], v[1], v[2]);
+		printf(" %.4f %.4f moveto", v[0] + v[2], v[1]);
+		put_arc((struct pt){ v[0], v[1] }, v[2], 0, u * 2 * PI);
 	} else if (h->kind == 'p') {
-		if (ccw) {
-			put_ccw(h->s);
+		if (turn) {
+			put_turned(h->s, turn);
 		} else {
 			(void)put_points(h->s);
 		}
-		printf(" closepath\n");
 	} else {
-		// A segment's stroke, round at its ends.
+		// A segment's stroke, round at its ends: from the left of its
+		// start round its start, or from the right of it back.
 		double r = v[4] / 2;
 		double len = hypot(v[2] - v[0], v[3] - v[1]);
-		double t = atan2(v[3] - v[1], v[2] - v[0]) * HALF_TURN / PI;
+		double t = atan2(v[3] - v[1], v[2] - v[0]);
+		double n = u * PI / 2;
 
 		if (!(len > 0)) {
-			printf(" %.4f %.4f moveto %.4f %.4f %.4f 0 360 arc "
-			       "closepath\n",
-			       v[0] + r, v[1], v[0], v[1], r);
+			printf(" %.4f %.4f moveto", v[0] + r, v[1]);
+			put_arc((struct pt){ v[0], v[1] }, r, 0, u * 2 * PI);
+			printf(" closepath\n");
 			return;
 		}
-		printf(" %.4f %.4f moveto %.4f %.4f %.4f %.4f %.4f arc "
-		       "%.4f %.4f %.4f %.4f %.4f arc closepath\n",
-		       v[0] - (r * (v[3] - v[1]) / len),
-		       v[1] + (r * (v[2] - v[0]) / len), v[0], v[1], r,
-		       t + QUARTER, t + THREE_QUARTERS, v[2], v[3], r,
-		       t - QUARTER, t + QUARTER);
+		printf(" %.4f %.4f moveto", v[0] + (r * cos(t + n)),
+		       v[1] + (r * sin(t + n)));
+		put_arc((struct pt){ v[0], v[1] }, r, t + n, u * PI);
+		printf(" %.4f %.4f lineto", v[2] + (r * cos(t - n)),
+		       v[3] + (r * sin(t - n)));
+		put_arc((struct pt){ v[2], v[3] }, r, t - n, u * PI);
 	}
+	printf(" closepath\n");
 }
 
-// Clips off the shapes of c of the records from m on: a clip of the
-// even-odd interior of the box Cbox and their outlines for each set.
-static void put_clip(const struct clip *c, size_t m)
+// The boxes of what a run of records draws, x0 y0 x1 y1 each, and of
+// them all; known 0 if they are not known (a text, a block for paper).
+struct boxes {
+	double (*b)[4];
+	size_t n, cap;
+	double all[4];
+	int known;
+};
+
+// Whether boxes a and b, x0 y0 x1 y1, meet.
+static int box_meets(const double *a, const double *b)
+{
+	return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+}
+
+// Whether shape h may meet what bx draws (NULL: everything).
+static int near_boxes(const struct shape *h, const struct boxes *bx)
+{
+	if (!bx || !bx->known) {
+		return 1;
+	}
+	if (!box_meets(h->b, bx->all)) {
+		return 0;
+	}
+	for (size_t i = 0; i < bx->n; i++) {
+		if (box_meets(h->b, bx->b[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Clips off the shapes of c of the records from m on that may meet
+// what bx draws (near_boxes): a clip of the even-odd interior of a box
+// and their outlines for each set, the box that of what bx draws, else
+// Cbox.
+static void put_clip(const struct clip *c, size_t m, const struct boxes *bx)
 {
 	for (size_t k = 0; k < c->nset; k++) {
 		int any = 0;
 
 		for (size_t i = 0; i < c->n; i++) {
-			if (c->sh[i].set != k || c->sh[i].m < m) {
+			if (c->sh[i].set != k || c->sh[i].m < m ||
+			    !near_boxes(&c->sh[i], bx)) {
 				continue;
 			}
-			if (!any) {
+			if (!any && bx && bx->known && bx->n) {
+				// The box of what the run draws, a little grown:
+				// the clip needs no more.
+				const double *a = bx->all;
+
+				printf("newpath %.4f %.4f moveto %.4f %.4f lineto "
+				       "%.4f %.4f lineto %.4f %.4f lineto "
+				       "closepath\n",
+				       a[0] - BOX_GROW, a[1] - BOX_GROW,
+				       a[2] + BOX_GROW, a[1] - BOX_GROW,
+				       a[2] + BOX_GROW, a[3] + BOX_GROW,
+				       a[0] - BOX_GROW, a[3] + BOX_GROW);
+			} else if (!any) {
 				printf("newpath Cbox\n");
-				any = 1;
 			}
+			any = 1;
 			put_shape(&c->sh[i], 0);
 		}
 		if (any) {
@@ -1096,49 +1399,305 @@ static void put_clip(const struct clip *c, size_t m)
 	}
 }
 
-// Clips to the shapes of c, all of them: their outlines each going
-// round counterclockwise, so the nonzero interior is their union.
-static void put_union(const struct clip *c)
+// Clips to the shapes of c: their outlines each going round
+// counterclockwise, so the nonzero interior is their union.  Returns
+// how many; with none, clips nothing.
+static size_t put_union(const struct clip *c)
 {
-	printf("newpath\n");
-	for (size_t i = 0; i < c->n; i++) {
-		put_shape(&c->sh[i], 1);
+	if (c->n) {
+		printf("newpath\n");
+		for (size_t i = 0; i < c->n; i++) {
+			put_shape(&c->sh[i], 1);
+		}
+		printf("clip newpath\n");
 	}
-	printf("clip newpath\n");
+	return c->n;
 }
 
-// A run of records, i up to j.
-struct run {
-	size_t i, j;
-};
+// Starts bx with nothing drawn.
+static void no_boxes(struct boxes *bx)
+{
+	bx->n = 0;
+	bx->known = 1;
+	bx->all[0] = bx->all[1] = NONE_YET;
+	bx->all[2] = bx->all[3] = -NONE_YET;
+}
 
-// Draws the run ru of dark records of ls, clipped off every clear
-// record after it, of the clip c.
+// Adds the box of what record r draws to bx.
+static void add_box(struct boxes *bx, const char *r)
+{
+	static struct pts ps;
+	const char *s = r + strcspn(r, " \n");
+	char *end = NULL;
+	double w = 0;
+	double b[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
+
+	if (starts(r, "text") || starts(r, "fault") || starts(r, "name") ||
+	    starts(r, "paper")) {
+		bx->known = 0;
+		return;
+	}
+	if (starts(r, "disk")) {
+		double v[3];
+
+		for (int k = 0; k < 3; k++) {
+			v[k] = strtod(s, &end);
+			s = end;
+		}
+		w = 2 * v[2];
+		ps.n = 0;
+		PUSH(ps.p, ps.n, ps.cap, ((struct pt){ v[0], v[1] }));
+	} else if (starts(r, "line")) {
+		w = strtod(s, &end);
+		(void)read_points(end, &ps);
+	} else if (starts(r, "poly")) {
+		(void)read_points(s, &ps);
+	} else {
+		return;
+	}
+	for (size_t i = 0; i < ps.n; i++) {
+		b[0] = fmin(b[0], ps.p[i].x - (w / 2));
+		b[1] = fmin(b[1], ps.p[i].y - (w / 2));
+		b[2] = fmax(b[2], ps.p[i].x + (w / 2));
+		b[3] = fmax(b[3], ps.p[i].y + (w / 2));
+	}
+	if (b[0] <= b[2]) {
+		if (bx->n == bx->cap) {
+			bx->cap = bx->cap ? 2 * bx->cap : 16;
+			bx->b = xrealloc((void *)bx->b,
+					 bx->cap * sizeof *bx->b);
+		}
+		memcpy(bx->b[bx->n++], b, sizeof b);
+		for (int k = 0; k < 2; k++) {
+			bx->all[k] = fmin(bx->all[k], b[k]);
+			bx->all[k + 2] = fmax(bx->all[k + 2], b[k + 2]);
+		}
+	}
+}
+
+// Whether the records of run ru of ls draw shapes only (disks, lines and
+// polys), each its own: then each may be drawn on its own (shaped).
+static int shapes_only(const struct lines *ls, struct run ru,
+		       const struct look *lk)
+{
+	static const char *const other[] = { "paper", "gray", "clear", "text",
+					     "fault", "name", "flag" };
+
+	for (size_t m = ru.i; m < ru.j && !lk->k; m++) {
+		for (size_t k = 0; k < sizeof other / sizeof *other; k++) {
+			if (starts(ls->line[m], other[k])) {
+				return 0;
+			}
+		}
+	}
+	return !lk->k;
+}
+
+// Whether point q of poly h is inside poly o, off its edges.
+static int deep_in(struct pt q, const struct shape *o)
+{
+	size_t n = 1;
+	struct pt a, b;
+
+	for (size_t i = 0; i < n; i++) {
+		(void)core(o, i, &n, &a, &b);
+		if (to_segment(q, a, b) <= 1e-9) {
+			return 0;
+		}
+	}
+	return in_poly(q, o);
+}
+
+// Whether the insides of polys h and o are apart, though their edges
+// may touch: no edge crosses, and no corner or middle of an edge of
+// either is inside the other.
+static int apart(const struct shape *h, const struct shape *o)
+{
+	size_t nh = 1;
+	size_t no = 1;
+	struct pt a, b, c, d;
+
+	if (h->kind != 'p' || o->kind != 'p') {
+		return 0;
+	}
+	for (size_t i = 0; i < nh; i++) {
+		(void)core(h, i, &nh, &a, &b);
+		for (size_t j = 0; j < no; j++) {
+			(void)core(o, j, &no, &c, &d);
+			if (crossing(a, b, c, d)) {
+				return 0;
+			}
+		}
+	}
+	for (int k = 0; k < 2; k++) {
+		const struct shape *x = k ? o : h;
+		const struct shape *y = k ? h : o;
+		size_t n = 1;
+
+		for (size_t i = 0; i < n; i++) {
+			struct pt mid;
+
+			(void)core(x, i, &n, &a, &b);
+			mid.x = (a.x + b.x) / 2;
+			mid.y = (a.y + b.y) / 2;
+			if (deep_in(a, y) || deep_in(mid, y)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// Draws record m of ls, a poly, less the clear shapes of c that it holds
+// whole (within) and that hold apart from each other (or, polys, touch
+// at most, apart; or one holds the other, which takes nothing then),
+// as one path, its holes going round against it; 0 if
+// some clear shape after j meets it otherwise, and so it is not drawn.
+static int holed(const struct lines *ls, size_t m, size_t j,
+		 const struct clip *c)
+{
+	struct clip d = { NULL, 0, 0, 0 };
+	const struct shape **in = NULL;
+	char *exact = NULL;
+	size_t n = 0;
+	size_t cap = 0;
+	size_t xcap = 0;
+	size_t nx = 0;
+	int ok = 1;
+
+	add_shapes(&d, ls->line[m], m);
+	for (size_t i = 0; ok && d.n && i < c->n; i++) {
+		const struct shape *h = &c->sh[i];
+
+		if (h->m < j || !shapes_meet(h, &d.sh[0])) {
+			continue;
+		}
+		ok = within(h, &d.sh[0]);
+		for (size_t k = 0; ok && k < n && h; k++) {
+			if (within(h, in[k])) {
+				h = NULL; // A hole in a hole takes nothing more.
+			}
+		}
+		if (!h) {
+			continue;
+		}
+		PUSH(exact, nx, xcap, 0);
+		for (size_t k = 0; ok && k < n; k++) {
+			// Holes that touch are drawn as they are, so that the
+			// paths drawn cannot overlap.
+			if (shapes_meet(h, in[k])) {
+				ok = apart(h, in[k]);
+				exact[k] = exact[n] = 1;
+			}
+		}
+		PUSH(in, n, cap, h);
+	}
+	if (ok && d.n) {
+		printf("newpath\n");
+		put_shape(&d.sh[0], 1);
+		for (size_t k = 0; k < n; k++) {
+			int was = curves;
+
+			curves = curves && !exact[k];
+			put_shape(in[k], -1);
+			curves = was;
+		}
+		printf("fill\n");
+	}
+	free(exact);
+	free((void *)in);
+	free_clip(&d);
+	return ok && d.n;
+}
+
+// Whether a clear shape of c from record j on may meet what record r
+// draws.
+static int cleared(const char *r, size_t j, const struct clip *c)
+{
+	struct boxes bx = { NULL, 0, 0, { 0, 0, 0, 0 }, 0 };
+	int any = 0;
+
+	no_boxes(&bx);
+	add_box(&bx, r);
+	for (size_t i = 0; !any && bx.n && i < c->n; i++) {
+		any = c->sh[i].m >= j && near_boxes(&c->sh[i], &bx);
+	}
+	free((void *)bx.b);
+	return any;
+}
+
+// Draws the run ru of dark records of ls, clipped off every
+// clear record after it, of the clip c: of each only the shapes that
+// may meet what the run draws.  A run of shapes only is drawn shape by
+// shape: as it is if no clear shape meets it, a poly with holes
+// (holed), else the rest clipped together (the order of its shapes,
+// of one paint, matters not).
 static void draw_run(const struct lines *ls, struct run ru,
 		     const struct clip *c, const struct look *lk,
 		     struct pen *pn)
 {
-	printf("gsave\n");
-	put_clip(c, ru.j);
+	struct boxes bx = { NULL, 0, 0, { 0, 0, 0, 0 }, 0 };
+	int shaped = shapes_only(ls, ru, lk);
+	size_t *rest = NULL;
+	size_t n = 0;
+	size_t cap = 0;
+
+	no_boxes(&bx);
 	for (size_t m = ru.i; m < ru.j; m++) {
-		record(ls->line[m], lk, pn);
+		add_box(&bx, ls->line[m]);
+	}
+	printf("gsave\n");
+	for (size_t m = ru.i; shaped && m < ru.j; m++) {
+		const char *r = ls->line[m];
+
+		if (!cleared(r, ru.j, c)) {
+			record(ls->line[m], lk, pn);
+		} else if (!starts(r, "poly") || !holed(ls, m, ru.j, c)) {
+			PUSH(rest, n, cap, m);
+		}
+	}
+	if (!shaped || n) {
+		no_boxes(&bx);
+		for (size_t k = 0; shaped && k < n; k++) {
+			add_box(&bx, ls->line[rest[k]]);
+		}
+		for (size_t m = ru.i; !shaped && m < ru.j; m++) {
+			add_box(&bx, ls->line[m]);
+		}
+		printf("gsave\n");
+		put_clip(c, ru.j, &bx);
+		for (size_t k = 0; shaped && k < n; k++) {
+			record(ls->line[rest[k]], lk, pn);
+		}
+		for (size_t m = ru.i; !shaped && m < ru.j; m++) {
+			record(ls->line[m], lk, pn);
+		}
+		printf("grestore\n");
 	}
 	printf("grestore\n");
+	free(rest);
+	free((void *)bx.b);
 }
 
-// Draws a file as lk has it: its page lk->k (from 1), or all of it for
-// k 0.  What it clears (vec(5)) erases what it drew before and nothing
-// of the other files: each run of its dark records is drawn clipped off
-// every clear record after it; drawn first on paper, painted white.
+// Draws a file as lk has it, in lk->in if given: its page lk->k (from
+// 1), or all of it for k 0.  What it clears (vec(5)) erases what it
+// drew before and nothing of the other files: each run of its dark
+// records is drawn clipped off every clear record after it (draw_run);
+// drawn first on paper, painted white.
 static void draw(const char *path, const struct look *lk)
 {
 	struct lines ls = read_lines(path, lk->k);
 	struct pen pn = { .nsp = 0, .block = 0, .on_paper = 0, .open = 0 };
+	size_t nl = ls.n;
 
 	printf("%.3f %.3f %.3f setrgbcolor\n", lk->rgb[0], lk->rgb[1],
 	       lk->rgb[2]);
 	if (lk->outline) {
 		printf("%.4f setlinewidth\n", OUTLINE_W);
+	}
+	printf("%s", lk->in ? "gsave\n" : "");
+	if (lk->in && !put_union(lk->in)) {
+		ls.nclear = ls.n = 0; // It draws nothing inside.
 	}
 	if (!ls.nclear || lk->outline || lk->paper) {
 		for (size_t i = 0; i < ls.n; i++) {
@@ -1161,9 +1720,10 @@ static void draw(const char *path, const struct look *lk)
 			j = next_of(&ls, i, "clear");
 			draw_run(&ls, (struct run){ i, j }, &c, lk, &pn);
 		}
-		free(c.sh);
+		free_clip(&c);
 	}
-	for (size_t i = 0; i < ls.n; i++) {
+	printf("%s", lk->in ? "grestore\n" : "");
+	for (size_t i = 0; i < nl; i++) {
 		free(ls.line[i]);
 	}
 	free((void *)ls.line);
@@ -1891,8 +2451,8 @@ static int copper(const char *layer)
 static void draw_set(const struct sheet_file *fs, size_t n, int paper)
 {
 	for (size_t i = 0; i < n; i++) {
-		struct look lk = { fs[i].rgb,	fs[i].outline, 0, 0,   0,
-				   paper && !i, NULL,	       1, NULL };
+		struct look lk = { fs[i].rgb,	fs[i].outline, 0, 0,	0,
+				   paper && !i, NULL,	       1, NULL, NULL };
 
 		draw(fs[i].path, &lk);
 	}
@@ -1907,7 +2467,8 @@ static void put_drawing(const struct board_page *bp,
 	double board[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
 	double(*at)[2] = NULL;
 	FILE *f = fopen(sf->path, "r");
-	struct look lk = { sf->rgb, sf->outline, 0, 0, 0, 1, NULL, 1, &bp->fit };
+	struct look lk = { sf->rgb, sf->outline, 0, 0,	      0,
+			   1,	    NULL,	 1, &bp->fit, NULL };
 
 	if (!f) {
 		fail(sf->path, "cannot read");
@@ -2183,32 +2744,13 @@ static void clip_board(const struct sheet_file *fs, size_t n)
 	printf("%snewpath\n", any ? "eoclip " : "");
 }
 
-// Clips to the dark records of the file at path (the openings of a
-// mask), the union of them.  A clear record (vec(5)) would take away
-// from it, which the clip does not.
-static void clip_to(const char *path)
-{
-	struct lines ls = read_lines(path, 0);
-	struct clip c;
-
-	if (ls.nclear) {
-		fail(path, "a clear record, on a realistic page");
-	}
-	c = clip_of(&ls, 1);
-	put_union(&c);
-	free(c.sh);
-	for (size_t i = 0; i < ls.n; i++) {
-		free(ls.line[i]);
-	}
-	free((void *)ls.line);
-}
-
 // Draws the file of side (1 top, -1 bottom) named by the suffix f
-// (mask.vec: topmask.vec), in color c.
-static void real_file(int side, const char *f, const double c[3])
+// (mask.vec: topmask.vec), in color c, in the shapes in (NULL: all).
+static void real_file(int side, const char *f, const double c[3],
+		      const struct clip *in)
 {
 	char path[PATH_LEN];
-	struct look lk = { c, 0, 0, 0, 0, 0, NULL, 1, NULL };
+	struct look lk = { c, 0, 0, 0, 0, 0, NULL, 1, NULL, in };
 
 	(void)snprintf(path, sizeof path, "%s%s", side > 0 ? "top" : "bottom",
 		       f);
@@ -2223,7 +2765,8 @@ static void real_file(int side, const char *f, const double c[3])
 // and silkscreen of the side from the files of the directory.  Painted
 // so, with one clip to the openings: the copper under the mask and the
 // silkscreen, the openings over them, the copper in the finish in
-// them, the holes white, as the paper.
+// them (each run of it in the openings it may meet), the holes white,
+// as the paper.
 static void real_side(const struct board_page *bp, int side)
 {
 	static const double body[3] = { PCB_REAL_BODY };
@@ -2231,7 +2774,10 @@ static void real_side(const struct board_page *bp, int side)
 	static const double finish[3] = { PCB_REAL_FINISH };
 	static const double silk[3] = { PCB_REAL_SILK };
 	const double a = PCB_REAL_MASK_ALPHA;
+	const char *opens = side > 0 ? "topmask.vec" : "bottommask.vec";
 	double board[3], cu[3];
+	struct lines ls;
+	struct clip in;
 
 	for (int i = 0; i < 3; i++) {
 		board[i] = (mask[i] * a) + (body[i] * (1 - a));
@@ -2258,13 +2804,22 @@ static void real_side(const struct board_page *bp, int side)
 	clip_board(bp->edge, bp->nedge);
 	printf("%.3f %.3f %.3f setrgbcolor newpath Cbox fill\n", board[0],
 	       board[1], board[2]);
-	real_file(side, ".vec", cu);
-	real_file(side, "silk.vec", silk);
-	real_file(side, "mask.vec", body);
-	printf("gsave\n");
-	clip_to(side > 0 ? "topmask.vec" : "bottommask.vec");
-	real_file(side, ".vec", finish);
-	printf("grestore\n");
+	real_file(side, ".vec", cu, NULL);
+	real_file(side, "silk.vec", silk, NULL);
+	real_file(side, "mask.vec", body, NULL);
+	// The openings, the dark records of the mask; a clear record would
+	// take away from them, which their union does not.
+	ls = read_lines(opens, 0);
+	if (ls.nclear) {
+		fail(opens, "a clear record, on a realistic page");
+	}
+	in = clip_of(&ls, 1);
+	real_file(side, ".vec", finish, &in);
+	free_clip(&in);
+	for (size_t i = 0; i < ls.n; i++) {
+		free(ls.line[i]);
+	}
+	free((void *)ls.line);
 	draw_set(bp->drill, bp->ndrill, 0);
 }
 
@@ -2495,7 +3050,7 @@ int main(int argc, char **argv)
 		double ph = NAN;
 		double scale;
 		struct look lk = { NULL, 0,    0, page ? pg : 0, 0,
-				   0,	 NULL, 1, NULL };
+				   0,	 NULL, 1, NULL,		 NULL };
 		struct region rg = { o.win, 0 };
 
 		if (page) {
