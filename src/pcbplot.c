@@ -27,6 +27,7 @@
 // A dimension line's most distance, of the board's depth across it.
 #define FAB_DIM_DEPTH (1.0 / 3)
 #define WEB_SLACK 1e-6 // What rule maskweb lets go of rounding, in mm.
+#define EDGE_SLACK 1e-6 // Ink this little past the outline is on it, mm.
 enum {
 	RECT_PTS = 5, // The points of the outline of a rectangle, closed.
 	END_PTS = 32, // The corners of the polygon round a round end.
@@ -862,9 +863,119 @@ static const struct pcb_label *label_of(const struct pcb *b, int line)
 	return NULL;
 }
 
+// Grows box c to hold the box (x0, y0, x1, y1) grown by r.
+static void grow_box(double c[4], double x0, double y0, double x1, double y1,
+		     double r)
+{
+	c[0] = fmin(c[0], fmin(x0, x1) - r);
+	c[1] = fmin(c[1], fmin(y0, y1) - r);
+	c[2] = fmax(c[2], fmax(x0, x1) + r);
+	c[3] = fmax(c[3], fmax(y0, y1) + r);
+}
+
+// Whether the silkscreen of a part overedge on one side, its lines but
+// its designator and its fills, of the strokes ss, is off the board;
+// the board's box, grown to hold it all, into c.
+static int overedge_off(const struct pcb *b, const struct pcb_strokes *ss,
+			int bottom, double c[4])
+{
+	int off = 0;
+
+	memcpy(c, b->board, 4 * sizeof *c);
+	for (size_t i = 0; i < ss->n; i++) {
+		const struct pcb_stroke *s = &ss->s[i];
+		const double e[4] = { s->x0, s->y0, s->x1, s->y1 };
+
+		if (s->bottom != bottom || s->ref || s->part >= b->npart ||
+		    !b->part[s->part].overedge) {
+			continue;
+		}
+		grow_box(c, e[0], e[1], e[2], e[3], s->w / 2);
+		off = off ||
+		      pcb_edge_dist(b, 0, e, s->w / 2, NULL) < -EDGE_SLACK;
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *pt = &b->part[q];
+
+		for (size_t i = 0; pt->placed && pt->overedge &&
+				   pt->bottom == bottom && i < pt->fp->nfill;
+		     i++) {
+			struct pg_set f = pcb_fill_set(pt, i);
+
+			for (size_t r = 0; r < f.n; r++) {
+				double *xy = pg_ring_xy(&f.r[r]);
+
+				for (size_t k = 0; k < f.r[r].n; k++) {
+					const double *v = &xy[2 * k];
+					const double e[4] = { v[0], v[1], v[0],
+							      v[1] };
+
+					grow_box(c, v[0], v[1], v[0], v[1], 0);
+					off = off ||
+					      pcb_edge_dist(b, 0, e, 0, NULL) <
+						      -EDGE_SLACK;
+				}
+				free(xy);
+			}
+			pg_free(&f);
+		}
+	}
+	return off;
+}
+
+// Clears the silkscreen of one side off the board, past its outline
+// and in its cutouts, where the silkscreen of a part overedge reaches
+// off it (overedge_off): ink there cannot print.
+static void clip_overedge(const struct plotter *pl,
+			  const struct pcb_strokes *ss, int bottom)
+{
+	const struct pcb *b = pl->b;
+	const double *o = b->board;
+	double c[4];
+	struct pg_set cut = { NULL, 0, 0 };
+
+	if (!overedge_off(b, ss, bottom, c)) {
+		return;
+	}
+	c[0] -= 1;
+	c[1] -= 1;
+	c[2] += 1;
+	c[3] += 1;
+	const double side[4][4] = { { c[0], c[1], o[0], c[3] },
+				    { o[2], c[1], c[2], c[3] },
+				    { o[0], c[1], o[2], o[1] },
+				    { o[0], o[3], o[2], c[3] } };
+
+	for (int k = 0; k < 4; k++) {
+		double xy[2 * RECT_PTS];
+
+		box_outline(side[k], xy);
+		pl->p->region(pl->ctx, xy, RECT_PTS);
+	}
+	for (size_t k = 0; k < b->ncut; k++) {
+		const double *u = b->cut[k];
+		double cr = b->cutr[k];
+		const double in[4] = { u[0] + cr, u[1] + cr, u[2] - cr,
+				       u[3] - cr };
+		if (cr > 0) {
+			pg_box(&cut, in, cr);
+		} else {
+			double xy[2 * RECT_PTS];
+
+			box_outline(u, xy);
+			pl->p->region(pl->ctx, xy, RECT_PTS);
+		}
+	}
+	for (size_t i = 0; i < cut.n; i++) {
+		ring(pl, &cut.r[i]);
+	}
+	pg_free(&cut);
+}
+
 // The silkscreen of one side, its lines and its fills, cut rule
 // silkgap clear of where the mask opens (round about a round pad) and
-// of the unplated holes.
+// of the unplated holes, and that of a part overedge at the outline
+// (clip_overedge).
 static void silk(const struct plotter *pl, int bottom)
 {
 	const struct pcb *b = pl->b;
@@ -910,6 +1021,7 @@ static void silk(const struct plotter *pl, int bottom)
 	}
 	silk_fills(pl, bottom);
 	p->dark(pl->ctx, 0);
+	clip_overedge(pl, &ss, bottom);
 	for (size_t q = 0; q < b->npart; q++) {
 		for (size_t k = 0; b->part[q].placed && k < b->part[q].fp->npad;
 		     k++) {

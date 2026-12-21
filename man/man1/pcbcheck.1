@@ -172,9 +172,11 @@ rule silktext; ink within rule silkgap of a mask opening or an
 unplated hole (round about a round pad); a designator or text
 overlapping other ink of its side; ink off the board, any of a line
 or of a stroke of a text past the outline or over a cutout (but of the
-silkscreen of a part overedge, a warning); a silk fill
+silkscreen of a part overedge, its designator not, which
+.IR pcbgerber (1)
+cuts at the outline); a silk fill
 .RI ( pcbfp (5))
-off the board (but of a part overedge, a warning), within rule silkgap of a mask
+off the board (but of a part overedge), within rule silkgap of a mask
 opening or an unplated hole, under a designator or text of its side,
 or narrower than rule silkwidth, longer than twice the rule's width,
 with about how wide and how long.
@@ -227,9 +229,17 @@ A footprint of a part placed that tells pin 1 apart by the shape of
 its pads with no silkscreen dot near pin 1
 .RI ( pcbfp (5)),
 once a footprint, at the line of its first part.
-Ink of the silkscreen or a silk fill of a part overedge off the board,
-past the outline or over a cutout, at the line of the part statement:
+A line or silk fill of the footprint of a part overedge that marks
+pin 1 or the part's way round, some of it off the board, past the
+outline or over a cutout, at the line of the part statement:
 FILE:LINE: warning: WORDS at X Y, a point of it off the board.
+It marks them if it is a dot of pin 1 of a footprint that tells pin 1
+by the shape of its pads
+.RI ( pcbfp (5)),
+or, of a polarized part placed by assembly, without it the
+silkscreen would mark no way round
+.RI ( pcb (5),
+Parts).
 .SS Options
 .TP
 .BI \-g " group"

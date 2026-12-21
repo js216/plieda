@@ -239,8 +239,12 @@ No part is mirrored on the top, nor unmirrored on the bottom.
 A hole is on every layer.
 solid joins the part's pads to the pours of their nets solid, not by
 thermal spokes (a screw hole, a hot tab); overedge lets the part, its
-pads and its silkscreen stand over the outline or a cutout (a
-connector overhanging the edge).
+pads and its silkscreen but its designator stand over the outline or
+a cutout (a connector overhanging the edge), its silkscreen there cut
+off
+.RI ( pcbgerber (1));
+a mark of pin 1 or of its way round there is a warning
+.RI ( pcbcheck (1)).
 spokewidth W (over 0) and spokes N (1 to 4) stand for rules
 spokewidth and spokes at the part's pads that pours and planes join by
 spokes: each such pad has spokes W wide (no wider than the pad), and

@@ -66,9 +66,10 @@
 //   silkscreen narrower than rule silkwidth, text lower than rule
 //   silktext, ink within rule silkgap of a mask opening or an unplated
 //   hole, a designator or a text overlapping other ink, ink off the
-//   board (past the outline or over a cutout; of the silk of a part
-//   overedge, a warning); a silk fill (pcbfp(5)) off the board (of a
-//   part overedge, a warning), within rule silkgap
+//   board (past the outline or over a cutout; of a part overedge, its
+//   silk but its designator cut at the outline, so not told); a silk
+//   fill (pcbfp(5)) off the board (of a part overedge, not told),
+//   within rule silkgap
 //   of a mask opening or an unplated hole, under a designator or a
 //   text, or narrower than rule silkwidth;
 //   a key of the fabrication notes the board needs and no fab
@@ -83,8 +84,9 @@
 // small part of two pins joined unevenly (even_joins), and a point of
 // the board far from a test point on a ground (ground_probes).
 // A warning, not a fault, tells a designator or a text statement with
-// a character the stroke font draws as ? (glyphs), the silkscreen of a
-// part overedge off the board (silk), and a footprint
+// a character the stroke font draws as ? (glyphs), a mark of pin 1 or
+// of the way round in the silkscreen of a part overedge off the board
+// (overedge_marks), and a footprint
 // with a hole of no lead, of a pin 1 its copper does not mark, or of a
 // pin 1 its pads' shape tells and no silkscreen dot marks (leads).
 // With -k each line of a fault begins with a word for its kind, of a
@@ -110,6 +112,7 @@
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define NECK_STEP 0.005 // The step along a neck that measures it.
 #define PIN1_DOT_NEAR 3.0 // A pin 1 dot this near a pad of pin 1, mm.
+#define NO_SILK ((size_t)-1) // No element of a footprint's silkscreen.
 enum { MSG_LEN = 2048, NAME_LEN = 600, UNTESTED_LEN = 1024 };
 
 // The check under way: the board, its copper (pcbcopper.h), and the
@@ -1353,15 +1356,10 @@ static const char *fill_name(const struct pcb_part *p, size_t i, char *buf)
 	return buf;
 }
 
-// Tells the fill s, fill i of part q, past the outline or in a cutout:
-// an edge of it off the board, or a cutout's middle inside it; of a
-// part overedge, as a warning.
-static void fill_edge(struct check *ck, size_t q, size_t i,
-		      const struct pg_set *s)
+// Whether the fill s is past the outline or in a cutout of b: an edge
+// of it off the board, or a cutout's middle inside it; where into at.
+static int fill_off(const struct pcb *b, const struct pg_set *s, double at[2])
 {
-	const struct pcb *b = &ck->b;
-	char nm[NAME_LEN];
-	double at[2] = { 0, 0 };
 	int off = 0;
 
 	for (size_t r = 0; !off && r < s->n; r++) {
@@ -1377,10 +1375,20 @@ static void fill_edge(struct check *ck, size_t q, size_t i,
 		at[1] = (b->cut[c][1] + b->cut[c][3]) / 2;
 		off = pg_piece_at(s, at[0], at[1]) >= 0;
 	}
-	if (off && b->part[q].overedge) {
-		warn_at(ck, b->part[q].line, at[0], at[1],
-			"%s is off the board", fill_name(&b->part[q], i, nm));
-	} else if (off) {
+	return off;
+}
+
+// Tells the fill s, fill i of part q, past the outline or in a cutout
+// (fill_off); of a part overedge, cut at the outline, only as a mark
+// (overedge_marks).
+static void fill_edge(struct check *ck, size_t q, size_t i,
+		      const struct pg_set *s)
+{
+	const struct pcb *b = &ck->b;
+	char nm[NAME_LEN];
+	double at[2] = { 0, 0 };
+
+	if (!b->part[q].overedge && fill_off(b, s, at)) {
 		fault(ck, "silk", b->part[q].line, at[0], at[1],
 		      "%s is off the board", fill_name(&b->part[q], i, nm));
 	}
@@ -1643,7 +1651,8 @@ static void silk(struct check *ck)
 		const struct pcb_stroke *s = &ss.s[i];
 		const double e[4] = { s->x0, s->y0, s->x1, s->y1 };
 		double at[2];
-		// The silk of a part overedge, not its designator.
+		// The silk of a part overedge, not its designator: cut at the
+		// outline, its marks told by overedge_marks.
 		int over = !s->ref && s->part < b->npart &&
 			   b->part[s->part].overedge;
 
@@ -1652,12 +1661,10 @@ static void silk(struct check *ck)
 			      "%s is %.3f mm wide, under rule silkwidth %.3f",
 			      ink_name(ck, s, n1), s->w, b->silkwidth);
 		}
-		int off = pcb_edge_dist(b, 0, e, s->w / 2, at) < -SLACK;
+		int off = !over &&
+			  pcb_edge_dist(b, 0, e, s->w / 2, at) < -SLACK;
 
-		if (off && over) {
-			warn_at(ck, s->line, at[0], at[1],
-				"%s is off the board", ink_name(ck, s, n1));
-		} else if (off) {
+		if (off) {
 			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s is off the board", ink_name(ck, s, n1));
 		}
@@ -3682,16 +3689,23 @@ static int npth_onto(const struct fp *f, size_t k, int t, double cx, double cy)
 }
 
 // Whether the silk line segment of width w from (ax, ay) to (bx, by),
-// turned by t quarter turns about (cx, cy), falls on one of f alike.
-static int seg_onto(const struct fp *f, double w, double ax, double ay,
-		    double bx, double by, int t, double cx, double cy)
+// turned by t quarter turns about (cx, cy), falls on one of f alike,
+// not of the silk element omit (silk_onto).
+static int seg_onto(const struct fp *f, double w, const double s0[4], int t,
+		    double cx, double cy, size_t omit)
 {
+	double ax = s0[0];
+	double ay = s0[1];
+	double bx = s0[2];
+	double by = s0[3];
+
 	quarter(cx, cy, t, &ax, &ay);
 	quarter(cx, cy, t, &bx, &by);
 	for (size_t i = 0; i < f->nsilk; i++) {
 		const struct fp_line *l = &f->silk[i];
 
-		for (size_t j = 0; fabs(l->w - w) < MARK_EPS && j + 1 < l->n;
+		for (size_t j = 0;
+		     i != omit && fabs(l->w - w) < MARK_EPS && j + 1 < l->n;
 		     j++) {
 			const double *s = &l->xy[2 * j];
 
@@ -3707,15 +3721,17 @@ static int seg_onto(const struct fp *f, double w, double ax, double ay,
 }
 
 // Whether the point (x, y), turned by t quarter turns about (cx, cy),
-// falls on a corner of a silk fill of f.
+// falls on a corner of a silk fill of f, not of the silk element omit
+// (silk_onto).
 static int corner_onto(const struct fp *f, double x, double y, int t, double cx,
-		       double cy)
+		       double cy, size_t omit)
 {
 	quarter(cx, cy, t, &x, &y);
 	for (size_t i = 0; i < f->nfill; i++) {
 		const struct fp_fill *l = &f->fill[i];
 
-		for (size_t j = 0; j < l->at[l->nring]; j++) {
+		for (size_t j = 0; f->nsilk + i != omit && j < l->at[l->nring];
+		     j++) {
 			if (same_pt(l->xy[2 * j], l->xy[(2 * j) + 1], x, y)) {
 				return 1;
 			}
@@ -3725,17 +3741,17 @@ static int corner_onto(const struct fp *f, double x, double y, int t, double cx,
 }
 
 // Whether the silkscreen of f, its lines and fills, turned by t quarter
-// turns about (cx, cy), falls on itself.
-static int silk_onto(const struct fp *f, int t, double cx, double cy)
+// turns about (cx, cy), falls on itself, but its element omit (line
+// omit, or fill omit less nsilk; NO_SILK for none), which is left out.
+static int silk_onto(const struct fp *f, int t, double cx, double cy,
+		     size_t omit)
 {
 	for (size_t i = 0; i < f->nsilk; i++) {
 		const struct fp_line *l = &f->silk[i];
 
-		for (size_t j = 0; j + 1 < l->n; j++) {
-			const double *s = &l->xy[2 * j];
-
-			if (!seg_onto(f, l->w, s[0], s[1], s[2], s[3], t, cx,
-				      cy)) {
+		for (size_t j = 0; i != omit && j + 1 < l->n; j++) {
+			if (!seg_onto(f, l->w, &l->xy[2 * j], t, cx, cy,
+				      omit)) {
 				return 0;
 			}
 		}
@@ -3743,9 +3759,10 @@ static int silk_onto(const struct fp *f, int t, double cx, double cy)
 	for (size_t i = 0; i < f->nfill; i++) {
 		const struct fp_fill *l = &f->fill[i];
 
-		for (size_t j = 0; j < l->at[l->nring]; j++) {
+		for (size_t j = 0; f->nsilk + i != omit && j < l->at[l->nring];
+		     j++) {
 			if (!corner_onto(f, l->xy[2 * j], l->xy[(2 * j) + 1], t,
-					 cx, cy)) {
+					 cx, cy, omit)) {
 				return 0;
 			}
 		}
@@ -3780,8 +3797,9 @@ static int polarized(const struct pcb_part *p)
 // The quarter turns, 1 to 3, about (cx, cy) that bring the pads and
 // unplated holes of part p's footprint onto themselves, a pad onto one
 // of a pin that may not trade with its own, and the silkscreen onto
-// itself: the first, or 0 for none.
-static int unmarked_turn(const struct pcb_part *p, double cx, double cy)
+// itself, but its element omit (silk_onto): the first, or 0 for none.
+static int unmarked_turn(const struct pcb_part *p, double cx, double cy,
+			 size_t omit)
 {
 	const struct fp *f = p->fp;
 
@@ -3801,7 +3819,7 @@ static int unmarked_turn(const struct pcb_part *p, double cx, double cy)
 		for (size_t k = 0; onto && k < f->nnpth; k++) {
 			onto = npth_onto(f, k, t, cx, cy);
 		}
-		if (onto && moved && silk_onto(f, t, cx, cy)) {
+		if (onto && moved && silk_onto(f, t, cx, cy, omit)) {
 			return t;
 		}
 	}
@@ -3835,13 +3853,98 @@ static void polarity(struct check *ck)
 			      "%s (%s) is polarized, but its footprint %s has "
 			      "no silkscreen to mark it",
 			      p->name, pcb_ref(p), f->name);
-		} else if ((t = unmarked_turn(p, cx, cy)) != 0) {
+		} else if ((t = unmarked_turn(p, cx, cy, NO_SILK)) != 0) {
 			fault(ck, "polarity", p->line, p->x, p->y,
 			      "%s (%s) is polarized, but the silkscreen of its "
 			      "footprint %s marks no way round: turned %d "
 			      "degrees, its pads and silkscreen fall on "
 			      "themselves",
 			      p->name, pcb_ref(p), f->name, 90 * t);
+		}
+	}
+}
+
+// Whether element e of the silkscreen of part p's footprint (line e,
+// or fill e less nsilk) marks pin 1 or the part's way round: a dot of
+// pin 1 of a footprint that tells pin 1 by its pads' shape
+// (pin1_dot_at), or, of a part polarity checks, an element without
+// which its silkscreen would mark no way round.
+static int silk_mark(const struct pcb_part *p, size_t e)
+{
+	const struct fp *f = p->fp;
+	double cx = 0;
+	double cy = 0;
+
+	if (e < f->nsilk && pin1_by_shape(f) && pin1_dot_at(f, &f->silk[e])) {
+		return 1;
+	}
+	if (f->nocpl || !polarized(p)) {
+		return 0;
+	}
+	for (size_t k = 0; k < f->npad; k++) {
+		cx += f->pad[k].x / (double)f->npad;
+		cy += f->pad[k].y / (double)f->npad;
+	}
+	return !unmarked_turn(p, cx, cy, NO_SILK) &&
+	       unmarked_turn(p, cx, cy, e) != 0;
+}
+
+// Warns of each line and fill of the silkscreen of a part overedge
+// that is off the board and marks pin 1 or the part's way round
+// (silk_mark): the rest of such a part's silkscreen off the board is
+// cut at the outline (pcbgerber(1)), but a mark must not go.
+static void overedge_marks(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char nm[NAME_LEN];
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+		const struct fp *f = p->fp;
+
+		for (size_t i = 0; p->placed && p->overedge && i < f->nsilk;
+		     i++) {
+			const struct fp_line *l = &f->silk[i];
+			double at[2] = { 0, 0 };
+			int off = 0;
+
+			for (size_t j = 0; !off && j + 1 < l->n; j++) {
+				struct pcb_pt a = pcb_part_pt(
+					p, l->xy[2 * j], l->xy[(2 * j) + 1]);
+				struct pcb_pt c =
+					pcb_part_pt(p, l->xy[(2 * j) + 2],
+						    l->xy[(2 * j) + 3]);
+				const double e[4] = { a.x, a.y, c.x, c.y };
+
+				off = pcb_edge_dist(b, 0, e, l->w / 2, at) <
+				      -SLACK;
+			}
+			if (off && silk_mark(p, i)) {
+				(void)snprintf(nm, sizeof nm,
+					       "the silkscreen of %s (%s), "
+					       "a mark of pin 1 or of its way "
+					       "round,",
+					       p->name, pcb_ref(p));
+				warn_at(ck, p->line, at[0], at[1],
+					"%s is off the board", nm);
+			}
+		}
+		for (size_t i = 0; p->placed && p->overedge && i < f->nfill;
+		     i++) {
+			struct pg_set s = pcb_fill_set(p, i);
+			double at[2] = { 0, 0 };
+
+			if (fill_off(b, &s, at) && silk_mark(p, f->nsilk + i)) {
+				(void)snprintf(nm, sizeof nm,
+					       "the silk fill of %s (%s), "
+					       "%s:%d, a mark of pin 1 or of "
+					       "its way round,",
+					       p->name, pcb_ref(p), f->path,
+					       f->fill[i].line);
+				warn_at(ck, p->line, at[0], at[1],
+					"%s is off the board", nm);
+			}
+			pg_free(&s);
 		}
 	}
 }
@@ -4015,6 +4118,7 @@ int main(int argc, char **argv)
 	hot_pads(&ck);
 	polarity(&ck);
 	silk(&ck);
+	overedge_marks(&ck);
 	untested(&ck);
 	fab_notes(&ck);
 	leads(&ck);
