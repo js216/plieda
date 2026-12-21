@@ -1282,8 +1282,27 @@ static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
 	pcb_blocks_free(&b);
 }
 
+// The box Space fits: of all the layers, the fabrication drawing only
+// while it is shown.
+static void layers_box(const struct pcbv *pv, double box[4])
+{
+	box[0] = box[1] = NONE_YET;
+	box[2] = box[3] = -NONE_YET;
+	for (size_t i = 0; i < pv->nls; i++) {
+		if (pv->ls[i].key == 'f' && !pv->ls[i].shown) {
+			continue;
+		}
+		for (int j = 0; j < 4; j++) {
+			box[j] = j < 2 ? fmin(box[j], pv->ls[i].f.box[j]) :
+					 fmax(box[j], pv->ls[i].f.box[j]);
+		}
+	}
+}
+
 // The sheet as the view wants it, made anew if it wants it otherwise
-// (the side seen), and the blocks of the fabrication drawing on it.
+// (the side seen), and the blocks of the fabrication drawing on it;
+// the box Space fits made of the drawing so laid, and fitted anew
+// (another frame asked) while the view is the first fit.
 static void sheet_make(struct pcbv *pv)
 {
 	struct pcb_fit f;
@@ -1303,6 +1322,7 @@ static void sheet_make(struct pcbv *pv)
 	size_t len = 0;
 	FILE *out = NULL;
 	FILE *in = NULL;
+	double box[4];
 
 	if (!sheet_fit(pv, &f)) {
 		vg_free(&pv->vg, &pv->sheet_f);
@@ -1353,6 +1373,13 @@ static void sheet_make(struct pcbv *pv)
 	vg_load_stream(&pv->vg, &pv->sheet_f, in, -1);
 	(void)fclose(in);
 	free(buf);
+	layers_box(pv, box);
+	if (pv->vg.fresh) {
+		vg_fit(&pv->vg, box);
+		pv->vg.redraw = 1;
+	} else {
+		vg_box(&pv->vg, box);
+	}
 }
 
 // Draws the sheet in ink at depth (the layers' view: behind them all).
@@ -2925,23 +2952,6 @@ static int pick(const struct vg *vg, double x, double y, double tol)
 	}
 	free(seen);
 	return best;
-}
-
-// The box Space fits: of all the layers, the fabrication drawing only
-// while it is shown.
-static void layers_box(const struct pcbv *pv, double box[4])
-{
-	box[0] = box[1] = NONE_YET;
-	box[2] = box[3] = -NONE_YET;
-	for (size_t i = 0; i < pv->nls; i++) {
-		if (pv->ls[i].key == 'f' && !pv->ls[i].shown) {
-			continue;
-		}
-		for (int j = 0; j < 4; j++) {
-			box[j] = j < 2 ? fmin(box[j], pv->ls[i].f.box[j]) :
-					 fmax(box[j], pv->ls[i].f.box[j]);
-		}
-	}
 }
 
 // Shows or hides the layers of a key, or all (a) or none (A), or draws
