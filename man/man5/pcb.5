@@ -192,17 +192,19 @@ on, where no courtyard of a part that is not flat (a test point, or
 of contact pads alone) covers its pad or comes within rule probe of
 it.
 .PP
+The copper joining a pad is the widths of the tracks of its net that
+leave it (touch it, an end out of it) and of the spokes of the pours
+and planes of its net and layer that join it, summed; a pour or plane
+joining it solid is more than any.
 A small part of two pins (each pad 1 mm2 or less, no hole) with one
 pad on a net that has a plane and the other on a net that has none is
-joined at the first by no track wider than the widest at the other;
-where that is narrower than the first pad's net, by necks (Widths)
-whose ends out of the pad lie more than half the net's width out of it,
-so that a track of the net's width goes on from there and touches no
-such pad.
-Of any other small part of two pins (no net tie), the widest copper
-joining each pad, its pad reached, is as wide as the other's: a track,
-or a spoke of a pour or plane of its layer as a track as wide; a pour
-or plane joining it solid is wider than any track.
+joined at the first by no more copper than at the other; where the
+widest track at the other is narrower than the first pad's net, by
+necks (Widths) whose ends out of the pad lie more than half the net's
+width out of it, so that a track of the net's width goes on from there
+and touches no such pad.
+Of any small part of two pins (no net tie), the copper joining each
+pad is as much as the other's.
 Every point of the board within its outline, out of its cutouts, on
 a grid of 1 mm from the outline's lower left corner, lies within rule
 gndprobe of the middle of a pad of a test point on a ground; on a

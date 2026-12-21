@@ -2595,69 +2595,43 @@ static void ground_probes(const struct check *ck)
 	}
 }
 
-// The widest track of its net joining pad item i, 0 for none.
-static double widest_join(const struct check *ck, size_t i)
+// The copper joining a pad: the widths of its tracks and spokes summed
+// (w; HUGE_VAL where a pour or plane joins it solid), how many tracks
+// and spokes.
+struct join {
+	double w;
+	int tracks, spokes;
+};
+
+// The tracks of its net that leave pad item i (touch it, an end out of
+// it) into j.
+static void track_joins(const struct check *ck, size_t i, struct join *j)
 {
 	const struct pcb_item *x = &ck->cu.it[i];
-	double w = 0;
 
 	for (size_t k = 0; k < ck->cu.nit; k++) {
 		const struct pcb_item *t = &ck->cu.it[k];
 		double at[2];
 
 		if (t->kind == PCB_SEG && t->net == x->net &&
-		    pcb_same_layer(t, x) && pcb_gap(t, x, at) <= PCB_TOUCH) {
-			w = fmax(w, 2 * t->r);
-		}
-	}
-	return w;
-}
-
-// Tells a small part of two pins heated unevenly: one pad on a net with
-// a plane, the other on a net with none, the one joined by a track wider
-// than any joining the other, so the plane draws its heat.
-static void heat(struct check *ck)
-{
-	const struct pcb *b = &ck->b;
-
-	for (size_t q = 0; q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
-
-		for (size_t k = 0; p->placed && k < 2; k++) {
-			size_t a = ck->cu.padbase[q] + k;
-			size_t c = ck->cu.padbase[q] + 1 - k;
-			double wa = 0;
-			double wc = 0;
-			char n1[NAME_LEN];
-			char n2[NAME_LEN];
-
-			if (!pcb_heat_pad(b, q, k)) {
-				continue;
-			}
-			wa = widest_join(ck, a);
-			wc = widest_join(ck, c);
-			if (wc > 0 && wa > wc + SLACK) {
-				fault(ck, "heat", p->line, ck->cu.it[a].ax,
-				      ck->cu.it[a].ay,
-				      "heated unevenly: %s joins its net, which "
-				      "has a plane, by a track %.3f mm wide, %s "
-				      "by one %.3f mm wide at most",
-				      item_name(ck, a, n1), wa,
-				      item_name(ck, c, n2), wc);
-			}
+		    pcb_same_layer(t, x) && pcb_gap(t, x, at) <= PCB_TOUCH &&
+		    (pcb_disk_gap(x, t->ax, t->ay, 0) > PCB_TOUCH ||
+		     pcb_disk_gap(x, t->bx, t->by, 0) > PCB_TOUCH)) {
+			j->w += 2 * t->r;
+			j->tracks++;
 		}
 	}
 }
 
-// How wide the pours and planes joining pad k of placed part q, of its
-// net, on its layer, join it: a solid join wider than any track
-// (HUGE_VAL), a join by spokes as wide as a spoke, 0 for none.
-static double pour_join(const struct check *ck, size_t q, size_t k)
+// The pours and planes of its net on its layer that join pad k of
+// placed part q into j: each spoke that joins it as a track as wide, a
+// solid join as more than any track.
+static void pour_joins(const struct check *ck, size_t q, size_t k,
+		       struct join *j)
 {
 	const struct pcb *b = &ck->b;
 	const struct pcb_end e = { q, k };
 	int n = pcb_net_of(b, q, k);
-	double w = 0;
 	struct pcb_spot s;
 
 	pcb_spot(b, &b->part[q], k, &s);
@@ -2676,21 +2650,83 @@ static double pour_join(const struct check *ck, size_t q, size_t k)
 			got = on[c] && a->kept[c];
 		}
 		free(on);
-		if (got) {
-			w = fmax(w,
-				 pcb_spoked(b, &b->pour[i], q, k) ?
-					 fmin(b->spokewidth, fmin(s.w, s.h)) :
-					 HUGE_VAL);
+		if (got && pcb_spoked(b, &b->pour[i], q, k)) {
+			int m = pcb_spokes_joined(b, &b->pour[i], a, q, k);
+
+			j->w += m * fmin(b->spokewidth, fmin(s.w, s.h));
+			j->spokes += m;
+		} else if (got) {
+			j->w = HUGE_VAL;
 		}
 	}
-	return w;
+}
+
+// The copper joining pad k of placed part q (pcb(5), Decoupling).
+static struct join joins(const struct check *ck, size_t q, size_t k)
+{
+	struct join j = { 0, 0, 0 };
+
+	track_joins(ck, ck->cu.padbase[q] + k, &j);
+	pour_joins(ck, q, k, &j);
+	return j;
+}
+
+// Says join j into buf: how wide, of what.
+static const char *join_said(const struct join *j, char *buf)
+{
+	if (isinf(j->w)) {
+		(void)snprintf(buf, NAME_LEN, "a solid pour or plane");
+	} else {
+		(void)snprintf(buf, NAME_LEN,
+			       "%.3f mm (%d track%s, %d spoke%s)", j->w,
+			       j->tracks, j->tracks == 1 ? "" : "s", j->spokes,
+			       j->spokes == 1 ? "" : "s");
+	}
+	return buf;
+}
+
+// Tells a small part of two pins heated unevenly: one pad on a net with
+// a plane, the other on a net with none, the one joined by more copper
+// than the other (joins), so the plane draws its heat.
+static void heat(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < 2; k++) {
+			size_t a = ck->cu.padbase[q] + k;
+			size_t c = ck->cu.padbase[q] + 1 - k;
+			struct join ja;
+			struct join jc;
+			char n1[NAME_LEN];
+			char n2[NAME_LEN];
+			char s1[NAME_LEN];
+			char s2[NAME_LEN];
+
+			if (!pcb_heat_pad(b, q, k)) {
+				continue;
+			}
+			ja = joins(ck, q, k);
+			jc = joins(ck, q, 1 - k);
+			if (jc.w > 0 && ja.w > jc.w + SLACK) {
+				fault(ck, "heat", p->line, ck->cu.it[a].ax,
+				      ck->cu.it[a].ay,
+				      "heated unevenly: %s joins its net, which "
+				      "has a plane, by %s, %s by %s",
+				      item_name(ck, a, n1), join_said(&ja, s1),
+				      item_name(ck, c, n2), join_said(&jc, s2));
+			}
+		}
+	}
 }
 
 // Notes each small part of two pins (each pad PCB_SMALL_PAD mm2 or
-// less, no hole, no tie), but one the heat rule judges (pcb_heat_pad),
-// whose pads are joined by copper of unequal width: the widest track
-// reaching each, a spoke of a pour or plane on its layer as a track as
-// wide, a solid join wider than any track; a pad reached by none aside.
+// less, no hole, no tie) whose pads are joined by unequal copper
+// (joins), but one the heat rule faults (its pad on the plane's net
+// joined by more); a pad joined by none aside, and two joined solid
+// alike.
 static void even_joins(const struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -2698,7 +2734,7 @@ static void even_joins(const struct check *ck)
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 		const struct fp *f = p->fp;
-		double w[2];
+		struct join j[2];
 		char n[2][NAME_LEN];
 		char say[2][NAME_LEN];
 		int small = f && f->npad == 2 && !f->ntie;
@@ -2708,34 +2744,24 @@ static void even_joins(const struct check *ck)
 				f->pad[k].w * f->pad[k].h <=
 					PCB_SMALL_PAD + SLACK;
 		}
-		if (!p->placed || !small || pcb_heat_pad(b, q, 0) ||
-		    pcb_heat_pad(b, q, 1)) {
+		if (!p->placed || !small) {
 			continue;
 		}
-		for (size_t k = 0; k < 2; k++) {
-			double t = widest_join(ck, ck->cu.padbase[q] + k);
-			double r = pour_join(ck, q, k);
-
-			w[k] = fmax(t, r);
-			if (isinf(w[k])) {
-				(void)snprintf(say[k], NAME_LEN,
-					       "a solid pour or plane");
-			} else {
-				(void)snprintf(say[k], NAME_LEN,
-					       "%s %.3f mm wide",
-					       r >= t ? "a spoke" : "a track",
-					       w[k]);
-			}
-		}
-		if (w[0] > 0 && w[1] > 0 && fabs(w[0] - w[1]) > SLACK &&
-		    !(isinf(w[0]) && isinf(w[1]))) {
+		j[0] = joins(ck, q, 0);
+		j[1] = joins(ck, q, 1);
+		if (j[0].w > 0 && j[1].w > 0 &&
+		    !(pcb_heat_pad(b, q, 0) && j[0].w > j[1].w) &&
+		    !(pcb_heat_pad(b, q, 1) && j[1].w > j[0].w) &&
+		    !(isinf(j[0].w) && isinf(j[1].w)) &&
+		    fabs(j[0].w - j[1].w) > SLACK) {
 			size_t a = ck->cu.padbase[q];
 
 			note(ck, p->line, ck->cu.it[a].ax, ck->cu.it[a].ay,
-			     "the widest copper joining %s is %s, joining %s "
-			     "%s: a small part of two pins joined unevenly",
-			     item_name(ck, a, n[0]), say[0],
-			     item_name(ck, a + 1, n[1]), say[1]);
+			     "the copper joining %s is %s, joining %s %s: a "
+			     "small part of two pins joined unevenly",
+			     item_name(ck, a, n[0]), join_said(&j[0], say[0]),
+			     item_name(ck, a + 1, n[1]),
+			     join_said(&j[1], say[1]));
 		}
 	}
 }
@@ -2755,10 +2781,11 @@ static double pad_area(const struct fp_pad *a)
 static void sunk_pad(struct check *ck, size_t q, size_t x)
 {
 	const struct pcb_item *y = &ck->cu.it[x];
-	double w = pour_join(ck, q, y->pad);
+	struct join j = { 0, 0, 0 };
 	char nm[NAME_LEN];
 
-	if (isinf(w)) {
+	pour_joins(ck, q, y->pad, &j);
+	if (isinf(j.w)) {
 		return;
 	}
 	fault(ck, "hot", ck->b.part[q].line, (y->ax + y->bx) / 2,
@@ -2766,7 +2793,8 @@ static void sunk_pad(struct check *ck, size_t q, size_t x)
 	      "hot %s, of hotvias 0, is joined solid to no pour or plane of "
 	      "its net on its layer: %s (sch(5))",
 	      item_name(ck, x, nm),
-	      w > 0 ? "one joins it by thermal spokes" : "none joins it");
+	      j.spokes > 0 ? "one joins it by thermal spokes" :
+			     "none joins it");
 }
 
 // Tells each part of hotvias (sch(5)) whose footprint has no hot pad,
