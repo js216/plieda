@@ -12,12 +12,12 @@
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
 // seen from the top), Layer (Top or Bottom) and Rotation (of the body's
 // zero, in degrees counterclockwise, in (-180, 180]), as KiCad's
-// position file gives them.  The body is the footprint's assembly
-// record (pcbfp(5)), else its origin and zero, turned and moved with
-// the part as its pads are; on the bottom its rotation counts the other
-// way, so the rotation is the part's less the body's.  A part with no
-// place is a fault, told on stderr: then nothing is written and the
-// exit status is 1.
+// position file gives them.  The body, as the supplier's placement
+// takes the part, is the footprint's assembly record (pcbfp(5)), else
+// its origin and zero, turned and moved with the part as its pads are;
+// on the bottom its rotation counts the other way, so the rotation is
+// the part's less the body's.  A part with no place is a fault, told on
+// stderr: then nothing is written and the exit status is 1.
 
 #include "pcbsrc.h"
 #include "util.h"

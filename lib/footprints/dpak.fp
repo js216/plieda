@@ -20,7 +20,9 @@ pad 2 rect 5.11 -0.35 1.6 1.5
 pad 2 rect 7.18 -0.35 1.6 1.5
 pad 2 rect 9.25 -0.35 1.6 1.5
 court -1.75 -5.805 10.53 1.235
-assembly at 4.39 -2.285 rot 0
+# the supplier's placement stands the part with its leads right, pin 1
+# bottom right: a half turn from this zero
+assembly at 4.39 -2.285 rot 180
 # pin 1, the input, marked by a dot outside its lead end
 silk 0.5 -1.2 1.4 -1.2 1.4
 hot 2

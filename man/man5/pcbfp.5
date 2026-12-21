@@ -165,9 +165,11 @@ others (a heat sink, a shield can, a bracket) no courtyard, as KiCad's
 allow missing courtyard: it overlaps no courtyard, and the parts under
 it are kept apart by their own; its extent, the box of its pads, silk
 lines and silk fills, places its designator.
-The assembly record gives the body for pick and place: its centre
-(DX, DY) and its zero, turned R degrees counterclockwise from the
-footprint's; without one the body's centre is the origin and its zero
+The assembly record gives the body for pick and place as the
+supplier's placement takes the part: its centre (DX, DY) and its zero,
+turned R degrees counterclockwise from the footprint's, R being the
+rotation that placement gives the part standing at the footprint's
+zero on the top; without one the body's centre is the origin and its zero
 the footprint's (assembly at 0 0 rot 0).
 On the board the centre is the point (DX, DY) of the part, turned and
 mirrored as a pad is; the rotation is ROT + R on the top and ROT \- R on

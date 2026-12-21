@@ -10,6 +10,8 @@ pad 1 rect 0 0 1.3 2.0
 pad 3 rect 2.3 0 1.3 2.0
 pad 2 rect 1.15 -4.0 2.0 2.0
 court -1.6 -5.25 3.9 1.25
-assembly at 1.15 -2.0 rot 0
+# the supplier's placement stands the part as the datasheet's top view,
+# the wiper above, pin 1 bottom right: a half turn from this zero
+assembly at 1.15 -2.0 rot 180
 # pin 1 marked by a dot beside its pad
 silk 0.5 -1.3 0.6 -1.3 0.6
