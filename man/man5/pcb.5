@@ -118,6 +118,8 @@ holetol 0.08    how much smaller a plated hole may be than
 holepos 0.075   how far a hole may be off its place
 aspect 10       the most the board's thickness may be over
                 its smallest plated drill
+tentdrill 0.5   the widest drill of a via, where fab Vias
+                says the vias are tented
 .fi
 .RE
 .PP
@@ -426,6 +428,10 @@ capping and the like).
 Such a word says they are, but with not or no before it in its
 clause (up to a comma, semicolon or period), or un in front
 (unfilled), it says they are not; tented alone says neither.
+Vias says the vias are tented by a word of tent (tented, tenting), no
+not or no before it in its clause and no un in front; where it does,
+and says not that they are filled, plugged or capped, each via's
+drill, the board's or a footprint's, is at most rule tentdrill.
 Thickness's first number is the board's thickness in mm (rule aspect).
 Vias in a pad given paste, the board's or a footprint's, need Vias to
 say they are filled, plugged or capped.

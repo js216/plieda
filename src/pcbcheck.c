@@ -69,7 +69,8 @@
 //   a key of the fabrication notes the board needs and no fab
 //   statement gives (fab_notes); a hole narrower than its lead
 //   (leads); the board too thick for its smallest plated drill
-//   (aspect); an open via in a reflowed pad (open_vias).
+//   (aspect); an open via in a reflowed pad (open_vias); a tented
+//   via's drill wider than rule tentdrill (tented_vias).
 // Notes, not faults, tell a ring under rule ringnote or viaringnote, a
 // part's plated hole nearer a track of another net than rule holenote,
 // what a track's shape could do better, a
@@ -2884,12 +2885,20 @@ static int closing(const char *w)
 	return 0;
 }
 
-// What the board's fab Vias says of the vias' closing (pcb(5)): 2 that
-// they are filled, plugged or capped, a word of closing with no not or
-// no before it in its clause (up to a comma, semicolon or period); 1
-// that they are not, a word of closing only after a not or no, or with
-// un before it (unfilled); 0 nothing, no word of closing.
-static int vias_said(const struct pcb *b)
+// Whether word w (lower case) is of tenting: tent, then nothing or an
+// ending (tented).
+static int tenting(const char *w)
+{
+	return !strcmp(w, "tent") || !strcmp(w, "tents") ||
+	       !strcmp(w, "tented") || !strcmp(w, "tenting");
+}
+
+// What the board's fab Vias says the vias are (pcb(5)), by the words
+// that word tells: 2 that they are, a word of it with no not or no
+// before it in its clause (up to a comma, semicolon or period); 1 that
+// they are not, a word of it only after a not or no, or with un before
+// it (unfilled); 0 nothing, no word of it.
+static int vias_said(const struct pcb *b, int (*word)(const char *))
 {
 	const char *t = b->fab[FAB_VIAS];
 	int neg = 0; // A not or no before, in the clause.
@@ -2915,10 +2924,9 @@ static int vias_said(const struct pcb *b)
 		w[n] = 0;
 		if (!strcmp(w, "not") || !strcmp(w, "no")) {
 			neg = 1;
-		} else if (closing(w) && !neg) {
+		} else if (word(w) && !neg) {
 			return 2;
-		} else if (closing(w) ||
-			   (!strncmp(w, "un", 2) && closing(w + 2))) {
+		} else if (word(w) || (!strncmp(w, "un", 2) && word(w + 2))) {
 			said = 1;
 		}
 	}
@@ -3143,7 +3151,7 @@ static void open_vias(struct check *ck)
 	char n1[NAME_LEN + 8];
 	char n2[NAME_LEN];
 
-	if (vias_said(b) == 2) {
+	if (vias_said(b, closing) == 2) {
 		return;
 	}
 	for (size_t i = 0; i < ck->cu.nit; i++) {
@@ -3188,6 +3196,35 @@ static void open_vias(struct check *ck)
 	}
 }
 
+// Tells each via, a board's or a part's own (pcb_pad_via), whose drill
+// is wider than rule tentdrill, if the board's fab Vias says the vias
+// are tented and not that they are filled, plugged or capped: the
+// mask cannot span the hole.
+static void tented_vias(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	char nm[NAME_LEN];
+
+	if (vias_said(b, tenting) != 2 || vias_said(b, closing) == 2) {
+		return;
+	}
+	for (size_t i = 0; i < ck->cu.nit; i++) {
+		const struct pcb_item *y = &ck->cu.it[i];
+
+		if ((y->kind == PCB_VIA ||
+		     (y->kind == PCB_PAD && y->drill > 0 &&
+		      pcb_pad_via(&b->part[y->part], y->pad))) &&
+		    y->drill > b->tentdrill + SLACK) {
+			fault(ck, "tent", y->line, (y->ax + y->bx) / 2,
+			      (y->ay + y->by) / 2,
+			      "%s has a drill of %.3f, wider than rule "
+			      "tentdrill %.3f, but fab Vias says the vias are "
+			      "tented",
+			      item_name(ck, i, nm), y->drill, b->tentdrill);
+		}
+	}
+}
+
 // Faults each key of the fabrication notes only the designer knows
 // that no fab statement says (pcb(5)), Stackup above two layers and
 // Vias on a board of vias, and a Vias that says nothing of whether
@@ -3210,7 +3247,7 @@ static void fab_notes(struct check *ck)
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "no fab %s for the fabrication notes (pcb(5))",
 			      pcb_fab_key[need[i]]);
-		} else if (need[i] == FAB_VIAS && !vias_said(b)) {
+		} else if (need[i] == FAB_VIAS && !vias_said(b, closing)) {
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "fab Vias says not whether the vias are filled, "
 			      "plugged or capped (pcb(5))");
@@ -3714,6 +3751,7 @@ int main(int argc, char **argv)
 	leads(&ck);
 	aspect(&ck);
 	open_vias(&ck);
+	tented_vias(&ck);
 	if (lens) {
 		lengths(&ck);
 	}

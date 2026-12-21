@@ -118,6 +118,11 @@ surface pad of a pin given paste
 .RI ( pcbfp (5)),
 unless the board's fab Vias says the vias are filled, plugged or
 capped: open, it wicks the solder from the joint.
+A via, of the board or of a footprint, whose drill is wider than rule
+tentdrill, where the board's fab Vias says the vias are tented and
+not that they are filled, plugged or capped
+.RI ( pcb (5),
+Fabrication notes).
 A hole that takes a lead (a part's plated hole, not a via of its
 footprint, a screw's hole of keep K, a test point's, nor a hole of a
 footprint of bom no) whose drill less rule holetol is narrower than
@@ -291,6 +296,9 @@ the board too thick for its smallest plated drill
 .TP
 .B openvia
 an open via in a reflowed pad
+.TP
+.B tent
+a tented via's drill too wide
 .TP
 .B lead
 a hole too narrow for its lead

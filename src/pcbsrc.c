@@ -1468,6 +1468,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"conngap",     "hotpitch",     "gndprobe",   "viadrillgap",
 		"viaholegap",  "unplatedring", "ringnote",   "holenote",
 		"viaringnote", "holetol",      "holepos",    "aspect",
+		"tentdrill",
 	};
 	double *const at[] = {
 		&b->clearance,	 &b->track,	 &b->trackmin,
@@ -1482,6 +1483,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->viadrillgap, &b->viaholegap, &b->unplatedring,
 		&b->ringnote,	 &b->holenote,	 &b->viaringnote,
 		&b->holetol,	 &b->holepos,	 &b->aspect,
+		&b->tentdrill,
 	};
 	double v[2];
 
@@ -2280,6 +2282,7 @@ static void defaults(struct pcb *b)
 	b->conngap = 1;
 	b->hotpitch = 1.2;
 	b->gndprobe = 50;
+	b->tentdrill = 0.5;
 }
 
 // The defaults of the rules that go by the number of copper layers,

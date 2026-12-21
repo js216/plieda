@@ -262,6 +262,16 @@ Start the review only when the board's `make check` passes.
      the right way, including after any mirroring when a board mates face to
      face.
 
+815. Check that, where the vias are tented, every via's drill is no wider
+     than the fabricator's limit in the board's stored capabilities.
+     [auto: pcbcheck tent]
+
+816. Check every tented via under metal that is not of the via's net: a
+     heat sink, screw head, washer, standoff, shield, metal case, or a
+     part's metal body or tab. Solder mask over a via is not insulation:
+     move the via, give it clearance, or call out an insulator between
+     them.
+
 ### 9. Verification and documentation
 
 901. Run ERC and DRC and check that all warnings are resolved (floating pins,

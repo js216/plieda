@@ -291,6 +291,7 @@ struct pcb {
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe;
 	double fidedge, conngap, hotpitch;
+	double tentdrill; // The widest drill of a via the mask may tent.
 	double gndprobe; // The farthest a point is from a ground test point.
 	int fiducials; // The fewest fiducials the board may have.
 	struct pcb_decap *decaps; // The decap statements.
