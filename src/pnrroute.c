@@ -3795,8 +3795,7 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		c[1] = x.box[1] - reach;
 		c[2] = x.box[2] + reach;
 		c[3] = x.box[3] + reach;
-		if (!pt->overedge &&
-		    pcb_edge_near(b, x.rect ? 1 + x.diag : 0,
+		if (pcb_edge_near(b, x.rect ? 1 + x.diag : 0,
 				  (const double[4]){ x.ax, x.ay, x.bx, x.by },
 				  x.r, b->edge)) {
 			ok = 0;

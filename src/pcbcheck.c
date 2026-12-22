@@ -23,7 +23,7 @@
 //   rule viaholegap); copper of any net within rule viaholegap of an
 //   unplated hole, but a land of its part's on it, whose ring under
 //   rule unplatedring is a fault; copper within rule edge of
-//   the outline or a cutout, or past it (but pads of a part overedge);
+//   the outline or a cutout, or past it (pads of a part overedge too);
 //   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
 //   (pads of one pin are one only where the footprint's joined record
@@ -731,9 +731,7 @@ static void holes_and_edge(struct check *ck)
 							    x->by },
 					 x->r, at);
 
-		if (x->kind == PCB_PAD && b->part[x->part].overedge) {
-			// Its part stands over the edge.
-		} else if (d < -SLACK) {
+		if (d < -SLACK) {
 			fault(ck, "edge", x->line, at[0], at[1],
 			      "%s runs past the edge", item_name(ck, i, nm));
 		} else if (d < b->edge - SLACK) {
