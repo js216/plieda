@@ -7,4 +7,4 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 shape pnr lays tracks pcbcheck notes: a jog where a way round fits (seed 77), a right angle where a cut at 45 degrees fits (seed 16)
-redundant pnr lays copper its net is joined without, a track on another of its net (seed 76)
+redundant pnr lays copper its net is joined without: tracks that hook back over themselves and lie on each other (seed.sh -x 0,2 21)
