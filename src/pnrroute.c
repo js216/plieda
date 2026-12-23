@@ -1631,9 +1631,9 @@ static void goals(struct lat *a)
 						    (size_t)ii;
 						if (!blocked(a, m,
 							     k - (m * LC))) {
-							// Not past other copper
-							// of the piece the way
-							// leaves, its run in
+							// Not past the source pad
+							// or other copper of
+							// its piece, its run in
 							// over it.
 							if (a->own[k] &
 							    (OWN_TRACK |
@@ -3835,12 +3835,56 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	return ok;
 }
 
+// Whether straight run g of track t, middle to middle of pads i and j,
+// joins them as the search cannot: a bridge (pcb_bridge), or leaving
+// each pad as it may (pcb_exit) across a gap too short for a stub out
+// of the one and the least run into the other, a width each and the
+// lattice's rounding, touching no other copper of its net.
+static int straight_ok(struct pnr *p, struct query *qy,
+		       const struct pcb_item *g, const struct pcb_track *t,
+		       size_t i, size_t j)
+{
+	const struct pcb_spot s[2] = { pcb_spot_of(&p->cu, i),
+				       pcb_spot_of(&p->cu, j) };
+	int alx = fabs(t->xy[3] - t->xy[1]) < PCB_SQUARE;
+	double gap = fabs(alx ? t->xy[2] - t->xy[0] : t->xy[3] - t->xy[1]) -
+		     ((alx ? s[0].w + s[1].w : s[0].h + s[1].h) / 2);
+	size_t pad = 0;
+	size_t cross = 0;
+	double at[2];
+	double d[2];
+	size_t n = 0;
+
+	if (pcb_bridge(&p->cu, t)) {
+		return 1;
+	}
+	if (s[0].diag || s[1].diag || gap < PCB_SQUARE ||
+	    gap >= (2 * t->w) + (PITCH * UM) ||
+	    pcb_exit(&p->cu, t, 0, &pad, &cross, at, d) != PCB_EXIT_OK ||
+	    pad != i ||
+	    pcb_exit(&p->cu, t, 1, &pad, &cross, at, d) != PCB_EXIT_OK ||
+	    pad != j) {
+		return 0;
+	}
+	n = query(p, qy, g->box);
+	for (size_t k = 0; k < n; k++) {
+		size_t o = qy->got[k];
+
+		if (o != i && o != j && p->it[o].net == g->net &&
+		    pcb_same_layer(&p->it[o], g) &&
+		    pcb_gap(&p->it[o], g, at) <= PCB_TOUCH) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Joins a pad of piece ra to one of the target (piece rc, or with to
 // not SIZE_MAX that pad) facing it along x or y by one straight run,
-// middle to middle, where pcbcopper takes that run for a bridge
-// (pcb_bridge) and it fits: the shortest of them; whether it did.
-static int bridge_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
-		       size_t rc, int nohints)
+// middle to middle, where it joins them as the search cannot
+// (straight_ok) and it fits: the shortest of them; whether it did.
+static int straight_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
+			 size_t rc, int nohints)
 {
 	struct query qy = { NULL, 0, NULL, 0, 0 };
 	struct way best = { NULL, NULL, NULL, 0, 0 };
@@ -3894,7 +3938,9 @@ static int bridge_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
 			t.w = c->width;
 			t.xy = xy;
 			t.n = 2;
-			if (len >= most || !pcb_bridge(&p->cu, &t)) {
+			if (len >= most ||
+			    (fabs(xy[2] - xy[0]) >= PCB_SQUARE &&
+			     fabs(xy[3] - xy[1]) >= PCB_SQUARE)) {
 				continue;
 			}
 			memset(&g, 0, sizeof g);
@@ -3908,7 +3954,8 @@ static int bridge_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
 			g.r = c->width / 2;
 			g.track = SIZE_MAX;
 			pcb_item_box(&g);
-			if (!fits(p, &qy, &g, SLACK, nohints, at)) {
+			if (!straight_ok(p, &qy, &g, &t, i, j) ||
+			    !fits(p, &qy, &g, SLACK, nohints, at)) {
 				continue;
 			}
 			way_free(&best);
@@ -3948,7 +3995,7 @@ static int route_conn(struct pnr *p, const struct pnr_conn *c, int nohints)
 		p->up[rc] = ra;
 		return 1;
 	}
-	if (bridge_join(p, c, ra, rc, nohints)) {
+	if (straight_join(p, c, ra, rc, nohints)) {
 		p->up[rc] = ra;
 		return 1;
 	}
