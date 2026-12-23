@@ -9,7 +9,8 @@
 // dir/t.pcb, a board for it with no part placed: its outline, layers,
 // rules, fab notes and perhaps pours and planes, to be placed and
 // routed by pnr a group at a time.  The design is a function of the
-// seed alone; -x leaves out the parts of the numbers given (from 0, in
+// seed alone, and a kind, footprint or value added to the lists below
+// changes only the parts that take it; -x leaves out the parts of the numbers given (from 0, in
 // the order made), all else the same, to shrink a failing design; -c
 // keeps rule conngap, which pnr does not keep in placing (test/known).
 
@@ -26,7 +27,8 @@
 #define MAXX 64
 
 // A kind of part: its symbol, pin table, footprints and values, each
-// choice a word of a list split by |.
+// choice a word of a list split by |; a kind is named by its symbol
+// and table, each name once.
 struct kind {
 	const char *sym;
 	const char *table;
@@ -114,6 +116,66 @@ static double uniform(double a, double b)
 	return a + (b - a) * (rnd() / 4294967296.0);
 }
 
+// The choices of a part are not drawn from rng, whose draws would then
+// shift with the lists, but are hashes of the seed, the part, a tag
+// and the name of what is chosen: a choice among names takes the name
+// of the highest hash (rendezvous hashing), so a name added takes a
+// part from the others only where its hash is the highest.
+static unsigned long long seed;
+
+static unsigned long long mix(unsigned long long h)
+{
+	h += 0x9E3779B97F4A7C15ull;
+	h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+	h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+	return h ^ (h >> 31);
+}
+
+// A hash of the seed, part i, tag j and name s (or NULL), in (0, 1).
+static double hash(int i, int j, const char *s, size_t len)
+{
+	unsigned long long h = mix(seed);
+	h = mix(h ^ (unsigned long long)i);
+	h = mix(h ^ (unsigned long long)j);
+	for (size_t k = 0; s && k < len; k++) {
+		h = mix(h ^ (unsigned char)s[k]);
+	}
+	return ((double)(h >> 11) + 0.5) / 9007199254740992.0;
+}
+
+// A whole number from 0 to n - 1 for part i and tag j.
+static int hbelow(int i, int j, int n)
+{
+	return (int)(hash(i, j, NULL, 0) * n);
+}
+
+// The word of the list s split by | that part i takes for tag j, into
+// buf.
+static void pick(const char *s, int i, int j, char *buf, size_t len)
+{
+	double best = -1;
+	const char *w = s;
+	for (const char *b = s; *b; b++) {
+		const char *e = strchr(b, '|');
+		size_t n = e ? (size_t)(e - b) : strlen(b);
+		double h = hash(i, j, b, n);
+		if (h > best) {
+			best = h;
+			w = b;
+		}
+		b += n;
+		if (!*b) {
+			break;
+		}
+	}
+	size_t k = 0;
+	while (w[k] && w[k] != '|' && k + 1 < len) {
+		buf[k] = w[k];
+		k++;
+	}
+	buf[k] = 0;
+}
+
 static void die(const char *fmt, ...)
 {
 	va_list ap;
@@ -123,31 +185,6 @@ static void die(const char *fmt, ...)
 	fputc('\n', stderr);
 	va_end(ap);
 	exit(2);
-}
-
-// The n-th word of the list s split by |, into buf.
-static int nwords(const char *s)
-{
-	int n = 1;
-	for (; *s; s++) {
-		n += *s == '|';
-	}
-	return n;
-}
-
-static void word(const char *s, int n, char *buf, size_t len)
-{
-	for (; n > 0; s++) {
-		if (*s == '|') {
-			n--;
-		}
-	}
-	size_t i = 0;
-	while (s[i] && s[i] != '|' && i + 1 < len) {
-		buf[i] = s[i];
-		i++;
-	}
-	buf[i] = 0;
 }
 
 static const char *lib = "lib";
@@ -324,7 +361,7 @@ int main(int argc, char **argv)
 	if (argc != 3) {
 		die("usage: gen [-c] [-L lib] [-x N,...] seed dir");
 	}
-	unsigned long long seed = strtoull(argv[1], NULL, 10);
+	seed = strtoull(argv[1], NULL, 10);
 	const char *dir = argv[2];
 	rng = seed * 0x9E3779B97F4A7C15ull + 0x2545F4914F6CDD1Dull;
 	for (c = 0; c < 8; c++) {
@@ -333,27 +370,31 @@ int main(int argc, char **argv)
 
 	// The size: mostly small, now and then up to 40 parts.
 	int n = below(4) ? 1 + below(10) : 10 + below(31);
-	int totalw = 0;
-	for (size_t i = 0; i < NKINDS; i++) {
-		totalw += kinds[i].weight;
-	}
+	// Each part's kind by its weight (weighted rendezvous hashing: the
+	// least -ln(hash) / weight), a kind named by its symbol and table.
 	int npins = 0;
 	for (int i = 0; i < n; i++) {
 		struct part *p = &parts[nparts++];
-		int r = below(totalw);
-		size_t k = 0;
-		while (r >= kinds[k].weight) {
-			r -= kinds[k++].weight;
+		double best = INFINITY;
+		for (size_t k = 0; k < NKINDS; k++) {
+			char name[64];
+			int len = snprintf(
+				name, sizeof name, "%s %s", kinds[k].sym,
+				kinds[k].table ? kinds[k].table : "");
+			double v = -log(hash(i, 0, name, (size_t)len)) /
+				   kinds[k].weight;
+			if (v < best) {
+				best = v;
+				p->k = &kinds[k];
+			}
 		}
-		p->k = &kinds[k];
 		readsym(p->k->sym, &p->s);
-		word(p->k->fps, below(nwords(p->k->fps)), p->fp, sizeof p->fp);
-		word(p->k->vals, below(nwords(p->k->vals)), p->val,
-		     sizeof p->val);
+		pick(p->k->fps, i, 1, p->fp, sizeof p->fp);
+		pick(p->k->vals, i, 2, p->val, sizeof p->val);
 		readfp(p->fp, &p->w, &p->h);
 		for (int u = 0; u < p->s.nunit; u++) {
-			p->rot[u] = 90 * below(4);
-			p->mirror[u] = below(5) == 0;
+			p->rot[u] = 90 * hbelow(i, 10 + u, 4);
+			p->mirror[u] = hbelow(i, 20 + u, 5) == 0;
 		}
 		npins += p->s.npin;
 	}
@@ -384,18 +425,19 @@ int main(int argc, char **argv)
 	}
 	for (int i = 0; i < nparts; i++) {
 		for (int j = 0; j < parts[i].s.npin; j++) {
-			int r = below(20), v;
+			int r = hbelow(i, 100 + 2 * j, 20), v;
+			int t = 101 + 2 * j;
 			if (r < 3) {
 				v = -1;
 			} else if (r < 5) {
-				v = hasgnd ? 0 : 2 + below(nglobal);
+				v = hasgnd ? 0 : 2 + hbelow(i, t, nglobal);
 			} else if (r < 6) {
-				v = hassup ? 1 : 2 + below(nglobal);
+				v = hassup ? 1 : 2 + hbelow(i, t, nglobal);
 			} else if (r < 8) {
-				v = 2 + below(nglobal);
+				v = 2 + hbelow(i, t, nglobal);
 			} else {
 				int g = parts[i].group;
-				v = gbase[g] + below(gnets[g]);
+				v = gbase[g] + hbelow(i, t, gnets[g]);
 			}
 			parts[i].net[j] = v;
 		}
