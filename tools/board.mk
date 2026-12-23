@@ -148,10 +148,13 @@ hooks:
 
 # The viewers' notes are kept with the board, not in out/: they are the
 # log of its review, committed with it.  The board, if there is one,
-# shows which parts it does not place yet.
+# shows which parts it does not place yet.  VIEWOPTS goes to both
+# viewers before the files (-name dwm@M:T; paths absolute).
+VIEWOPTS ?=
 view: out/$(NAME).vec
 	mkdir -p notes
-	$(P)/schview -n notes/$(NAME).sch.notes $(if $(BOARD),-p $(BOARD)) \
+	$(P)/schview $(VIEWOPTS) -n notes/$(NAME).sch.notes \
+	    $(if $(BOARD),-p $(BOARD)) \
 	    out/$(NAME).vec
 
 # The board's check: its findings other than notes shown, all of them
@@ -183,7 +186,8 @@ layers:
 pcbview: layers
 	mkdir -p notes
 	rev=$$(sed -n 's/^rev //p' out/$(NAME).nl 2>/dev/null); \
-	cd out/vec && $(P)/pcbview -n $(abspath notes/$(NAME).pcb.notes) \
+	cd out/vec && $(P)/pcbview $(VIEWOPTS) \
+	    -n $(abspath notes/$(NAME).pcb.notes) \
 	    $(if $(PCBSHEET),-S $(abspath $(PCBSHEET)) \
 	    $(call SHEETOPTS,$$rev)) \
 	    $$(for f in bottompaste bottommask \
