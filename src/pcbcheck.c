@@ -32,7 +32,7 @@
 //   end touching no other copper;
 //   a track narrower than its net's width but no neck (neck), or
 //   narrower than rule trackmin or its net's min;
-//   a track's shape: a run askew, a pad left off its axis or a turn
+//   a track's shape: a run askew, a pad left a way it may not or a turn
 //   short of its stub (shapes); a decoupling capacitor too far by
 //   copper from its pin (decaps); a test point without probe room
 //   (probes); a rail as a long track or without a pour (rails); a small
@@ -2135,7 +2135,7 @@ static int is_join(const struct check *ck, const struct pcb_track *t,
 }
 
 // Tells end e (0 its first point, 1 its last) of track i if it leaves
-// the pad of its net it ends in off the pad's axis, or turns nearer the
+// the pad of its net it ends in a way it may not, or turns nearer the
 // pad's edge than its width; the index of the run that crosses the
 // pad's edge into *cross (0 for none).  Returns whether it told it.
 static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
@@ -2154,14 +2154,14 @@ static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 	(void)item_name(ck, at, nm);
 	if (k == PCB_EXIT_AXIS) {
 		static const char *const ways[2][4] = {
-			{ "", "0 or 180", "90 or 270", "0, 90, 180 or 270" },
-			{ "", "45 or 225", "135 or 315", "45, 135, 225 or 315" }
+			{ "", "0 or 180", "90 or 270", "a multiple of 45" },
+			{ "", "45 or 225", "135 or 315", "a multiple of 45" }
 		};
 		struct pcb_spot s = pcb_spot_of(&ck->cu, at);
 
 		(void)snprintf(msg, sizeof msg,
-			       "a track of %s leaves %s at %.1f degrees, off "
-			       "its axis (%s degrees)",
+			       "a track of %s leaves %s at %.1f degrees, not "
+			       "at %s degrees",
 			       ck->b.net[t->net].name, nm, degrees(d[0], d[1]),
 			       ways[s.diag][pcb_exit_axes(&s, t->w, p)]);
 	} else {
@@ -2330,7 +2330,7 @@ static int jog_fits(const struct check *ck, size_t i, size_t j)
 }
 
 // Tells the shape of each track (pcb(5), Shape): a run askew, a track
-// leaving a pad off its axis or turning short of its stub (faults); a
+// leaving a pad a way it may not or turning short of its stub (faults); a
 // turn at an acute angle, a short run, a jog, and a right angle a cut at
 // 45 degrees would fit (notes).
 static void shapes(struct check *ck)

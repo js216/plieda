@@ -217,12 +217,12 @@ int pcb_exit_axes(const struct pcb_spot *s, double w, const double p[2]);
 // across it.
 int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t);
 // The way end e (0 its first point, 1 its last) of track t leaves the
-// pad of its net it ends in: PCB_EXIT_OK, or PCB_EXIT_AXIS off the
-// pad's axis, PCB_EXIT_SHORT turning nearer the pad's edge than its
-// width; the pad item into *pad, the index of the run that crosses the
-// pad's edge into *cross (0 for none), the point told at into at,
-// the run's direction into d (off axis) or how far past the edge it
-// turns into d[0] (short).
+// pad of its net it ends in: PCB_EXIT_OK, or PCB_EXIT_AXIS a way it
+// may not (pcb(5), Shape), PCB_EXIT_SHORT turning nearer the pad's
+// edge than its width; the pad item into *pad, the index of the run
+// that crosses the pad's edge into *cross (0 for none), the point told
+// at into at, the run's direction into d (a way it may not) or how far
+// past the edge it turns into d[0] (short).
 enum { PCB_EXIT_OK, PCB_EXIT_AXIS, PCB_EXIT_SHORT };
 int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	     size_t *pad, size_t *cross, double at[2], double d[2]);

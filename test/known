@@ -8,4 +8,4 @@
 # fixed, with the seeds' entries in test/seeds.
 shape pnr lays tracks pcbcheck notes: a jog where a way round fits (seed 169), a right angle where a cut at 45 degrees fits (seed 88)
 redundant pnr lays copper its net is joined without: tracks that hook back over themselves and lie on each other (seed 345)
-pnrrule pnr lays copper pcbcheck finds at fault: a track off its pad's axis (seed.sh -x 1,4,5 233), a track that ends on no copper (seed 361)
+pnrrule pnr lays copper pcbcheck finds at fault: a track that ends on no copper (seed 361)

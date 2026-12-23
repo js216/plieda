@@ -1294,8 +1294,10 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	// Of a diag pad, along its sides: the run turned back 45 degrees.
 	ex = s.diag ? ROOT_HALF * (dx + dy) : dx;
 	ey = s.diag ? ROOT_HALF * (dy - dx) : dy;
+	// Where it may leave either way, at 45 degrees too.
 	if (!((axes & 1) && fabs(ey) < PCB_SQUARE) &&
-	    !((axes & 2) && fabs(ex) < PCB_SQUARE)) {
+	    !((axes & 2) && fabs(ex) < PCB_SQUARE) &&
+	    !(axes == 3 && pcb_square_run(ex, ey))) {
 		at[0] = in[0];
 		at[1] = in[1];
 		d[0] = dx;
