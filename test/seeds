@@ -5,116 +5,116 @@
 # A line each: the seed of gen, pnr's budget of processor time a run
 # for it (seconds: twice its slowest run when measured, and a second
 # more), then the properties known to fail on it (test/known).
-337 19 shape
+25 81
+337 19
 360 18
 160 16
-321 15 shape
+321 15
 307 15
-216 15 shape
-315 14 shape
-190 14 shape
+216 15
+315 14
+190 14
 203 13
-25 13 shape
 217 13
-42 13 redundant shape
+42 13
 73 13
-54 12 shape
-47 12 shape
+54 12
+47 12
 275 11
 378 11 shape
-155 10 shape
-256 10 shape
-311 10 shape
-119 10 shape
-323 9 shape
-166 9 shape
+155 10
+256 10
+311 10
+119 10
+323 9
+166 9
 76 9
-324 9 shape
+324 9
 271 9
-343 8 shape
-116 8 shape
-250 8 shape
-149 8 shape
-82 8 shape
-134 8 shape
-6 7 shape
-291 7 shape
-192 7 shape
-396 7 shape
-345 7 redundant shape
-251 7 shape
+343 8
+116 8
+250 8
+149 8
+82 8
+134 8
+6 7
+291 7
+192 7
+396 7
+345 7 redundant
+251 7
 383 7
-371 7 shape
-392 7 shape
-19 7 shape
-227 7 shape
+371 7
+392 7
+19 7
+227 7
 306 6
 109 6
-335 6 shape
-102 6 shape
-185 6 shape
-350 6 shape
-61 6 shape
+335 6
+102 6
+185 6
+350 6
+61 6
 32 5
-8 5 redundant
+8 5
 346 5
 218 5
 18 5
 234 5
-40 5 redundant
-60 5 shape
-318 5 redundant shape
+40 5
+60 5
+318 5
 182 5
 308 4 shape
-85 4 shape
-215 4 shape
-53 4 shape
+85 4
+215 4
+53 4
 233 4
-199 4 shape
+199 4
 394 4
 191 4
-148 4 shape
-270 3 shape
+148 4
+270 3
 55 3
-352 3 shape
+352 3
 200 3
-97 3 shape
-90 3 shape
+97 3
+90 3
 45 3
 390 3
 366 3
 273 3
-328 3 shape
+328 3
 120 3
 24 3
-67 3 shape
+67 3
 144 3 shape
-220 3 shape
+220 3
 214 3
-22 3 shape
+22 3
 139 3
-380 3 shape
-36 3 shape
-95 3 shape
-235 3 shape
-295 3 shape
+380 3
+36 3
+95 3
+235 3
+295 3
 356 3
-79 3 shape
+79 3
 138 3
 225 3
-347 3 shape
+347 3
 59 3
 209 3
-296 3 shape
-103 3 shape
-20 3 shape
-245 3 shape
+296 3
+103 3
+20 3
+245 3
 12 3
 292 2
-70 2 shape
+70 2
 26 2
-71 2 shape
-247 2 shape
+71 2
+247 2
 262 2
 174 2
 368 2
@@ -126,73 +126,73 @@
 128 2 redundant
 84 2
 136 2
-207 2 shape
+207 2
 91 2
 386 2
-107 2 shape
+107 2
 86 2
 108 2
-384 2 shape
-229 2 shape
+384 2
+229 2
 363 2
 177 2
 187 2
-172 2 shape
-49 2 shape
+172 2
+49 2
 145 2
 46 2
 125 2
 106 2
-147 2 shape
+147 2
 319 2
 162 2 shape
 349 2
 236 2
 156 2
-398 2 shape
+398 2
 205 2
-254 2 shape
+254 2
 114 2
 259 2
-288 2 shape
+288 2
 181 2
-322 2 shape
-367 2 shape
+322 2
+367 2
 188 2
 385 2
 314 2
-83 2 shape
+83 2
 158 2
-81 2 shape
+81 2
 132 2
 264 2
 276 2
 110 2
 300 2
 171 2
-325 2 shape
+325 2
 284 2
-196 2 shape
-38 2 shape
+196 2
+38 2
 334 2
 89 2
 280 2
-364 2 shape
-94 2 shape
-163 2 shape
+364 2
+94 2
+163 2
 219 2
 230 2
 293 2
 297 2 redundant
 4 2
 50 2 redundant
-397 2 shape
+397 2
 201 2
 112 2
 141 2
-154 2 shape
-261 2 redundant shape
-342 2 shape
+154 2
+261 2 redundant
+342 2
 72 2
 339 2
 65 2
@@ -200,12 +200,12 @@
 354 2
 170 2
 330 2
-377 2 shape
+377 2
 75 2
-290 2 shape
+290 2
 37 2
 320 2
-327 2 shape
+327 2
 33 2
 359 2
 310 2
@@ -215,15 +215,15 @@
 329 2
 165 2
 78 2
-238 2 shape
-21 2 shape
-370 2 shape
+238 2
+21 2
+370 2
 1 2
 133 2
 80 2
 313 2
 197 2
-11 2 shape
+11 2
 395 2
 357 2
 294 2
@@ -231,9 +231,9 @@
 365 2
 374 2
 127 2
-51 2 shape
+51 2
 198 2
-375 2 shape
+375 2
 189 2
 2 2
 316 2
@@ -246,8 +246,8 @@
 186 2
 184 2
 17 2
-66 2 shape
-63 2 redundant
+66 2
+63 2
 5 2
 3 2
 39 2
@@ -258,20 +258,20 @@
 118 2
 226 2 redundant
 92 2
-169 2 shape
-142 2 shape
+169 2
+142 2
 241 2
 277 2
 29 2
 351 2
-88 2 shape
+88 2
 242 2
 150 2
-99 2 shape
+99 2
 369 2
 124 2
 100 2
-204 2 redundant shape
+204 2
 77 2
 121 2
 211 2
@@ -282,7 +282,7 @@
 137 2
 399 2
 44 2
-140 2 shape
+140 2
 27 2
 202 2
 331 2
