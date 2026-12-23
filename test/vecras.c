@@ -449,28 +449,23 @@ static unsigned char *dilate(const struct grid *g, int k)
 	return d;
 }
 
-// Takes from the ink of g what the clear in m, shrunk by k pixels,
-// covers, and empties m.
-static void unclear(const struct grid *g, unsigned char *m, int k)
+// Takes from the ink of g what the clear in m (a grid like g), shrunk
+// by k pixels, covers, and empties m.
+static void unclear(const struct grid *g, const struct grid *m, int k)
 {
 	size_t n = (size_t)g->w * (size_t)g->h;
-	struct grid c = *g;
-	c.p = malloc(n);
-	if (!c.p) {
-		die("out of memory", NULL);
-	}
 	for (size_t i = 0; i < n; i++) {
-		c.p[i] = !m[i];
+		m->p[i] = !m->p[i];
 	}
-	unsigned char *d = dilate(&c, k);
+	// What is k pixels or more inside the clear: not near what is not.
+	unsigned char *d = dilate(m, k);
 	for (size_t i = 0; i < n; i++) {
-		if (m[i] && !d[i]) {
+		if (!d[i]) {
 			g->p[i] = 0;
 		}
-		m[i] = 0;
+		m->p[i] = 0;
 	}
 	free(d);
-	free(c.p);
 }
 
 // Draws file f as draw does, but each run of its clear shrunk by k
@@ -487,7 +482,7 @@ static void draw_shrunk(const struct grid *g, const struct file *f, int k)
 		struct shape t = f->s[i];
 		if (!t.clear) {
 			if (pending) {
-				unclear(g, m.p, k);
+				unclear(g, &m, k);
 				pending = 0;
 			}
 			paint(g, &t);
@@ -498,7 +493,7 @@ static void draw_shrunk(const struct grid *g, const struct file *f, int k)
 		pending = 1;
 	}
 	if (pending) {
-		unclear(g, m.p, k);
+		unclear(g, &m, k);
 	}
 	free(m.p);
 }
@@ -589,17 +584,16 @@ static int cmp(int argc, char **argv, double res, double tol)
 		return 0;
 	}
 	int k = (int)ceil(tol / res);
-	struct grid g[2], s[2];
-	for (int i = 0; i < 2; i++) {
-		grid_init(&g[i], box, res);
-		draw(&g[i], &f[i]);
-		grid_init(&s[i], box, res);
-		draw_shrunk(&s[i], &f[i], k);
-	}
 	int bad = 0;
 	for (int i = 0; i < 2; i++) {
-		unsigned char *d = dilate(&s[1 - i], k);
-		struct diff r = outside(&g[i], d);
+		// One grid at a time where it can, to keep the memory low.
+		struct grid g;
+		grid_init(&g, box, res);
+		draw_shrunk(&g, &f[1 - i], k);
+		unsigned char *d = dilate(&g, k);
+		memset(g.p, 0, (size_t)g.w * (size_t)g.h);
+		draw(&g, &f[i]);
+		struct diff r = outside(&g, d);
 		if (r.n) {
 			printf("%s: %.4f mm2 of ink in %ld pieces more than %g mm "
 			       "from any of %s, the largest %.4f mm2 within %.3f "
@@ -610,10 +604,7 @@ static int cmp(int argc, char **argv, double res, double tol)
 			bad = 1;
 		}
 		free(d);
-	}
-	for (int i = 0; i < 2; i++) {
-		free(g[i].p);
-		free(s[i].p);
+		free(g.p);
 	}
 	return bad;
 }
