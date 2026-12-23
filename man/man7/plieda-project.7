@@ -217,9 +217,14 @@ among them
 .RI ( pcbgerber (1));
 .IB F -gerber.zip
 of it;
-.IB F -bom.csv\fR,
+.IB F -bom.csv
+(the whole bill of materials),
 .IB F -cpl.csv
-(unless
+and
+.IB F -asm-bom.csv
+(the assembler's bill of materials,
+.BR "pcbbom \-a" ;
+both unless
 .B FAB_CPL
 is not
 .BR yes ),

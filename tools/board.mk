@@ -240,6 +240,7 @@ fabset:
 	$(P)/pcbgerber $(L) -n "" -o out/fab/gerber $(BOARD)
 	$(P)/pcbbom $(L) $(BOARD) > out/fab/$(F)-bom.csv
 	$(if $(filter yes,$(FAB_CPL)),$(P)/pcbcpl $(L) $(BOARD) > out/fab/$(F)-cpl.csv)
+	$(if $(filter yes,$(FAB_CPL)),$(P)/pcbbom -a $(L) $(BOARD) > out/fab/$(F)-asm-bom.csv)
 	cp out/$(NAME).pdf out/fab/$(F)-sch.pdf
 	find out/vec ! -type d ! -name '*.notes' -delete 2>/dev/null; true
 	mkdir -p out/vec

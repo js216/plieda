@@ -20,6 +20,9 @@ pcbgerber, pcbbom, pcbcpl \- write the files of a board for the fab
 .br
 .B pcbbom
 [
+.B \-a
+]
+[
 .B \-L
 .I lib
 ] ...
@@ -188,6 +191,12 @@ rows are in netlist order; parts not fitted (dnp) are in rows of their own, last
 with Quantity DNP.
 No field is interpreted but note, which is drawn on the schematic and
 left off the bill of materials.
+With
+.B \-a
+it writes the assembler's bill of materials instead: of the same
+columns and rows, only those of its parts
+.I pcbcpl
+places.
 .SS pcbcpl
 .I Pcbcpl
 writes a row for each part on the board, through-hole parts too, in
@@ -198,7 +207,8 @@ assembly record, else the footprint's origin, in mm, as seen from the
 top), Layer (Top or Bottom) and
 Rotation (of the body's zero of that record, degrees counterclockwise,
 in (\-180, 180]), as KiCad's position file gives them.
-Parts of board no, not fitted (dnp), of a footprint of cpl no, or
+Parts of board no, not fitted (dnp), left off the bill of materials
+(bom no, of the part or its footprint), of a footprint of cpl no, or
 whose chosen mpn has no supplier (not assembled by the supplier; a part of no
 mpn is placed) are left out.
 A fault of the source (a part with no place among them) is named on

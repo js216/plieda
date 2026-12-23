@@ -287,6 +287,14 @@ const char *pcb_ref(const struct pcb_part *q)
 	return q->ref && *q->ref ? q->ref : q->name;
 }
 
+int pcb_assembled(const struct pcb_part *q)
+{
+	return q->fp && !q->dnp && !q->nobom && !q->fp->nobom &&
+	       !q->fp->nocpl &&
+	       (!q->nmpn ||
+		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_SUPPLIER] != NULL);
+}
+
 int pcb_in_group(const char *name, const char *g)
 {
 	size_t n = strlen(g);

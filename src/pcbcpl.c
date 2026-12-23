@@ -6,7 +6,8 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the component placement list as CSV (RFC 4180), a row for
-// each part on the board but those not fitted (dnp), of a footprint
+// each part on the board but those not fitted (dnp), left off the bill
+// of materials (bom no, of the part or its footprint), of a footprint
 // of cpl no, or whose chosen mpn (the first tested, else the first) has
 // no supplier, not assembled by the supplier, in the order of the
 // netlist: Designator, Mid X, Mid Y (the centre of its body, in mm, as
@@ -46,15 +47,6 @@ static double body_rot(const struct pcb_part *q, const struct fp *f)
 	return r == 0 ? 0 : r; // No -0.
 }
 
-// Whether q is placed: on the board, fitted, of a footprint not cpl no,
-// and of no mpns or a chosen one of a supplier.
-static int placed(const struct pcb_part *q)
-{
-	return q->fp && !q->dnp && !q->fp->nocpl &&
-	       (!q->nmpn ||
-		q->mpn[mpn_chosen(q->mpn, q->nmpn)].v[MPN_SUPPLIER] != NULL);
-}
-
 // Tells each placed part with no place; returns their number.
 static int faults(const struct pcb *b)
 {
@@ -63,7 +55,7 @@ static int faults(const struct pcb *b)
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 
-		if (placed(p) && !p->placed) {
+		if (pcb_assembled(p) && !p->placed) {
 			(void)fprintf(stderr, "%s: %s (%s) has no place\n",
 				      b->file, p->name, pcb_ref(p));
 			n++;
@@ -118,7 +110,7 @@ int main(int argc, char **argv)
 	failed = faults(&b) > 0 || b.failed;
 	part = (const struct pcb_part **)xcalloc(b.npart + 1, sizeof *part);
 	for (size_t q = 0; q < b.npart; q++) {
-		if (placed(&b.part[q])) {
+		if (pcb_assembled(&b.part[q])) {
 			part[n++] = &b.part[q];
 		}
 	}

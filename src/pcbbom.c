@@ -2,7 +2,7 @@
 // pcbbom.c -- Write the bill of materials of a board
 // Copyright (c) 2026 Stanford Research Systems, Inc.
 
-// Usage: pcbbom [-L LIB]... board.pcb > bom.csv
+// Usage: pcbbom [-a] [-L LIB]... board.pcb > bom.csv
 //
 // Reads the source (pcb(5)), its netlist and footprints, and writes
 // the bill of materials as CSV (RFC 4180): a row for each set of parts
@@ -22,6 +22,9 @@
 // No field is interpreted but note, which is left off.
 // The last column, Status, is tested, or untested and what of the
 // row's parts is (their symbols, pin tables, footprints).
+// With -a, the assembler's bill of materials: only the parts the
+// supplier assembles, those pcbcpl places (pcb_assembled), in rows as
+// the bill of materials has them, of the same columns.
 
 #include "pcbsrc.h"
 #include "util.h"
@@ -114,10 +117,11 @@ static int by_seq(const void *lhs, const void *rhs)
 }
 
 // Gathers the parts of b, on the board and off it, but those left off
-// the bill of materials (bom no, of the part or its footprint), in the
-// order of the netlist, and the names of their fields in the order of
-// first sight.
-static void gather(const struct pcb *b, struct bom *m)
+// the bill of materials (bom no, of the part or its footprint), or only
+// those of them the supplier assembles if assembled, in the order of
+// the netlist, and the names of their fields in the order of first
+// sight.
+static void gather(const struct pcb *b, struct bom *m, int assembled)
 {
 	m->part = (const struct pcb_part **)xcalloc(b->npart + b->noff + 1,
 						    sizeof *m->part);
@@ -126,7 +130,8 @@ static void gather(const struct pcb *b, struct bom *m)
 		const struct pcb_part *q = i < b->npart ? &b->part[i] :
 							  &b->off[i - b->npart];
 
-		if (!q->nobom && !(q->fp && q->fp->nobom)) {
+		if (assembled ? i < b->npart && pcb_assembled(q) :
+				!q->nobom && !(q->fp && q->fp->nobom)) {
 			m->part[m->npart++] = q;
 		}
 	}
@@ -308,15 +313,18 @@ static void write_bom(const struct bom *m)
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pcbbom [-L LIB]... board.pcb > bom.csv";
+		"usage: pcbbom [-a] [-L LIB]... board.pcb > bom.csv";
 	struct pcb b;
 	struct bom m = { NULL, 0, NULL, 0, 0, NULL };
 	int i = 1;
 	int failed = 0;
+	int assembled = 0;
 
 	memset(&b, 0, sizeof b);
 	for (; i < argc && argv[i][0] == '-'; i++) {
-		if (!strcmp(argv[i], "-L") && i + 1 < argc) {
+		if (!strcmp(argv[i], "-a")) {
+			assembled = 1;
+		} else if (!strcmp(argv[i], "-L") && i + 1 < argc) {
 			pcb_add_lib(&b, argv[++i]);
 		} else {
 			pcb_die("%s", usage);
@@ -326,7 +334,7 @@ int main(int argc, char **argv)
 		pcb_die("%s", usage);
 	}
 	pcb_read(&b, argv[i]);
-	gather(&b, &m);
+	gather(&b, &m, assembled);
 	write_bom(&m);
 	if (fflush(stdout) || ferror(stdout)) {
 		pcb_die("pcbbom: cannot write");

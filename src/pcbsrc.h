@@ -387,6 +387,11 @@ const char *pcb_layer_name(const struct pcb *b, int l);
 void pcb_untested(const struct pcb_part *q, char *buf, size_t n);
 
 const char *pcb_ref(const struct pcb_part *q);
+// Whether the part q of the board is assembled by the supplier, placed
+// (pcbcpl(1)): on the board, fitted, on the bill of materials (neither
+// it nor its footprint bom no), of a footprint not cpl no, and of no
+// mpns or a chosen one of a supplier.
+int pcb_assembled(const struct pcb_part *q);
 // Whether part name is in group g (pnr(1) -g): g itself or g and a dot
 // before more.
 int pcb_in_group(const char *name, const char *g);
