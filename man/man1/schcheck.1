@@ -94,6 +94,9 @@ no warning, unless one name is written on one label or flag alone and
 the other on two or more
 .RI ( netlist (5),
 labels records).
+Either way, two nets are no warning if each has a pin of the same
+name as the net (the pin's name in its part's pins key, letter case
+and all).
 .SS Values and texts
 The value of a part whose designator's letters are R, C or L, if it
 starts with a digit, is a warning unless its first word is a number,

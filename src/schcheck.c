@@ -1365,6 +1365,34 @@ static void auto_named(const struct check *ck, char *pinned)
 	}
 }
 
+// Marks in confirmed each net whose name is the name of a pin on it,
+// as the key pins of the pin's part gives it: a name chosen on purpose.
+static void pin_confirmed(const struct check *ck, char *confirmed)
+{
+	memset(confirmed, 0, ck->nnets + 1);
+	for (size_t j = 0; j < ck->nparts; j++) {
+		const struct part *q = &ck->parts[j];
+		char **name = NULL;
+		char **num = NULL;
+		size_t n = pin_list(q->pins, &name, &num);
+
+		for (size_t i = 0; n && i < ck->npins; i++) {
+			const struct pin *p = &ck->pins[i];
+
+			if (!p->net || strcmp(p->ref, q->ref) != 0) {
+				continue;
+			}
+			for (size_t k = 0; k < n; k++) {
+				if (!strcmp(num[k], p->num) &&
+				    !strcmp(name[k], p->net)) {
+					confirmed[p->at] = 1;
+				}
+			}
+		}
+		free_pin_list(name, num, n);
+	}
+}
+
 // Whether names a and b are one edit apart, an edit of those a typo
 // makes and a family of names does not: two neighbouring characters
 // swapped, not both digits; a character not a digit left out; or a
@@ -1422,15 +1450,21 @@ static int one_other(const char *a, const char *b)
 
 // Tells each two nets named by labels or flags one edit apart, or one
 // character apart with one name written once and the other more often,
-// and each net named by a pin that reaches a power input.
+// but for two each named as a pin on it is, and each net named by a pin
+// that reaches a power input.
 static void check_names(const struct check *ck)
 {
 	char *pinned = xmalloc(ck->nnets + 1);
+	char *confirmed = xmalloc(ck->nnets + 1);
 	char msg[MSG_LEN];
 
 	auto_named(ck, pinned);
+	pin_confirmed(ck, confirmed);
 	for (size_t a = 0; a < ck->nnets; a++) {
 		for (size_t b = a + 1; !pinned[a] && b < ck->nnets; b++) {
+			if (confirmed[a] && confirmed[b]) {
+				continue;
+			}
 			if (!pinned[b] && one_edit(ck->nets[a], ck->nets[b])) {
 				xsnprintf(msg,
 					  "nets %.1000s and %.1000s are one "
@@ -1472,6 +1506,7 @@ static void check_names(const struct check *ck)
 		}
 	}
 	free(pinned);
+	free(confirmed);
 }
 
 // The quantity of a rating, a number, a blank or none, and unit u (V,
