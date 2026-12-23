@@ -47,6 +47,13 @@ build/libplieda.a: $(addprefix build/,$(addsuffix .o,$(LIB)))
 build/%: build/%.o build/libplieda.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+# The programs of the tests in test/; not installed.
+TESTPROGS := gen trun vecras
+
+build/test/%: test/%.c build/libplieda.a
+	@mkdir -p build/test
+	$(CC) $(CFLAGS) -iquote src $(LDFLAGS) $< build/libplieda.a -lm -o $@
+
 # Static Code Analysis
 
 SRCS := $(wildcard src/*.c)
@@ -108,4 +115,4 @@ clean:
 .PHONY: FORCE all check format cppcheck analyze status hooks tidy tidy-objs \
 	clean
 
--include $(wildcard build/*.d)
+-include $(wildcard build/*.d build/test/*.d)
