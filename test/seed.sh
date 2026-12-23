@@ -53,7 +53,9 @@ fail() {
 # run PROPERTY CPU MB STATUSES OUT ERR program [arg]...: runs the
 # program within its budget, its stdout into OUT and stderr into ERR,
 # and fails PROPERTY (or budget, or crash) on a status not of STATUSES
-# (a list by commas).  The program's status is in $st.
+# (a list by commas); pnr over its budget of time, or stopped by the
+# kernel's limit of it (SIGXCPU or SIGKILL), fails slow.  The program's
+# status is in $st.
 run() {
 	prop=$1 cpu=$2 mb=$3 ok=$4 out=$5 err=$6
 	shift 6
@@ -63,9 +65,18 @@ run() {
 		"$T/trun" "$cpu" "$mb" "$@" >"$out" 2>"$err"
 	fi
 	st=$?
+	msg=$(grep -m1 '^trun:' "$err")
+	if [ "$(basename "$1")" = pnr ]; then
+		case $st:$msg in
+		125:*) echo "$msg" | awk '{ exit !($5 + 0 > $8 + 0) }' &&
+			{ fail slow "$msg"; return 1; } ;;
+		126:*"signal 9 "* | 126:*"signal 24 "*)
+			fail slow "$msg"; return 1 ;;
+		esac
+	fi
 	case $st in
-	125) fail budget "$(grep -m1 '^trun:' "$err")"; return 1 ;;
-	126) fail crash "$(grep -m1 '^trun:' "$err")"; return 1 ;;
+	125) fail budget "$msg"; return 1 ;;
+	126) fail crash "$msg"; return 1 ;;
 	127) fail "$prop" "cannot run $1"; return 1 ;;
 	esac
 	case ,$ok, in
