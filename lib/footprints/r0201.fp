@@ -1,7 +1,6 @@
-# r0201 -- 0201 chip resistor (the land of c0201, as KiCad's R_0201 and
-# C_0201)
+# r0201 -- 0201 chip resistor (Yageo's recommended reflow land: pads
+# 0.35 x 0.4, 0.3 apart, 1.0 over all)
 status untested
-maskbridge
-pad 1 rrect -0.32 0 0.46 0.4
-pad 2 rrect 0.32 0 0.46 0.4
-court -0.69 -0.35 0.69 0.35
+pad 1 rrect -0.325 0 0.35 0.4
+pad 2 rrect 0.325 0 0.35 0.4
+court -0.65 -0.35 0.65 0.35

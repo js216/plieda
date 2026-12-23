@@ -1,6 +1,6 @@
-# c0201 -- 0201 chip capacitor
+# c0201 -- 0201 chip capacitor (Murata's recommended reflow land for
+# GRM03: pads 0.3 x 0.3, 0.3 apart, 0.9 over all)
 status untested
-maskbridge
-pad 1 rrect -0.32 0 0.46 0.4
-pad 2 rrect 0.32 0 0.46 0.4
-court -0.69 -0.35 0.69 0.35
+pad 1 rrect -0.3 0 0.3 0.3
+pad 2 rrect 0.3 0 0.3 0.3
+court -0.6 -0.35 0.6 0.35

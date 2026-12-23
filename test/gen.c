@@ -36,9 +36,10 @@ struct kind {
 };
 
 static const struct kind kinds[] = {
-	{ "resistor", NULL, "r0603|r1206|r2512|melf0204",
+	{ "resistor", NULL, "r0201|r0603|r1206|r2512|melf0204",
 	  "1K|10K|4.7K|100R|49.9", 12 },
-	{ "capacitor", NULL, "c0402|c0603|c0805|c1206", "100nF|1uF|10pF", 10 },
+	{ "capacitor", NULL, "c0201|c0402|c0603|c0805|c1206", "100nF|1uF|10pF",
+	  10 },
 	{ "c_polarized", NULL, "tant_6032|cp_smd_6_3", "10uF|47uF", 2 },
 	{ "inductor", NULL, "l0603|l0805|ind4030", "10uH|1uH", 3 },
 	{ "ferrite", NULL, "l0603|l0805", "600R", 2 },
