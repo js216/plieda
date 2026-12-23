@@ -29,9 +29,20 @@ See man pages for details, starting with `plieda(7)`.
 
 ### Testing
 
-PliEDA does not have any persistent tests. The programs are constantly being
-changed and tests slow it down. This is a research project, not a production EDA
-tool.
+Before each commit: `make` with no warning, `make format` and `make status`.
+After each commit, `make check` and `make test` run in the background.
+
+`make test` (about 90 seconds, 8 jobs) makes a random design, a schematic
+and its board, from each seed of `test/seeds` out of the library alone
+(`test/gen.c`), places and routes it with pnr, runs every program on it within
+a budget of time and memory, and checks the properties their outputs must have
+(`test/seed.sh`), and the cases of `test/cases`. It prints a line for each
+failure, `seed SEED: PROPERTY: what`, and exits 1 on any that `test/seeds`
+does not list as known (by the bugs of `test/known`).
+
+`test/fuzz.sh DIR` checks new seeds without end, in parallel, keeping each
+that fails in DIR; `-m MB` caps the memory of all its runs together.
+`test/minimize.sh SEED PROPERTY` shrinks the design of a failing seed.
 
 ### Legal
 
