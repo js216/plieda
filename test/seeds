@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# seeds -- The seeds of make test, the slowest first
+# Copyright (c) 2026 Stanford Research Systems, Inc.
+#
+# A line each: the seed of gen, pnr's budget of processor time a run
+# for it (seconds: twice its slowest run when measured, and a second
+# more), then the properties known to fail on it (test/known).
+90 14
+116 5 shape
+359 10 shape
+203 10 shape
+367 11 shape
+316 16
+310 18
+13 5 shape
+253 8 shape
+264 13 shape
+346 5
+392 4 shape
+307 6 shape
+48 4 shape
+383 10 shape
+119 4 shape
+118 13
+397 9
+57 4 shape
+322 5 shape
+233 6
+250 5 shape
+130 3 shape
+399 12
+360 5
+254 6 shape
+22 5
+55 5
+295 5 shape
+324 4
+282 4 shape
+89 5 shape
+366 8 shape
+375 5 shape
+32 3 shape
+207 5 shape
+234 4 shape
+165 4 shape
+226 4 shape
+398 3 shape
+126 3
+40 7
+169 4 shape
+299 7 shape
+110 3 shape
+24 3
+25 6
+285 4 shape
+170 3 shape
+384 4 shape
+7 2
+273 2 shape redundant
+43 2 shape
+236 3
+209 3 shape
+263 5
+193 3 shape
+339 4
+328 2 shape
+147 3 shape
+385 3
+220 2
+318 7
+315 5
+76 3 shape redundant
+12 2
+171 2 shape
+368 2 shape
+162 5 shape
+247 2 shape
+219 2
+229 2 shape
+120 3 shape
+73 3 shape
+112 3 shape
+139 3
+296 3 shape
+114 2
+144 2
+333 3
+277 3 shape
+36 3
+132 2
+356 2 shape
+393 2
+224 3
+83 3 shape
+276 2 shape
+176 3 shape
+270 2 shape
+8 2
+280 2 shape
+208 3
+53 2
+297 2
+177 3 shape
+108 2
+59 2 shape
+128 2
+72 2
+191 2
+245 2
+46 2 shape
+185 3 shape
+127 3 shape
+238 2
+201 3
+332 2 shape
+284 2 shape
+364 3
+347 2
+33 2
+259 2
+390 2
+357 3 shape
+17 2
+86 2
+31 2
+261 2
+262 3
+334 2
+84 2
+142 2 shape
+113 2
+292 2
+85 2 shape
+70 2
+54 2 shape
+329 2
+94 2
+371 2
+317 3
+20 2
+101 2
+26 2
+337 2
+65 2 shape
+202 2 shape
+56 2 shape
+257 2 shape
+342 2 shape
+121 2 shape
+96 2 shape
+106 2
+197 2 shape
+187 2
+62 2
+320 2
+156 2
+158 2
+386 2 shape
+240 2
+75 2 shape
+49 2
+135 2
+205 2
+160 2
+251 2
+78 2 shape
+330 2 redundant
+6 2
+181 2
+125 2 shape
+4 2
+377 2
+365 2
+311 2
+225 2
+92 2
+239 2
+290 2
+145 2
+50 2
+133 2
+115 2
+44 2 shape
+61 2
+327 2
+204 2
+91 2
+293 2
+136 2
+351 2 shape
+107 2 shape
+188 2
+141 2
+198 2 shape
+51 2
+340 2
+312 2
+300 2
+230 2
+19 2
+154 2
+79 2
+39 2
+242 2
+2 2
+183 2
+88 2
+167 2
+109 2
+140 2
+29 2
+243 2
+214 2
+99 2
+249 2
+182 2
+363 2 shape
+353 2
+74 2
+228 2 shape
+172 2
+124 2
+211 2
+189 2
+63 2
+389 2
+105 2 shape
+235 2 shape
+11 2
+370 2
+5 2
+3 2 shape
+266 2 shape
+213 2
+45 2
+325 2
+306 2
+268 2
+21 2 redundant
+16 2 shape
+313 2
+361 2
+309 2
+137 2
+302 2
+184 2
+288 2
+71 2
+283 2
+252 2
+241 2
+180 2
+159 2
+287 2
+305 2
+77 2 shape
+395 2 redundant
+374 2
+281 2
+358 2
+294 2
+129 2
+373 2
+369 2
+331 2
+58 2
+69 2
+66 2
+196 2
+64 2
+222 2
+100 2
+81 2
+223 2
+27 2
+87 2
+143 2
+355 2
+186 2
+161 2
+376 2
+68 2
+391 2
+150 2
+123 2
+95 2
+30 2
+345 2
+237 2
+117 2
+34 2
+163 2
+152 2
+246 2
+210 2
+286 2
+272 2
+179 2
+175 2
+344 2
+258 2
+131 2
+10 2
+98 2
+362 2
+279 2
+206 2
+104 2
+387 2
+221 2
+14 2
+326 2
+301 2
+269 2
+244 2
+304 2

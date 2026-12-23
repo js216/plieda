@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# known -- The properties of seed.sh that fail today, by open bugs
+# Copyright (c) 2026 Stanford Research Systems, Inc.
+#
+# A line each: the property, then the bug.  make test counts the
+# failures test/seeds lists of them without printing them; fuzz.sh
+# keeps no seed that fails these alone.  A line goes when its bug is
+# fixed, with the seeds' entries in test/seeds.
+shape pnr lays tracks pcbcheck notes: a jog where a way round fits (seed 77), a right angle where a cut at 45 degrees fits (seed 16)
+redundant pnr lays copper its net is joined without, a track on another of its net (seed 76)
