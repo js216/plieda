@@ -41,6 +41,7 @@
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
+enum { OWN_PAD = 1, OWN_TRACK = 2, OWN_PIECE = 4 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 static const int DY[NDIR] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 
@@ -1179,6 +1180,11 @@ struct lat {
 	long ax, ay, i0, j0;
 	size_t W, H, L, N;
 	uint8_t *blk, *goal, *pour, *via, *how;
+	// Of each cell, whether a track of the search there touches the
+	// source pad (OWN_PAD), a track of its piece (OWN_TRACK) or other
+	// copper of its piece (OWN_PIECE).
+	uint8_t *own;
+	size_t srcroot; // The root of the source's piece.
 	uint8_t *lane; // Of each coarse cell, whether the corridor holds it.
 	int nolane; // Whether the corridor failed.
 	double bound; // The most a way may cost, mm.
@@ -1298,6 +1304,9 @@ static void cell_test(struct lat *a, size_t k)
 	const double c[4] = { x - r, y - r, x + r, y + r };
 	unsigned long bad = 0; // Bit m: layer m blocked.
 	unsigned long all = (1UL << a->L) - 1;
+	unsigned long pad = 0; // Bit m: on layer m touching the source pad,
+	unsigned long track = 0; // a track of its piece,
+	unsigned long piece = 0; // other copper of its piece.
 	int edge = x - b->board[0] < 1 + b->edge + a->w ||
 		   b->board[2] - x < 1 + b->edge + a->w ||
 		   y - b->board[1] < 1 + b->edge + a->w ||
@@ -1315,11 +1324,24 @@ static void cell_test(struct lat *a, size_t k)
 		size_t n = query(p, &a->qy, c);
 
 		for (size_t i = 0; i < n && bad != all; i++) {
-			const struct pcb_item *o = &p->it[a->qy.got[i]];
+			size_t oi = a->qy.got[i];
+			const struct pcb_item *o = &p->it[oi];
 			unsigned long on = o->layer < 0 ? all : 1UL << o->layer;
 
-			if ((o->net == a->net && a->net >= 0) ||
-			    (bad & on) == on) {
+			if (o->net == a->net && a->net >= 0) {
+				if (pnr_find(p, p->piece[oi]) == a->srcroot &&
+				    pt_dist(o, x, y) - hw < PCB_TOUCH) {
+					if (oi == a->src) {
+						pad |= on;
+					} else if (o->kind == PCB_SEG) {
+						track |= on;
+					} else {
+						piece |= on;
+					}
+				}
+				continue;
+			}
+			if ((bad & on) == on) {
 				continue;
 			}
 			if (pt_dist(o, x, y) - hw <
@@ -1408,6 +1430,10 @@ static void cell_test(struct lat *a, size_t k)
 	for (size_t m = 0; m < a->L; m++) {
 		uint8_t *v = &a->blk[(m * LC) + k];
 
+		a->own[(m * LC) + k] =
+			(uint8_t)((((pad >> m) & 1) ? OWN_PAD : 0) |
+				  (((track >> m) & 1) ? OWN_TRACK : 0) |
+				  (((piece >> m) & 1) ? OWN_PIECE : 0));
 		*v = *v		      ? *v :
 		     ((bad >> m) & 1) ? 2 :
 		     ((pl >> m) & 1)  ? 4 :
@@ -1605,6 +1631,15 @@ static void goals(struct lat *a)
 						    (size_t)ii;
 						if (!blocked(a, m,
 							     k - (m * LC))) {
+							// Not past other copper
+							// of the piece the way
+							// leaves, its run in
+							// over it.
+							if (a->own[k] &
+							    (OWN_TRACK |
+							     OWN_PIECE)) {
+								break;
+							}
 							a->goal[k] = 1;
 						}
 					}
@@ -1901,8 +1936,24 @@ struct way {
 	int via_end;
 };
 
+// Mm rounded to 0.000001, as pnr writes it: equal there, equal here.
+static double snap(double v)
+{
+	return (double)llround(v * 1e6) / 1e6;
+}
+
+// The points of way w rounded (snap).
+static void way_snap(struct way *w)
+{
+	for (size_t k = 0; k < 2 * w->n; k++) {
+		w->xy[k] = snap(w->xy[k]);
+	}
+}
+
 static void way_add(struct way *w, double x, double y, int l, double wd)
 {
+	x = snap(x);
+	y = snap(y);
 	if (w->n && w->xy[(2 * w->n) - 2] == x && w->xy[(2 * w->n) - 1] == y &&
 	    w->layer[w->n - 1] == l) {
 		return;
@@ -2009,6 +2060,16 @@ static long align_end(struct way *w, int last, double x, double y, int along_x)
 	w->xy[(2 * IX(0)) + 1] = y;
 	if (fabs(v - line) < 1e-9) {
 		return last ? (long)n - 2 : 0;
+	}
+	if (fabs(v - line) <= (UM / 2) + 1e-9) {
+		// Off by the rounding of the end to the um of the lattice: the
+		// line moved onto it, its runs still along x or y or at 45
+		// degrees.
+		while (j < n && w->xy[(2 * IX(j)) + (size_t)c] == line) {
+			w->xy[(2 * IX(j)) + (size_t)c] = v;
+			j++;
+		}
+		return last && j < n ? (long)IX(j) : 0;
 	}
 	while (j + 1 < n && w->xy[(2 * IX(j + 1)) + (size_t)c] == line) {
 		j++;
@@ -2192,6 +2253,7 @@ static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 	if (from < 0) {
 		return 0;
 	}
+	way_snap(w);
 	run = along_x ? fabs(w->xy[(2 * w->n) - 4] - s.x) :
 			fabs(w->xy[(2 * w->n) - 3] - s.y);
 	if (run - half < wd - 1e-9) {
@@ -2466,6 +2528,7 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	if (align_end(w, 0, s.x, s.y, along_x) < 0) {
 		return 0;
 	}
+	way_snap(w);
 	run = along_x ? fabs(w->xy[2] - s.x) : fabs(w->xy[3] - s.y);
 	if (run - ((along_x ? s.w : s.h) / 2) < w->wd[1] - 1e-5) {
 		return 0; // Straight past the pad's edge by its width.
@@ -2539,6 +2602,8 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 						    my + (DY[d] * ln));
 					if (k != SIZE_MAX &&
 					    !blocked(a, m, k) &&
+					    !(a->own[(m * LC) + k] &
+					      OWN_PIECE) &&
 					    (!via_out || via_fits(a, k)) &&
 					    run_fits(a, (int)m, (double)mx * UM,
 						     (double)my * UM,
@@ -2683,6 +2748,15 @@ static size_t goals_live(struct lat *a, const struct pcb_spot *s, int via_out)
 	return live;
 }
 
+// Whether the search may not go from state st to state n, which comes
+// back onto the copper it leaves: a pad or via of the source's piece,
+// or a track of it, but from copper of the piece, along it.
+static int own_bars(const struct lat *a, size_t st, size_t n)
+{
+	return (a->own[n] & OWN_PIECE) ||
+	       ((a->own[n] & OWN_TRACK) && !a->own[st]);
+}
+
 // Searches the way from pad item src to the goals; whether found, into
 // w; via_out as via_hinted gives it.  Each step taken counts against
 // the budget.
@@ -2787,7 +2861,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 				continue; // No turn back, nor acute.
 			}
 			n = (m * LC) + ((size_t)j * a->W) + (size_t)i;
+			// Nor back onto the copper it leaves.
 			if (!in_lane(a, n % LC) || blocked(a, m, n % LC) ||
+			    own_bars(a, st, n) ||
 			    !layer_ok(a, m, n % LC, s.x, s.y)) {
 				continue;
 			}
@@ -2812,6 +2888,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 				float c = a->g[st] + (float)VIA_COST;
 
 				if (l == m || blocked(a, l, k) ||
+				    own_bars(a, st, n) ||
 				    !layer_ok(a, l, k, s.x, s.y)) {
 					continue;
 				}
@@ -2897,21 +2974,70 @@ static int way_fits(struct lat *a, const struct way *w, size_t from,
 	return 1;
 }
 
-// Whether point (x, y) leaves each pad that way w ends in, on layer l,
-// a stub of width wd: no nearer the pad's edge.
-static int keeps_stubs(const struct lat *a, const struct way *w, int l,
-		       double wd, double x, double y)
+// The first and last points of the track holding run j of way w (from
+// point j - 1 to j), as lay lays it: the runs about it on its layer and
+// as wide, into *f and *e.
+static void track_of(const struct way *w, size_t j, size_t *f, size_t *e)
 {
-	for (int e = 0; e < 2; e++) {
-		const double *q = e ? &w->xy[(2 * w->n) - 2] : w->xy;
+	int l = w->layer[j];
+	double wd = w->wd[j];
+
+	*f = j - 1;
+	while (*f > 0 && w->layer[*f - 1] == l && w->layer[*f] == l &&
+	       w->wd[*f] == wd) {
+		(*f)--;
+	}
+	*e = j;
+	while (*e + 1 < w->n && w->layer[*e + 1] == l && w->wd[*e + 1] == wd) {
+		(*e)++;
+	}
+}
+
+// Whether point (x, y) leaves each pad that the track holding run j of
+// way w ends in (track_of) a stub of the track's width: no nearer the
+// pad's edge, as pcbcheck tests it.
+static int keeps_stubs(const struct lat *a, const struct way *w, size_t j,
+		       double x, double y)
+{
+	size_t f = 0;
+	size_t e = 0;
+
+	track_of(w, j, &f, &e);
+	for (int k = 0; k < 2; k++) {
+		const double *q = &w->xy[2 * (k ? e : f)];
 		size_t pd = 0;
 
-		if (pcb_pad_at(&a->p->cu, a->net, l, q[0], q[1], &pd) &&
-		    pcb_disk_gap(&a->p->cu.it[pd], x, y, 0) < wd - PCB_SQUARE) {
+		if (pcb_pad_at(&a->p->cu, a->net, w->layer[j], q[0], q[1],
+			       &pd) &&
+		    pcb_disk_gap(&a->p->cu.it[pd], x, y, 0) <
+			    w->wd[j] - PCB_SQUARE) {
 			return 0;
 		}
 	}
 	return 1;
+}
+
+// Turns run u, along x or y or at 45 degrees but for the rounding of
+// its ends, to lie so exactly, as long: the line it stands for, to be
+// met further out.
+static void octi(double u[2])
+{
+	double len = hypot(u[0], u[1]);
+	double ax = fabs(u[0]);
+	double ay = fabs(u[1]);
+	double sx = u[0] < 0 ? -1 : 1;
+	double sy = u[1] < 0 ? -1 : 1;
+
+	if (ax < ay * (M_SQRT2 - 1)) {
+		u[0] = 0;
+		u[1] = sy * len;
+	} else if (ay < ax * (M_SQRT2 - 1)) {
+		u[0] = sx * len;
+		u[1] = 0;
+	} else {
+		u[0] = sx * len / M_SQRT2;
+		u[1] = sy * len / M_SQRT2;
+	}
 }
 
 // Whether run j of way w (from point j - 1 to j), between a run before
@@ -2949,6 +3075,8 @@ static int jog_round(struct lat *a, const struct way *w, size_t j,
 	u[1] = p[3] - p[1];
 	v[0] = p[6] - p[4];
 	v[1] = p[7] - p[5];
+	octi(u);
+	octi(v);
 	den = (u[0] * v[1]) - (u[1] * v[0]);
 	meet = fabs(den) > PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1]);
 	if (meet) {
@@ -2960,7 +3088,7 @@ static int jog_round(struct lat *a, const struct way *w, size_t j,
 		m[0] = p[0] + (s * u[0]);
 		m[1] = p[1] + (s * u[1]);
 		if (!(s > 0 && r < 1 && (u[0] * v[0]) + (u[1] * v[1]) >= 0 &&
-		      keeps_stubs(a, w, l, wd, m[0], m[1]) &&
+		      keeps_stubs(a, w, j, m[0], m[1]) &&
 		      run_fits(a, l, p[0], p[1], m[0], m[1], wd, at) &&
 		      run_fits(a, l, m[0], m[1], p[6], p[7], wd, at))) {
 			return 0;
@@ -3019,15 +3147,220 @@ static void cut_jogs(struct lat *a, struct way *w)
 	}
 }
 
+// Whether point c lies straight on along the run from q[0], q[1] to
+// q[2], q[3].
+static int straight_on(const double q[4], const double c[2])
+{
+	double ux = q[2] - q[0];
+	double uy = q[3] - q[1];
+	double vx = c[0] - q[2];
+	double vy = c[1] - q[3];
+
+	return fabs((ux * vy) - (uy * vx)) <=
+		       PCB_SQUARE * hypot(ux, uy) * hypot(vx, vy) &&
+	       (ux * vx) + (uy * vy) > 0;
+}
+
+// Way w with the corner at point i, of runs at right angles, cut by a
+// run at 45 degrees of legs d, into c, if the cut keeps the stubs and
+// fits, leaves no run shorter than SHORT nor an acute angle and makes no
+// jog more (jogs); whether it did.
+static int cut_corner(struct lat *a, const struct way *w, size_t i, double d,
+		      int nojog, struct way *c)
+{
+	const double *q = &w->xy[(2 * i) - 2];
+	int l = w->layer[i];
+	double wd = w->wd[i];
+	double la = hypot(q[2] - q[0], q[3] - q[1]);
+	double lc = hypot(q[4] - q[2], q[5] - q[3]);
+	double p[4];
+	double at[2];
+
+	if (d < (wd / M_SQRT2) - 1e-9 || d > fmin(la, lc) + 1e-9 ||
+	    (la - d > 1e-9 && la - d < SHORT - 1e-9) ||
+	    (lc - d > 1e-9 && lc - d < SHORT - 1e-9)) {
+		return 0;
+	}
+	p[0] = q[2] - (d * (q[2] - q[0]) / la);
+	p[1] = q[3] - (d * (q[3] - q[1]) / la);
+	p[2] = q[2] + (d * (q[4] - q[2]) / lc);
+	p[3] = q[3] + (d * (q[5] - q[3]) / lc);
+	if (!keeps_stubs(a, w, i, p[0], p[1]) ||
+	    !keeps_stubs(a, w, i, p[2], p[3]) ||
+	    !run_fits(a, l, p[0], p[1], p[2], p[3], wd, at)) {
+		return 0;
+	}
+	memset(c, 0, sizeof *c);
+	c->via_end = w->via_end;
+	for (size_t k = 0; k < w->n; k++) {
+		if (k == i) {
+			// A leg the whole run before: the cut goes on from
+			// its start, straight on where the run before it ran
+			// so.
+			if (la - d <= 1e-9 && c->n >= 2 &&
+			    c->layer[c->n - 2] == l && c->wd[c->n - 1] == wd &&
+			    straight_on(&c->xy[(2 * c->n) - 4], p + 2)) {
+				c->n--;
+			} else {
+				way_add(c, p[0], p[1], l, wd);
+			}
+			way_add(c, p[2], p[3], l, wd);
+		} else {
+			way_add(c, w->xy[2 * k], w->xy[(2 * k) + 1],
+				w->layer[k], w->wd[k]);
+		}
+	}
+	if (way_shape_ok(c) && (!nojog || jogs(a, c) <= jogs(a, w))) {
+		return 1;
+	}
+	way_free(c);
+	return 0;
+}
+
+// Where the lines of runs a-b and c-d meet, into m; whether they do.
+static int meet(const double *a, const double *b, const double *c,
+		const double *d, double m[2])
+{
+	double u[2] = { b[0] - a[0], b[1] - a[1] };
+	double v[2] = { d[0] - c[0], d[1] - c[1] };
+	double den = 0;
+	double s = 0;
+
+	octi(u);
+	octi(v);
+	den = (u[0] * v[1]) - (u[1] * v[0]);
+
+	if (fabs(den) <= PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1])) {
+		return 0;
+	}
+	s = (((c[0] - a[0]) * v[1]) - ((c[1] - a[1]) * v[0])) / den;
+	m[0] = a[0] + (s * u[0]);
+	m[1] = a[1] + (s * u[1]);
+	return 1;
+}
+
+// Way w with the jog j (from point j - 1 to j) between two cuts at 45
+// degrees of corners at right angles, the runs either side of the cuts
+// at right angles to it, its corners at o1 and o2 (len apart) cut again
+// by legs d1 and d2, into c; whether that fits and keeps the rules of
+// the way's shape with fewer jogs (cut_corner).
+static int recut_by(struct lat *a, const struct way *w, size_t j,
+		    const double o1[2], const double o2[2], double d1,
+		    double d2, struct way *c)
+{
+	const double *q = &w->xy[(2 * j) - 6]; // Points j - 3 to j + 2.
+	int l = w->layer[j];
+	double wd = w->wd[j];
+	double len = hypot(o2[0] - o1[0], o2[1] - o1[1]);
+	double la = hypot(o1[0] - q[0], o1[1] - q[1]);
+	double lc = hypot(q[10] - o2[0], q[11] - o2[1]);
+	double ux = (o2[0] - o1[0]) / len;
+	double uy = (o2[1] - o1[1]) / len;
+	double e[4][2];
+	double at[2];
+
+	if (d1 < (wd / M_SQRT2) - 1e-9 || d2 < (wd / M_SQRT2) - 1e-9 ||
+	    len - d1 - d2 < wd - 1e-9 || la - d1 < SHORT - 1e-9 ||
+	    lc - d2 < SHORT - 1e-9) {
+		return 0;
+	}
+	e[0][0] = o1[0] - (d1 * (o1[0] - q[0]) / la);
+	e[0][1] = o1[1] - (d1 * (o1[1] - q[1]) / la);
+	e[1][0] = o1[0] + (d1 * ux);
+	e[1][1] = o1[1] + (d1 * uy);
+	e[2][0] = o2[0] - (d2 * ux);
+	e[2][1] = o2[1] - (d2 * uy);
+	e[3][0] = o2[0] + (d2 * (q[10] - o2[0]) / lc);
+	e[3][1] = o2[1] + (d2 * (q[11] - o2[1]) / lc);
+	if (!run_fits(a, l, q[0], q[1], e[0][0], e[0][1], wd, at) ||
+	    !run_fits(a, l, e[3][0], e[3][1], q[10], q[11], wd, at)) {
+		return 0;
+	}
+	for (int k = 0; k < 3; k++) {
+		if (!run_fits(a, l, e[k][0], e[k][1], e[k + 1][0], e[k + 1][1],
+			      wd, at)) {
+			return 0;
+		}
+	}
+	for (int k = 0; k < 4; k++) {
+		if (!keeps_stubs(a, w, j, e[k][0], e[k][1])) {
+			return 0;
+		}
+	}
+	memset(c, 0, sizeof *c);
+	c->via_end = w->via_end;
+	for (size_t k = 0; k < w->n; k++) {
+		if (k + 2 >= j && k <= j + 1) {
+			way_add(c, e[k + 2 - j][0], e[k + 2 - j][1], l, wd);
+		} else {
+			way_add(c, w->xy[2 * k], w->xy[(2 * k) + 1],
+				w->layer[k], w->wd[k]);
+		}
+	}
+	if (way_shape_ok(c) && jogs(a, c) < jogs(a, w)) {
+		return 1;
+	}
+	way_free(c);
+	return 0;
+}
+
+// Way w with the jog j between two cuts at 45 degrees (recut_by) cut
+// again so that the jog's run is the width: by legs as long as each
+// other, else one cut as it was and the other shorter; whether it did,
+// into c.
+static int recut(struct lat *a, const struct way *w, size_t j, struct way *c)
+{
+	const double *q = NULL; // Points j - 3 to j + 2.
+	double wd = 0;
+	int l = 0;
+	double o1[2];
+	double o2[2];
+	double len = 0;
+	double d1 = 0;
+	double d2 = 0;
+
+	if (j < 3 || j + 2 >= w->n) {
+		return 0;
+	}
+	q = &w->xy[(2 * j) - 6];
+	l = w->layer[j];
+	wd = w->wd[j];
+	for (size_t k = j - 3; k <= j + 2; k++) {
+		if (w->layer[k] != l || (k > j - 3 && w->wd[k] != wd)) {
+			return 0;
+		}
+	}
+	if (!meet(q, q + 2, q + 4, q + 6, o1) ||
+	    !meet(q + 4, q + 6, q + 8, q + 10, o2)) {
+		return 0;
+	}
+	len = hypot(o2[0] - o1[0], o2[1] - o1[1]);
+	if (len <= 0 ||
+	    fabs(((o2[0] - o1[0]) * (o1[0] - q[0])) +
+		 ((o2[1] - o1[1]) * (o1[1] - q[1]))) >
+		    PCB_SQUARE * len * hypot(o1[0] - q[0], o1[1] - q[1]) ||
+	    fabs(((o2[0] - o1[0]) * (q[10] - o2[0])) +
+		 ((o2[1] - o1[1]) * (q[11] - o2[1]))) >
+		    PCB_SQUARE * len * hypot(q[10] - o2[0], q[11] - o2[1])) {
+		return 0;
+	}
+	d1 = hypot(q[4] - o1[0], q[5] - o1[1]);
+	d2 = hypot(o2[0] - q[6], o2[1] - q[7]);
+	return recut_by(a, w, j, o1, o2, (len - wd) / 2, (len - wd) / 2, c) ||
+	       recut_by(a, w, j, o1, o2, len - wd - d2, d2, c) ||
+	       recut_by(a, w, j, o1, o2, d1, len - wd - d1, c);
+}
+
 // Cuts each corner of way w of two runs at right angles, on one layer
-// and as wide, by a run at 45 degrees, its legs the width, where it
-// fits: the stubs kept, no run left shorter than SHORT, no acute angle,
-// no jog more (jogs).
+// and as wide, by a run at 45 degrees where it fits (cut_corner): its
+// legs the width, else as near it as leaves no run shorter than SHORT,
+// the whole of the shorter run at most.
 static void cut_corners(struct lat *a, struct way *w)
 {
-	for (size_t i = 1; i + 1 < w->n; i++) {
+	size_t tries = 4 * w->n;
+
+	for (size_t i = 1; i + 1 < w->n && tries; i++) {
 		const double *q = &w->xy[(2 * i) - 2];
-		int l = w->layer[i];
 		double wd = w->wd[i];
 		double ux = q[2] - q[0];
 		double uy = q[3] - q[1];
@@ -3035,48 +3368,49 @@ static void cut_corners(struct lat *a, struct way *w)
 		double vy = q[5] - q[3];
 		double la = hypot(ux, uy);
 		double lc = hypot(vx, vy);
-		double p[4];
-		double at[2];
-		struct way c = { NULL, NULL, NULL, 0, w->via_end };
+		// The legs tried, in turn.
+		const double leg[5] = { wd, fmin(la, lc), la - SHORT,
+					lc - SHORT, fmax(la, lc) };
+		struct way c = { NULL, NULL, NULL, 0, 0 };
+		int done = 0;
 
-		if (w->layer[i - 1] != l || w->layer[i + 1] != l ||
-		    w->wd[i + 1] != wd || la < wd - 1e-9 || lc < wd - 1e-9 ||
-		    fabs((ux * vx) + (uy * vy)) > PCB_SQUARE * la * lc ||
-		    (la - wd > 1e-9 && la - wd < SHORT - 1e-9) ||
-		    (lc - wd > 1e-9 && lc - wd < SHORT - 1e-9)) {
+		if (w->layer[i - 1] != w->layer[i] ||
+		    w->layer[i + 1] != w->layer[i] || w->wd[i + 1] != wd ||
+		    la < wd - 1e-9 || lc < wd - 1e-9 ||
+		    fabs((ux * vx) + (uy * vy)) > PCB_SQUARE * la * lc) {
 			continue;
 		}
-		p[0] = q[2] - (wd * ux / la);
-		p[1] = q[3] - (wd * uy / la);
-		p[2] = q[2] + (wd * vx / lc);
-		p[3] = q[3] + (wd * vy / lc);
-		if (!keeps_stubs(a, w, l, wd, p[0], p[1]) ||
-		    !keeps_stubs(a, w, l, wd, p[2], p[3]) ||
-		    !run_fits(a, l, p[0], p[1], p[2], p[3], wd, at)) {
-			continue;
+		for (int k = 0; k < 5 && !done; k++) {
+			done = cut_corner(a, w, i, leg[k], 1, &c);
 		}
-		for (size_t k = 0; k < w->n; k++) {
-			if (k == i) {
-				if (la - wd > 1e-9) {
-					way_add(&c, p[0], p[1], l, wd);
+		// Else the cut at legs the width, a jog by a cut before or
+		// after it cut again (recut).
+		if (!done && cut_corner(a, w, i, wd, 0, &c)) {
+			for (size_t j = 2; j + 1 < c.n && !done; j++) {
+				struct way r;
+
+				if (jog_round(a, &c, j, &r)) {
+					way_free(&r);
+					done = recut(a, &c, j, &r);
+					if (done) {
+						way_free(&c);
+						c = r;
+					}
 				}
-				if (lc - wd > 1e-9) {
-					way_add(&c, p[2], p[3], l, wd);
-				}
-			} else {
-				way_add(&c, w->xy[2 * k], w->xy[(2 * k) + 1],
-					w->layer[k], w->wd[k]);
+			}
+			if (!done) {
+				way_free(&c);
 			}
 		}
-		if (way_shape_ok(&c) && jogs(a, &c) <= jogs(a, w)) {
-			i += c.n - w->n;
+		if (done) {
 			way_free(w);
 			*w = c;
-		} else {
-			way_free(&c);
+			i = 0; // From the start again.
+			tries--;
 		}
 	}
 }
+
 // Lays way w of net n: its tracks and vias into the board and
 // its items into piece.
 static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
@@ -3186,6 +3520,7 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 static void lat_free(struct lat *a)
 {
 	free(a->blk);
+	free(a->own);
 	free(a->goal);
 	free(a->pour);
 	free(a->via);
@@ -3296,6 +3631,8 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		a.single = single;
 		a.bound = bound;
 		a.blk = pcb_alloc(a.N + 1);
+		a.own = pcb_alloc(a.N + 1);
+		a.srcroot = pnr_find(p, p->piece[src]);
 		a.goal = pcb_alloc(a.N + 1);
 		a.pour = pcb_alloc((a.W * a.H) + 1);
 		a.how = pcb_alloc(a.N + 1);
@@ -3498,6 +3835,96 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 	return ok;
 }
 
+// Joins a pad of piece ra to one of the target (piece rc, or with to
+// not SIZE_MAX that pad) facing it along x or y by one straight run,
+// middle to middle, where pcbcopper takes that run for a bridge
+// (pcb_bridge) and it fits: the shortest of them; whether it did.
+static int bridge_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
+		       size_t rc, int nohints)
+{
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+	struct way best = { NULL, NULL, NULL, 0, 0 };
+	double most = HUGE_VAL;
+
+	for (size_t i = 0; i < p->nit; i++) {
+		const struct pcb_item *x = &p->it[i];
+		struct pcb_spot sa;
+
+		if (x->kind != PCB_PAD || x->net != c->net ||
+		    pnr_find(p, p->piece[i]) != ra ||
+		    (!nohints && via_hinted(p, i)) ||
+		    heat_width(p, i, c->width) < c->width - 1e-9) {
+			continue;
+		}
+		sa = pcb_spot_of(&p->cu, i);
+		for (size_t j = 0; j < p->nit; j++) {
+			const struct pcb_item *y = &p->it[j];
+			int l = x->layer >= 0 ? x->layer : y->layer;
+			struct pcb_spot sc;
+			struct pcb_track t;
+			struct pcb_item g;
+			double xy[4];
+			double at[2];
+			double len = 0;
+
+			if (y->kind != PCB_PAD || y->net != c->net ||
+			    (c->to != SIZE_MAX ?
+				     j != c->to :
+				     pnr_find(p, p->piece[j]) != rc) ||
+			    (x->layer >= 0 && y->layer >= 0 &&
+			     x->layer != y->layer) ||
+			    (!nohints && c->layer >= 0 && l >= 0 &&
+			     l != c->layer) ||
+			    (!nohints && via_hinted(p, j)) ||
+			    heat_width(p, j, c->width) < c->width - 1e-9) {
+				continue;
+			}
+			sc = pcb_spot_of(&p->cu, j);
+			l = l >= 0		      ? l :
+			    !nohints && c->layer >= 0 ? c->layer :
+							0;
+			xy[0] = snap(sa.x);
+			xy[1] = snap(sa.y);
+			xy[2] = snap(sc.x);
+			xy[3] = snap(sc.y);
+			len = hypot(xy[2] - xy[0], xy[3] - xy[1]);
+			memset(&t, 0, sizeof t);
+			t.net = c->net;
+			t.layer = l;
+			t.w = c->width;
+			t.xy = xy;
+			t.n = 2;
+			if (len >= most || !pcb_bridge(&p->cu, &t)) {
+				continue;
+			}
+			memset(&g, 0, sizeof g);
+			g.kind = PCB_SEG;
+			g.net = c->net;
+			g.layer = l;
+			g.ax = xy[0];
+			g.ay = xy[1];
+			g.bx = xy[2];
+			g.by = xy[3];
+			g.r = c->width / 2;
+			g.track = SIZE_MAX;
+			pcb_item_box(&g);
+			if (!fits(p, &qy, &g, SLACK, nohints, at)) {
+				continue;
+			}
+			way_free(&best);
+			way_add(&best, xy[0], xy[1], l, 0);
+			way_add(&best, xy[2], xy[3], l, c->width);
+			most = len;
+		}
+	}
+	free_query(&qy);
+	if (best.n == 2) {
+		lay(p, &best, c->net, ra);
+	}
+	way_free(&best);
+	return most < HUGE_VAL;
+}
+
 // Whether a plane of piece r lies under pad item i.
 static int plane_under(const struct pnr *p, size_t i, size_t r)
 {
@@ -3518,6 +3945,10 @@ static int route_conn(struct pnr *p, const struct pnr_conn *c, int nohints)
 		return 1;
 	}
 	if (c->decap && decap_join(p, c, ra)) {
+		p->up[rc] = ra;
+		return 1;
+	}
+	if (bridge_join(p, c, ra, rc, nohints)) {
 		p->up[rc] = ra;
 		return 1;
 	}
@@ -3565,13 +3996,43 @@ static int conn_hint(const struct pnr *p, const struct pnr_conn *c, int nohints)
 	return k == SIZE_MAX ? 0 : p->h[k].line;
 }
 
+// Joins the pieces of the items of net n from item i0 on to those of
+// the other copper of the net they touch.
+static void join_touched(struct pnr *p, int n, size_t i0)
+{
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+
+	for (size_t i = i0; i < p->nit; i++) {
+		const struct pcb_item *t = &p->it[i];
+		size_t nq = query(p, &qy, t->box);
+
+		for (size_t k = 0; k < nq; k++) {
+			size_t o = qy.got[k];
+			double at[2];
+			size_t ri = pnr_find(p, p->piece[i]);
+			size_t ro = pnr_find(p, p->piece[o]);
+
+			if (p->it[o].net == n && ri != ro &&
+			    pcb_same_layer(t, &p->it[o]) &&
+			    pcb_gap(t, &p->it[o], at) <= PCB_TOUCH) {
+				p->up[ro] = ri;
+			}
+		}
+	}
+	free_query(&qy);
+}
+
 int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 {
 	int ok = 0;
+	size_t i0 = p->nit;
 
 	p->hintnow = conn_hint(p, c, nohints);
 	p->within = 0;
 	ok = route_conn(p, c, nohints);
+	if (ok) {
+		join_touched(p, c->net, i0);
+	}
 	p->hintnow = 0;
 	return ok;
 }
