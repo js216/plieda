@@ -3610,18 +3610,24 @@ static void reach_box(const struct pcb *b, const struct pcb_part *q,
 	}
 }
 
+// The cell of the grid of reach along x (y if along_y) that coordinate
+// v falls in, clamped to the grid.
+static size_t reach_cell(const struct pnr *p, double v, int along_y)
+{
+	double f = floor((v - p->b.board[along_y]) / REACH_CELL);
+	size_t n = along_y ? p->rh : p->rw;
+
+	return f < 0 ? 0 : f >= (double)n ? n - 1 : (size_t)f;
+}
+
 // The cells of the grid of reach that box c meets, clamped to the grid,
 // into r: x0, y0, x1, y1.
 static void reach_cells(const struct pnr *p, const double c[4], size_t r[4])
 {
-	const double *bd = p->b.board;
-
-	for (int k = 0; k < 4; k++) {
-		double v = floor((c[k] - bd[k & 1]) / REACH_CELL);
-		size_t n = k & 1 ? p->rh : p->rw;
-
-		r[k] = v < 0 ? 0 : v >= (double)n ? n - 1 : (size_t)v;
-	}
+	r[0] = reach_cell(p, c[0], 0);
+	r[1] = reach_cell(p, c[1], 1);
+	r[2] = reach_cell(p, c[2], 0);
+	r[3] = reach_cell(p, c[3], 1);
 }
 
 void pnr_reach(struct pnr *p, size_t q)
