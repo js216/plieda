@@ -113,9 +113,12 @@ Start the review only when the board's `make check` passes.
 
 502. Flag any capacitor whose voltage rating is at or below the rail it sits on.
 
-503. Verify the dielectric: check that references, PLL loop filters, and crystal
-     loads use C0G/NP0, and that bulk caps and caps near hot parts use X7R or
-     X5R.
+503. Verify the dielectric where the capacitance sets a frequency or time:
+     PLL loop filters, crystal loads, and timing and filter capacitors use
+     C0G/NP0 at or below 10 nF in 0603, 47 nF in 0805, 100 nF in 1206;
+     larger ones are film or X7R with their tolerance and drift counted.
+     Reference noise-filter and bulk capacitors may be X7R or X5R. Bulk
+     capacitors and those near hot parts use X7R or X5R.
 
 504. Check for class-II DC-bias derating, but flag it only where the derated
      capacitor is the sole bypass; accept it where the rail already carries bulk
