@@ -123,13 +123,17 @@ static void track(const struct plotter *pl, const struct pcb_track *t, double w)
 	pl->p->line(pl->ctx, w, t->xy, t->n);
 }
 
-// The outline of a rectangle with its corners rounded to radius r, the
-// arcs as short chords (within 0.005 mm for 1 mm).
-static void round_rect(const struct plotter *pl, double w, const double c[4],
-		       double r)
+enum {
+	ARC = 16, // The chords of a quarter of a round corner,
+	// and the points of the outline of a rectangle so rounded, closed.
+	ROUND_PTS = (4 * (ARC + 1)) + 1
+};
+
+// The outline of the rectangle c with its corners rounded to radius r,
+// the arcs as short chords (within 0.005 mm for 1 mm), as ROUND_PTS
+// points, closed, into xy.
+static void round_rect_xy(const double c[4], double r, double xy[2 * ROUND_PTS])
 {
-	enum { ARC = 16 };
-	double xy[2 * ((4 * (ARC + 1)) + 1)];
 	const double cx[4] = { c[2] - r, c[2] - r, c[0] + r, c[0] + r };
 	const double cy[4] = { c[1] + r, c[3] - r, c[3] - r, c[1] + r };
 	size_t n = 0;
@@ -143,8 +147,16 @@ static void round_rect(const struct plotter *pl, double w, const double c[4],
 		}
 	}
 	xy[n++] = xy[0];
-	xy[n++] = xy[1];
-	pl->p->line(pl->ctx, w, xy, n / 2);
+	xy[n] = xy[1];
+}
+
+static void round_rect(const struct plotter *pl, double w, const double c[4],
+		       double r)
+{
+	double xy[2 * ROUND_PTS];
+
+	round_rect_xy(c, r, xy);
+	pl->p->line(pl->ctx, w, xy, ROUND_PTS);
 }
 
 // The outline of the box c, x0 y0 x1 y1, as a closed polygon into xy.
@@ -1136,14 +1148,71 @@ static void silk(const struct plotter *pl, int bottom)
 	p->end(pl->ctx);
 }
 
-// The outline of the board and its cutouts.
+// Whether the boxes a and b, x0 y0 x1 y1, meet or touch.
+static int boxes_touch(const double a[4], const double b[4])
+{
+	return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+}
+
+// Whether cutout i of b is a hole of its own: wholly inside the board,
+// off its edge, and meeting no other cutout.
+static int cut_alone(const struct pcb *b, size_t i)
+{
+	const double *c = b->cut[i];
+
+	if (c[0] <= b->board[0] || c[1] <= b->board[1] || c[2] >= b->board[2] ||
+	    c[3] >= b->board[3]) {
+		return 0;
+	}
+	for (size_t j = 0; j < b->ncut; j++) {
+		if (j != i && boxes_touch(c, b->cut[j])) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// The profile of the board: the rectangle less the cutouts, each of its
+// edges closed.  A cutout alone inside is drawn as it is; the rest are
+// taken off the rectangle, merged, so no line is drawn where a cutout
+// runs off the board or into another.
 static void outline(const struct plotter *pl)
 {
 	const struct pcb *b = pl->b;
+	struct pg_set board = { NULL, 0, 0 };
+	struct pg_set cuts = { NULL, 0, 0 };
+	struct pg_set left;
 
-	rect(pl, 0, b->board);
 	for (size_t i = 0; i < b->ncut; i++) {
-		round_rect(pl, 0, b->cut[i], b->cutr[i]);
+		if (!cut_alone(b, i)) {
+			double xy[2 * ROUND_PTS];
+
+			round_rect_xy(b->cut[i], b->cutr[i], xy);
+			pg_poly(&cuts, xy, ROUND_PTS - 1);
+		}
+	}
+	if (!cuts.n) {
+		rect(pl, 0, b->board);
+	} else {
+		double xy[2 * RECT_PTS];
+
+		box_outline(b->board, xy);
+		pg_poly(&board, xy, RECT_PTS - 1);
+		left = pg_op(&board, &cuts, PG_DIFF);
+		for (size_t k = 0; k < left.n; k++) {
+			double *r = pg_ring_xy(&left.r[k]);
+
+			pl->p->line(pl->ctx, 0, r, left.r[k].n + 1);
+			free(r);
+		}
+		pg_free(&left);
+		pg_free(&board);
+		pg_free(&cuts);
+	}
+	for (size_t i = 0; i < b->ncut; i++) {
+		if (cut_alone(b, i)) {
+			round_rect(pl, 0, b->cut[i], b->cutr[i]);
+		}
 	}
 }
 
