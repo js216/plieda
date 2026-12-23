@@ -1314,8 +1314,9 @@ static void write_faults(const struct sch *s, size_t k)
 // The look of the drawing, told as warnings on stderr and as warning
 // records, each by the line of the first of two things that clash and
 // naming both: two bodies nearer than LINT_BODY, a text nearer than
-// LINT_TEXT to the strokes of a body, to a text of another thing or to
-// a wire (a label nearer than label_gap to a wire), two texts side by
+// LINT_TEXT to the strokes of a body, a pin's number or name or a
+// flag's text touching those of its own (own_crosses), a text near a
+// text of another thing or a wire (a label nearer than label_gap to a wire), two texts side by
 // side on one line nearer than a space, a wire through a body, and a
 // note's box nearer than LINT_TEXT to any of these; a flag not joined
 // the way its pin points (lint_flags); a thing past the frame or in the
@@ -1820,6 +1821,20 @@ static int own_text(const struct sch *s, const struct lint *bd,
 		return same(x, y, m->x, m->y);
 	}
 	return t->mark == bd->mark;
+}
+
+// Whether the text t, of the part or flag of the body bd by own_text,
+// crosses or touches the strokes bd draws, how near into *d: a pin's
+// number or name, or a flag's text, of the symbol drawing them (not a
+// pin's number on a flag).
+static int own_crosses(const struct lint *bd, const struct lint *t, double *d)
+{
+	if ((bd->kind == LINT_BODY_PART) != (t->kind != LINT_FLAG) ||
+	    box_apart(bd->sb, t->b) > 0) {
+		return 0;
+	}
+	*d = strokes_apart(bd, t);
+	return *d <= 0;
 }
 
 // How near the text t comes to the body bd: to its strokes, and a
@@ -2754,14 +2769,18 @@ static void lint_page(const struct sch *s, size_t k, const struct sheet *sh,
 				const struct lint *bd = ba ? a : b;
 				const struct lint *t = ba ? b : a;
 
-				if (!own_text(s, bd, t) &&
-				    (d = text_body(bd, t)) <
-					    (bd->kind == LINT_BODY_NC &&
-							     t->kind ==
-								     LINT_NUM ?
-						     SCH_NUM_CLEAR :
-						     LINT_TEXT) -
-						    NEAR) {
+				double room = bd->kind == LINT_BODY_NC &&
+							      t->kind ==
+								      LINT_NUM ?
+						      SCH_NUM_CLEAR :
+						      LINT_TEXT;
+
+				if (own_text(s, bd, t)) {
+					if (own_crosses(bd, t, &d)) {
+						lint_warn(s, t, bd, d);
+					}
+				} else if ((d = text_body(bd, t)) <
+					   room - NEAR) {
 					lint_warn(s, t, bd, d);
 				}
 			} else if (texts_crowd(a, b, !one_owner(a, b), &d) &&
