@@ -299,10 +299,14 @@ struct schv {
 	char *lit_sel;
 	int shown;
 	// The board of -p (NULL none), whether it was read, and the names
-	// its part statements place, sorted.
+	// its part statements place: one after the other in names (each
+	// ended by a 0, nnames bytes in all), and placed pointing into
+	// names, sorted.
 	const char *board;
 	int board_read;
-	char **placed;
+	char *names;
+	size_t nnames;
+	const char **placed;
 	size_t nplaced;
 };
 
@@ -356,7 +360,7 @@ static int about_hover(struct schv *sv, int k)
 
 static int by_name(const void *a, const void *b)
 {
-	return strcmp(*(char *const *)a, *(char *const *)b);
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
 // Whether part k is one the board of -p does not place: a part of the
@@ -2519,7 +2523,7 @@ static int shows(struct vg *vg, const struct vg_file *f)
 }
 
 // The name a part statement of the board places, in st (a statement,
-// its lines joined), into the names placed.
+// its lines joined), after the names placed before.
 static void part_statement(struct schv *sv, const char *st)
 {
 	char *name = NULL;
@@ -2532,7 +2536,8 @@ static void part_statement(struct schv *sv, const char *st)
 	}
 	st += strlen("part");
 	st += strspn(st, " \t");
-	name = grow(NULL, strlen(st) + 1);
+	sv->names = grow(sv->names, sv->nnames + strlen(st) + 1);
+	name = sv->names + sv->nnames;
 	if (*st == '"') {
 		// A quote in a quoted word doubled.
 		for (st++; *st && (*st != '"' || st[1] == '"'); st++) {
@@ -2544,12 +2549,10 @@ static void part_statement(struct schv *sv, const char *st)
 		memcpy(name, st, n);
 	}
 	name[n] = 0;
-	if (!n) {
-		free(name);
-		return;
+	if (n) {
+		sv->nnames += n + 1;
+		sv->nplaced++;
 	}
-	sv->placed = grow(sv->placed, (sv->nplaced + 1) * sizeof *sv->placed);
-	sv->placed[sv->nplaced++] = name;
 }
 
 // The names the part statements of the board of -p place, read anew
@@ -2564,9 +2567,7 @@ static void read_board(struct schv *sv)
 	size_t len = 0;
 	long n = 0;
 
-	for (size_t i = 0; i < sv->nplaced; i++) {
-		free(sv->placed[i]);
-	}
+	sv->nnames = 0;
 	sv->nplaced = 0;
 	sv->board_read = 0;
 	if (!sv->board) {
@@ -2608,6 +2609,12 @@ static void read_board(struct schv *sv)
 	free(st);
 	free(line);
 	(void)fclose(in);
+	sv->placed = (const char **)grow(
+		(void *)sv->placed, (sv->nplaced + 1) * sizeof *sv->placed);
+	for (size_t i = 0, at = 0; i < sv->nplaced; i++) {
+		sv->placed[i] = sv->names + at;
+		at += strlen(sv->names + at) + 1;
+	}
 	qsort(sv->placed, sv->nplaced, sizeof *sv->placed, by_name);
 	sv->board_read = 1;
 }
