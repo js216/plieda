@@ -5,7 +5,9 @@
 // vecras cmp [-r RES] [-t TOL] [-h W] a.vec b.vec
 //	draws each file's dark (less its clear) on a grid of RES mm and
 //	tells the ink of each that lies more than TOL mm from any ink of
-//	the other (as pieces: their area, and the largest one's place);
+//	the other, the other's clear shrunk by TOL (so that an edge of
+//	clear a little off leaves no sliver of ink unmatched), as pieces:
+//	their area, and the largest one's place;
 //	exit status 1 if any does, 2 on a fault.  -h draws a line of width
 //	0 (an outline) W wide.
 // vecras net [-r RES] board.nl dir
@@ -447,6 +449,60 @@ static unsigned char *dilate(const struct grid *g, int k)
 	return d;
 }
 
+// Takes from the ink of g what the clear in m, shrunk by k pixels,
+// covers, and empties m.
+static void unclear(const struct grid *g, unsigned char *m, int k)
+{
+	size_t n = (size_t)g->w * (size_t)g->h;
+	struct grid c = *g;
+	c.p = malloc(n);
+	if (!c.p) {
+		die("out of memory", NULL);
+	}
+	for (size_t i = 0; i < n; i++) {
+		c.p[i] = !m[i];
+	}
+	unsigned char *d = dilate(&c, k);
+	for (size_t i = 0; i < n; i++) {
+		if (m[i] && !d[i]) {
+			g->p[i] = 0;
+		}
+		m[i] = 0;
+	}
+	free(d);
+	free(c.p);
+}
+
+// Draws file f as draw does, but each run of its clear shrunk by k
+// pixels.
+static void draw_shrunk(const struct grid *g, const struct file *f, int k)
+{
+	struct grid m = *g;
+	int pending = 0;
+	m.p = calloc((size_t)g->w * (size_t)g->h, 1);
+	if (!m.p) {
+		die("out of memory", NULL);
+	}
+	for (size_t i = 0; i < f->n; i++) {
+		struct shape t = f->s[i];
+		if (!t.clear) {
+			if (pending) {
+				unclear(g, m.p, k);
+				pending = 0;
+			}
+			paint(g, &t);
+			continue;
+		}
+		t.clear = 0;
+		paint(&m, &t);
+		pending = 1;
+	}
+	if (pending) {
+		unclear(g, m.p, k);
+	}
+	free(m.p);
+}
+
 // The ink of a not within the grown ink of b, in pieces (joined 4
 // ways): their number and area, and the largest's area and box.
 struct diff {
@@ -532,15 +588,17 @@ static int cmp(int argc, char **argv, double res, double tol)
 	if (box[0] > box[2]) {
 		return 0;
 	}
-	struct grid g[2];
+	int k = (int)ceil(tol / res);
+	struct grid g[2], s[2];
 	for (int i = 0; i < 2; i++) {
 		grid_init(&g[i], box, res);
 		draw(&g[i], &f[i]);
+		grid_init(&s[i], box, res);
+		draw_shrunk(&s[i], &f[i], k);
 	}
-	int k = (int)ceil(tol / res);
 	int bad = 0;
 	for (int i = 0; i < 2; i++) {
-		unsigned char *d = dilate(&g[1 - i], k);
+		unsigned char *d = dilate(&s[1 - i], k);
 		struct diff r = outside(&g[i], d);
 		if (r.n) {
 			printf("%s: %.4f mm2 of ink in %ld pieces more than %g mm "
@@ -555,6 +613,7 @@ static int cmp(int argc, char **argv, double res, double tol)
 	}
 	for (int i = 0; i < 2; i++) {
 		free(g[i].p);
+		free(s[i].p);
 	}
 	return bad;
 }
