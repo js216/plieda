@@ -10,6 +10,8 @@ Start the review only when the board's `make check` passes.
 
 102. Verify no communication bus or connector pinout is swapped end to end:
      confirm MISO/MOSI, TX/RX, and connector pin order match at both ends.
+     Check that each indicator's colour and function matches the front-panel
+     or UI spec at the far end of its connector.
 
 103. Verify every hierarchical and sheet pin direction (input vs output), and
      confirm labels match across sheets; a wrong direction or mismatched label
@@ -69,7 +71,8 @@ Start the review only when the board's `make check` passes.
 ### 3. Schematic: pins and pulls
 
 301. Check that no active input pin is left floating; unused inputs should be
-     tied to a defined level.
+     tied to a defined level. Repeat the check for every jumper, link and
+     assembly option (DNP variants), not just the default fit.
 
 302. Check that every required pull-up and pull-down is present (I2C,
      open-drain, reset, and enable lines) and ties to the correct rail.
@@ -193,8 +196,9 @@ Start the review only when the board's `make check` passes.
      for any control net with a pull or termination resistor measure the
      controller-to-DRAM path, not total net copper.
 
-706. Verify that no op-amp has a long trace on its output, which may cause
-     instabilities due to trace capacitance.
+706. Verify that every op-amp output that drives a trace longer than about
+     10 mm, a cable or a capacitive load has a series resistor placed at the
+     output pin. Check every op-amp output, not just the suspect ones.
 
 707. Check that the inductors of a filter do not couple by stray flux, nor
      any inductor into a low-level or high-gain node. Neighbors should not
@@ -260,7 +264,9 @@ Start the review only when the board's `make check` passes.
      mating part as assembled: with the boards or cable in their final
      positions, pin 1 meets pin 1, the keying matches, and the connector faces
      the right way, including after any mirroring when a board mates face to
-     face.
+     face. Keep the item open until the mating part's drawing or 3D model is
+     available and the check has been made against it; never pass it on
+     assumption. Flag any unkeyed connector that can mate reversed.
 
 815. Check that, where the vias are tented, every via's drill is no wider
      than the fabricator's limit in the board's stored capabilities.
