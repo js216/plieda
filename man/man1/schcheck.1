@@ -85,18 +85,17 @@ is one dnp yes or bom no, or with no mpn whose part number has a
 letter or digit and is not none.
 .SS Names
 Two nets named by labels or flags (not by a pin) are a warning if one
-name is the other with one edit: two neighbouring characters swapped,
-not both digits; a character not a digit left out; a letter in the
-other case; or \- for _.
+name is written on one label or flag alone
+.RI ( netlist (5),
+labels records) and is the other with one edit: two neighbouring
+characters swapped, not both digits; a character not a digit left out;
+a letter in the other case; or \- for _.
 A digit for another, a digit left out, or any other character for
 another makes a name of a family (D9, D10; IN+, IN\-; RX, TX), and is
-no warning, unless one name is written on one label or flag alone and
-the other on two or more
-.RI ( netlist (5),
-labels records).
-Either way, two nets are no warning if each has a pin of the same
-name as the net (the pin's name in its part's pins key, letter case
-and all).
+a warning only if one name is written on one label or flag alone and
+the other on two or more.
+Two nets are no warning, either way, if each has a pin of its name
+(as its part's pins key names the pin, letter case and all).
 .SS Values and texts
 The value of a part whose designator's letters are R, C or L, if it
 starts with a digit, is a warning unless its first word is a number,

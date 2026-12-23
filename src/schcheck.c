@@ -1448,10 +1448,10 @@ static int one_other(const char *a, const char *b)
 	return differ == 1;
 }
 
-// Tells each two nets named by labels or flags one edit apart, or one
-// character apart with one name written once and the other more often,
-// but for two each named as a pin on it is, and each net named by a pin
-// that reaches a power input.
+// Tells each two nets named by labels or flags one edit apart, one name
+// written once or not at all, or one character apart, one name written
+// once and the other more often; but for two each named as a pin on it
+// is; and each net named by a pin that reaches a power input.
 static void check_names(const struct check *ck)
 {
 	char *pinned = xmalloc(ck->nnets + 1);
@@ -1465,7 +1465,9 @@ static void check_names(const struct check *ck)
 			if (confirmed[a] && confirmed[b]) {
 				continue;
 			}
-			if (!pinned[b] && one_edit(ck->nets[a], ck->nets[b])) {
+			if (!pinned[b] &&
+			    (ck->labels[a] < 2 || ck->labels[b] < 2) &&
+			    one_edit(ck->nets[a], ck->nets[b])) {
 				xsnprintf(msg,
 					  "nets %.1000s and %.1000s are one "
 					  "edit apart",
