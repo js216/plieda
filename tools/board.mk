@@ -42,10 +42,12 @@ TITLE ?= $(or $(call field,field Board),$(call field,page))
 DRAWN ?= $(call field,field Drawn)
 DATE ?= $(call field,field Date)
 # PDFs dated by the schematic's Date, so that a build makes the same
-# bytes every time.
-PS2PDF = e=$$(date -u -d "$(DATE)" +%s 2>/dev/null) || \
-	{ echo "$(SCH): the Date field \"$(DATE)\" is no date" >&2; exit 1; }; \
-	SOURCE_DATE_EPOCH=$$e ps2pdf
+# bytes every time; a month and year (October 2027) is its first day.
+# DATEEPOCH sets e to the date in seconds, or stops.
+DATEEPOCH = e=$$(date -u -d "$(DATE)" +%s 2>/dev/null || \
+	date -u -d "1 $(DATE)" +%s 2>/dev/null) || \
+	{ echo "$(SCH): the Date field \"$(DATE)\" is no date" >&2; exit 1; }
+PS2PDF = $(DATEEPOCH); SOURCE_DATE_EPOCH=$$e ps2pdf
 # The schematic's other title fields, for the board's title block too.
 FIELDS = $(filter-out Title Rev Date Drawn View File,$(shell sed -n \
 	's/^field \([^ ]*\) .*/\1/p' $(SCH) | sort -u))
@@ -255,7 +257,7 @@ fabset:
 	    toppaste.vec:Layer=F.Paste bottompaste.vec:Layer=B.Paste \
 	    edge.vec drill.vec real:both > ../pcb.ps
 	$(PS2PDF) out/pcb.ps out/fab/$(F)-pcb.pdf
-	cd out/fab/gerber && touch -d "$(DATE)" * && \
+	$(DATEEPOCH); cd out/fab/gerber && touch -d "@$$e" * && \
 	    zip -q -X ../$(F)-gerber.zip *
 	for f in $(FABDIR)/*-bom-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv; do \
 	    [ ! -f "$$f" ] || cp -p "$$f" out/fab/ || exit 1; done
