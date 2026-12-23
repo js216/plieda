@@ -394,9 +394,6 @@ int pcb_in_group(const char *name, const char *g);
 int pcb_net_of(const struct pcb *b, size_t q, size_t k);
 // The point (x, y) of the footprint of q on the board.
 struct pcb_pt pcb_part_pt(const struct pcb_part *q, double x, double y);
-// Whether q is turned by an odd multiple of 45 degrees: the boxes of its
-// footprint stand diag.
-int pcb_diag(const struct pcb_part *q);
 // A box c, x0 y0 x1 y1, diag: turned 45 degrees counterclockwise about
 // its middle, its side x1 - x0 along (1, 1) and y1 - y0 along (-1, 1).
 // Its corners, counterclockwise, x and y by turns, into k; the box round
@@ -443,8 +440,6 @@ int pcb_pad_via(const struct pcb_part *q, size_t k);
 // rule viaholegap of a via of its footprint, else rule holegap.
 double pcb_pad_hole_rule(const struct pcb *b, const struct pcb_part *q,
 			 size_t k);
-// Whether net n has a plane (not a pour).
-int pcb_has_plane(const struct pcb *b, int n);
 // Whether pad k of part q heats a small part of two pins from a plane
 // (pcb(5)): q has two pads, no net tie, no hole, each no larger than
 // PCB_SMALL_PAD mm2; pad k on a net with a plane, the other on a net

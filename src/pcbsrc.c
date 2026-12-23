@@ -2606,7 +2606,9 @@ static struct pcb_pt turn(int rot, struct pcb_pt p)
 	}
 }
 
-int pcb_diag(const struct pcb_part *q)
+// Whether q is turned by an odd multiple of 45 degrees: the boxes of its
+// footprint stand diag.
+static int pcb_diag(const struct pcb_part *q)
 {
 	return ((q->rot % TURN) + TURN) % TURN % QUARTER != 0;
 }
@@ -2801,7 +2803,8 @@ double pcb_pad_hole_rule(const struct pcb *b, const struct pcb_part *q,
 	return pcb_pad_via(q, k) ? b->viaholegap : b->holegap;
 }
 
-int pcb_has_plane(const struct pcb *b, int n)
+// Whether net n has a plane (not a pour).
+static int pcb_has_plane(const struct pcb *b, int n)
 {
 	for (size_t r = 0; r < b->npour; r++) {
 		if (b->pour[r].net == n && b->pour[r].plane != PCB_POUR) {

@@ -623,10 +623,10 @@ size_t pnr_plane_at(const struct pnr *p, int n, double x, double y)
 	return SIZE_MAX;
 }
 
-int pnr_via_own(const struct pnr *p, size_t pad)
+int pnr_via_own(const struct pnr *p, size_t i)
 {
-	const struct pcb_item *x = &p->it[pad];
-	size_t r = pnr_find(p, p->piece[pad]);
+	const struct pcb_item *x = &p->it[i];
+	size_t r = pnr_find(p, p->piece[i]);
 	double at[2];
 
 	for (size_t v = 0; v < p->nit; v++) {

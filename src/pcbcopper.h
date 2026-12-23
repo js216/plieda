@@ -196,8 +196,6 @@ struct pcb_decoupling {
 	int net, line;
 	double most, far, len;
 };
-// Whether net n is of class power or power.NAME.
-int pcb_power_net(const struct pcb_net *n);
 // Whether placed part q is a decoupling capacitor (a capacitor, with any
 // by its designator too, of two pads, one on a ground and the other on a
 // supply, decoupling a pin of it), into dc.

@@ -985,7 +985,8 @@ static int pcb_ground(const struct pcb *b, int n)
 	return n >= 0 && strstr(b->net[n].name, PCB_GROUND) != NULL;
 }
 
-int pcb_power_net(const struct pcb_net *n)
+// Whether net n is of class power or power.NAME.
+static int pcb_power_net(const struct pcb_net *n)
 {
 	size_t k = strlen(PCB_POWER);
 
