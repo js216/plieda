@@ -4738,8 +4738,9 @@ static int sheet_opts(struct pcbv *pv, int argc, char **argv)
 			PUSH(pv->field, pv->nfield, fcap, argv[++a]);
 		} else {
 			argv[to++] = argv[a];
-			if (a + 1 < argc && (!strcmp(argv[a], "-s") ||
-					     !strcmp(argv[a], "-n"))) {
+			if (a + 1 < argc &&
+			    (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n") ||
+			     !strcmp(argv[a], "-name"))) {
 				argv[to++] = argv[++a];
 			}
 		}

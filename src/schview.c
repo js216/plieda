@@ -2839,7 +2839,8 @@ int main(int argc, char **argv)
 				argv[i++] = argv[a];
 			}
 		} else if (a + 1 < argc &&
-			   (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n"))) {
+			   (!strcmp(argv[a], "-s") || !strcmp(argv[a], "-n") ||
+			    !strcmp(argv[a], "-name"))) {
 			argv[i++] = argv[++a];
 		}
 	}

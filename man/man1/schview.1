@@ -12,6 +12,8 @@ schview \- show the pages of a schematic
 .IR file ]
 .RB [ \-p
 .IR board.pcb ]
+.RB [ \-name
+.IR name ]
 .RB [ \-l ]
 .I sheet.vec
 .br
@@ -337,6 +339,11 @@ mark the parts the board does not place, as above; the board is read
 again with the sheet (F5,
 .BR reload ).
 A board that cannot be read is said on stderr, and no part is marked.
+.TP
+.BI "\-name " name
+name the window's instance
+.I name
+in its WM_CLASS rather than the program's name.
 .TP
 .B \-l
 list the notes open, as the file of the notes leaves them, on stdout,

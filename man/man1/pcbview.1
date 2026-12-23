@@ -10,6 +10,8 @@ pcbview \- show the layers of a board
 .IR file ]
 .RB [ \-n
 .IR file ]
+.RB [ \-name
+.IR name ]
 .RB [ \-l ]
 .RB [ \-S
 .IR sheet ]
@@ -437,6 +439,11 @@ the field
 of the sheet, the last given of a name; as
 .IR vecps (1),
 but $Page and $Pages are 1 if not given.
+.TP
+.BI "\-name " name
+name the window's instance
+.I name
+in its WM_CLASS rather than the program's name.
 .TP
 .B \-l
 list the notes open, as the file of the notes leaves them, on stdout,
