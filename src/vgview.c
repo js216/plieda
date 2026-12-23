@@ -1955,6 +1955,7 @@ static int move_text(const char *t, struct move *m)
 	const char *top = strstr(t, " top from ");
 	const char *f = strstr(t, " bottom from ");
 	const char *pg = strstr(t, " page ");
+	const char *fr = NULL; // The from of f.
 	size_t k = 0;
 	int n = 0;
 
@@ -1967,17 +1968,17 @@ static int move_text(const char *t, struct move *m)
 		f = pg;
 	}
 	n = 0;
-	if (strncmp(t, head[ref], strlen(head[ref])) != 0 || !f || f <= s ||
+	fr = f ? strstr(f, "from ") : NULL;
+	if (strncmp(t, head[ref], strlen(head[ref])) != 0 || !fr || f <= s ||
 	    (size_t)(f - s) >= sizeof m->src ||
-	    sscanf(strstr(f, "from "),
-		   "from %lf %lf rot %d to %lf %lf rot %d by %*f %*f %n",
+	    sscanf(fr, "from %lf %lf rot %d to %lf %lf rot %d by %*f %*f %n",
 		   &m->from[0], &m->from[1], &m->rot, &m->to[0], &m->to[1],
 		   &m->to_rot, &n) != 6 ||
 	    !n || (m->to_rot - m->rot) % MOVE_DEG != 0) {
 		return 0;
 	}
 	memcpy(m->src, s, (size_t)(f - s));
-	f = strstr(f, "from ") + n;
+	f = fr + n;
 	m->val = ref == 2;
 	if (ref) {
 		static const char *const justs[] = { "left", "middle",
