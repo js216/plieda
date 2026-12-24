@@ -6,6 +6,7 @@
 
 #include "pcbplot.h"
 #include "pcbcopper.h"
+#include "pcbsheet.h"
 #include "pcbsrc.h"
 #include "stroke.h"
 #include <math.h>
@@ -1267,13 +1268,30 @@ static void sized(const struct plotter *pl, const double *at)
 	}
 }
 
+// Draws a line of a dimension from (xy[0], xy[1]) to (xy[2], xy[3]),
+// FAB_SYM_W wide on the paper of a sheet at any scale (with the board
+// where the writer marks nothing).
+static void dim_line(const struct plotter *pl, const double *xy)
+{
+	double w = FAB_SYM_W;
+
+	if (pl->p->paper) {
+		// Of capitals FAB_H high in the file, PCB_DIM_PT on paper.
+		w *= PCB_MM_PT * FAB_H / PCB_DIM_PT;
+	}
+	sized(pl, xy);
+	pl->p->line(pl->ctx, w, xy, 2);
+	sized(pl, NULL);
+}
+
 // Draws the dimension of the side of the board from (x0, y0) to (x1,
 // y1), a level or upright line, the board depth deep across it: its
 // extension lines out along the unit vector (nx, ny), its dimension
-// line FAB_DIM out, or FAB_DIM_DEPTH of depth if that is less (its
-// gaps shrunk alike), with an arrowhead at each end, and its length
-// over it, centred, reading along the side, up to the side's left as
-// one reads.
+// line FAB_DIM out, or FAB_DIM_DEPTH of depth if that is less (the
+// gaps of its extension lines shrunk alike), with an arrowhead at each
+// end, and its length over it, centred, reading along the side, up to
+// the side's left as one reads; its lines, arrowheads, value and the
+// value's gap above it of a sheet's size at any scale.
 static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 		    double y1, double nx, double ny, double depth)
 {
@@ -1283,13 +1301,14 @@ static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 	double shrink = fmin(1, FAB_DIM_DEPTH * depth / (FAB_DIM * FAB_H));
 	double d = shrink * FAB_DIM * FAB_H;
 	double g = shrink * FAB_DIM_GAP * FAB_H;
+	double gt = FAB_DIM_GAP * FAB_H; // The value's gap, sized with it.
 	double a = FAB_H;
 	double w = FAB_ARROW_W * FAB_H / 2;
 	double ax = x0 + (d * nx);
 	double ay = y0 + (d * ny);
 	double ex = x1 + (d * nx);
 	double ey = y1 + (d * ny);
-	double dim[4] = { ax, ay, ex, ey };
+	const double dim[4] = { ax, ay, ex, ey };
 	const double mid[2] = { (ax + ex) / 2, (ay + ey) / 2 };
 	char v[FN_LEN];
 	double half = stroke_width(plot_mm_text(len, v, sizeof v), FAB_H) / 2;
@@ -1297,8 +1316,9 @@ static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 	for (int k = 0; k < 2; k++) {
 		double px = k ? x1 : x0;
 		double py = k ? y1 : y0;
-		double xy[4] = { px + (g * nx), py + (g * ny),
-				 px + ((d + g) * nx), py + ((d + g) * ny) };
+		const double xy[4] = { px + (g * nx), py + (g * ny),
+				       px + ((d + g) * nx),
+				       py + ((d + g) * ny) };
 		double s = k ? -1 : 1; // Into the line from its end.
 		double tx = k ? ex : ax;
 		double ty = k ? ey : ay;
@@ -1311,15 +1331,15 @@ static void fab_dim(const struct plotter *pl, double x0, double y0, double x1,
 				   tx,
 				   ty };
 
-		pl->p->line(pl->ctx, FAB_SYM_W, xy, 2);
+		dim_line(pl, xy);
 		sized(pl, head);
 		pl->p->region(pl->ctx, head, 4);
 		sized(pl, NULL);
 	}
-	pl->p->line(pl->ctx, FAB_SYM_W, dim, 2);
+	dim_line(pl, dim);
 	sized(pl, mid);
-	fab_text(pl, v, mid[0] - (half * ux) - (g * uy),
-		 mid[1] - (half * uy) + (g * ux), ux, uy);
+	fab_text(pl, v, mid[0] - (half * ux) - (gt * uy),
+		 mid[1] - (half * uy) + (gt * ux), ux, uy);
 	sized(pl, NULL);
 }
 

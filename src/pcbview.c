@@ -1180,7 +1180,8 @@ static void block_record(FILE *out, const struct block_lay *bl, const char *r)
 }
 
 // Writes record r of the fabrication drawing to out, scaled by k about
-// the point about of the board, its text upright on the sheet fitted f.
+// the point about of the board (a line only in width), its text upright
+// on the sheet fitted f.
 static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 			 const double about[2], const char *r)
 {
@@ -1202,7 +1203,9 @@ static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 		const char *p = r + strlen("line ");
 		char *end = NULL;
 
-		if (r[0] == 'l') {
+		int line = r[0] == 'l';
+
+		if (line) {
 			(void)fprintf(out, "line %.4f", k * strtod(p, &end));
 			p = end;
 		} else {
@@ -1215,8 +1218,11 @@ static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 				break;
 			}
 			p = end;
-			(void)fprintf(out, " %.4f",
-				      about[c & 1] + (k * (x - about[c & 1])));
+			// A line's points stay, only its width scaled.
+			if (!line) {
+				x = about[c & 1] + (k * (x - about[c & 1]));
+			}
+			(void)fprintf(out, " %.4f", x);
 		}
 		(void)fputc('\n', out);
 	} else {

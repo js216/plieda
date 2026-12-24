@@ -236,17 +236,29 @@ void pcb_extent_at(FILE *f, double e[4], int texts, double grow)
 		}
 		if (p) {
 			in = p;
-		} else if (!in) {
+		} else if (!in ||
+			   (in == 2 && grow <= 0 && starts(buf, "line "))) {
 			record_extent(buf, e, texts);
 		} else if (in == 2 && grow > 0 && h > 0) {
 			double b[4] = { NONE_YET, NONE_YET, -NONE_YET,
 					-NONE_YET };
 			double k = PCB_DIM_PT / h / (PCB_MM_PT * grow);
+			// A line keeps its points, its width scaled: k 1 for
+			// them, its half width d less.
+			int line = starts(buf, "line ");
+			double kp = line ? 1 : k;
+			double d = 0;
 
+			if (line) {
+				d = strtod(buf + strlen("line "), NULL) *
+				    (1 - k) / 2;
+			}
 			record_extent(buf, b, texts);
 			for (int c = 0; b[2] >= b[0] && c < 4; c++) {
-				double v = at[c & 1] + (k * (b[c] - at[c & 1]));
+				double v =
+					at[c & 1] + (kp * (b[c] - at[c & 1]));
 
+				v += c < 2 ? d : -d;
 				e[c] = c < 2 ? fmin(e[c], v) : fmax(e[c], v);
 			}
 		}
