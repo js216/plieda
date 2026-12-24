@@ -432,6 +432,62 @@ struct pcb_item pcb_via_item(const struct pcb *b, size_t i)
 	return s;
 }
 
+// Whether net n is one of b, one whose pads and vias by_net lists.
+static int listed_net(const struct pcb *b, int n)
+{
+	return n >= 0 && (size_t)n < b->nnet;
+}
+
+// Lists into cu the pads and the vias of each net, each in order (a
+// counting sort).
+static void by_net(struct pcb_copper *cu)
+{
+	const struct pcb *b = cu->b;
+	size_t *fill = pcb_alloc((b->nnet + 1) * sizeof *fill);
+
+	cu->netpadat = pcb_alloc((b->nnet + 2) * sizeof *cu->netpadat);
+	cu->netviaat = pcb_alloc((b->nnet + 2) * sizeof *cu->netviaat);
+	memset(cu->netpadat, 0, (b->nnet + 2) * sizeof *cu->netpadat);
+	memset(cu->netviaat, 0, (b->nnet + 2) * sizeof *cu->netviaat);
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *o = &cu->it[i];
+
+		if (o->kind == PCB_PAD && listed_net(b, o->net)) {
+			cu->netpadat[o->net + 1]++;
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		if (listed_net(b, b->via[i].net)) {
+			cu->netviaat[b->via[i].net + 1]++;
+		}
+	}
+	for (size_t n = 0; n < b->nnet; n++) {
+		cu->netpadat[n + 1] += cu->netpadat[n];
+		cu->netviaat[n + 1] += cu->netviaat[n];
+	}
+	cu->netpad =
+		pcb_alloc((cu->netpadat[b->nnet] + 1) * sizeof *cu->netpad);
+	cu->netvia =
+		pcb_alloc((cu->netviaat[b->nnet] + 1) * sizeof *cu->netvia);
+	memset(fill, 0, (b->nnet + 1) * sizeof *fill);
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *o = &cu->it[i];
+
+		if (o->kind == PCB_PAD && listed_net(b, o->net)) {
+			cu->netpad[cu->netpadat[o->net] + fill[o->net]++] = i;
+		}
+	}
+	memset(fill, 0, (b->nnet + 1) * sizeof *fill);
+	for (size_t i = 0; i < b->nvia; i++) {
+		int n = b->via[i].net;
+
+		if (listed_net(b, n)) {
+			cu->netvia[cu->netviaat[n] + fill[n]++] = i;
+		}
+	}
+	free(fill);
+}
+
 void pcb_gather(struct pcb_copper *cu, const struct pcb *b)
 {
 	memset(cu, 0, sizeof *cu);
@@ -459,6 +515,7 @@ void pcb_gather(struct pcb_copper *cu, const struct pcb *b)
 	for (size_t n = 0; n < b->nnet; n++) {
 		cu->reach = fmax(cu->reach, b->net[n].clearance);
 	}
+	by_net(cu);
 }
 
 double pcb_clearance(const struct pcb *b, const struct pcb_item *x,
@@ -790,6 +847,10 @@ void pcb_cu_free(struct pcb_copper *cu)
 {
 	free(cu->it);
 	free(cu->padbase);
+	free(cu->netpad);
+	free(cu->netpadat);
+	free(cu->netvia);
+	free(cu->netviaat);
 	free(cu->up);
 	free((void *)cu->graze);
 	free(cu->pbase);
@@ -830,7 +891,13 @@ int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
 int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 	       size_t *at)
 {
-	for (size_t i = 0; i < cu->nit; i++) {
+	// Of a net of b the pads it lists, else all the items.
+	int listed = listed_net(cu->b, n);
+	size_t k0 = listed ? cu->netpadat[n] : 0;
+	size_t k1 = listed ? cu->netpadat[n + 1] : cu->nit;
+
+	for (size_t k = k0; k < k1; k++) {
+		size_t i = listed ? cu->netpad[k] : k;
 		const struct pcb_item *o = &cu->it[i];
 
 		if (o->kind == PCB_PAD && o->net == n && n >= 0 &&
@@ -846,10 +913,16 @@ int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 }
 
 // Whether a via of net n stands with its copper over (x, y).
-static int pcb_via_over(const struct pcb *b, int n, double x, double y)
+static int pcb_via_over(const struct pcb_copper *cu, int n, double x, double y)
 {
-	for (size_t i = 0; i < b->nvia; i++) {
-		const struct pcb_via *v = &b->via[i];
+	const struct pcb *b = cu->b;
+	// Of a net of b the vias it lists, else all.
+	int listed = listed_net(b, n);
+	size_t k0 = listed ? cu->netviaat[n] : 0;
+	size_t k1 = listed ? cu->netviaat[n + 1] : b->nvia;
+
+	for (size_t k = k0; k < k1; k++) {
+		const struct pcb_via *v = &b->via[listed ? cu->netvia[k] : k];
 
 		if (v->net == n &&
 		    hypot(v->x - x, v->y - y) <= (v->dia / 2) + PCB_TOUCH) {
@@ -1379,7 +1452,7 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 		return PCB_EXIT_AXIS;
 	}
 	if (past >= t->w - PCB_SQUARE || out == far ||
-	    (pcb_via_over(cu->b, t->net, far[0], far[1]) &&
+	    (pcb_via_over(cu, t->net, far[0], far[1]) &&
 	     hypot(far[0] - out[0], far[1] - out[1]) <=
 		     (cu->b->via_dia / 2) + PCB_SQUARE)) {
 		return PCB_EXIT_OK;
@@ -1397,7 +1470,7 @@ int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
 	size_t at = 0;
 
 	return pcb_pad_at(cu, t->net, t->layer, x, y, &at) ||
-	       pcb_via_over(cu->b, t->net, x, y);
+	       pcb_via_over(cu, t->net, x, y);
 }
 
 // Whether other copper of the net of track i joins it at (x, y): a pad,

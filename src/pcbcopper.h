@@ -46,12 +46,15 @@ struct pcb_joinlog {
 // each pour from pbase (up, the union-find of them); the pairs of
 // items, a pad and a track or via of its net, that only graze
 // (pcb_joins_pad); the pours as filled; and reach, the farthest a rule
-// between two pieces looks.
+// between two pieces looks.  The pads of net n are items netpad[k]
+// for k from netpadat[n] to netpadat[n + 1], in order; its vias
+// b->via[netvia[k]] alike.
 struct pcb_copper {
 	const struct pcb *b;
 	struct pcb_item *it;
 	size_t nit;
 	size_t *padbase;
+	size_t *netpad, *netpadat, *netvia, *netviaat;
 	size_t *up;
 	size_t (*graze)[2];
 	size_t ngraze;
@@ -125,7 +128,7 @@ struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j);
 // The item of via i.
 struct pcb_item pcb_via_item(const struct pcb *b, size_t i);
 // Starts the copper of b: each pad of a placed part, track segment and
-// via, and reach.
+// via, reach, and the pads and vias of each net.
 void pcb_gather(struct pcb_copper *cu, const struct pcb *b);
 size_t pcb_find(const struct pcb_copper *cu, size_t i);
 // Whether pads a and c are of one tie record of one part: its own
