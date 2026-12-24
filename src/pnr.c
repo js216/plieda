@@ -1090,7 +1090,8 @@ static size_t target_pad(const struct pnr *p, const struct pnr_conn *c)
 }
 
 // Whether point (x, y) on layer l of net n lies on a track or via of a
-// way gone and in no pad.
+// way gone, in its copper (where a way joining it may end), and in no
+// pad.
 static int on_gone(const struct pnr *p, const uint8_t *gone, int n, int l,
 		   double x, double y)
 {
@@ -1109,12 +1110,13 @@ static int on_gone(const struct pnr *p, const uint8_t *gone, int n, int l,
 
 			on = pcb_seg_dist((const double[2]){ x, y },
 					  &t->xy[2 * k], &t->xy[(2 * k) + 2],
-					  a) <= PCB_TOUCH;
+					  a) <= (t->w / 2) + PCB_TOUCH;
 		}
 	}
 	for (size_t i = p->nvia0; i < b->nvia && !on; i++) {
 		on = b->via[i].net == n && gone[p->vway[i - p->nvia0]] &&
-		     hypot(b->via[i].x - x, b->via[i].y - y) <= PCB_TOUCH;
+		     hypot(b->via[i].x - x, b->via[i].y - y) <=
+			     (b->via[i].dia / 2) + PCB_TOUCH;
 	}
 	return on && !pcb_pad_at(&p->cu, n, l, x, y, &at);
 }
