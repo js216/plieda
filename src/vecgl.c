@@ -44,7 +44,12 @@ enum {
 	SEG_KEPT = 5, // A segment kept off the GPU: its ends, its half width.
 	TEXT_FIELDS = 5, // The numbers before the text of a text record.
 	LINE_LEN = 256, // Room for a line looked at for the layer.
-	SPANS_LEAST = 64 // The spans of a batch first made room for.
+	SPANS_LEAST = 64, // The spans of a batch first made room for.
+	// A chunk's primitives, the most, and the share of its file's box
+	// across that it may span (unless one primitive spans more).
+	CHUNK_MOST = 256,
+	CHUNK_SHARE = 32,
+	CULL_PAD = 4 // The pixels round a chunk it may still color.
 };
 
 // Whether s starts with pre.
@@ -445,6 +450,7 @@ void vg_free(struct vg *vg, struct vg_file *f)
 	}
 	free(f->run);
 	free(f->elem);
+	free(f->chunk);
 	free(f->tri);
 	free(f->seg);
 	for (size_t i = 0; i < f->nabout; i++) {
@@ -896,6 +902,78 @@ static void drawing(struct vg *vg, const char *line, double via, double **xy,
 
 // Keeps the triangles and the segments of f off the GPU too, a segment
 // by the ends and the half width of its first corner.
+// The chunk of f open, its box grown by the box b and its reach by px;
+// a new one, of the kind seg, from the corner first, if none is open
+// (of the run, whose chunks are from c0), it is of the other kind or
+// holds CHUNK_MOST, or it would grow past most across.  The corners, n
+// of them, are added to it.
+static void chunk_add(struct vg_file *f, size_t c0, int seg, int first, int n,
+		      const float b[4], float px, double most)
+{
+	struct vg_chunk *c = f->nchunk > c0 ? &f->chunk[f->nchunk - 1] : NULL;
+	int open = c && c->seg == seg && c->first + c->count == first &&
+		   c->count < CHUNK_MOST * n;
+
+	if (open && fmax(c->b[2], b[2]) - fmin(c->b[0], b[0]) <= most &&
+	    fmax(c->b[3], b[3]) - fmin(c->b[1], b[1]) <= most) {
+		for (int i = 0; i < 2; i++) {
+			c->b[i] = fminf(c->b[i], b[i]);
+			c->b[i + 2] = fmaxf(c->b[i + 2], b[i + 2]);
+		}
+		c->px = fmaxf(c->px, px);
+		c->count += n;
+		return;
+	}
+	f->chunk = more(f->chunk, (f->nchunk + 1) * sizeof *f->chunk);
+	c = &f->chunk[f->nchunk++];
+	c->first = first;
+	c->count = n;
+	c->seg = seg;
+	memcpy(c->b, b, sizeof c->b);
+	c->px = px;
+}
+
+// The chunks of the runs of f, from its points as read: each run's
+// triangles, then its segments, in runs of CHUNK_MOST at most, each
+// within a share of the file's box across (CHUNK_SHARE).
+static void chunks(struct vg_file *f)
+{
+	double most = fmax(f->box[2] - f->box[0], f->box[3] - f->box[1]) /
+		      CHUNK_SHARE;
+
+	for (size_t i = 0; i < f->nrun; i++) {
+		struct vg_run *r = &f->run[i];
+
+		r->c0 = (int)f->nchunk;
+		for (int k = r->first; k < r->first + r->count; k += 3) {
+			const float *p = f->tri + (2 * (size_t)k);
+			float b[4] = { p[0], p[1], p[0], p[1] };
+
+			for (int j = 1; j < 3; j++) {
+				b[0] = fminf(b[0], p[2 * j]);
+				b[1] = fminf(b[1], p[(2 * j) + 1]);
+				b[2] = fmaxf(b[2], p[2 * j]);
+				b[3] = fmaxf(b[3], p[(2 * j) + 1]);
+			}
+			chunk_add(f, (size_t)r->c0, 0, k, 3, b, 0, most);
+		}
+		for (int k = r->sfirst; k < r->sfirst + r->scount;
+		     k += SEG_CORNERS) {
+			const float *q =
+				f->seg + ((size_t)(k / SEG_CORNERS) * SEG_KEPT);
+			float hw = q[SEG_ENDS] > 0 ? q[SEG_ENDS] : 0;
+			float b[4] = { fminf(q[0], q[2]) - hw,
+				       fminf(q[1], q[3]) - hw,
+				       fmaxf(q[0], q[2]) + hw,
+				       fmaxf(q[1], q[3]) + hw };
+
+			chunk_add(f, (size_t)r->c0, 1, k, SEG_CORNERS, b,
+				  q[SEG_ENDS] < 0 ? -q[SEG_ENDS] : 0, most);
+		}
+		r->c1 = (int)f->nchunk;
+	}
+}
+
 static void keep(struct vg *vg, struct vg_file *f)
 {
 	f->tri = more(NULL, (vg->npt + 1) * sizeof *f->tri);
@@ -986,6 +1064,7 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	f->ntri = vg->npt / TRI_FLOATS;
 	f->nseg = vg->nsv / SEG_CORNERS;
 	keep(vg, f);
+	chunks(f);
 	if ((f->nelem || f->nabout || f->nsource) && vg->nfiles < VG_FILES) {
 		vg->files[vg->nfiles++] = f; // It names parts or statements.
 	}
@@ -1464,6 +1543,87 @@ static int batch_goes_on(const struct vg *vg, const struct batch *b,
 	       (!vg->fit || r->text == b->r.text);
 }
 
+// The box of what the view shows, as the file has it (the inverse of
+// the projection and the model view over the viewport), into b, and
+// the size of a pixel in it into *px; whether there is one.
+static int view_box(double b[4], double *px)
+{
+	double p[16];
+	double m[16];
+	double t[16];
+	GLint vp[4];
+	double det = 0;
+
+	glGetDoublev(GL_PROJECTION_MATRIX, p);
+	glGetDoublev(GL_MODELVIEW_MATRIX, m);
+	glGetIntegerv(GL_VIEWPORT, vp);
+	for (int c = 0; c < 4; c++) {
+		for (int r = 0; r < 4; r++) {
+			t[(c * 4) + r] = 0;
+			for (int k = 0; k < 4; k++) {
+				t[(c * 4) + r] +=
+					p[(k * 4) + r] * m[(c * 4) + k];
+			}
+		}
+	}
+	// Flat and affine in x and y: x' = t0 x + t4 y + t12, and so y'.
+	det = (t[0] * t[5]) - (t[4] * t[1]);
+	if (t[3] != 0 || t[7] != 0 || t[15] != 1 || det == 0 || vp[2] <= 0 ||
+	    vp[3] <= 0) {
+		return 0;
+	}
+	b[0] = b[1] = FAR;
+	b[2] = b[3] = -FAR;
+	for (int k = 0; k < 4; k++) {
+		double nx = (k & 1) ? 1 : -1;
+		double ny = (k & 2) ? 1 : -1;
+		double dx = nx - t[12];
+		double dy = ny - t[13];
+		double x = ((t[5] * dx) - (t[4] * dy)) / det;
+		double y = ((t[0] * dy) - (t[1] * dx)) / det;
+
+		b[0] = fmin(b[0], x);
+		b[1] = fmin(b[1], y);
+		b[2] = fmax(b[2], x);
+		b[3] = fmax(b[3], y);
+	}
+	// A pixel: 2 / the viewport across in the projection's units.
+	*px = fmax(hypot(t[5], t[1]) * 2 / vp[2],
+		   hypot(t[4], t[0]) * 2 / vp[3]) /
+	      fabs(det);
+	return 1;
+}
+
+// Whether chunk c may color the view b, of pixels px across.
+static int chunk_shows(const struct vg_chunk *c, const double b[4], double px)
+{
+	double m = (c->px + CULL_PAD) * px;
+
+	return c->b[0] - m <= b[2] && c->b[2] + m >= b[0] &&
+	       c->b[1] - m <= b[3] && c->b[3] + m >= b[1];
+}
+
+// Adds what run r of f draws to the spans of the batch: of the chunks
+// that may show in the view b (pixels px across) if cull.
+static void run_spans(struct vg *vg, const struct vg_file *f,
+		      const struct vg_run *r, int cull, const double b[4],
+		      double px)
+{
+	if (!cull) {
+		span_add(&vg->tris, r->first, r->count);
+		span_add(&vg->segs, r->sfirst, r->scount);
+		return;
+	}
+	for (int k = r->c0; k < r->c1; k++) {
+		const struct vg_chunk *c = &f->chunk[k];
+
+		if (chunk_shows(c, b, px)) {
+			span_add(c->seg ? &vg->segs : &vg->tris, c->first,
+				 c->count);
+		}
+	}
+}
+
 void vg_draw_runs(struct vg *vg, const struct vg_file *f, size_t r0, size_t r1,
 		  int (*want)(const struct vg *vg, const struct vg_run *),
 		  void (*each)(struct vg *vg, const struct vg_run *))
@@ -1471,6 +1631,9 @@ void vg_draw_runs(struct vg *vg, const struct vg_file *f, size_t r0, size_t r1,
 	// With the stencil what is drawn first stays on top, else the last.
 	int first = glIsEnabled(GL_STENCIL_TEST);
 	struct batch b;
+	double view[4];
+	double px = 0;
+	int cull = view_box(view, &px);
 
 	b.any = 0;
 	vg->tris.n = vg->segs.n = 0;
@@ -1501,8 +1664,8 @@ void vg_draw_runs(struct vg *vg, const struct vg_file *f, size_t r0, size_t r1,
 			memcpy(b.ink, vg->ink, sizeof b.ink);
 			b.any = 1;
 		}
-		span_add(&vg->tris, r->first, r->count);
-		span_add(&vg->segs, r->sfirst, r->scount);
+		// A text fitted moves to the pixels: drawn whole.
+		run_spans(vg, f, r, cull && !(vg->fit && r->text), view, px);
 	}
 	batch_draw(vg, f, &b);
 	if (!first) {

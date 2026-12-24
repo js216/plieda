@@ -74,6 +74,16 @@ struct vg_run {
 	int piece;
 	struct vg_turn on; // How a move shows it (vg_turn_part).
 	int lone; // A text of a label a move of its own shows.
+	int c0, c1; // Its chunks, from c0 up to c1 (vg_file's chunk).
+};
+
+// A chunk of a run, near together, that a view not meeting its box need
+// not draw: count corners from the first, of segments if seg, else of
+// triangles; the box of what it draws as the file has it, and the
+// pixels it reaches past that (of the widest line given in pixels).
+struct vg_chunk {
+	int first, count, seg;
+	float b[4], px;
 };
 
 // An element of a part, for picking: the box of what it draws (a body,
@@ -108,7 +118,8 @@ struct vg_file {
 	unsigned buf, sbuf, hbuf;
 	struct vg_run *run;
 	struct vg_elem *elem;
-	size_t nrun, nelem, ntri, nseg;
+	struct vg_chunk *chunk;
+	size_t nrun, nelem, ntri, nseg, nchunk;
 	double box[4]; // Of all it draws.
 	// The same off the GPU, for a box selection: the triangles' points
 	// (x y, ntri * 3 of them), and each segment as x0 y0 x1 y1 and its
