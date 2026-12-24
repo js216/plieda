@@ -762,8 +762,8 @@ static void vg_title(Display *dp, Window w, const char *path, int dir)
 }
 
 // Writes the frame just drawn to the shot asked for, as PPM, and asks
-// for none more: the frame of the buffers of the picture if off
-// (shot_buffers), else of the window.
+// for none more: the frame at the lower left of the buffers of the
+// picture if off (shot_buffers), else of the window.
 static void take_shot(struct vg *vg, int off)
 {
 	FILE *f = fopen(vg->shot, "wb");
@@ -1105,9 +1105,45 @@ static void size_picture(struct vg *vg, int tw, int th)
 	vg->th = th;
 }
 
-// Makes the buffers of the picture once; returns whether there are.
-static int picture_buffers(struct vg *vg)
+// The margins of the picture for the window as it is: a quarter of it
+// on each side, as far as the buffers may grow.
+static void picture_margins(const struct vg *vg, int *mx, int *my)
 {
+	GLint most = 0;
+
+	glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &most);
+	*mx = vg->w / 4;
+	*my = vg->h / 4;
+	if (vg->w + (2 * *mx) > most) {
+		*mx = most > vg->w ? (most - vg->w) / 2 : 0;
+	}
+	if (vg->h + (2 * *my) > most) {
+		*my = most > vg->h ? (most - vg->h) / 2 : 0;
+	}
+}
+
+// Whether the buffers of the picture are of the window as it is.
+static int picture_fits(const struct vg *vg)
+{
+	int mx = 0;
+	int my = 0;
+
+	picture_margins(vg, &mx, &my);
+	return vg->fbo && vg->mx == mx && vg->my == my &&
+	       vg->tw == vg->w + (2 * mx) && vg->th == vg->h + (2 * my);
+}
+
+// Makes the buffers of the picture once and sizes them to the window
+// with its margins, the one size a pan and a shot both draw in, so
+// neither has them made anew for the other; returns whether there
+// are.  Buffers sized anew are cleared, so they are in the memory of
+// the GPU before a drag needs them.
+static int picture_ready(struct vg *vg)
+{
+	if (picture_fits(vg)) {
+		return 1;
+	}
+	picture_margins(vg, &vg->mx, &vg->my);
 	if (!vg->fbo) {
 		glGenFramebuffers(1, &vg->fbo);
 		glGenFramebuffers(1, &vg->rfbo);
@@ -1115,32 +1151,39 @@ static int picture_buffers(struct vg *vg)
 		glGenRenderbuffers(1, &vg->rcol);
 		glGenRenderbuffers(1, &vg->rdep);
 	}
-	return vg->fbo && vg->rfbo && vg->tex && vg->rcol && vg->rdep;
+	if (!vg->fbo || !vg->rfbo || !vg->tex || !vg->rcol || !vg->rdep) {
+		return 0;
+	}
+	size_picture(vg, vg->w + (2 * vg->mx), vg->h + (2 * vg->my));
+	vg->scene_ok = 0;
+	glViewport(0, 0, vg->tw, vg->th);
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
+	    GL_FRAMEBUFFER_COMPLETE) {
+		glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
+			GL_DEPTH_BUFFER_BIT);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->fbo);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
+	    GL_FRAMEBUFFER_COMPLETE) {
+		glClear(GL_COLOR_BUFFER_BIT);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, vg->w, vg->h);
+	glFlush();
+	return 1;
 }
 
-// Draws the picture at the view now: the drawing of the window and a
-// quarter of it more on each side, as far as the buffers may grow, so a
-// pan uncovers drawing, not blank.  Returns whether it could.
+// Draws the picture at the view now: the drawing of the window and its
+// margins (picture_margins), so a pan uncovers drawing, not blank.
+// Returns whether it could.
 static int make_picture(struct vg *vg)
 {
-	GLint most = 0;
 	int w = vg->w;
 	int h = vg->h;
 
-	if (!picture_buffers(vg)) {
+	if (!picture_ready(vg)) {
 		return 0;
-	}
-	glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &most);
-	vg->mx = w / 4;
-	vg->my = h / 4;
-	if (w + (2 * vg->mx) > most) {
-		vg->mx = most > w ? (most - w) / 2 : 0;
-	}
-	if (h + (2 * vg->my) > most) {
-		vg->my = most > h ? (most - h) / 2 : 0;
-	}
-	if (vg->tw != w + (2 * vg->mx) || vg->th != h + (2 * vg->my)) {
-		size_picture(vg, w + (2 * vg->mx), h + (2 * vg->my));
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
 	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) !=
@@ -4062,15 +4105,13 @@ static void draw_frame(struct vg *vg)
 	notes_draw(vg);
 }
 
-// Binds the buffers of the picture, of the size of the window, to draw
-// a shot in, as the window would show it; returns whether it could.
+// Binds the buffers of the picture to draw a shot in, as the window
+// would show it, at their lower left (draw_frame's viewport); returns
+// whether it could.
 static int shot_buffers(struct vg *vg)
 {
-	if (!picture_buffers(vg)) {
+	if (!picture_ready(vg)) {
 		return 0;
-	}
-	if (vg->tw != vg->w || vg->th != vg->h) {
-		size_picture(vg, vg->w, vg->h);
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
 	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) !=
@@ -5914,6 +5955,7 @@ void vg_loop(struct vg *vg, const double box[4])
 	int in = 0;
 	int out_gone = 0;
 	int moving = 0;
+	int unfit = 0;
 
 	memcpy(vg->fit_box, box, sizeof vg->fit_box);
 	if (vg->fresh) { // Unless the viewer set the view.
@@ -5954,9 +5996,13 @@ void vg_loop(struct vg *vg, const double box[4])
 			out_gone = 1;
 		}
 		moving = picture_moved(vg);
+		// The picture's buffers are made for the window once it has
+		// been still a moment, not at the first drag, which would wait
+		// for them.
+		unfit = !vg->down && !picture_fits(vg);
 		r = poll(fd, 2,
 			 vg->info_lit >= 0		? INFO_LIT_MS / 4 :
-			 moving				? PAUSE_MS :
+			 moving || unfit		? PAUSE_MS :
 			 *vg->trouble || *vg->note_path ? WATCH_MS :
 							  -1);
 		if (r < 0 && errno == EINTR) {
@@ -5975,6 +6021,9 @@ void vg_loop(struct vg *vg, const double box[4])
 			vg->redraw = 1;
 		}
 		if (!r) {
+			if (unfit) {
+				(void)picture_ready(vg);
+			}
 			if (moving) {
 				// A drag paused: the drawing anew.
 				vg->scene_ok = 0;
