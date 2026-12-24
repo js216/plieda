@@ -179,10 +179,11 @@ size_t pnr_plane_at(const struct pnr *p, int n, double x, double y);
 int pnr_via_own(const struct pnr *p, size_t i);
 // The via hint of pad item i, SIZE_MAX if none.
 size_t pnr_via_hint(const struct pnr *p, size_t i);
-// Cuts each corner of the tracks pnr laid that pcbcheck would note,
-// a right angle where a cut at 45 degrees fits (pcb_cut_noted), where
-// the cut keeps the rules.
-void pnr_cut_noted(struct pnr *p);
+// Mends each shape of the tracks pnr laid that pcbcheck would note, as
+// pcbcheck finds it may be mended, where that keeps the rules: a jog
+// taken the way round it (pcb_jog_noted), a right angle cut at 45
+// degrees (pcb_cut_noted).
+void pnr_mend_noted(struct pnr *p);
 // Whether the courtyard, pads and holes of part q, placed, clear what
 // stands (place).
 int pnr_part_fits(struct pnr *p, size_t q);

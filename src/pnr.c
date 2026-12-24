@@ -3373,7 +3373,7 @@ int main(int argc, char **argv)
 		p.failed = 1;
 	}
 	prune(&p);
-	pnr_cut_noted(&p);
+	pnr_mend_noted(&p);
 	via_check(&p, joined);
 	free(joined);
 	refs(&p);

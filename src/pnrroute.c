@@ -4572,24 +4572,171 @@ static int cut_noted(struct pnr *p, struct query *qy, size_t i, size_t k)
 	return 1;
 }
 
-void pnr_cut_noted(struct pnr *p)
+// Whether the run from (ax, ay) to (bx, by) of track t keeps the rules
+// (fits), into at where not.
+static int track_run_fits(struct pnr *p, struct query *qy,
+			  const struct pcb_track *t, double ax, double ay,
+			  double bx, double by)
+{
+	struct pcb_item s;
+	double at[2];
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.net = t->net;
+	s.layer = t->layer;
+	s.ax = ax;
+	s.ay = ay;
+	s.bx = bx;
+	s.by = by;
+	s.r = t->w / 2;
+	s.track = SIZE_MAX;
+	pcb_item_box(&s);
+	return fits(p, qy, &s, SLACK, 0, at);
+}
+
+// Whether the n points xy of track t keep the shape pcbcheck notes
+// none of but a jog or a right angle (pcb(5), Shape): no run under
+// PCB_SHORT_RUN and no acute turn, but in a pad or on a via of its net.
+static int points_ok(const struct pnr *p, const struct pcb_track *t,
+		     const double *xy, size_t n)
+{
+	for (size_t j = 1; j < n; j++) {
+		const double *a = &xy[(2 * j) - 2];
+
+		if (hypot(a[2] - a[0], a[3] - a[1]) < PCB_SHORT_RUN - 1e-6 &&
+		    !(pcb_in_pad_or_via(&p->cu, t, a[0], a[1]) &&
+		      pcb_in_pad_or_via(&p->cu, t, a[2], a[3]))) {
+			return 0;
+		}
+		if (j + 1 < n) {
+			double ux = a[2] - a[0];
+			double uy = a[3] - a[1];
+			double vx = a[4] - a[2];
+			double vy = a[5] - a[3];
+
+			if ((ux * vx) + (uy * vy) < -PCB_SQUARE *
+							    hypot(ux, uy) *
+							    hypot(vx, vy) &&
+			    !pcb_in_pad_or_via(&p->cu, t, a[2], a[3])) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+// Whether track t with the n points xy leaves the pads it ends in as
+// it may (pcb_exit) where it did.
+static int exits_kept(const struct pnr *p, const struct pcb_track *t,
+		      double *xy, size_t n)
+{
+	struct pcb_track u = *t;
+
+	u.xy = xy;
+	u.n = n;
+	for (int e = 0; e < 2; e++) {
+		size_t pad = 0;
+		size_t cross = 0;
+		double at[2];
+		double d[2];
+
+		if (pcb_exit(&p->cu, &u, e, &pad, &cross, at, d) !=
+			    PCB_EXIT_OK &&
+		    pcb_exit(&p->cu, t, e, &pad, &cross, at, d) ==
+			    PCB_EXIT_OK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Track i with the jog of run j taken the way round pcbcheck finds
+// (pcb_jog_noted: kind, 1 by corner m, 2 straight), if its runs keep
+// the rules (fits); a run that then goes back along the line of the
+// run before it is cut back to where that run started, and the track
+// left keeps the shape (points_ok); whether it did.
+static int round_noted(struct pnr *p, struct query *qy, size_t i, size_t j,
+		       int kind, const double m[2])
+{
+	struct pcb_track *t = &p->b.track_[i];
+	const double *a = &t->xy[(2 * j) - 4]; // Points j - 2 to j + 1.
+	double *xy = NULL;
+	size_t n = 0;
+	int again = 1;
+
+	if (kind == 1 ? !track_run_fits(p, qy, t, a[0], a[1], snap(m[0]),
+					snap(m[1])) ||
+				!track_run_fits(p, qy, t, snap(m[0]),
+						snap(m[1]), a[6], a[7]) :
+			!track_run_fits(p, qy, t, a[0], a[1], a[6], a[7])) {
+		return 0;
+	}
+	xy = pcb_alloc(2 * (t->n + 1) * sizeof *xy);
+	for (size_t k = 0; k < t->n; k++) {
+		if (k == j - 1 && kind == 1) {
+			xy[2 * n] = snap(m[0]);
+			xy[(2 * n++) + 1] = snap(m[1]);
+		} else if (k != j - 1 && k != j) {
+			xy[2 * n] = t->xy[2 * k];
+			xy[(2 * n++) + 1] = t->xy[(2 * k) + 1];
+		}
+	}
+	// A run back along the line of the run before it, which lies on
+	// that run or on itself.
+	while (again) {
+		again = 0;
+		for (size_t k = 1; k + 1 < n && !again; k++) {
+			const double *c = &xy[(2 * k) - 2];
+			double ux = c[2] - c[0];
+			double uy = c[3] - c[1];
+			double vx = c[4] - c[2];
+			double vy = c[5] - c[3];
+
+			if (fabs((ux * vy) - (uy * vx)) <=
+				    PCB_SQUARE * hypot(ux, uy) *
+					    hypot(vx, vy) &&
+			    (ux * vx) + (uy * vy) <= 0) {
+				memmove(&xy[2 * k], &xy[(2 * k) + 2],
+					2 * (n - k - 1) * sizeof *xy);
+				n--;
+				again = 1;
+			}
+		}
+	}
+	if (n < 2 || !points_ok(p, t, xy, n) || !exits_kept(p, t, xy, n)) {
+		free(xy);
+		return 0;
+	}
+	free(t->xy);
+	t->xy = xy;
+	t->n = n;
+	return 1;
+}
+
+void pnr_mend_noted(struct pnr *p)
 {
 	struct pcb *b = &p->b;
 	struct query qy = { NULL, 0, NULL, 0, 0 };
-	size_t most = 0; // Each cut takes a corner of those there were.
-	int cut = 1;
+	size_t most = 1; // Each mend takes one of the notes there were.
+	int mended = 1;
 
 	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
-		most += b->track_[i].n;
+		most += 2 * b->track_[i].n;
 	}
-	while (cut && most--) {
-		cut = 0;
+	while (mended && most--) {
+		mended = 0;
 		pnr_begin(p);
-		for (size_t i = p->ntrack0; i < b->ntrack && !cut; i++) {
-			for (size_t k = 1; k + 1 < b->track_[i].n && !cut;
-			     k++) {
-				cut = pcb_cut_noted(&p->cu, i, k) &&
-				      cut_noted(p, &qy, i, k);
+		for (size_t i = p->ntrack0; i < b->ntrack && !mended; i++) {
+			for (size_t k = 1; k < b->track_[i].n && !mended; k++) {
+				double m[2];
+				int kind = pcb_jog_noted(&p->cu, i, k, m);
+
+				mended = (kind &&
+					  round_noted(p, &qy, i, k, kind, m)) ||
+					 (k + 1 < b->track_[i].n &&
+					  pcb_cut_noted(&p->cu, i, k) &&
+					  cut_noted(p, &qy, i, k));
 			}
 		}
 		free_query(&qy);

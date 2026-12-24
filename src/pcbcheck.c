@@ -2200,6 +2200,7 @@ static void shapes(struct check *ck)
 			double dx = a[2] - a[0];
 			double dy = a[3] - a[1];
 			double len = hypot(dx, dy);
+			double m[2];
 			int inside =
 				pcb_in_pad_or_via(&ck->cu, t, a[0], a[1]) &&
 				pcb_in_pad_or_via(&ck->cu, t, a[2], a[3]);
@@ -2219,10 +2220,7 @@ static void shapes(struct check *ck)
 				note(ck, t->line, a[0], a[1],
 				     "a track of %s has a run %.3f mm long",
 				     net, len);
-			} else if (len < t->w - SLACK && !inside && j > 1 &&
-				   j + 1 < t->n &&
-				   pcb_jog_fits(&ck->cu, i,
-						&t->xy[(2 * j) - 4])) {
+			} else if (pcb_jog_noted(&ck->cu, i, j, m)) {
 				note(ck, t->line, a[0], a[1],
 				     "a track of %s jogs, a run %.3f mm long "
 				     "under its width %.3f, where a way round "

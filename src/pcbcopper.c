@@ -1497,7 +1497,8 @@ static int run_long(const struct pcb_copper *cu, size_t i, double x0, double y0,
 		pcb_in_pad_or_via(cu, t, x1, y1));
 }
 
-int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p)
+int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
+		 double m[2])
 {
 	const double u[2] = { p[2] - p[0], p[3] - p[1] };
 	const double v[2] = { p[6] - p[4], p[7] - p[5] };
@@ -1509,8 +1510,8 @@ int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p)
 			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
 		double r =
 			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
-		const double m[2] = { p[0] + (s * u[0]), p[1] + (s * u[1]) };
-
+		m[0] = p[0] + (s * u[0]);
+		m[1] = p[1] + (s * u[1]);
 		// No sharper: at a right angle within PCB_SQUARE, as the
 		// points of a cut (cut_fits) are worked out, not read.
 		return s > 0 && r < 1 &&
@@ -1524,8 +1525,25 @@ int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p)
 		       run_fits(cu, i, m[0], m[1], p[6], p[7]);
 	}
 	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
-	       run_long(cu, i, p[0], p[1], p[6], p[7]) &&
-	       run_fits(cu, i, p[0], p[1], p[6], p[7]);
+			       run_long(cu, i, p[0], p[1], p[6], p[7]) &&
+			       run_fits(cu, i, p[0], p[1], p[6], p[7]) ?
+		       2 :
+		       0;
+}
+
+int pcb_jog_noted(const struct pcb_copper *cu, size_t i, size_t j, double m[2])
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	const double *a = &t->xy[(2 * j) - 2];
+	double len = hypot(a[2] - a[0], a[3] - a[1]);
+	int inside = pcb_in_pad_or_via(cu, t, a[0], a[1]) &&
+		     pcb_in_pad_or_via(cu, t, a[2], a[3]);
+
+	if (inside || len < PCB_SHORT_RUN - SLACK || len >= t->w - SLACK ||
+	    j < 2 || j + 1 >= t->n) {
+		return 0;
+	}
+	return pcb_jog_fits(cu, i, &t->xy[(2 * j) - 4], m);
 }
 
 // Whether the run from point j - 1 to j of the n points p, of track i
@@ -1539,6 +1557,7 @@ static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
 	const struct pcb_track *t = &cu->b->track_[i];
 	const double *a = &p[(2 * j) - 2];
 	double len = hypot(a[2] - a[0], a[3] - a[1]);
+	double m[2];
 
 	if (pcb_in_pad_or_via(cu, t, a[0], a[1]) &&
 	    pcb_in_pad_or_via(cu, t, a[2], a[3])) {
@@ -1546,7 +1565,7 @@ static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
 	}
 	return len < PCB_SHORT_RUN - SLACK ||
 	       (len < t->w - SLACK && j >= 2 && j + 1 < n &&
-		pcb_jog_fits(cu, i, &p[(2 * j) - 4]));
+		pcb_jog_fits(cu, i, &p[(2 * j) - 4], m) != 0);
 }
 
 // Whether point j of the points p, between two runs, turns at an acute

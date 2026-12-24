@@ -262,8 +262,15 @@ int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
 // the clearance and rule holegap from copper of other nets and rule
 // edge from the edge, touching no pad of their net but where they join
 // it (pcb_joins_pad), and none of them under PCB_SHORT_RUN but in a pad
-// or on a via of its net.
-int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p);
+// or on a via of its net: 1 the runs met, at m, 2 one run; else 0.
+int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
+		 double m[2]);
+// Whether pcbcheck notes the run from point j - 1 to j of track i as a
+// jog (pcb(5), Shape): shorter than the track is wide, not under
+// PCB_SHORT_RUN, not both its ends in a pad or on a via of its net,
+// between two runs, and a way round it fits (pcb_jog_fits, its value,
+// the corner into m).
+int pcb_jog_noted(const struct pcb_copper *cu, size_t i, size_t j, double m[2]);
 // Whether pcbcheck notes the corner at point k of track i (pcb(5),
 // Shape): its runs at right angles (80 to 100 degrees), in no pad nor
 // on a via of its net and joined there by no other copper of its net,
