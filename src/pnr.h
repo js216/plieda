@@ -53,6 +53,16 @@ struct pnr_conn {
 	size_t to; // The target pad of a decap or a hint, else SIZE_MAX.
 };
 
+// Things in buckets of the grid of items (struct pnr), by their boxes:
+// of each bucket the things in it; a stamp of each thing for a query,
+// the last stamp, and the things a query found, in their order.
+struct pnr_bins {
+	size_t **bk, *n, *cap;
+	uint32_t *stamp, mark;
+	size_t nstamp;
+	size_t *got, room;
+};
+
 struct pnr {
 	struct pcb b;
 	const char *src, *out, *hints, *self;
@@ -148,6 +158,9 @@ struct pnr {
 		int keep, net;
 	} *dk;
 	size_t ndk;
+	// The disks, drills and the board's pours in buckets, by their
+	// boxes.
+	struct pnr_bins dkbin, drbin, pobin;
 	// While a part is placed, the box of each other placed part's
 	// courtyard and keep-outs (pnr_reach), else NULL.
 	double (*reach)[4];

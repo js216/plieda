@@ -40,6 +40,7 @@
 #define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
 #define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
+#define BIN_SLACK 0.01 // A query of the buckets reaches this much further, mm.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
 enum { OWN_PAD = 1, OWN_TRACK = 2, OWN_PIECE = 4, OWN_OFF = 8 };
@@ -162,6 +163,145 @@ static void free_query(struct query *qy)
 	free(qy->got);
 	free(qy->stamp);
 	memset(qy, 0, sizeof *qy);
+}
+
+// The buckets x0..x1, y0..y1 kept to the grid: a box off it is in the
+// buckets of its rim.
+static void bins_clamp(const struct pnr *p, long *x0, long *y0, long *x1,
+		       long *y1)
+{
+	long w = (long)p->gw - 1;
+	long h = (long)p->gh - 1;
+
+	*x0 = *x0 < 0 ? 0 : *x0 > w ? w : *x0;
+	*x1 = *x1 < 0 ? 0 : *x1 > w ? w : *x1;
+	*y0 = *y0 < 0 ? 0 : *y0 > h ? h : *y0;
+	*y1 = *y1 < 0 ? 0 : *y1 > h ? h : *y1;
+}
+
+// Puts thing i, of box c, into the buckets of s that box c meets.
+static void bins_add(const struct pnr *p, struct pnr_bins *s, size_t i,
+		     const double c[4])
+{
+	long x0 = (long)floor((c[0] - p->gx) / BUCKET);
+	long y0 = (long)floor((c[1] - p->gy) / BUCKET);
+	long x1 = (long)floor((c[2] - p->gx) / BUCKET);
+	long y1 = (long)floor((c[3] - p->gy) / BUCKET);
+
+	if (!s->bk) {
+		s->bk = pcb_alloc((p->gw * p->gh + 1) * sizeof *s->bk);
+		s->n = pcb_alloc((p->gw * p->gh + 1) * sizeof *s->n);
+		s->cap = pcb_alloc((p->gw * p->gh + 1) * sizeof *s->cap);
+		memset((void *)s->bk, 0, (p->gw * p->gh + 1) * sizeof *s->bk);
+		memset(s->n, 0, (p->gw * p->gh + 1) * sizeof *s->n);
+		memset(s->cap, 0, (p->gw * p->gh + 1) * sizeof *s->cap);
+	}
+	bins_clamp(p, &x0, &y0, &x1, &y1);
+	for (long y = y0; y <= y1; y++) {
+		for (long x = x0; x <= x1; x++) {
+			size_t k = ((size_t)y * p->gw) + (size_t)x;
+
+			if (s->n[k] == s->cap[k]) {
+				s->cap[k] = s->cap[k] ? 2 * s->cap[k] : 4;
+				s->bk[k] = realloc(
+					s->bk[k], s->cap[k] * sizeof *s->bk[k]);
+				if (!s->bk[k]) {
+					pcb_die("pnr: out of memory");
+				}
+			}
+			s->bk[k][s->n[k]++] = i;
+		}
+	}
+}
+
+static int by_index(const void *lhs, const void *rhs)
+{
+	size_t a = *(const size_t *)lhs;
+	size_t c = *(const size_t *)rhs;
+
+	return (a > c) - (a < c);
+}
+
+// The things of s, of n in all, in the buckets that box c meets, each
+// once and in their order, into s->got; their number returned.  A
+// superset of those whose boxes meet c.
+static size_t bins_near(const struct pnr *p, struct pnr_bins *s, size_t n,
+			const double c[4])
+{
+	long x0 = (long)floor((c[0] - p->gx) / BUCKET);
+	long y0 = (long)floor((c[1] - p->gy) / BUCKET);
+	long x1 = (long)floor((c[2] - p->gx) / BUCKET);
+	long y1 = (long)floor((c[3] - p->gy) / BUCKET);
+	size_t m = 0;
+
+	if (!s->bk) {
+		return 0;
+	}
+	if (s->nstamp < n + 1) {
+		s->stamp = realloc(s->stamp, (n + 1) * sizeof *s->stamp);
+		if (!s->stamp) {
+			pcb_die("pnr: out of memory");
+		}
+		memset(s->stamp + s->nstamp, 0,
+		       (n + 1 - s->nstamp) * sizeof *s->stamp);
+		s->nstamp = n + 1;
+	}
+	if (++s->mark == 0) {
+		memset(s->stamp, 0, s->nstamp * sizeof *s->stamp);
+		s->mark = 1;
+	}
+	bins_clamp(p, &x0, &y0, &x1, &y1);
+	for (long y = y0; y <= y1; y++) {
+		for (long x = x0; x <= x1; x++) {
+			size_t k = ((size_t)y * p->gw) + (size_t)x;
+
+			for (size_t j = 0; j < s->n[k]; j++) {
+				size_t i = s->bk[k][j];
+
+				if (s->stamp[i] == s->mark) {
+					continue;
+				}
+				s->stamp[i] = s->mark;
+				if (m == s->room) {
+					s->room = s->room ? 2 * s->room : 64;
+					s->got = realloc(
+						s->got,
+						s->room * sizeof *s->got);
+					if (!s->got) {
+						pcb_die("pnr: out of memory");
+					}
+				}
+				s->got[m++] = i;
+			}
+		}
+	}
+	if (m > 1) {
+		qsort(s->got, m, sizeof *s->got, by_index);
+	}
+	return m;
+}
+
+static void bins_free(const struct pnr *p, struct pnr_bins *s)
+{
+	for (size_t k = 0; s->bk && k < p->gw * p->gh; k++) {
+		free(s->bk[k]);
+	}
+	free((void *)s->bk);
+	free(s->n);
+	free(s->cap);
+	free(s->stamp);
+	free(s->got);
+	memset(s, 0, sizeof *s);
+}
+
+// The drill k of the board or pnr's vias, into the buckets of drills.
+static void drill_bin(struct pnr *p, size_t k)
+{
+	const struct pcb_drill *e = &p->dr[k];
+	double r = e->d / 2;
+
+	bins_add(p, &p->drbin, k,
+		 (const double[4]){ e->x - r, e->y - r, e->x + r, e->y + r });
 }
 
 // Adds item t of node piece to what pnr laid.
@@ -296,7 +436,20 @@ void pnr_begin(struct pnr *p)
 		add_item(p, p->cu.it[i], pcb_find(&p->cu, i));
 	}
 	p->dr = pcb_drills(b, &p->ndr);
+	for (size_t k = 0; k < p->ndr; k++) {
+		drill_bin(p, k);
+	}
 	disks(p);
+	for (size_t k = 0; k < p->ndk; k++) {
+		const struct pnr_disk *h = &p->dk[k];
+
+		bins_add(p, &p->dkbin, k,
+			 (const double[4]){ h->x - h->r, h->y - h->r,
+					    h->x + h->r, h->y + h->r });
+	}
+	for (size_t r = 0; r < b->npour; r++) {
+		bins_add(p, &p->pobin, r, b->pour[r].box);
+	}
 	p->ra = pcb_ruleareas(b, &p->nra);
 	spokes(p);
 	p->sbk = pcb_alloc((p->gw * p->gh + 1) * sizeof *p->sbk);
@@ -370,6 +523,9 @@ void pnr_end(struct pnr *p)
 	free(p->dk);
 	p->dk = NULL;
 	p->ndk = 0;
+	bins_free(p, &p->dkbin);
+	bins_free(p, &p->drbin);
+	bins_free(p, &p->pobin);
 	reach_free(p);
 	p->it = NULL;
 	p->piece = NULL;
@@ -568,8 +724,13 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			}
 		}
 	}
-	for (size_t i = 0; i < p->ndk; i++) {
-		const struct pnr_disk *h = &p->dk[i];
+	double far = reach + 5 + BIN_SLACK;
+	size_t nd = bins_near(p, &p->dkbin, p->ndk,
+			      (const double[4]){ x->ax - far, x->ay - far,
+						 x->ax + far, x->ay + far });
+
+	for (size_t di = 0; di < nd; di++) {
+		const struct pnr_disk *h = &p->dk[p->dkbin.got[di]];
 
 		if (fabs(h->x - x->ax) > reach + h->r + 5 ||
 		    fabs(h->y - x->ay) > reach + h->r + 5) {
@@ -587,8 +748,15 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		}
 	}
 	if (via) {
-		for (size_t i = 0; i < p->ndr; i++) {
-			const struct pcb_drill *e = &p->dr[i];
+		double d = (x->drill / 2) + fmax(b->viadrillgap, b->drillgap) +
+			   m + BIN_SLACK;
+		size_t ne =
+			bins_near(p, &p->drbin, p->ndr,
+				  (const double[4]){ x->ax - d, x->ay - d,
+						     x->ax + d, x->ay + d });
+
+		for (size_t ei = 0; ei < ne; ei++) {
+			const struct pcb_drill *e = &p->dr[p->drbin.got[ei]];
 
 			if (hypot(e->x - x->ax, e->y - x->ay) - (e->d / 2) -
 				    (x->drill / 2) <
@@ -1348,15 +1516,20 @@ static double pt_dist(const struct pcb_item *o, double x, double y)
 // The layers (bit m layer m) where the outline of a plane or pour of
 // a net other than n covers (x, y), of a plane into *pl; none where
 // all of them do.
-static unsigned long other_copper(const struct pcb *b, int n, double x,
-				  double y, unsigned long *pl)
+static unsigned long other_copper(struct pnr *p, int n, double x, double y,
+				  unsigned long *pl)
 {
+	const struct pcb *b = &p->b;
 	unsigned long on = 0;
 	unsigned long all = (1UL << b->nlayer) - 1;
+	size_t no =
+		bins_near(p, &p->pobin, b->npour,
+			  (const double[4]){ x - BIN_SLACK, y - BIN_SLACK,
+					     x + BIN_SLACK, y + BIN_SLACK });
 
 	*pl = 0;
-	for (size_t r = 0; r < b->npour; r++) {
-		const struct pcb_pour *o = &b->pour[r];
+	for (size_t oi = 0; oi < no; oi++) {
+		const struct pcb_pour *o = &b->pour[p->pobin.got[oi]];
 
 		if (o->net != n && o->layer >= 0 && x >= o->box[0] &&
 		    x <= o->box[2] && y >= o->box[1] && y <= o->box[3] &&
@@ -1449,8 +1622,16 @@ static void cell_test(struct lat *a, size_t k)
 			}
 		}
 	}
-	for (size_t i = 0; bad != all && i < p->ndk; i++) {
-		const struct pnr_disk *h = &p->dk[i];
+	size_t nd = bad == all ?
+			    0 :
+			    bins_near(p, &p->dkbin, p->ndk,
+				      (const double[4]){ x - r - BIN_SLACK,
+							 y - r - BIN_SLACK,
+							 x + r + BIN_SLACK,
+							 y + r + BIN_SLACK });
+
+	for (size_t di = 0; bad != all && di < nd; di++) {
+		const struct pnr_disk *h = &p->dk[p->dkbin.got[di]];
 		double d = 0;
 
 		if (fabs(h->x - x) > h->r + r || fabs(h->y - y) > h->r + r) {
@@ -1516,7 +1697,7 @@ static void cell_test(struct lat *a, size_t k)
 		}
 	}
 	unsigned long pl = 0;
-	unsigned long cu = bad == all ? 0 : other_copper(b, a->net, x, y, &pl);
+	unsigned long cu = bad == all ? 0 : other_copper(p, a->net, x, y, &pl);
 
 	for (size_t m = 0; m < a->L; m++) {
 		uint8_t *v = &a->blk[(m * LC) + k];
@@ -4133,7 +4314,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 			p->dr[p->ndr].x = v.x;
 			p->dr[p->ndr].y = v.y;
 			p->dr[p->ndr].d = v.drill;
-			p->dr[p->ndr++].via = (long)b->nvia - 1;
+			p->dr[p->ndr].via = (long)b->nvia - 1;
+			drill_bin(p, p->ndr++);
 			i++;
 			continue;
 		}
@@ -4189,7 +4371,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 		p->dr[p->ndr].x = v.x;
 		p->dr[p->ndr].y = v.y;
 		p->dr[p->ndr].d = v.drill;
-		p->dr[p->ndr++].via = (long)b->nvia - 1;
+		p->dr[p->ndr].via = (long)b->nvia - 1;
+		drill_bin(p, p->ndr++);
 	}
 }
 
@@ -5405,11 +5588,20 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		}
 		if (ok && x.drill > 0) {
 			struct pcb_spot s;
+			double d = 0;
+			size_t ne = 0;
 
 			pcb_spot(b, pt, k, &s);
-			for (size_t i = 0; ok && i < p->ndr; i++) {
-				ok = hypot(p->dr[i].x - s.x, p->dr[i].y - s.y) -
-					     (p->dr[i].d / 2) - (s.drill / 2) >=
+			d = (s.drill / 2) + b->drillgap + BIN_SLACK;
+			ne = bins_near(p, &p->drbin, p->ndr,
+				       (const double[4]){ s.x - d, s.y - d,
+							  s.x + d, s.y + d });
+			for (size_t ei = 0; ok && ei < ne; ei++) {
+				const struct pcb_drill *e =
+					&p->dr[p->drbin.got[ei]];
+
+				ok = hypot(e->x - s.x, e->y - s.y) -
+					     (e->d / 2) - (s.drill / 2) >=
 				     b->drillgap;
 			}
 		}
