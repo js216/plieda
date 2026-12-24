@@ -1043,12 +1043,50 @@ static inline int near_pixel(const struct edge *e, struct pg_pt h)
 	return 2 * (t < 0 ? -t : t) <= dx + (dy < 0 ? -dy : dy);
 }
 
+// The cell of the snap grid of point p, its column times side and its
+// row.
+static inline int64_t snap_cell(struct pg_pt p, const int64_t box[4],
+				int64_t wide, int64_t tall, int64_t side)
+{
+	return (((p.x - box[0]) / wide) * side) + ((p.y - box[1]) / tall);
+}
+
+// The n points h by the cells of the snap grid into cell, those of
+// cell c from at[c] to at[c + 1] in order of x, then y.
+static void snap_cells(const struct pg_pt *h, size_t n, const int64_t box[4],
+		       int64_t wide, int64_t tall, int64_t side, size_t *at,
+		       struct pg_pt *cell)
+{
+	size_t *fill = xcalloc((size_t)(side * side) + 1, sizeof *fill);
+
+	for (size_t i = 0; i < n; i++) {
+		at[snap_cell(h[i], box, wide, tall, side) + 1]++;
+	}
+	for (int64_t c = 0; c < side * side; c++) {
+		at[c + 1] += at[c];
+	}
+	for (size_t i = 0; i < n; i++) {
+		int64_t c = snap_cell(h[i], box, wide, tall, side);
+
+		cell[at[c] + fill[c]++] = h[i];
+	}
+	for (int64_t c = 0; c < side * side; c++) {
+		sort_pts(&cell[at[c]], at[c + 1] - at[c]);
+	}
+	free(fill);
+}
+
 // Snap rounding: cuts each edge through every hot point it passes
 // within half a unit of, the ends of the edges and the cuts so far, so
 // no edge is left crossing another near a rounded point.  The points are
 // found in a grid of cells, each edge looking in the cells of each
-// column it spans that its stretch there reaches.
-static void snap(const struct edges *es, struct cuts *cs)
+// column it spans that its stretch there reaches.  With last, where the
+// round before snapped too, an edge not fresh, which no hot point of
+// that round cut, is tried only with the cuts so far: the other points
+// were all hot then (the ends of the edges are those of that round's
+// edges and its cuts), and the cuts each edge gets come as they would
+// from all.
+static void snap(const struct edges *es, struct cuts *cs, int last)
 {
 	size_t n = 0;
 	struct pg_pt *h = xmalloc(((2 * es->n) + cs->n + 1) * sizeof *h);
@@ -1058,7 +1096,8 @@ static void snap(const struct edges *es, struct cuts *cs)
 	int64_t tall = 1;
 	size_t *at = NULL;
 	struct pg_pt *cell = NULL;
-	size_t *fill = NULL;
+	size_t *cut_at = NULL;
+	struct pg_pt *cut_cell = NULL;
 
 	for (size_t i = 0; i < es->n; i++) {
 		h[n++] = es->e[i].a;
@@ -1082,29 +1121,25 @@ static void snap(const struct edges *es, struct cuts *cs)
 	wide = ((box[2] - box[0]) / side) + 1;
 	tall = ((box[3] - box[1]) / side) + 1;
 	at = xcalloc((size_t)(side * side) + 1, sizeof *at);
-	fill = xcalloc((size_t)(side * side) + 1, sizeof *fill);
-	for (size_t i = 0; i < n; i++) {
-		at[(((h[i].x - box[0]) / wide) * side) +
-		   ((h[i].y - box[1]) / tall) + 1]++;
-	}
-	for (int64_t c = 0; c < side * side; c++) {
-		at[c + 1] += at[c];
-	}
-	// The points of each cell, in order of x, then y.
 	cell = xmalloc((n + 1) * sizeof *cell);
-	for (size_t i = 0; i < n; i++) {
-		int64_t c = (((h[i].x - box[0]) / wide) * side) +
-			    ((h[i].y - box[1]) / tall);
+	snap_cells(h, n, box, wide, tall, side, at, cell);
+	if (last) {
+		size_t m = 0;
 
-		cell[at[c] + fill[c]++] = h[i];
-	}
-	for (int64_t c = 0; c < side * side; c++) {
-		sort_pts(&cell[at[c]], at[c + 1] - at[c]);
+		for (size_t i = 0; i < cs->n; i++) {
+			h[m++] = cs->c[i].p;
+		}
+		m = distinct_pts(h, m);
+		cut_at = xcalloc((size_t)(side * side) + 1, sizeof *cut_at);
+		cut_cell = xmalloc((m + 1) * sizeof *cut_cell);
+		snap_cells(h, m, box, wide, tall, side, cut_at, cut_cell);
 	}
 	for (size_t i = 0, ne = es->n; i < ne; i++) {
 		const struct edge *e = &es->e[i];
 		int64_t c0 = (e->a.x - box[0]) / wide;
 		int64_t c1 = (e->b.x - box[0]) / wide;
+		const size_t *pat = last && !e->fresh ? cut_at : at;
+		const struct pg_pt *pts = last && !e->fresh ? cut_cell : cell;
 
 		for (int64_t cx = c0; cx <= c1; cx++) {
 			// The stretch of e in this column, a unit more.
@@ -1135,24 +1170,24 @@ static void snap(const struct edges *es, struct cuts *cs)
 			for (int64_t cy = r0; cy <= r1; cy++) {
 				int64_t c = (cx * side) + cy;
 
-				size_t k = at[c];
-				size_t hi = at[c + 1];
+				size_t k = pat[c];
+				size_t hi = pat[c + 1];
 
 				// From the first point of the cell (by x) at
 				// the left end of e, to the last at its right.
 				while (k < hi) {
 					size_t mid = k + ((hi - k) / 2);
 
-					if (cell[mid].x < e->a.x) {
+					if (pts[mid].x < e->a.x) {
 						k = mid + 1;
 					} else {
 						hi = mid;
 					}
 				}
-				for (; k < at[c + 1] && cell[k].x <= e->b.x;
+				for (; k < pat[c + 1] && pts[k].x <= e->b.x;
 				     k++) {
-					if (near_pixel(e, cell[k])) {
-						add_cut(cs, i, cell[k]);
+					if (near_pixel(e, pts[k])) {
+						add_cut(cs, i, pts[k]);
 					}
 				}
 			}
@@ -1160,8 +1195,9 @@ static void snap(const struct edges *es, struct cuts *cs)
 	}
 	free(h);
 	free(at);
-	free(fill);
 	free(cell);
+	free(cut_at);
+	free(cut_cell);
 }
 
 // A hash of the ends and freshness of edge e.
@@ -1250,6 +1286,7 @@ static int cut_all(struct edges *es)
 	struct edges was[CYCLE];
 	size_t nwas = 0;
 	int plain = 0;
+	int snapped = 0; // Whether the round before snapped.
 
 	for (int round = 0; round < ROUNDS; round++) {
 		struct cuts cs = { NULL, 0, 0, 0 };
@@ -1259,8 +1296,9 @@ static int cut_all(struct edges *es)
 
 		find_cuts(es, &cs);
 		if (cs.rounded) {
-			snap(es, &cs);
+			snap(es, &cs, snapped);
 		}
+		snapped = cs.rounded;
 		if (!cs.n) {
 			plain = 1;
 			break;
