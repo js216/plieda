@@ -1525,14 +1525,50 @@ static int own_covers(const struct pnr *p, struct query *qy,
 		      size_t o, const struct pcb_item *wi, size_t n,
 		      const double pt[2]);
 
-// Whether a step of the search from state st to state n on its layer
-// runs along a slot beside copper of its net: both cells nearer an item
-// of it than clearance, not touching it, by about one gap, and no more
-// copper of the net filling the gap at the point midway (way_apart).
-static int slot(struct lat *a, size_t st, size_t n)
+// A track of the search, half its width hw, on layer l from (ax, ay)
+// to (bx, by), into *s.
+static void lat_seg(struct pcb_item *s, int net, int l, double hw,
+		    const double ab[4])
+{
+	memset(s, 0, sizeof *s);
+	s->kind = PCB_SEG;
+	s->net = net;
+	s->layer = l;
+	s->ax = ab[0];
+	s->ay = ab[1];
+	s->bx = ab[2];
+	s->by = ab[3];
+	s->r = hw;
+	s->track = SIZE_MAX;
+	pcb_item_box(s);
+}
+
+// Whether a run of the search on layer l on from (x, y) along direction
+// d touches item o within its clearance and a mm.
+static int run_meets(const struct lat *a, const struct pcb_item *o, int l,
+		     double x, double y, int d)
+{
+	double e =
+		(a->p->b.net[a->net].clearance + 1) / ((d & 1) ? M_SQRT2 : 1);
+	struct pcb_item s;
+	double mid[2];
+
+	lat_seg(&s, a->net, l, a->w / 2,
+		(const double[4]){ x, y, x + (DX[d] * e), y + (DY[d] * e) });
+	return pcb_gap(o, &s, mid) <= PCB_TOUCH;
+}
+
+// Whether a step of the search from state st to state n on its layer,
+// along direction d, runs into the band nearer an item of its net than
+// clearance without touching it, where no more copper of the net fills
+// the gap at the point midway (way_apart), and neither runs on to touch
+// the item nor moves off it: along a slot beside it, or zigzagging
+// beside it, whose runs come near it and turn away.
+static int slot(struct lat *a, size_t st, size_t n, int d)
 {
 	struct pnr *p = a->p;
 	size_t LC = a->W * a->H;
+	int l = (int)(n / LC);
 	double cl = p->b.net[a->net].clearance;
 	double hw = a->w / 2;
 	double ux = cx(a, st % LC % a->W);
@@ -1547,20 +1583,10 @@ static int slot(struct lat *a, size_t st, size_t n)
 	struct pcb_item s;
 	int found = 0;
 
-	if (!a->band[st] || !a->band[n]) {
+	if (!a->band[n]) {
 		return 0;
 	}
-	memset(&s, 0, sizeof s);
-	s.kind = PCB_SEG;
-	s.net = a->net;
-	s.layer = (int)(n / LC);
-	s.ax = ux;
-	s.ay = uy;
-	s.bx = vx;
-	s.by = vy;
-	s.r = hw;
-	s.track = SIZE_MAX;
-	pcb_item_box(&s);
+	lat_seg(&s, a->net, l, hw, (const double[4]){ ux, uy, vx, vy });
 	nq = query(p, &a->qy, c);
 	got = pcb_alloc((nq + 1) * sizeof *got);
 	memcpy(got, a->qy.got, nq * sizeof *got);
@@ -1575,8 +1601,8 @@ static int slot(struct lat *a, size_t st, size_t n)
 		}
 		gu = pt_dist(o, ux, uy) - hw;
 		gv = pt_dist(o, vx, vy) - hw;
-		found = gu > PCB_TOUCH && gu < cl && gv > PCB_TOUCH &&
-			gv < cl && fabs(gu - gv) < PITCH * UM / 2 &&
+		found = gv > PCB_TOUCH && gv < cl && gv < gu + (UM / 2) &&
+			!run_meets(a, o, l, vx, vy, d) &&
 			pcb_gap(o, &s, mid) > PCB_TOUCH &&
 			!own_covers(p, &a->qy, &s, o, got[k], NULL, 0, mid);
 	}
@@ -1603,7 +1629,7 @@ static int run_slot(struct lat *a, size_t m, long x, long y, int d, long n)
 		}
 		blocked(a, m, u);
 		blocked(a, m, v);
-		if (slot(a, (m * LC) + u, (m * LC) + v)) {
+		if (slot(a, (m * LC) + u, (m * LC) + v, d)) {
 			return 1;
 		}
 	}
@@ -1828,7 +1854,8 @@ static void goals(struct lat *a)
 						    on_target(a, i, px, py,
 							      m) ||
 						    (prev != SIZE_MAX &&
-						     slot(a, prev, k))) {
+						     slot(a, k, prev,
+							  (d + 4) % NDIR))) {
 							break;
 						}
 						prev = k;
@@ -3277,7 +3304,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			// Nor back onto the copper it leaves, nor along a
 			// slot beside copper of its net.
 			if (!in_lane(a, n % LC) || blocked(a, m, n % LC) ||
-			    own_bars(a, st, n) || slot(a, st, n) ||
+			    own_bars(a, st, n) || slot(a, st, n, d) ||
 			    !layer_ok(a, m, n % LC, s.x, s.y)) {
 				continue;
 			}
