@@ -1901,15 +1901,17 @@ static int gl_reads(void)
 	       (major * 10) + minor >= GL_READS && gl_has("GL_EXT_gpu_shader4");
 }
 
-// Makes the shader sh of the segments with inputs head, 0 if GL has
-// none such.
-static void make_shader(struct vg_shader *sh, const char *head)
+// Makes the shader sh of the segments with inputs head, its attribute
+// first at 0 (compatibility GL draws only with the attribute 0 on), 0 if
+// GL has none such.
+static void make_shader(struct vg_shader *sh, const char *head,
+			const char *first)
 {
 	const char *const src[] = { head, vs };
 	GLint ok = 0;
 
 	sh->prog = glCreateProgram();
-	glBindAttribLocation(sh->prog, 0, "place");
+	glBindAttribLocation(sh->prog, 0, first);
 	if (!shader(sh->prog, GL_VERTEX_SHADER, 2, src) ||
 	    !shader(sh->prog, GL_FRAGMENT_SHADER, 1, &fs)) {
 		glDeleteProgram(sh->prog);
@@ -1943,13 +1945,13 @@ void vg_init(struct vg *vg)
 {
 	GLint most = 0;
 
-	make_shader(&vg->sh[0], vs_own);
+	make_shader(&vg->sh[0], vs_own, "seg");
 	if (!vg->sh[0].prog) {
 		(void)fprintf(stderr, "a shader does not compile\n");
 		exit(2);
 	}
 	if (gl_reads()) {
-		make_shader(&vg->sh[1], vs_read);
+		make_shader(&vg->sh[1], vs_read, "place");
 		glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
 		vg->most_read = (size_t)most / SEG_TEXELS;
 	}
