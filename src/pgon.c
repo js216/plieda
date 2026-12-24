@@ -41,6 +41,8 @@ enum {
 	CYCLE = 4, // The most rounds the cutting is seen to go round in.
 	EDGES_PER_COLUMN = 4, // About as many edges a column of the rays.
 	MAX_COLUMNS = 4096,
+	MAX_RAY_COLUMNS = 1 << 18,
+	SPANNED = 4, // About as many columns of the rays an edge spans.
 	EDGES_PER_BAND = 32, // About as many edges a band of the sweep.
 	MAX_BANDS = 1024
 };
@@ -1445,6 +1447,9 @@ static struct columns make_columns(const struct edges *es, int k)
 	struct columns cl = { 0, 1, 1, NULL, NULL };
 	int64_t hi = 0;
 	size_t total = 0;
+	// The units the edges span, all together.
+	double spans = 0;
+	double most = 0;
 
 	for (size_t i = 0; i < es->n; i++) {
 		int64_t l = lo_of(&es->e[i], k);
@@ -1452,9 +1457,16 @@ static struct columns make_columns(const struct edges *es, int k)
 
 		cl.lo = i == 0 || l < cl.lo ? l : cl.lo;
 		hi = i == 0 || h > hi ? h : hi;
+		spans += (double)(h - l);
 	}
+	// About EDGES_PER_COLUMN edges a column, of the columns they
+	// span no more than SPANNED a column each.
+	most = spans > 0 ? (double)SPANNED * (double)es->n *
+				   (double)(hi - cl.lo + 1) / spans :
+			   (double)MAX_RAY_COLUMNS;
 	cl.n = (es->n / EDGES_PER_COLUMN) + 1;
-	cl.n = cl.n > MAX_COLUMNS ? MAX_COLUMNS : cl.n;
+	cl.n = cl.n > MAX_RAY_COLUMNS ? MAX_RAY_COLUMNS : cl.n;
+	cl.n = (double)cl.n > most ? (size_t)most + 1 : cl.n;
 	cl.wide = ((hi - cl.lo) / (int64_t)cl.n) + 1;
 	cl.at = xcalloc(cl.n + 1, sizeof *cl.at);
 	for (int pass = 0; pass < 2; pass++) {
