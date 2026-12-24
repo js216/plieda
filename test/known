@@ -8,6 +8,5 @@
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
 pnrrule pnr lays copper pcbcheck finds at fault: a track that turns past a pad's edge under its width (seed.sh -x 0,2,3,6,9,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,28,29,30,31,32,33,34 2593201980)
-shape pnr lays tracks pcbcheck notes: a jog where a way round fits (seed.sh -x 0,2,4,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24 3326437891)
 redundant pnr lays copper its net is joined without (seed.sh -x 0,4 3326438280)
 idempotence pnr run again on a finished board moves a designator (seed.sh -x 2,5 3326437127)

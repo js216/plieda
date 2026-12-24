@@ -2275,13 +2275,26 @@ static int keeps_stubs(const struct check *ck, size_t i, double x, double y)
 	return 1;
 }
 
+// Whether the run from (x0, y0) to (x1, y1) of track i is no short run
+// pcbcheck notes: 0.05 mm long or more, or in a pad or on a via of its
+// net.
+static int run_long(const struct check *ck, size_t i, double x0, double y0,
+		    double x1, double y1)
+{
+	const struct pcb_track *t = &ck->b.track_[i];
+
+	return hypot(x1 - x0, y1 - y0) >= SHORT_RUN - SLACK ||
+	       (in_pad_or_via(ck, t, x0, y0) && in_pad_or_via(ck, t, x1, y1));
+}
+
 // Whether a jog of track i, the run from p[2] to p[4] of the points p
 // (four, of the track's width, pads and net), has a way round that
 // fits: the runs either side
 // met at one corner, forward on both, its turns no sharper; else, the
 // runs either side parallel, one straight run along x or y or at 45
 // degrees from the start of the run before to the end of the run after;
-// keeping the stubs, the new runs fitting (run_fits).
+// keeping the stubs, the new runs fitting (run_fits) and none of them
+// short (run_long).
 static int jog_fits(const struct check *ck, size_t i, const double *p)
 {
 	const double u[2] = { p[2] - p[0], p[3] - p[1] };
@@ -2303,10 +2316,13 @@ static int jog_fits(const struct check *ck, size_t i, const double *p)
 			       -PCB_SQUARE * hypot(u[0], u[1]) *
 				       hypot(v[0], v[1]) &&
 		       keeps_stubs(ck, i, m[0], m[1]) &&
+		       run_long(ck, i, p[0], p[1], m[0], m[1]) &&
+		       run_long(ck, i, m[0], m[1], p[6], p[7]) &&
 		       run_fits(ck, i, p[0], p[1], m[0], m[1]) &&
 		       run_fits(ck, i, m[0], m[1], p[6], p[7]);
 	}
 	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
+	       run_long(ck, i, p[0], p[1], p[6], p[7]) &&
 	       run_fits(ck, i, p[0], p[1], p[6], p[7]);
 }
 

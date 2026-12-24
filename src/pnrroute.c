@@ -3204,13 +3204,27 @@ static void octi(double u[2])
 	}
 }
 
+// Whether the run from (x0, y0) to (x1, y1) on layer l of the net of
+// the search is no short run pcbcheck(1) notes: SHORT long or more, or
+// in a pad of the net.
+static int run_long(const struct lat *a, int l, double x0, double y0, double x1,
+		    double y1)
+{
+	size_t at = 0;
+
+	return hypot(x1 - x0, y1 - y0) >= SHORT - 1e-6 ||
+	       (pcb_pad_at(&a->p->cu, a->net, l, x0, y0, &at) &&
+		pcb_pad_at(&a->p->cu, a->net, l, x1, y1, &at));
+}
+
 // Whether run j of way w (from point j - 1 to j), between a run before
 // and one after on one layer and as wide, is a jog, shorter than the
 // width, with a way round it that fits, as pcbcheck tests it: the runs
 // either side met at one corner, forward on both and keeping the stubs,
 // else, those runs parallel, one straight run along x or y or at 45
 // degrees from the start of the one before to the end of the one after,
-// neither an end of the way, which keeps the line it ends on.  If so, the way
+// neither an end of the way, which keeps the line it ends on; no new run
+// short (run_long).  If so, the way
 // with that way round into c.
 static int jog_round(struct lat *a, const struct way *w, size_t j,
 		     struct way *c)
@@ -3253,6 +3267,8 @@ static int jog_round(struct lat *a, const struct way *w, size_t j,
 		m[0] = p[0] + (s * u[0]);
 		m[1] = p[1] + (s * u[1]);
 		if (!(s > 0 && r < 1 && (u[0] * v[0]) + (u[1] * v[1]) >= 0 &&
+		      run_long(a, l, p[0], p[1], m[0], m[1]) &&
+		      run_long(a, l, m[0], m[1], p[6], p[7]) &&
 		      keeps_stubs(a, w, j, m[0], m[1]) &&
 		      run_fits(a, l, p[0], p[1], m[0], m[1], wd, at) &&
 		      run_fits(a, l, m[0], m[1], p[6], p[7], wd, at))) {
@@ -3260,6 +3276,7 @@ static int jog_round(struct lat *a, const struct way *w, size_t j,
 		}
 	} else if (j == 2 || j + 2 == w->n ||
 		   !pcb_square_run(p[6] - p[0], p[7] - p[1]) ||
+		   !run_long(a, l, p[0], p[1], p[6], p[7]) ||
 		   !run_fits(a, l, p[0], p[1], p[6], p[7], wd, at)) {
 		return 0;
 	}
