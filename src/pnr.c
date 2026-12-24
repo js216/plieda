@@ -2300,6 +2300,41 @@ static void refs(struct pnr *p)
 	free(pend);
 }
 
+// Gives each part that gets a ref line but has none yet, its designator
+// where it is clear of all else (as refs), a ref line there: one in the
+// way of others when refs ran, which then moved off it (ref_mend), so
+// that a run on the result writes none.  Whether any.
+static int refs_settle(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	uint8_t *pend = pcb_alloc(b->npart + 1);
+	int any = 0;
+
+	memset(pend, 0, b->npart + 1);
+	for (size_t q = 0; q < b->npart; q++) {
+		struct pcb_strokes ss = { NULL, 0, NULL, 0 };
+		struct ref_keep *k = NULL;
+		struct ref_spot at;
+		size_t nk = 0;
+
+		if (!gets_ref(p, q) || has_ref(p, q)) {
+			continue;
+		}
+		ss = pcb_silk(b);
+		if (ref_now(p, q, &ss, &at)) {
+			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
+			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
+				ref_put(p, q, &at);
+				any = 1;
+			}
+		}
+		free(k);
+		pcb_free_silk(&ss);
+	}
+	free(pend);
+	return any;
+}
+
 // Makes the moves m; tells each out of the groups.
 static void ref_move(struct pnr *p, const struct ref_moves *m)
 {
@@ -3208,6 +3243,15 @@ int main(int argc, char **argv)
 	na = check(&p, tmp, &after, &st);
 	// Designators move off the silk faults of the result, any part's.
 	for (int r = 0; r < REF_ROUNDS && ref_mend(&p, after, na); r++) {
+		f = fopen(tmp, "w");
+		if (!f || !write_result(&p, f, p.tline) || fclose(f) != 0) {
+			(void)unlink(tmp);
+			pcb_die("pnr: %s: cannot write", tmp);
+		}
+		free_lines(after, na);
+		na = check(&p, tmp, &after, &st);
+	}
+	if (refs_settle(&p)) {
 		f = fopen(tmp, "w");
 		if (!f || !write_result(&p, f, p.tline) || fclose(f) != 0) {
 			(void)unlink(tmp);
