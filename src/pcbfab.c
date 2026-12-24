@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define SAME 1e-9 // Sizes closer than this are one, in mm.
 // The first note: the unit of the sizes of the notes and the table.
@@ -404,7 +405,9 @@ char **plot_fab_lines(const struct pcb *b, size_t cols, size_t *n, size_t *row,
 		} else if (k == FAB_HOLES) {
 			note_holes(b, &s[k]);
 		}
-		if (b->fab[k]) {
+		// The board's own text once, though the statement repeat
+		// it (fab Vias none on a board of no vias).
+		if (b->fab[k] && !(s[k] && !strcasecmp(s[k], b->fab[k]))) {
 			add(&s[k], "; ", "%s", b->fab[k]);
 		}
 		notes += s[k] != NULL;
