@@ -732,17 +732,37 @@ static const struct pnr_hint *hint_of(const struct pnr *p, int kind, size_t a,
 	return NULL;
 }
 
+// The width of the tracks of its net that leave pad item x (touch it,
+// an end out of it), summed, as pcbcheck(1) counts them.
+static double pad_tracks(const struct pnr *p, const struct pcb_item *x)
+{
+	double w = 0;
+
+	for (size_t k = 0; k < p->nit; k++) {
+		const struct pcb_item *t = &p->it[k];
+		double at[2];
+
+		if (t->kind == PCB_SEG && t->net == x->net &&
+		    pcb_same_layer(t, x) && pcb_gap(t, x, at) <= PCB_TOUCH &&
+		    (pcb_disk_gap(x, t->ax, t->ay, 0) > PCB_TOUCH ||
+		     pcb_disk_gap(x, t->bx, t->by, 0) > PCB_TOUCH)) {
+			w += 2 * t->r;
+		}
+	}
+	return w;
+}
+
 // The width of a track into pad item i, w where it may be as wide: of
 // a pad heating a small part of two pins from a plane (pcb(5)), no
-// wider than the widest track joining the other pad, else than its own
-// net's least neck, which no track of the other is narrower than.  So
-// narrow, the track is a neck: its copper out of the pad no longer
-// than rule neck, and none at w touches the pad.
+// wider than the tracks joining the other pad, else than its own net's
+// least neck, which no track of the other is narrower than, less the
+// tracks that join it already; 0 where none more may.  So narrow, the
+// track is a neck: its copper out of the pad no longer than rule neck,
+// and none at w touches the pad.
 static double heat_width(const struct pnr *p, size_t i, double w)
 {
 	const struct pcb *b = &p->b;
 	const struct pcb_item *x = NULL;
-	const struct pcb_item *y = NULL;
 	double most = 0;
 
 	if (i >= p->nit || p->it[i].kind != PCB_PAD) {
@@ -752,17 +772,9 @@ static double heat_width(const struct pnr *p, size_t i, double w)
 	if (!pcb_heat_pad(b, x->part, x->pad)) {
 		return w;
 	}
-	y = &p->it[p->cu.padbase[x->part] + 1 - x->pad];
-	for (size_t k = 0; k < p->nit; k++) {
-		const struct pcb_item *t = &p->it[k];
-		double at[2];
-
-		if (t->kind == PCB_SEG && t->net == y->net &&
-		    pcb_same_layer(t, y) && pcb_gap(t, y, at) <= PCB_TOUCH) {
-			most = fmax(most, 2 * t->r);
-		}
-	}
-	return fmin(w, most > 0 ? most : b->net[x->net].neckmin);
+	most = pad_tracks(p, &p->it[p->cu.padbase[x->part] + 1 - x->pad]);
+	most = (most > 0 ? most : b->net[x->net].neckmin) - pad_tracks(p, x);
+	return most < b->net[x->net].neckmin - 1e-9 ? 0 : fmin(w, most);
 }
 
 static void add_conn(const struct pnr *p, struct pnr_conn **cs, size_t *n,
@@ -1601,6 +1613,11 @@ static void goals(struct lat *a)
 			struct pcb_spot s = pcb_spot_of(&p->cu, i);
 			int ways = pad_ways(&s, a->w);
 
+			// A pad heating a small part that its tracks join as
+			// much as its other pad: no way more into it.
+			if (heat_width(p, i, a->w) <= 0) {
+				continue;
+			}
 			for (int d = 0; d < NDIR; d += 2) {
 				long mx = um(s.x);
 				long my = um(s.y);
@@ -2614,6 +2631,10 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 	long my = a->ay;
 
 	a->nseed = 0;
+	// Joined as much as its other pad: no way more out of it.
+	if (hs <= 0) {
+		return;
+	}
 	for (int d = 0; d < NDIR; d += 2) {
 		long len = stub_len(&s, d, a->w);
 
