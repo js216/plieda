@@ -120,13 +120,12 @@ struct pnr {
 	int planes;
 	// The joins tried and failed (try_join), each by a hash of all it
 	// reads, and the bound it told failing (within), 0 for none; of one
-	// that ran out of search steps (capped), by a hash of the copper
-	// near its window (box) only.
+	// that ran out of search steps (capped), by a hash of the
+	// connection alone.
 	struct pnr_tried {
 		uint64_t key;
 		double within;
 		int capped;
-		double box[4];
 	} *tried;
 	size_t ntried;
 	int failed;

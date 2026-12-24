@@ -31,7 +31,6 @@
 #define TRIES 12 // Proposals of one search, at most.
 #define DETOUR 3.0 // A way costs at most this times the distance of its ends,
 #define DETOUR_ADD 10.0 // and this much more, mm.
-#define CAP_REACH 2.0 // Copper this near a capped join's window counts, mm.
 #define CORRIDOR_MIN 40000 // Windows of more cells search a corridor first.
 #define LANE 2 // The corridor's half width beyond its way, coarse cells.
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
@@ -4716,28 +4715,13 @@ static uint64_t hash(uint64_t h, const void *v, size_t n)
 	return h;
 }
 
-// Whether box b (x0 y0 x1 y1) meets box w, if w is not NULL.
-static int box_in(const double b[4], const double *w)
+// A hash of a join of pad src to the target as a connection alone: its
+// net, layer, width and pad, the target pad if single, whether hints
+// count and tracks may cross planes.
+static uint64_t conn_key(const struct pnr *p, const struct pnr_conn *c,
+			 size_t src, size_t target, int single, int nohints)
 {
-	return !w ||
-	       (b[0] <= w[2] && b[2] >= w[0] && b[1] <= w[3] && b[3] >= w[1]);
-}
-
-// A hash of what try_join reads of a join of pad src to the target: the
-// connection, the parts placed, the copper and which of it is of the
-// source's piece and which of the target's, whether hints count and
-// tracks may cross planes; of the copper only what meets box w, if w is
-// not NULL.  The copper is summed, a hash of each track, via and item,
-// whatever the order pnr laid it in.
-static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
-			 size_t src, size_t target, int single, int nohints,
-			 const double *w)
-{
-	const struct pcb *b = &p->b;
-	const uint64_t h0 = 14695981039346656037u;
-	uint64_t h = h0;
-	uint64_t sum = 0;
-	size_t sr = pnr_find(p, p->piece[src]);
+	uint64_t h = 14695981039346656037u;
 	const int f[5] = { c->net, c->layer, single, nohints, p->planes };
 
 	h = hash(h, f, sizeof f);
@@ -4746,6 +4730,23 @@ static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
 	if (single) {
 		h = hash(h, &target, sizeof target);
 	}
+	return h;
+}
+
+// A hash of what try_join reads of a join of pad src to the target: the
+// connection (conn_key), the parts placed, the copper and which of it
+// is of the source's piece and which of the target's.  The copper is
+// summed, a hash of each track, via and item, whatever the order pnr
+// laid it in.
+static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
+			 size_t src, size_t target, int single, int nohints)
+{
+	const struct pcb *b = &p->b;
+	const uint64_t h0 = 14695981039346656037u;
+	uint64_t h = conn_key(p, c, src, target, single, nohints);
+	uint64_t sum = 0;
+	size_t sr = pnr_find(p, p->piece[src]);
+
 	for (size_t i = 0; i < b->npart; i++) {
 		const struct pcb_part *q = &b->part[i];
 		const int g[3] = { q->placed, q->rot, q->bottom };
@@ -4758,31 +4759,15 @@ static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
 		const struct pcb_track *t = &b->track_[i];
 		const int g[2] = { t->net, t->layer };
 		uint64_t e = hash(h0, g, sizeof g);
-		double tb[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
 
-		for (size_t k = 0; w && k < t->n; k++) {
-			tb[0] = fmin(tb[0], t->xy[2 * k] - (t->w / 2));
-			tb[1] = fmin(tb[1], t->xy[(2 * k) + 1] - (t->w / 2));
-			tb[2] = fmax(tb[2], t->xy[2 * k] + (t->w / 2));
-			tb[3] = fmax(tb[3], t->xy[(2 * k) + 1] + (t->w / 2));
-		}
-		if (!box_in(tb, w)) {
-			continue;
-		}
 		e = hash(e, &t->w, sizeof t->w);
 		sum += hash(e, t->xy, 2 * t->n * sizeof *t->xy);
 	}
 	for (size_t i = 0; i < b->nvia; i++) {
 		const struct pcb_via *v = &b->via[i];
 		const double g[4] = { v->x, v->y, v->dia, v->drill };
-		const double vb[4] = { v->x - (v->dia / 2), v->y - (v->dia / 2),
-				       v->x + (v->dia / 2),
-				       v->y + (v->dia / 2) };
 
-		if (box_in(vb, w)) {
-			sum += hash(hash(h0, &v->net, sizeof v->net), g,
-				    sizeof g);
-		}
+		sum += hash(hash(h0, &v->net, sizeof v->net), g, sizeof g);
 	}
 	for (size_t i = 0; i < p->nit; i++) {
 		const struct pcb_item *o = &p->it[i];
@@ -4793,7 +4778,7 @@ static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
 						 0 };
 		const double x[5] = { o->ax, o->ay, o->bx, o->by, o->r };
 
-		if (g[2] && box_in(o->box, w)) {
+		if (g[2]) {
 			sum += hash(hash(h0, g, sizeof g), x, sizeof x);
 		}
 	}
@@ -4817,17 +4802,14 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	uint64_t key = 0;
 	double within = 0;
 	int capped = 0;
-	double box[4] = { 0, 0, 0, 0 };
+	uint64_t ck = conn_key(p, c, src, target, single, nohints);
 
-	key = join_key(p, c, src, target, single, nohints, NULL);
+	key = join_key(p, c, src, target, single, nohints);
 	for (size_t k = 0; k < p->ntried; k++) {
 		const struct pnr_tried *y = &p->tried[k];
 
-		// Of a join that ran out of steps, only the copper near its
-		// window counts.
-		if (y->capped ? join_key(p, c, src, target, single, nohints,
-					 y->box) == y->key :
-				y->key == key) {
+		// A join that ran out of steps is not tried again.
+		if (y->capped ? y->key == ck : y->key == key) {
 			p->within = fmax(p->within, y->within);
 			p->capped |= y->capped;
 			return 0;
@@ -4963,14 +4945,9 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 			return 1;
 		}
 		if (p->jleft < 0) {
-			// Out of steps: tried no further, nor again but where
-			// the copper near this window changed.
-			const double wb[4] = { x0 - CAP_REACH, y0 - CAP_REACH,
-					       x1 + CAP_REACH, y1 + CAP_REACH };
-
+			// Out of steps: tried no further, nor again.
 			capped = 1;
-			memcpy(box, wb, sizeof box);
-			key = join_key(p, c, src, target, single, nohints, box);
+			key = ck;
 			p->capped = 1;
 			break;
 		}
@@ -4990,7 +4967,6 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		p->tried = pcb_grow(p->tried, p->ntried, sizeof *p->tried);
 		p->tried[p->ntried].key = key;
 		p->tried[p->ntried].capped = capped;
-		memcpy(p->tried[p->ntried].box, box, sizeof box);
 		p->tried[p->ntried++].within = within;
 	}
 	return 0;
