@@ -1234,6 +1234,9 @@ struct lat {
 	// source pad (OWN_PAD), a track of its piece (OWN_TRACK) or other
 	// copper of its piece (OWN_PIECE).
 	uint8_t *own;
+	// Of each cell, whether a track of the search there comes nearer
+	// copper of its net than clearance without touching it (slot).
+	uint8_t *band;
 	size_t srcroot; // The root of the source's piece.
 	uint8_t *lane; // Of each coarse cell, whether the corridor holds it.
 	int nolane; // Whether the corridor failed.
@@ -1357,6 +1360,8 @@ static void cell_test(struct lat *a, size_t k)
 	unsigned long pad = 0; // Bit m: on layer m touching the source pad,
 	unsigned long track = 0; // a track of its piece,
 	unsigned long piece = 0; // other copper of its piece.
+	double cl = a->net >= 0 ? b->net[a->net].clearance : 0;
+	unsigned long band = 0; // Bit m: on layer m near copper of its net.
 	int edge = x - b->board[0] < 1 + b->edge + a->w ||
 		   b->board[2] - x < 1 + b->edge + a->w ||
 		   y - b->board[1] < 1 + b->edge + a->w ||
@@ -1379,8 +1384,11 @@ static void cell_test(struct lat *a, size_t k)
 			unsigned long on = o->layer < 0 ? all : 1UL << o->layer;
 
 			if (o->net == a->net && a->net >= 0) {
+				double d = pt_dist(o, x, y) - hw;
+
+				band |= d > PCB_TOUCH && d < cl ? on : 0;
 				if (pnr_find(p, p->piece[oi]) == a->srcroot &&
-				    pt_dist(o, x, y) - hw < PCB_TOUCH) {
+				    d < PCB_TOUCH) {
 					if (oi == a->src) {
 						pad |= on;
 					} else if (o->kind == PCB_SEG) {
@@ -1480,6 +1488,7 @@ static void cell_test(struct lat *a, size_t k)
 	for (size_t m = 0; m < a->L; m++) {
 		uint8_t *v = &a->blk[(m * LC) + k];
 
+		a->band[(m * LC) + k] = (uint8_t)((band >> m) & 1);
 		a->own[(m * LC) + k] =
 			(uint8_t)((((pad >> m) & 1) ? OWN_PAD : 0) |
 				  (((track >> m) & 1) ? OWN_TRACK : 0) |
@@ -1502,6 +1511,96 @@ static int blocked(struct lat *a, size_t m, size_t k)
 	}
 	return a->blk[(m * LC) + k] == 2 ||
 	       (a->blk[(m * LC) + k] == 4 && !a->p->planes);
+}
+
+static int own_covers(const struct pnr *p, struct query *qy,
+		      const struct pcb_item *x, const struct pcb_item *y,
+		      size_t o, const struct pcb_item *wi, size_t n,
+		      const double pt[2]);
+
+// Whether a step of the search from state st to state n on its layer
+// runs along a slot beside copper of its net: both cells nearer an item
+// of it than clearance, not touching it, by about one gap, and no more
+// copper of the net filling the gap at the point midway (way_apart).
+static int slot(struct lat *a, size_t st, size_t n)
+{
+	struct pnr *p = a->p;
+	size_t LC = a->W * a->H;
+	double cl = p->b.net[a->net].clearance;
+	double hw = a->w / 2;
+	double ux = cx(a, st % LC % a->W);
+	double uy = cy(a, st % LC / a->W);
+	double vx = cx(a, n % LC % a->W);
+	double vy = cy(a, n % LC / a->W);
+	double r = cl + hw + 1;
+	const double c[4] = { fmin(ux, vx) - r, fmin(uy, vy) - r,
+			      fmax(ux, vx) + r, fmax(uy, vy) + r };
+	size_t nq = 0;
+	size_t *got = NULL;
+	struct pcb_item s;
+	int found = 0;
+
+	if (!a->band[st] || !a->band[n]) {
+		return 0;
+	}
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.net = a->net;
+	s.layer = (int)(n / LC);
+	s.ax = ux;
+	s.ay = uy;
+	s.bx = vx;
+	s.by = vy;
+	s.r = hw;
+	s.track = SIZE_MAX;
+	pcb_item_box(&s);
+	nq = query(p, &a->qy, c);
+	got = pcb_alloc((nq + 1) * sizeof *got);
+	memcpy(got, a->qy.got, nq * sizeof *got);
+	for (size_t k = 0; k < nq && !found; k++) {
+		const struct pcb_item *o = &p->it[got[k]];
+		double gu = 0;
+		double gv = 0;
+		double mid[2];
+
+		if (o->net != a->net || !pcb_same_layer(o, &s)) {
+			continue;
+		}
+		gu = pt_dist(o, ux, uy) - hw;
+		gv = pt_dist(o, vx, vy) - hw;
+		found = gu > PCB_TOUCH && gu < cl && gv > PCB_TOUCH &&
+			gv < cl && fabs(gu - gv) < PITCH * UM / 2 &&
+			pcb_gap(o, &s, mid) > PCB_TOUCH &&
+			!own_covers(p, &a->qy, &s, o, got[k], NULL, 0, mid);
+	}
+	free(got);
+	return found;
+}
+
+static size_t cell_at(const struct lat *a, long x, long y);
+
+// Whether a run of the search out from (x, y) um on layer m along
+// direction d, n um long, runs along a slot (slot) between two of its
+// lattice points.
+static int run_slot(struct lat *a, size_t m, long x, long y, int d, long n)
+{
+	size_t LC = a->W * a->H;
+
+	for (long t = PITCH; t <= n; t += PITCH) {
+		size_t u = cell_at(a, x + (DX[d] * (t - PITCH)),
+				   y + (DY[d] * (t - PITCH)));
+		size_t v = cell_at(a, x + (DX[d] * t), y + (DY[d] * t));
+
+		if (u == SIZE_MAX || v == SIZE_MAX) {
+			continue;
+		}
+		blocked(a, m, u);
+		blocked(a, m, v);
+		if (slot(a, (m * LC) + u, (m * LC) + v)) {
+			return 1;
+		}
+	}
+	return 0;
 }
 
 // Whether a via of the search fits at cell k.
@@ -1667,6 +1766,7 @@ static void goals(struct lat *a)
 					long o = d == 0 || d == 4 ? mx - a->ax :
 								    my - a->ay;
 					long sg = d == 0 || d == 2 ? 1 : -1;
+					size_t prev = SIZE_MAX;
 					// The first lattice point at st or
 					// beyond, along the ray.
 					long f = sg > 0 ? o + st : o - st;
@@ -1719,9 +1819,12 @@ static void goals(struct lat *a)
 						if ((a->own[k] &
 						     (OWN_TRACK | OWN_PIECE)) ||
 						    on_target(a, i, px, py,
-							      m)) {
+							      m) ||
+						    (prev != SIZE_MAX &&
+						     slot(a, prev, k))) {
 							break;
 						}
+						prev = k;
 						a->goal[k] = free ? 1 : 0;
 					}
 				}
@@ -2901,6 +3004,7 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 					    !(a->own[(m * LC) + k] &
 					      OWN_PIECE) &&
 					    (!via_out || via_fits(a, k)) &&
+					    !run_slot(a, m, mx, my, d, ln) &&
 					    run_fits(a, (int)m, (double)mx * UM,
 						     (double)my * UM,
 						     (double)(mx +
@@ -3157,9 +3261,10 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 				continue; // No turn back, nor acute.
 			}
 			n = (m * LC) + ((size_t)j * a->W) + (size_t)i;
-			// Nor back onto the copper it leaves.
+			// Nor back onto the copper it leaves, nor along a
+			// slot beside copper of its net.
 			if (!in_lane(a, n % LC) || blocked(a, m, n % LC) ||
-			    own_bars(a, st, n) ||
+			    own_bars(a, st, n) || slot(a, st, n) ||
 			    !layer_ok(a, m, n % LC, s.x, s.y)) {
 				continue;
 			}
@@ -4025,6 +4130,7 @@ static void lat_free(struct lat *a)
 {
 	free(a->blk);
 	free(a->own);
+	free(a->band);
 	free(a->goal);
 	free(a->pour);
 	free(a->via);
@@ -4216,6 +4322,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		a.bound = bound;
 		a.blk = pcb_alloc(a.N + 1);
 		a.own = pcb_alloc(a.N + 1);
+		a.band = pcb_alloc(a.N + 1);
 		a.srcroot = pnr_find(p, p->piece[src]);
 		a.goal = pcb_alloc(a.N + 1);
 		a.pour = pcb_alloc((a.W * a.H) + 1);
