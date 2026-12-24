@@ -231,4 +231,26 @@ enum { PCB_EXIT_OK, PCB_EXIT_AXIS, PCB_EXIT_SHORT };
 int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	     size_t *pad, size_t *cross, double at[2], double d[2]);
 
+#define PCB_SHORT_RUN 0.05 // A run shorter than this is short, in mm.
+
+// Whether point (x, y) of track t lies in a pad or on a via of its net.
+int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
+		      double x, double y);
+// Whether a jog of track i, the run from p[2] to p[4] of the points p
+// (four, of the track's width, pads and net), has a way round that
+// fits: the runs either side met at one corner, forward on both, its
+// turns no sharper; else, the runs either side parallel, one straight
+// run along x or y or at 45 degrees from the start of the run before
+// to the end of the run after; keeping the stubs, the new runs keeping
+// the clearance and rule holegap from copper of other nets and rule
+// edge from the edge, and none of them under PCB_SHORT_RUN but in a pad
+// or on a via of its net.
+int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p);
+// Whether pcbcheck notes the corner at point k of track i (pcb(5),
+// Shape): its runs at right angles (80 to 100 degrees), in no pad nor
+// on a via of its net and joined there by no other copper of its net,
+// and a cut at 45 degrees, legs the track's width, would fit, leaving
+// none of the notes of shape.
+int pcb_cut_noted(const struct pcb_copper *cu, size_t i, size_t k);
+
 #endif

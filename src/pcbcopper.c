@@ -11,6 +11,8 @@
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
 #define LOAD_PINS 3 // A part of this many pads or more is a load.
 #define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
+#define RIGHT_COS 0.1737 // Runs meeting at 80 to 100 degrees: a right angle.
+#define SLACK 1e-6 // What a rule lets go of rounding, in mm.
 
 // ---- Distances
 
@@ -1359,4 +1361,272 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	d[0] = past;
 	d[1] = 0;
 	return PCB_EXIT_SHORT;
+}
+
+int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
+		      double x, double y)
+{
+	size_t at = 0;
+
+	return pcb_pad_at(cu, t->net, t->layer, x, y, &at) ||
+	       pcb_via_over(cu->b, t->net, x, y);
+}
+
+// Whether other copper of the net of track i joins it at (x, y): a pad,
+// a via, another track, or a pour of its net on its layer.
+static int joined_there(const struct pcb_copper *cu, size_t i, double x,
+			double y)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+
+	if (pcb_in_pad_or_via(cu, t, x, y)) {
+		return 1;
+	}
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *o = &cu->it[k];
+
+		if (o->kind == PCB_SEG && o->track != i && o->net == t->net &&
+		    o->layer == t->layer &&
+		    pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < cu->b->npour; k++) {
+		long p = cu->b->pour[k].layer == t->layer &&
+					 cu->b->pour[k].net == t->net ?
+				 pg_piece_at(&cu->pours[k].cut, x, y) :
+				 -1;
+
+		if (p >= 0 && cu->pours[k].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
+// the clearance and rule holegap from copper of other nets and rule
+// edge from the edge.
+static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
+		    double bx, double by)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_track *t = &b->track_[i];
+	struct pcb_item c;
+	double at[2];
+
+	memset(&c, 0, sizeof c);
+	c.kind = PCB_SEG;
+	c.net = t->net;
+	c.layer = t->layer;
+	c.track = i;
+	c.r = t->w / 2;
+	c.ax = ax;
+	c.ay = ay;
+	c.bx = bx;
+	c.by = by;
+	if (pcb_edge_dist(b, 0, (const double[4]){ ax, ay, bx, by }, c.r, at) <
+	    b->edge - SLACK) {
+		return 0;
+	}
+	for (size_t j = 0; j < cu->nit; j++) {
+		const struct pcb_item *o = &cu->it[j];
+		double d = 0;
+
+		if (o->net == t->net || !pcb_same_layer(o, &c)) {
+			continue;
+		}
+		d = pcb_clearance(b, o, &c);
+		if (pcb_gap(o, &c, at) < d - SLACK ||
+		    !pcb_holes_keep(b, o, &c, -SLACK)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether point (x, y) leaves each pad track i ends in a stub of its
+// width: no nearer its edge.
+static int keeps_stubs(const struct pcb_copper *cu, size_t i, double x,
+		       double y)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+
+	for (int e = 0; e < 2; e++) {
+		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+		size_t pd = 0;
+
+		if (pcb_pad_at(cu, t->net, t->layer, p[0], p[1], &pd) &&
+		    pcb_disk_gap(&cu->it[pd], x, y, 0) < t->w - PCB_SQUARE) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Whether the run from (x0, y0) to (x1, y1) of track i is no short run
+// pcbcheck notes: 0.05 mm long or more, or in a pad or on a via of its
+// net.
+static int run_long(const struct pcb_copper *cu, size_t i, double x0, double y0,
+		    double x1, double y1)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+
+	return hypot(x1 - x0, y1 - y0) >= PCB_SHORT_RUN - SLACK ||
+	       (pcb_in_pad_or_via(cu, t, x0, y0) &&
+		pcb_in_pad_or_via(cu, t, x1, y1));
+}
+
+int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p)
+{
+	const double u[2] = { p[2] - p[0], p[3] - p[1] };
+	const double v[2] = { p[6] - p[4], p[7] - p[5] };
+	double den = (u[0] * v[1]) - (u[1] * v[0]);
+
+	if (fabs(den) > PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1])) {
+		// Where the line of the run before meets that of the run after.
+		double s =
+			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
+		double r =
+			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
+		const double m[2] = { p[0] + (s * u[0]), p[1] + (s * u[1]) };
+
+		// No sharper: at a right angle within PCB_SQUARE, as the
+		// points of a cut (cut_fits) are worked out, not read.
+		return s > 0 && r < 1 &&
+		       (u[0] * v[0]) + (u[1] * v[1]) >=
+			       -PCB_SQUARE * hypot(u[0], u[1]) *
+				       hypot(v[0], v[1]) &&
+		       keeps_stubs(cu, i, m[0], m[1]) &&
+		       run_long(cu, i, p[0], p[1], m[0], m[1]) &&
+		       run_long(cu, i, m[0], m[1], p[6], p[7]) &&
+		       run_fits(cu, i, p[0], p[1], m[0], m[1]) &&
+		       run_fits(cu, i, m[0], m[1], p[6], p[7]);
+	}
+	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
+	       run_long(cu, i, p[0], p[1], p[6], p[7]) &&
+	       run_fits(cu, i, p[0], p[1], p[6], p[7]);
+}
+
+// Whether the run from point j - 1 to j of the n points p, of track i
+// cut (its width, pads and net), is one pcbcheck notes: under 0.05 mm,
+// or a jog that a way round fits (pcb_jog_fits), but in a pad or on a via
+// of its net.  A run with no point before or after it in p has none
+// in the track.
+static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
+		     size_t n, size_t j)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	const double *a = &p[(2 * j) - 2];
+	double len = hypot(a[2] - a[0], a[3] - a[1]);
+
+	if (pcb_in_pad_or_via(cu, t, a[0], a[1]) &&
+	    pcb_in_pad_or_via(cu, t, a[2], a[3])) {
+		return 0;
+	}
+	return len < PCB_SHORT_RUN - SLACK ||
+	       (len < t->w - SLACK && j >= 2 && j + 1 < n &&
+		pcb_jog_fits(cu, i, &p[(2 * j) - 4]));
+}
+
+// Whether point j of the points p, between two runs, turns at an acute
+// angle but in a pad or on a via of the net of track i.
+static int turn_acute(const struct pcb_copper *cu, size_t i, const double *p,
+		      size_t j)
+{
+	const double *a = &p[(2 * j) - 2];
+	double ux = a[2] - a[0];
+	double uy = a[3] - a[1];
+	double vx = a[4] - a[2];
+	double vy = a[5] - a[3];
+
+	return (ux * vx) + (uy * vy) <
+		       -PCB_SQUARE * hypot(ux, uy) * hypot(vx, vy) &&
+	       !pcb_in_pad_or_via(cu, &cu->b->track_[i], a[2], a[3]);
+}
+
+// Whether the corner at point k of track i, of runs at right angles,
+// can be cut at 45 degrees, legs the track's width: the cut fits
+// (run_fits), keeps the stubs and leaves none of the notes of shape: no
+// run it shortens or makes under 0.05 mm or a jog (run_noted), and,
+// where it takes a leg whole, no acute turn at the leg's far end nor a
+// note of the run beyond.
+static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	const double *a = &t->xy[(2 * k) - 2];
+	double la = hypot(a[2] - a[0], a[3] - a[1]);
+	double lc = hypot(a[4] - a[2], a[5] - a[3]);
+	double p[4];
+	double q[16] = { 0 }; // Points k - 3 to k + 3, the corner cut.
+	size_t lo = k >= 3 ? k - 3 : 0;
+	size_t hi = k + 3 < t->n ? k + 3 : t->n - 1;
+	int keep[2];
+	size_t n = 0;
+	size_t ia = k - 1 - lo; // Points k - 1 and k + 1 in q.
+	size_t ic = 0;
+
+	if (la < t->w - PCB_SQUARE || lc < t->w - PCB_SQUARE) {
+		return 0;
+	}
+	p[0] = a[2] - (t->w * (a[2] - a[0]) / la);
+	p[1] = a[3] - (t->w * (a[3] - a[1]) / la);
+	p[2] = a[2] + (t->w * (a[4] - a[2]) / lc);
+	p[3] = a[3] + (t->w * (a[5] - a[3]) / lc);
+	if (!keeps_stubs(cu, i, p[0], p[1]) ||
+	    !keeps_stubs(cu, i, p[2], p[3]) ||
+	    !run_fits(cu, i, p[0], p[1], p[2], p[3])) {
+		return 0;
+	}
+	keep[0] = la - t->w >= PCB_SQUARE;
+	keep[1] = lc - t->w >= PCB_SQUARE;
+	for (size_t m = lo; m <= hi; m++) {
+		for (int e = 0; m == k && e < 2; e++) {
+			if (keep[e]) {
+				q[2 * n] = p[2 * e];
+				q[(2 * n++) + 1] = p[(2 * e) + 1];
+			}
+		}
+		if (m != k) {
+			q[2 * n] = t->xy[2 * m];
+			q[(2 * n++) + 1] = t->xy[(2 * m) + 1];
+		}
+	}
+	ic = ia + 1 + (size_t)keep[0] + (size_t)keep[1];
+	for (size_t j = ia + 1; j <= ic; j++) {
+		if (run_noted(cu, i, q, n, j)) {
+			return 0;
+		}
+	}
+	return (keep[0] || ia < 1 ||
+		(!turn_acute(cu, i, q, ia) && !run_noted(cu, i, q, n, ia))) &&
+	       (keep[1] || ic + 1 >= n ||
+		(!turn_acute(cu, i, q, ic) && !run_noted(cu, i, q, n, ic + 1)));
+}
+
+int pcb_cut_noted(const struct pcb_copper *cu, size_t i, size_t k)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	const double *a = NULL;
+	double ux = 0;
+	double uy = 0;
+	double vx = 0;
+	double vy = 0;
+	double lu = 0;
+	double lv = 0;
+
+	if (k < 1 || k + 1 >= t->n) {
+		return 0;
+	}
+	a = &t->xy[(2 * k) - 2];
+	ux = a[2] - a[0];
+	uy = a[3] - a[1];
+	vx = a[4] - a[2];
+	vy = a[5] - a[3];
+	lu = hypot(ux, uy);
+	lv = hypot(vx, vy);
+	return lu > 0 && lv > 0 &&
+	       fabs(((ux * vx) + (uy * vy)) / (lu * lv)) <= RIGHT_COS &&
+	       !pcb_in_pad_or_via(cu, t, a[2], a[3]) &&
+	       !joined_there(cu, i, a[2], a[3]) && cut_fits(cu, i, k);
 }

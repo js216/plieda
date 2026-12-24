@@ -2073,9 +2073,6 @@ static void decaps(struct check *ck)
 
 // ---- The shape of tracks (pcb(5), Shape)
 
-#define SHORT_RUN 0.05 // A run shorter than this is short, in mm.
-#define RIGHT_COS 0.1737 // Runs meeting at 80 to 100 degrees: a right angle.
-
 static double degrees(double dx, double dy)
 {
 	return atan2(dy, dx) * 180 / 3.14159265358979323846;
@@ -2175,253 +2172,6 @@ static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 	return 1;
 }
 
-// Whether point (x, y) of track i lies in a pad or on a via of its net.
-static int in_pad_or_via(const struct check *ck, const struct pcb_track *t,
-			 double x, double y)
-{
-	size_t at = 0;
-
-	return pcb_pad_at(&ck->cu, t->net, t->layer, x, y, &at) ||
-	       pcb_via_over(&ck->b, t->net, x, y);
-}
-
-// Whether other copper of the net of track i joins it at (x, y): a pad,
-// a via, another track, or a pour of its net on its layer.
-static int joined_there(const struct check *ck, size_t i, double x, double y)
-{
-	const struct pcb_track *t = &ck->b.track_[i];
-
-	if (in_pad_or_via(ck, t, x, y)) {
-		return 1;
-	}
-	for (size_t k = 0; k < ck->cu.nit; k++) {
-		const struct pcb_item *o = &ck->cu.it[k];
-
-		if (o->kind == PCB_SEG && o->track != i && o->net == t->net &&
-		    o->layer == t->layer &&
-		    pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
-			return 1;
-		}
-	}
-	for (size_t k = 0; k < ck->b.npour; k++) {
-		long p = ck->b.pour[k].layer == t->layer &&
-					 ck->b.pour[k].net == t->net ?
-				 pg_piece_at(&ck->cu.pours[k].cut, x, y) :
-				 -1;
-
-		if (p >= 0 && ck->cu.pours[k].kept[p]) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
-// Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
-// the clearance and rule holegap from copper of other nets and rule
-// edge from the edge.
-static int run_fits(const struct check *ck, size_t i, double ax, double ay,
-		    double bx, double by)
-{
-	const struct pcb *b = &ck->b;
-	const struct pcb_track *t = &b->track_[i];
-	struct pcb_item c;
-	double at[2];
-
-	memset(&c, 0, sizeof c);
-	c.kind = PCB_SEG;
-	c.net = t->net;
-	c.layer = t->layer;
-	c.track = i;
-	c.r = t->w / 2;
-	c.ax = ax;
-	c.ay = ay;
-	c.bx = bx;
-	c.by = by;
-	if (pcb_edge_dist(b, 0, (const double[4]){ ax, ay, bx, by }, c.r, at) <
-	    b->edge - SLACK) {
-		return 0;
-	}
-	for (size_t j = 0; j < ck->cu.nit; j++) {
-		const struct pcb_item *o = &ck->cu.it[j];
-		double d = 0;
-
-		if (o->net == t->net || !pcb_same_layer(o, &c)) {
-			continue;
-		}
-		d = pcb_clearance(b, o, &c);
-		if (pcb_gap(o, &c, at) < d - SLACK ||
-		    !pcb_holes_keep(b, o, &c, -SLACK)) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
-// Whether point (x, y) leaves each pad track i ends in a stub of its
-// width: no nearer its edge.
-static int keeps_stubs(const struct check *ck, size_t i, double x, double y)
-{
-	const struct pcb_track *t = &ck->b.track_[i];
-
-	for (int e = 0; e < 2; e++) {
-		const double *p = e ? &t->xy[(2 * t->n) - 2] : t->xy;
-		size_t pd = 0;
-
-		if (pcb_pad_at(&ck->cu, t->net, t->layer, p[0], p[1], &pd) &&
-		    pcb_disk_gap(&ck->cu.it[pd], x, y, 0) < t->w - PCB_SQUARE) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
-// Whether the run from (x0, y0) to (x1, y1) of track i is no short run
-// pcbcheck notes: 0.05 mm long or more, or in a pad or on a via of its
-// net.
-static int run_long(const struct check *ck, size_t i, double x0, double y0,
-		    double x1, double y1)
-{
-	const struct pcb_track *t = &ck->b.track_[i];
-
-	return hypot(x1 - x0, y1 - y0) >= SHORT_RUN - SLACK ||
-	       (in_pad_or_via(ck, t, x0, y0) && in_pad_or_via(ck, t, x1, y1));
-}
-
-// Whether a jog of track i, the run from p[2] to p[4] of the points p
-// (four, of the track's width, pads and net), has a way round that
-// fits: the runs either side
-// met at one corner, forward on both, its turns no sharper; else, the
-// runs either side parallel, one straight run along x or y or at 45
-// degrees from the start of the run before to the end of the run after;
-// keeping the stubs, the new runs fitting (run_fits) and none of them
-// short (run_long).
-static int jog_fits(const struct check *ck, size_t i, const double *p)
-{
-	const double u[2] = { p[2] - p[0], p[3] - p[1] };
-	const double v[2] = { p[6] - p[4], p[7] - p[5] };
-	double den = (u[0] * v[1]) - (u[1] * v[0]);
-
-	if (fabs(den) > PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1])) {
-		// Where the line of the run before meets that of the run after.
-		double s =
-			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
-		double r =
-			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
-		const double m[2] = { p[0] + (s * u[0]), p[1] + (s * u[1]) };
-
-		// No sharper: at a right angle within PCB_SQUARE, as the
-		// points of a cut (cut_fits) are worked out, not read.
-		return s > 0 && r < 1 &&
-		       (u[0] * v[0]) + (u[1] * v[1]) >=
-			       -PCB_SQUARE * hypot(u[0], u[1]) *
-				       hypot(v[0], v[1]) &&
-		       keeps_stubs(ck, i, m[0], m[1]) &&
-		       run_long(ck, i, p[0], p[1], m[0], m[1]) &&
-		       run_long(ck, i, m[0], m[1], p[6], p[7]) &&
-		       run_fits(ck, i, p[0], p[1], m[0], m[1]) &&
-		       run_fits(ck, i, m[0], m[1], p[6], p[7]);
-	}
-	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
-	       run_long(ck, i, p[0], p[1], p[6], p[7]) &&
-	       run_fits(ck, i, p[0], p[1], p[6], p[7]);
-}
-
-// Whether the run from point j - 1 to j of the n points p, of track i
-// cut (its width, pads and net), is one pcbcheck notes: under 0.05 mm,
-// or a jog that a way round fits (jog_fits), but in a pad or on a via
-// of its net.  A run with no point before or after it in p has none
-// in the track.
-static int run_noted(const struct check *ck, size_t i, const double *p,
-		     size_t n, size_t j)
-{
-	const struct pcb_track *t = &ck->b.track_[i];
-	const double *a = &p[(2 * j) - 2];
-	double len = hypot(a[2] - a[0], a[3] - a[1]);
-
-	if (in_pad_or_via(ck, t, a[0], a[1]) &&
-	    in_pad_or_via(ck, t, a[2], a[3])) {
-		return 0;
-	}
-	return len < SHORT_RUN - SLACK ||
-	       (len < t->w - SLACK && j >= 2 && j + 1 < n &&
-		jog_fits(ck, i, &p[(2 * j) - 4]));
-}
-
-// Whether point j of the points p, between two runs, turns at an acute
-// angle but in a pad or on a via of the net of track i.
-static int turn_acute(const struct check *ck, size_t i, const double *p,
-		      size_t j)
-{
-	const double *a = &p[(2 * j) - 2];
-	double ux = a[2] - a[0];
-	double uy = a[3] - a[1];
-	double vx = a[4] - a[2];
-	double vy = a[5] - a[3];
-
-	return (ux * vx) + (uy * vy) <
-		       -PCB_SQUARE * hypot(ux, uy) * hypot(vx, vy) &&
-	       !in_pad_or_via(ck, &ck->b.track_[i], a[2], a[3]);
-}
-
-// Whether the corner at point k of track i, of runs at right angles,
-// can be cut at 45 degrees, legs the track's width: the cut fits
-// (run_fits), keeps the stubs and leaves none of the notes of shape: no
-// run it shortens or makes under 0.05 mm or a jog (run_noted), and,
-// where it takes a leg whole, no acute turn at the leg's far end nor a
-// note of the run beyond.
-static int cut_fits(const struct check *ck, size_t i, size_t k)
-{
-	const struct pcb_track *t = &ck->b.track_[i];
-	const double *a = &t->xy[(2 * k) - 2];
-	double la = hypot(a[2] - a[0], a[3] - a[1]);
-	double lc = hypot(a[4] - a[2], a[5] - a[3]);
-	double p[4];
-	double q[16] = { 0 }; // Points k - 3 to k + 3, the corner cut.
-	size_t lo = k >= 3 ? k - 3 : 0;
-	size_t hi = k + 3 < t->n ? k + 3 : t->n - 1;
-	int keep[2];
-	size_t n = 0;
-	size_t ia = k - 1 - lo; // Points k - 1 and k + 1 in q.
-	size_t ic = 0;
-
-	if (la < t->w - PCB_SQUARE || lc < t->w - PCB_SQUARE) {
-		return 0;
-	}
-	p[0] = a[2] - (t->w * (a[2] - a[0]) / la);
-	p[1] = a[3] - (t->w * (a[3] - a[1]) / la);
-	p[2] = a[2] + (t->w * (a[4] - a[2]) / lc);
-	p[3] = a[3] + (t->w * (a[5] - a[3]) / lc);
-	if (!keeps_stubs(ck, i, p[0], p[1]) ||
-	    !keeps_stubs(ck, i, p[2], p[3]) ||
-	    !run_fits(ck, i, p[0], p[1], p[2], p[3])) {
-		return 0;
-	}
-	keep[0] = la - t->w >= PCB_SQUARE;
-	keep[1] = lc - t->w >= PCB_SQUARE;
-	for (size_t m = lo; m <= hi; m++) {
-		for (int e = 0; m == k && e < 2; e++) {
-			if (keep[e]) {
-				q[2 * n] = p[2 * e];
-				q[(2 * n++) + 1] = p[(2 * e) + 1];
-			}
-		}
-		if (m != k) {
-			q[2 * n] = t->xy[2 * m];
-			q[(2 * n++) + 1] = t->xy[(2 * m) + 1];
-		}
-	}
-	ic = ia + 1 + (size_t)keep[0] + (size_t)keep[1];
-	for (size_t j = ia + 1; j <= ic; j++) {
-		if (run_noted(ck, i, q, n, j)) {
-			return 0;
-		}
-	}
-	return (keep[0] || ia < 1 ||
-		(!turn_acute(ck, i, q, ia) && !run_noted(ck, i, q, n, ia))) &&
-	       (keep[1] || ic + 1 >= n ||
-		(!turn_acute(ck, i, q, ic) && !run_noted(ck, i, q, n, ic + 1)));
-}
-
 // Tells the shape of each track (pcb(5), Shape): a run askew, a track
 // leaving a pad a way it may not or turning short of its stub (faults); a
 // turn at an acute angle, a short run, a jog, and a right angle a cut at
@@ -2450,8 +2200,9 @@ static void shapes(struct check *ck)
 			double dx = a[2] - a[0];
 			double dy = a[3] - a[1];
 			double len = hypot(dx, dy);
-			int inside = in_pad_or_via(ck, t, a[0], a[1]) &&
-				     in_pad_or_via(ck, t, a[2], a[3]);
+			int inside =
+				pcb_in_pad_or_via(&ck->cu, t, a[0], a[1]) &&
+				pcb_in_pad_or_via(&ck->cu, t, a[2], a[3]);
 
 			if (!pcb_square_run(dx, dy) &&
 			    !(bad[0] && cross[0] == j) &&
@@ -2464,13 +2215,14 @@ static void shapes(struct check *ck)
 					       net, degrees(dx, dy));
 				shape_told(ck, t->line, dj, a, msg);
 			}
-			if (len < SHORT_RUN - SLACK && !inside) {
+			if (len < PCB_SHORT_RUN - SLACK && !inside) {
 				note(ck, t->line, a[0], a[1],
 				     "a track of %s has a run %.3f mm long",
 				     net, len);
 			} else if (len < t->w - SLACK && !inside && j > 1 &&
 				   j + 1 < t->n &&
-				   jog_fits(ck, i, &t->xy[(2 * j) - 4])) {
+				   pcb_jog_fits(&ck->cu, i,
+						&t->xy[(2 * j) - 4])) {
 				note(ck, t->line, a[0], a[1],
 				     "a track of %s jogs, a run %.3f mm long "
 				     "under its width %.3f, where a way round "
@@ -2491,7 +2243,7 @@ static void shapes(struct check *ck)
 					((ux * vx) + (uy * vy)) / (lu * lv) :
 					1;
 
-			if (in_pad_or_via(ck, t, a[2], a[3])) {
+			if (pcb_in_pad_or_via(&ck->cu, t, a[2], a[3])) {
 				continue;
 			}
 			if (dot < -PCB_SQUARE) {
@@ -2502,9 +2254,7 @@ static void shapes(struct check *ck)
 				     net,
 				     180 - (acos(fmax(dot, -1)) * 180 /
 					    3.14159265358979323846));
-			} else if (fabs(dot) <= RIGHT_COS &&
-				   !joined_there(ck, i, a[2], a[3]) &&
-				   cut_fits(ck, i, k)) {
+			} else if (pcb_cut_noted(&ck->cu, i, k)) {
 				note(ck, t->line, a[2], a[3],
 				     "a track of %s turns at a right angle "
 				     "where a cut at 45 degrees fits",
