@@ -19,6 +19,7 @@ enum { BOX_PTS = 4, QUARTER = 90 };
 #define EPS 1e-9 // Lengths closer than this are one, in mm.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
 #define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
+#define NEAR 100 // Units round a shape that rings_near keeps.
 
 // ---- Rule areas and drills
 
@@ -566,6 +567,36 @@ static void kept_grown(const struct pcb_area *a, double g, const double c[4],
 	}
 }
 
+// The rings from..to of s whose boxes meet that of the rings of o grown
+// by NEAR units, as a set sharing their points (free its rings alone):
+// all of s that winds round a point of o, for an operation of o with s
+// whose result lies within o, which needs none of the rest.
+static struct pg_set rings_near(const struct pg_set *s, size_t from, size_t to,
+				const struct pg_set *o)
+{
+	struct pg_set near = { NULL, 0, 0 };
+	int64_t c[4] = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN };
+
+	for (size_t i = 0; i < o->n; i++) {
+		const int64_t *k = o->r[i].box;
+
+		c[0] = k[0] < c[0] ? k[0] : c[0];
+		c[1] = k[1] < c[1] ? k[1] : c[1];
+		c[2] = k[2] > c[2] ? k[2] : c[2];
+		c[3] = k[3] > c[3] ? k[3] : c[3];
+	}
+	near.r = pcb_alloc((to - from + 1) * sizeof *near.r);
+	for (size_t i = from; i < to; i++) {
+		const int64_t *k = s->r[i].box;
+
+		if (k[0] <= c[2] + NEAR && k[2] >= c[0] - NEAR &&
+		    k[1] <= c[3] + NEAR && k[3] >= c[1] - NEAR) {
+			near.r[near.n++] = s->r[i];
+		}
+	}
+	return near;
+}
+
 void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    struct pcb_end e, char *on)
 {
@@ -601,10 +632,13 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    (double)o[2] * PG_UNIT > c[0] &&
 		    (double)o[1] * PG_UNIT < c[3] &&
 		    (double)o[3] * PG_UNIT > c[1]) {
-			struct pg_set both = pg_op(&core, &piece, PG_COMMON);
+			struct pg_set near =
+				rings_near(cut, i, i + piece.n, &core);
+			struct pg_set both = pg_op(&core, &near, PG_COMMON);
 
 			on[cut->r[i].piece] = both.n > 0;
 			pg_free(&both);
+			free(near.r);
 		}
 		i += piece.n - 1;
 	}
@@ -743,6 +777,7 @@ static void spokes_kept(const struct pcb *b, const struct pcb_pour *r,
 			     i < PCB_SPOKES;
 			     i++) {
 				struct pg_set one = { NULL, 0, 0 };
+				struct pg_set near;
 				struct pg_set off;
 				double xy[2 * BOX_PTS];
 				double in[2];
@@ -756,12 +791,14 @@ static void spokes_kept(const struct pcb *b, const struct pcb_pour *r,
 					continue;
 				}
 				pg_poly(&one, xy, BOX_PTS);
-				off = pg_op(&one, before, PG_DIFF);
+				near = rings_near(before, 0, before->n, &one);
+				off = pg_op(&one, &near, PG_DIFF);
 				if (!off.n) {
 					pg_add(&back, &one);
 				}
 				pg_free(&off);
 				pg_free(&one);
+				free(near.r);
 			}
 		}
 	}
