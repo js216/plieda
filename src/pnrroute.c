@@ -1524,6 +1524,31 @@ static int pour_in_target(const struct lat *a, size_t r)
 	return 0;
 }
 
+// Whether a track of the search at (x, y) um on layer m touches copper
+// of the target but pad item i.
+static int on_target(struct lat *a, size_t i, long x, long y, size_t m)
+{
+	struct pnr *p = a->p;
+	double px = (double)x * UM;
+	double py = (double)y * UM;
+	const double box[4] = { px - a->w, py - a->w, px + a->w, py + a->w };
+	size_t n = query(p, &a->qy, box);
+
+	for (size_t k = 0; k < n; k++) {
+		size_t o = a->qy.got[k];
+		const struct pcb_item *t = &p->it[o];
+
+		if (o != i && t->net == a->net &&
+		    (t->layer < 0 || t->layer == (int)m) &&
+		    (a->single ? o == a->target :
+				 pnr_find(p, p->piece[o]) == a->target) &&
+		    pcb_disk_gap(t, px, py, a->w / 2) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Marks the goals of the search: the rays into each target pad, the
 // cells inside its tracks and vias, and the pours of the target.
 static void goals(struct lat *a)
@@ -1616,6 +1641,7 @@ static void goals(struct lat *a)
 							((py - a->ay) / PITCH) -
 							a->j0;
 						size_t k = 0;
+						int free = 0;
 
 						if (((px - a->ax) % PITCH) !=
 							    0 ||
@@ -1629,19 +1655,19 @@ static void goals(struct lat *a)
 						k = (m * LC) +
 						    ((size_t)jj * a->W) +
 						    (size_t)ii;
-						if (!blocked(a, m,
-							     k - (m * LC))) {
-							// Not past the source pad
-							// or other copper of
-							// its piece, its run in
-							// over it.
-							if (a->own[k] &
-							    (OWN_TRACK |
-							     OWN_PIECE)) {
-								break;
-							}
-							a->goal[k] = 1;
+						free = !blocked(a, m,
+								k - (m * LC));
+						// Not past other copper of the
+						// piece the way leaves, nor of
+						// the target, its run in over
+						// it.
+						if ((a->own[k] &
+						     (OWN_TRACK | OWN_PIECE)) ||
+						    on_target(a, i, px, py,
+							      m)) {
+							break;
 						}
+						a->goal[k] = free ? 1 : 0;
 					}
 				}
 			}
@@ -2007,29 +2033,34 @@ static int run_fits(struct lat *a, int l, double ax, double ay, double bx,
 	return fits(a->p, &a->qy, &s, SLACK, a->nohints, at);
 }
 
-// The ray of the search whose cells hold cell k of layer l, or nray.
+// The ray of the search whose cells hold cell k of layer l, or nray: of
+// rays along one line, that of the pad nearest.
 static size_t ray_at(const struct lat *a, size_t k, int l)
 {
 	long x = a->ax + ((a->i0 + (long)(k % a->W)) * PITCH);
 	long y = a->ay + ((a->j0 + (long)(k / a->W)) * PITCH);
+	size_t best = a->nray;
+	long near = 0;
 
 	for (size_t i = 0; i < a->nray; i++) {
 		const struct ray *r = &a->ray[i];
 		struct pcb_spot s = pcb_spot_of(&a->p->cu, r->item);
 		long mx = um(s.x);
 		long my = um(s.y);
+		long d = labs(x - mx) + labs(y - my);
 
-		if (r->layer != l) {
+		if (r->layer != l || (best < a->nray && d >= near)) {
 			continue;
 		}
 		if ((r->dir == 0 && y == r->fix && x > mx) ||
 		    (r->dir == 4 && y == r->fix && x < mx) ||
 		    (r->dir == 2 && x == r->fix && y > my) ||
 		    (r->dir == 6 && x == r->fix && y < my)) {
-			return i;
+			best = i;
+			near = d;
 		}
 	}
-	return a->nray;
+	return best;
 }
 
 static int way_fits(struct lat *a, const struct way *w, size_t from,
