@@ -2454,9 +2454,11 @@ static void refs(struct pnr *p)
 }
 
 // Gives each part that gets a ref line but has none yet, its designator
-// where it is clear of all else (as refs), a ref line there: one in the
-// way of others when refs ran, which then moved off it (ref_mend), so
-// that a run on the result writes none.  Whether any.
+// where it is clear of all else, else beside it off the courtyards
+// (as refs), a ref line there: one in the way of others when refs ran,
+// which then moved off it (ref_mend), or with no spot beside it then
+// and no silk fault after, so that a run on the result writes none.
+// Whether any.
 static int refs_settle(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
@@ -2468,6 +2470,7 @@ static int refs_settle(struct pnr *p)
 		struct pcb_strokes ss = { NULL, 0, NULL, 0 };
 		struct ref_keep *k = NULL;
 		struct ref_spot at;
+		struct ref_moves m;
 		size_t nk = 0;
 
 		if (!gets_ref(p, q) || has_ref(p, q)) {
@@ -2478,6 +2481,9 @@ static int refs_settle(struct pnr *p)
 			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
 			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
 				ref_put(p, q, &at);
+				any = 1;
+			} else if (ref_find(p, q, pend, 2, 0, &m)) {
+				ref_put(p, q, &m.to[0]);
 				any = 1;
 			}
 		}
