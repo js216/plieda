@@ -95,12 +95,14 @@
 // a dark one in its color, a clear one only into the stencil, so a clear
 // record erases what came before it alone (a plane's clearances cut it
 // and the zones before it, not the pads after).
+#define GL_GLEXT_PROTOTYPES
 
 #include "pcbsheet.h"
 #include "stroke.h"
 #include "util.h"
 #include "vecgl.h"
 #include <GL/gl.h>
+#include <GL/glext.h>
 #include <X11/X.h>
 #include <X11/keysym.h>
 #include <errno.h>
@@ -215,6 +217,8 @@ enum {
 #define NAMES_WITHIN 1.5
 #define HATCH_GAP 12.0 // Pixels between the hatch marks of a zone's edge,
 #define HATCH_LEN 6.0 // and the length of each, inward at 45 degrees.
+#define HATCH_REACH 3.0 // The views round the view a hatch is made for,
+#define HATCH_SPILL 2.0 // and the pixels a line may show past its ends.
 #define NAME_GROUND 0.1 // The gray of the box of a key's name.
 // KiCad's names of a pad: upright if this much taller than wide; the
 // heights of its number and net as a share of the side across, and of a
@@ -285,6 +289,12 @@ struct names {
 	size_t nzrecs;
 	struct zone *zones;
 	size_t nzones;
+	// The hatch of the zones' edges (zone_edges) as last made: its
+	// buffer of nhatch points, at hatch_zoom, of what lies within the
+	// box hatch_box.
+	unsigned hatch_buf;
+	int nhatch;
+	double hatch_zoom, hatch_box[4];
 };
 
 // An item of a silkscreen a click selects: the source of a text or
@@ -815,19 +825,47 @@ static void solo(struct pcbv *pv)
 	pv->solo = any;
 }
 
+// Points, n of them, x y each, with room for cap.
+struct points {
+	double *v;
+	size_t n, cap;
+};
+
+// Adds to p the line from (x0, y0) to (x1, y1).
+static void line_to(struct points *p, double x0, double y0, double x1,
+		    double y1)
+{
+	PUSH(p->v, p->n, p->cap, x0);
+	PUSH(p->v, p->n, p->cap, y0);
+	PUSH(p->v, p->n, p->cap, x1);
+	PUSH(p->v, p->n, p->cap, y1);
+}
+
+// Whether the box of the points (x0, y0) and (x1, y1) meets box b.
+static int line_meets(const double b[4], double x0, double y0, double x1,
+		      double y1)
+{
+	return fmax(x0, x1) >= b[0] && fmin(x0, x1) <= b[2] &&
+	       fmax(y0, y1) >= b[1] && fmin(y0, y1) <= b[3];
+}
+
 // The outline of zone polygon z, n numbers, and its hatch, as KiCad
 // draws a zone: short marks HATCH_GAP pixels apart along the inside of
-// each edge, at 45 degrees to it, so a zone reads as one at any zoom.
-static void hatch(const double *v, int n, double zoom)
+// each edge, at 45 degrees to it, so a zone reads as one at any zoom;
+// as lines into p, those that come within a mark and a pixel or two of
+// box b (those that may show in it).
+static void hatch(struct points *p, const double *v, int n, double zoom,
+		  const double b[4])
 {
 	double area = 0;
 	double gap = HATCH_GAP / zoom;
 	double len = HATCH_LEN / zoom / sqrt(2);
+	double m = (HATCH_LEN + HATCH_SPILL) / zoom;
+	const double g[4] = { b[0] - m, b[1] - m, b[2] + m, b[3] + m };
 
 	for (int k = 0; k < n; k += 2) {
 		area += (v[k] * v[(k + 3) % n]) - (v[(k + 2) % n] * v[k + 1]);
 	}
-	glBegin(GL_LINES);
 	for (int k = 0; k < n; k += 2) {
 		double x0 = v[k];
 		double y0 = v[k + 1];
@@ -840,15 +878,61 @@ static void hatch(const double *v, int n, double zoom)
 		double nx = area > 0 ? -ey : ey;
 		double ny = area > 0 ? ex : -ex;
 
-		glVertex2d(x0, y0);
-		glVertex2d(x0 + dx, y0 + dy);
+		if (!line_meets(g, x0, y0, x0 + dx, y0 + dy)) {
+			continue;
+		}
+		line_to(p, x0, y0, x0 + dx, y0 + dy);
 		for (double t = gap / 2; t < l; t += gap) {
-			glVertex2d(x0 + (ex * t), y0 + (ey * t));
-			glVertex2d(x0 + (ex * t) + ((nx + ex) * len),
-				   y0 + (ey * t) + ((ny + ey) * len));
+			double mx = x0 + (ex * t);
+			double my = y0 + (ey * t);
+			double tx = mx + ((nx + ex) * len);
+			double ty = my + ((ny + ey) * len);
+
+			if (line_meets(g, mx, my, tx, ty)) {
+				line_to(p, mx, my, tx, ty);
+			}
 		}
 	}
-	glEnd();
+}
+
+// Makes the hatch of the zones of nm (hatch) anew if the view, at its
+// zoom, is not all within what it was made for: then for the view and
+// HATCH_REACH times its reach round it, so a pan within that does not
+// make it again.
+static void hatch_make(struct pcbv *pv, struct names *nm)
+{
+	const struct vg *vg = &pv->vg;
+	double r = hypot(vg->w, vg->h) / (2 * vg->zoom);
+	const double *b = nm->hatch_box;
+	struct points p = { NULL, 0, 0 };
+
+	if (nm->hatch_buf && nm->hatch_zoom == vg->zoom && vg->x - r >= b[0] &&
+	    vg->x + r <= b[2] && vg->y - r >= b[1] && vg->y + r <= b[3]) {
+		return;
+	}
+	r *= HATCH_REACH;
+	nm->hatch_box[0] = vg->x - r;
+	nm->hatch_box[1] = vg->y - r;
+	nm->hatch_box[2] = vg->x + r;
+	nm->hatch_box[3] = vg->y + r;
+	nm->hatch_zoom = vg->zoom;
+	for (size_t z = 0; z < nm->nzrecs; z++) {
+		const struct zrec *zr = &nm->zrecs[z];
+
+		if (zr->zone >= 0 && zr->kind == 'p') {
+			hatch(&p, zr->v, zr->n - (zr->n % 2), vg->zoom,
+			      nm->hatch_box);
+		}
+	}
+	if (!nm->hatch_buf) {
+		glGenBuffers(1, &nm->hatch_buf);
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, nm->hatch_buf);
+	glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(p.n * sizeof *p.v), p.v,
+		     GL_STATIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	nm->nhatch = (int)(p.n / 2);
+	free(p.v);
 }
 
 // The hatched outlines of the zones of each copper layer shown, at its
@@ -875,13 +959,11 @@ static void zone_edges(struct pcbv *pv)
 		glDepthRange(depth_of(pv, i, NAMES_WITHIN),
 			     depth_of(pv, i, NAMES_WITHIN));
 		glColor3dv(c);
-		for (size_t z = 0; z < l->names->nzrecs; z++) {
-			const struct zrec *r = &l->names->zrecs[z];
-
-			if (r->zone >= 0 && r->kind == 'p') {
-				hatch(r->v, r->n - (r->n % 2), pv->vg.zoom);
-			}
-		}
+		hatch_make(pv, l->names);
+		glBindBuffer(GL_ARRAY_BUFFER, l->names->hatch_buf);
+		glVertexPointer(2, GL_DOUBLE, 0, NULL);
+		glDrawArrays(GL_LINES, 0, l->names->nhatch);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 	glEnable(GL_STENCIL_TEST);
 }
@@ -4734,6 +4816,7 @@ static void reload(struct vg *vg)
 			}
 			free(pv->ls[i].names->zrecs);
 			free(pv->ls[i].names->zones);
+			glDeleteBuffers(1, &pv->ls[i].names->hatch_buf);
 			free(pv->ls[i].names);
 			pv->ls[i].names = NULL;
 		}
