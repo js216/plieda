@@ -4394,9 +4394,11 @@ static void trim_pad(const struct lat *a, struct way *w)
 		d = fabs(q[3] - at[1]) <= PCB_SQUARE ? (q[2] > at[0] ? 0 : 4) :
 		    q[3] > at[1]		     ? 2 :
 						       6;
+		// The run on as long as a stub: from the pad's middle along
+		// the run, as pcb_exit measures it, not across too.
 		if (s.diag ||
 		    !(pcb_exit_axes(&s, wd, at) & (d == 0 || d == 4 ? 1 : 2)) ||
-		    hypot(q[2] - s.x, q[3] - s.y) <
+		    (d == 0 || d == 4 ? fabs(q[2] - s.x) : fabs(q[3] - s.y)) <
 			    ((double)out_len(&s, d, wd) * UM) - PCB_SQUARE) {
 			continue;
 		}
