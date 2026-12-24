@@ -25,6 +25,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -471,22 +472,27 @@ int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
 
 // ---- pcbcheck
 
-// Runs pcbcheck -k on file, with scoped -g of each group, its lines
-// into *out (their number returned), stdout and stderr; its exit status
-// into *st (-1 if it did not exit).
-static size_t check(const struct pnr *p, const char *file, int scoped,
-		    char ***out, int *st)
+// A run of pcbcheck under way: its process, the read end of its
+// stdout and stderr, the lines read and the bytes of a line not yet
+// ended.
+struct check_run {
+	pid_t pid;
+	int fd;
+	char **out;
+	size_t n;
+	char *part;
+	size_t npart, cap;
+};
+
+// Starts pcbcheck -k on file, with scoped -g of each group, into r.
+static void check_start(const struct pnr *p, const char *file, int scoped,
+			struct check_run *r)
 {
 	int fd[2];
-	pid_t pid = 0;
 	char **argv = NULL;
 	size_t n = 0;
 	char *path = NULL;
 	const char *slash = strrchr(p->self, '/');
-	FILE *in = NULL;
-	char *buf = NULL;
-	size_t cap = 0;
-	int ws = 0;
 
 	if (slash) {
 		size_t len = (size_t)(slash - p->self) + sizeof "/pcbcheck";
@@ -518,11 +524,12 @@ static size_t check(const struct pnr *p, const char *file, int scoped,
 	}
 	(void)fflush(stdout);
 	(void)fflush(stderr);
-	pid = fork();
-	if (pid < 0) {
+	memset(r, 0, sizeof *r);
+	r->pid = fork();
+	if (r->pid < 0) {
 		pcb_die("pnr: fork: %s", strerror(errno));
 	}
-	if (pid == 0) {
+	if (r->pid == 0) {
 		(void)dup2(fd[1], 1);
 		(void)dup2(fd[1], 2);
 		(void)close(fd[0]);
@@ -532,29 +539,123 @@ static size_t check(const struct pnr *p, const char *file, int scoped,
 		_exit(127);
 	}
 	(void)close(fd[1]);
-	in = fdopen(fd[0], "r");
-	*out = NULL;
-	n = 0;
-	while (in && getline(&buf, &cap, in) >= 0) {
-		size_t m = strlen(buf);
-
-		while (m && (buf[m - 1] == '\n' || buf[m - 1] == '\r')) {
-			buf[--m] = 0;
-		}
-		*out = (char **)pcb_grow((void *)*out, n, sizeof **out);
-		(*out)[n++] = pcb_strdup(buf);
-	}
-	free(buf);
-	if (in) {
-		(void)fclose(in);
-	}
-	(void)waitpid(pid, &ws, 0);
-	*st = WIFEXITED(ws) ? WEXITSTATUS(ws) : -1;
+	r->fd = fd[0];
 	for (size_t i = 0; argv[i]; i++) {
 		free(argv[i]);
 	}
 	free((void *)argv);
-	return n;
+}
+
+// Ends the line of r read so far: to its first NUL, less the newlines
+// and returns that end it.
+static void check_line(struct check_run *r)
+{
+	size_t m = strnlen(r->part, r->npart);
+	char *l = pcb_alloc(m + 1);
+
+	memcpy(l, r->part, m);
+	while (m && (l[m - 1] == '\n' || l[m - 1] == '\r')) {
+		m--;
+	}
+	l[m] = 0;
+	r->out = (char **)pcb_grow((void *)r->out, r->n, sizeof *r->out);
+	r->out[r->n++] = l;
+	r->npart = 0;
+}
+
+// Reads what the runs r (n of them) write until each has ended its
+// output, together, so that neither waits on the other.
+static void check_read(struct check_run *r, size_t n)
+{
+	struct pollfd pf[2];
+	size_t open = n;
+
+	if (n > 2) {
+		pcb_die("pnr: %zu checks at once", n);
+	}
+	while (open) {
+		size_t m = 0;
+
+		for (size_t i = 0; i < n; i++) {
+			if (r[i].fd >= 0) {
+				pf[m].fd = r[i].fd;
+				pf[m].events = POLLIN;
+				pf[m++].revents = 0;
+			}
+		}
+		if (poll(pf, (nfds_t)m, -1) < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			pcb_die("pnr: poll: %s", strerror(errno));
+		}
+		for (size_t i = 0; i < n; i++) {
+			char buf[4096];
+			ssize_t got = 0;
+			int ready = 0;
+
+			for (size_t k = 0; k < m && r[i].fd >= 0; k++) {
+				ready |= pf[k].fd == r[i].fd &&
+					 pf[k].revents != 0;
+			}
+			if (!ready) {
+				continue;
+			}
+			got = read(r[i].fd, buf, sizeof buf);
+			if (got < 0 && errno == EINTR) {
+				continue;
+			}
+			if (got <= 0) {
+				if (r[i].npart) {
+					check_line(&r[i]);
+				}
+				(void)close(r[i].fd);
+				r[i].fd = -1;
+				open--;
+				continue;
+			}
+			for (ssize_t k = 0; k < got; k++) {
+				if (r[i].npart + 1 >= r[i].cap) {
+					r[i].cap = 2 * r[i].cap + 256;
+					r[i].part =
+						realloc(r[i].part, r[i].cap);
+					if (!r[i].part) {
+						pcb_die("pnr: out of memory");
+					}
+				}
+				r[i].part[r[i].npart++] = buf[k];
+				if (buf[k] == '\n') {
+					check_line(&r[i]);
+				}
+			}
+		}
+	}
+}
+
+// Waits for run r: its lines into *out (their number returned), its
+// exit status into *st (-1 if it did not exit).
+static size_t check_end(struct check_run *r, char ***out, int *st)
+{
+	int ws = 0;
+
+	(void)waitpid(r->pid, &ws, 0);
+	*st = WIFEXITED(ws) ? WEXITSTATUS(ws) : -1;
+	free(r->part);
+	*out = r->out;
+	return r->n;
+}
+
+// Runs pcbcheck -k on file, with scoped -g of each group, its lines
+// into *out (their number returned), stdout and stderr; its exit status
+// into *st (-1 if it did not exit).
+static size_t check(const struct pnr *p, const char *file, int scoped,
+		    char ***out, int *st)
+{
+	struct check_run r;
+
+	check_start(p, file, scoped, &r);
+	check_read(&r, 1);
+	return check_end(&r, out, st);
 }
 
 // Whether line is a fault (not a note, a warning or a length).
@@ -3428,14 +3529,21 @@ int main(int argc, char **argv)
 	}
 	// The check before: faults pnr cannot mend stop it, with -g only
 	// those of the groups; the silkscreen never does.
-	nb = check(&p, p.src, 0, &before, &st);
 	{
 		char **in = NULL;
 		size_t ni = 0;
 		size_t n = 0;
+		struct check_run r[2];
 
+		// With -g, the check of the groups at the same time.
+		check_start(&p, p.src, 0, &r[0]);
 		if (p.ngroup) {
-			ni = check(&p, p.src, 1, &in, &st);
+			check_start(&p, p.src, 1, &r[1]);
+		}
+		check_read(r, p.ngroup ? 2 : 1);
+		nb = check_end(&r[0], &before, &st);
+		if (p.ngroup) {
+			ni = check_end(&r[1], &in, &st);
 		}
 		n = stops(&p, before, nb, st == 0 || st == 1 ? in : NULL, ni);
 		free_lines(in, ni);
