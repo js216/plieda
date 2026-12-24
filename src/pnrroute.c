@@ -439,6 +439,115 @@ static void put_bytes(unsigned char **buf, size_t *len, size_t *cap,
 	*len += n;
 }
 
+// The parts' places, added to the bytes of buf (put_bytes).
+static void put_parts(const struct pcb *b, unsigned char **buf, size_t *n,
+		      size_t *cap)
+{
+	put_bytes(buf, n, cap, &b->npart, sizeof b->npart);
+	for (size_t i = 0; i < b->npart; i++) {
+		const struct pcb_part *q = &b->part[i];
+		const int g[7] = { q->rot,   q->bottom, q->placed,  q->line,
+				   q->solid, q->spokes, q->overedge };
+		const double x[3] = { q->x, q->y, q->spokewidth };
+
+		put_bytes(buf, n, cap, g, sizeof g);
+		put_bytes(buf, n, cap, x, sizeof x);
+	}
+}
+
+static int by_key(const void *lhs, const void *rhs)
+{
+	const struct pnr_key *a = lhs;
+	const struct pnr_key *c = rhs;
+	int d = memcmp(a->k, c->k, a->n < c->n ? a->n : c->n);
+
+	return d ? d : (a->n > c->n) - (a->n < c->n);
+}
+
+// Of each track and via of b, what fills a pour round it, as bytes, and
+// its box; sorted by the bytes, their number into *n.
+static struct pnr_key *copper_keys(const struct pcb *b, size_t *n)
+{
+	struct pnr_key *ks = pcb_alloc((b->ntrack + b->nvia + 1) * sizeof *ks);
+
+	*n = 0;
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const int g[2] = { t->net, t->layer };
+		struct pnr_key *k = &ks[(*n)++];
+		size_t cap = 0;
+		double r = t->w / 2;
+
+		k->k = NULL;
+		k->n = 0;
+		put_bytes(&k->k, &k->n, &cap, g, sizeof g);
+		put_bytes(&k->k, &k->n, &cap, &t->w, sizeof t->w);
+		put_bytes(&k->k, &k->n, &cap, t->xy, 2 * t->n * sizeof *t->xy);
+		k->box[0] = k->box[1] = HUGE_VAL;
+		k->box[2] = k->box[3] = -HUGE_VAL;
+		for (size_t j = 0; j < t->n; j++) {
+			k->box[0] = fmin(k->box[0], t->xy[2 * j] - r);
+			k->box[1] = fmin(k->box[1], t->xy[(2 * j) + 1] - r);
+			k->box[2] = fmax(k->box[2], t->xy[2 * j] + r);
+			k->box[3] = fmax(k->box[3], t->xy[(2 * j) + 1] + r);
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double x[4] = { v->x, v->y, v->dia, v->drill };
+		struct pnr_key *k = &ks[(*n)++];
+		size_t cap = 0;
+		double r = fmax(v->dia, v->drill) / 2;
+
+		k->k = NULL;
+		k->n = 0;
+		put_bytes(&k->k, &k->n, &cap, &v->net, sizeof v->net);
+		put_bytes(&k->k, &k->n, &cap, x, sizeof x);
+		k->box[0] = v->x - r;
+		k->box[1] = v->y - r;
+		k->box[2] = v->x + r;
+		k->box[3] = v->y + r;
+	}
+	if (*n > 1) {
+		qsort(ks, *n, sizeof *ks, by_key);
+	}
+	return ks;
+}
+
+static void free_keys(struct pnr_key *ks, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		free(ks[i].k);
+	}
+	free(ks);
+}
+
+// The boxes of the tracks and vias of a (na) not in c (nc) and of c not
+// in a, both sorted (copper_keys); their number into *n.
+static double (*changed(const struct pnr_key *a, size_t na,
+			const struct pnr_key *c, size_t nc, size_t *n))[4]
+{
+	double(*box)[4] = pcb_alloc((na + nc + 1) * sizeof *box);
+	size_t i = 0;
+	size_t j = 0;
+
+	*n = 0;
+	while (i < na || j < nc) {
+		int d = i == na ? 1 : j == nc ? -1 : by_key(&a[i], &c[j]);
+		const struct pnr_key *k = d < 0 ? &a[i] : &c[j];
+
+		if (!d) {
+			i++;
+			j++;
+			continue;
+		}
+		memcpy(box[(*n)++], k->box, sizeof k->box);
+		i += d < 0;
+		j += d > 0;
+	}
+	return box;
+}
+
 // What pnr_begin reads of the board that pnr changes, as bytes: the
 // tracks, the vias and the parts' places; their number into *n.
 static unsigned char *made_of(const struct pcb *b, size_t *n)
@@ -466,16 +575,7 @@ static unsigned char *made_of(const struct pcb *b, size_t *n)
 		put_bytes(&buf, n, &cap, g, sizeof g);
 		put_bytes(&buf, n, &cap, x, sizeof x);
 	}
-	put_bytes(&buf, n, &cap, &b->npart, sizeof b->npart);
-	for (size_t i = 0; i < b->npart; i++) {
-		const struct pcb_part *q = &b->part[i];
-		const int g[7] = { q->rot,   q->bottom, q->placed,  q->line,
-				   q->solid, q->spokes, q->overedge };
-		const double x[3] = { q->x, q->y, q->spokewidth };
-
-		put_bytes(&buf, n, &cap, g, sizeof g);
-		put_bytes(&buf, n, &cap, x, sizeof x);
-	}
+	put_parts(b, &buf, n, &cap);
 	return buf;
 }
 
@@ -511,9 +611,42 @@ void pnr_begin(struct pnr *p)
 		reach_free(p);
 		return;
 	}
-	pnr_end(p);
-	p->made = made_of(b, &p->nmade);
-	pcb_connect_log(&p->cu, b, &p->log);
+	// The pours of the last time, filled again only near what changed.
+	{
+		struct pcb_area *pours = p->cu.pours;
+		struct pnr_key *fill = p->fill;
+		size_t nfill = p->nfill;
+		unsigned char *fparts = p->fparts;
+		size_t nfparts = p->nfparts;
+		size_t cap = 0;
+
+		p->cu.pours = NULL;
+		p->fill = NULL;
+		p->nfill = 0;
+		p->fparts = NULL;
+		p->nfparts = 0;
+		pnr_end(p);
+		p->made = made_of(b, &p->nmade);
+		p->fill = copper_keys(b, &p->nfill);
+		p->nfparts = 0;
+		put_parts(b, &p->fparts, &p->nfparts, &cap);
+		if (pours && nfparts == p->nfparts &&
+		    !memcmp(fparts, p->fparts, nfparts)) {
+			size_t n = 0;
+			double(*box)[4] =
+				changed(fill, nfill, p->fill, p->nfill, &n);
+
+			pours = pcb_pours_again(b, pours,
+						(const double(*)[4])box, n);
+			free((void *)box);
+		} else if (pours) {
+			pcb_free_pours(b, pours);
+			pours = NULL;
+		}
+		free_keys(fill, nfill);
+		free(fparts);
+		pcb_connect_pours(&p->cu, b, &p->log, pours);
+	}
 	p->nit = 0;
 	p->nnode = p->cu.nnode;
 	p->up = pcb_alloc((p->nnode + 1) * sizeof *p->up);
@@ -584,6 +717,12 @@ void pnr_end(struct pnr *p)
 	free(p->made);
 	p->made = NULL;
 	p->nmade = 0;
+	free_keys(p->fill, p->nfill);
+	p->fill = NULL;
+	p->nfill = 0;
+	free(p->fparts);
+	p->fparts = NULL;
+	p->nfparts = 0;
 	free(p->it);
 	free(p->piece);
 	free(p->up);

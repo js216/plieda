@@ -35,7 +35,7 @@ struct pcb_item {
 	size_t part, pad, track, seg, via;
 };
 
-// The joins made, in turn: a pair of nodes each (pcb_connect_log).
+// The joins made, in turn: a pair of nodes each (pcb_connect_pours).
 struct pcb_joinlog {
 	size_t (*pair)[2];
 	size_t n;
@@ -168,12 +168,14 @@ void pcb_cu_pours(struct pcb_copper *cu);
 // Joins the kept pieces of pour i to what of its net they touch: its
 // pads (pcb_pad_pieces), vias, and the tracks of its layer.
 void pcb_join_pour(const struct pcb_copper *cu, size_t i);
-// All of the above: the copper of b gathered and joined, each join it
-// makes added to log (NULL for none): the nodes of what remains joined
-// without some pieces are those the joins of no such piece join, for a
-// test of copper taken away without joining anew.
-void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
-		     struct pcb_joinlog *log);
+// All of the above: the copper of b gathered and joined, with the
+// pours as filled given (pcb_pours of b, NULL to fill them), which cu
+// takes, and each join it makes added to log (NULL for none): the
+// nodes of what remains joined without some pieces are those the joins
+// of no such piece join, for a test of copper taken away without
+// joining anew.
+void pcb_connect_pours(struct pcb_copper *cu, const struct pcb *b,
+		       struct pcb_joinlog *log, struct pcb_area *pours);
 void pcb_cu_free(struct pcb_copper *cu);
 
 // Whether the point (x, y), an end of segment item s, touches copper

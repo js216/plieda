@@ -1032,6 +1032,60 @@ struct pcb_area *pcb_pours(const struct pcb *b)
 	return a;
 }
 
+// How far a change of copper reaches into the pours: further than any
+// clearance a pour keeps from it, by the rules, and more.
+static double change_reach(const struct pcb *b)
+{
+	double g = fmax(b->clearance, b->padgap);
+
+	for (size_t n = 0; n < b->nnet; n++) {
+		g = fmax(g, b->net[n].clearance);
+	}
+	g = fmax(g, fmax(b->viaholegap, b->holegap));
+	g = fmax(g, fmax(2 * b->zonegap, b->thermalgap + b->spokewidth));
+	return g + b->fillwidth + 1;
+}
+
+struct pcb_area *pcb_pours_again(const struct pcb *b, struct pcb_area *old,
+				 const double (*box)[4], size_t nbox)
+{
+	struct pcb_area *a = pcb_alloc((b->npour + 1) * sizeof *a);
+	char *anew = pcb_alloc(b->npour + 1);
+	double d = change_reach(b);
+
+	for (size_t i = 0; i < b->npour; i++) {
+		const struct pcb_pour *r = &b->pour[i];
+		struct pcb_area m = {
+			{ NULL, 0, 0 }, NULL, NULL, { NULL, 0, 0 }
+		};
+		int again = 0;
+
+		for (size_t k = 0; k < nbox && !again; k++) {
+			again = boxes_meet(box[k], d, r->box);
+		}
+		for (size_t o = 0; o < i && !again; o++) {
+			again = anew[o] && b->pour[o].layer == r->layer &&
+				boxes_meet(b->pour[o].box, d, r->box);
+		}
+		anew[i] = (char)again;
+		if (!again) {
+			a[i] = old[i];
+			continue;
+		}
+		free_area(b, &old[i]);
+		a[i] = pour(b, r, a, NULL);
+		m.mask = spoke_masks(b, r, &a[i]);
+		if (m.mask) {
+			free_area(b, &a[i]);
+			a[i] = pour(b, r, a, &m);
+			a[i].mask = m.mask;
+		}
+	}
+	free(anew);
+	free(old);
+	return a;
+}
+
 void pcb_free_pours(const struct pcb *b, struct pcb_area *a)
 {
 	for (size_t i = 0; a && i < b->npour; i++) {

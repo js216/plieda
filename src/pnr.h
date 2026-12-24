@@ -126,11 +126,22 @@ struct pnr {
 	// since: items, the piece of each (a node of cu), and a union-find
 	// over the nodes as pnr joins them.
 	struct pcb_copper cu;
-	// The joins that made cu (pcb_connect_log), and the copper and
+	// The joins that made cu (pcb_connect_pours), and the copper and
 	// parts it was made of (pnr_begin), as bytes.
 	struct pcb_joinlog log;
 	unsigned char *made;
 	size_t nmade;
+	// Of each track and via cu's pours were filled with, its bytes and
+	// box, sorted by the bytes; and the parts' places then, as bytes:
+	// for the next to fill only the pours near what changed.
+	struct pnr_key {
+		unsigned char *k;
+		size_t n;
+		double box[4];
+	} *fill;
+	size_t nfill;
+	unsigned char *fparts;
+	size_t nfparts;
 	struct pcb_item *it;
 	size_t nit;
 	size_t *piece;

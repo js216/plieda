@@ -1450,7 +1450,7 @@ static int joined_as_was(const struct pcb_copper *cu,
 
 // Takes away each way pnr laid that its net is joined without, the
 // last laid first: where, it and the ways that would hang without it
-// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect_log) joins
+// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect_pours) joins
 // each pad and kept piece of a pour to what it joined before; but no
 // way of a decoupling capacitor's join or shaped by a hint.
 static void prune(struct pnr *p)

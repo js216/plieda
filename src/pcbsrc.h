@@ -535,6 +535,14 @@ struct pcb_area {
 };
 #define PCB_SPOKES 4
 struct pcb_area *pcb_pours(const struct pcb *b);
+// The pours as pcb_pours fills them, of board b, from old, those it
+// filled of the board as it was before tracks and vias changed only in
+// the nbox boxes box (x0 y0 x1 y1, each the copper of one taken or
+// added): a pour that no change comes near, nor a pour filled anew
+// that it may be cut round, is taken from old as it was; the rest of
+// old is freed.
+struct pcb_area *pcb_pours_again(const struct pcb *b, struct pcb_area *old,
+				 const double (*box)[4], size_t nbox);
 void pcb_free_pours(const struct pcb *b, struct pcb_area *a);
 // Whether pour r joins pad k of part q by spokes: of its net, on its
 // layer or a hole, neither the part nor the pour solid.

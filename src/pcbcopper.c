@@ -726,12 +726,15 @@ static void join_overlaps(const struct pcb_copper *cu, size_t i, size_t j)
 	}
 }
 
-void pcb_cu_pours(struct pcb_copper *cu)
+// Starts the nodes and their union-find from the pours as filled,
+// pours, and joins the kept pieces of pours of one net and layer that
+// overlap.
+static void cu_pours(struct pcb_copper *cu, struct pcb_area *pours)
 {
 	const struct pcb *b = cu->b;
 	size_t n = cu->nit;
 
-	cu->pours = pcb_pours(b);
+	cu->pours = pours;
 	cu->pbase = pcb_alloc((b->npour + 1) * sizeof *cu->pbase);
 	for (size_t i = 0; i < b->npour; i++) {
 		cu->pbase[i] = n;
@@ -751,6 +754,11 @@ void pcb_cu_pours(struct pcb_copper *cu)
 			}
 		}
 	}
+}
+
+void pcb_cu_pours(struct pcb_copper *cu)
+{
+	cu_pours(cu, pcb_pours(cu->b));
 }
 
 void pcb_join_pour(const struct pcb_copper *cu, size_t i)
@@ -824,12 +832,12 @@ static void join_only(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 	(void)pcb_pair(cu, a, c, &g, at);
 }
 
-void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
-		     struct pcb_joinlog *log)
+void pcb_connect_pours(struct pcb_copper *cu, const struct pcb *b,
+		       struct pcb_joinlog *log, struct pcb_area *pours)
 {
 	pcb_gather(cu, b);
 	cu->log = log;
-	pcb_cu_pours(cu);
+	cu_pours(cu, pours ? pours : pcb_pours(b));
 	for (size_t k = 0; k < b->npour; k++) {
 		pcb_join_pour(cu, k);
 	}
