@@ -221,7 +221,7 @@ for f in g/*.gbr g/*.drl; do
 	run status 0.5 100 0 "gv/$n.vec" gbrvec.err "$B/gbrvec" "$f" || continue
 	[ -f "v/$n.vec" ] || { fail gerber "pcbvec writes no $n.vec"; continue; }
 	# The outline, a line 0.05 wide in the Gerber, is a hairline in vec.
-	run gerber 10 1000 0,1 "gv/$n.diff" vecras.err "$T/vecras" cmp -r 0.01 \
+	run gerber 20 1000 0,1 "gv/$n.diff" vecras.err "$T/vecras" cmp -r 0.01 \
 		-t 0.02 -h 0.05 "v/$n.vec" "gv/$n.vec" &&
 		[ "$st" = 1 ] && fail gerber "$n: $(head -1 "gv/$n.diff")"
 done

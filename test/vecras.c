@@ -584,16 +584,37 @@ static int cmp(int argc, char **argv, double res, double tol)
 		return 0;
 	}
 	int k = (int)ceil(tol / res);
-	int bad = 0;
+	int bad = 0, clear[2] = { 0, 0 };
 	for (int i = 0; i < 2; i++) {
-		// One grid at a time where it can, to keep the memory low.
-		struct grid g;
-		grid_init(&g, box, res);
-		draw_shrunk(&g, &f[1 - i], k);
-		unsigned char *d = dilate(&g, k);
-		memset(g.p, 0, (size_t)g.w * (size_t)g.h);
-		draw(&g, &f[i]);
-		struct diff r = outside(&g, d);
+		for (size_t j = 0; j < f[i].n; j++) {
+			clear[i] |= f[i].s[j].clear;
+		}
+	}
+	// Each file drawn plain once, kept while it is needed; drawn with
+	// its clear shrunk too where it has any.
+	struct grid g[2];
+	g[0].p = g[1].p = NULL;
+	for (int i = 0; i < 2; i++) {
+		int o = 1 - i;
+		unsigned char *d;
+		if (clear[o]) {
+			struct grid s;
+			grid_init(&s, box, res);
+			draw_shrunk(&s, &f[o], k);
+			d = dilate(&s, k);
+			free(s.p);
+		} else {
+			if (!g[o].p) {
+				grid_init(&g[o], box, res);
+				draw(&g[o], &f[o]);
+			}
+			d = dilate(&g[o], k);
+		}
+		if (!g[i].p) {
+			grid_init(&g[i], box, res);
+			draw(&g[i], &f[i]);
+		}
+		struct diff r = outside(&g[i], d);
 		if (r.n) {
 			printf("%s: %.4f mm2 of ink in %ld pieces more than %g mm "
 			       "from any of %s, the largest %.4f mm2 within %.3f "
@@ -604,8 +625,13 @@ static int cmp(int argc, char **argv, double res, double tol)
 			bad = 1;
 		}
 		free(d);
-		free(g.p);
+		if (i == 0 && clear[0]) {
+			free(g[0].p);
+			g[0].p = NULL;
+		}
 	}
+	free(g[0].p);
+	free(g[1].p);
 	return bad;
 }
 
