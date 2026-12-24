@@ -19,7 +19,10 @@
 #define FAB_PITCH 1.6 // its lines' pitch and its gap right of the board,
 #define FAB_GAP 4.0 // by the capital height.
 #define FAB_SYM 1.0 // The least size of a hole's symbol, mm,
-#define FAB_SYM_W 0.1 // and its strokes' width.
+#define FAB_SYM_W 0.1 // and its strokes' width, on paper.
+// The capital height of what is drawn at a sheet's size in mm of the
+// paper, its capitals PCB_DIM_PT high there.
+#define FAB_PAPER_H (PCB_DIM_PT / PCB_MM_PT)
 #define FAB_DIM 3.0 // A dimension line's distance from the board, the
 #define FAB_DIM_GAP 0.5 // gap of its extension lines from the board,
 // their overshoot past it and its value's gap above it, by the capital
@@ -1273,15 +1276,13 @@ static void sized(const struct plotter *pl, const double *at)
 // where the writer marks nothing).
 static void dim_line(const struct plotter *pl, const double *xy)
 {
-	double w = FAB_SYM_W;
-
-	if (pl->p->paper) {
-		// Of capitals FAB_H high in the file, PCB_DIM_PT on paper.
-		w *= PCB_MM_PT * FAB_H / PCB_DIM_PT;
+	if (pl->p->widths) {
+		pl->p->widths(pl->ctx, FAB_PAPER_H);
+		pl->p->line(pl->ctx, FAB_SYM_W, xy, 2);
+		pl->p->widths(pl->ctx, 0);
+	} else {
+		pl->p->line(pl->ctx, FAB_SYM_W, xy, 2);
 	}
-	sized(pl, xy);
-	pl->p->line(pl->ctx, w, xy, 2);
-	sized(pl, NULL);
 }
 
 // Draws the dimension of the side of the board from (x0, y0) to (x1,
@@ -1464,8 +1465,17 @@ void pcb_plot_fab(const struct pcb *b, const struct pcb_plot *p, void *ctx)
 	fab_dim(&pl, b->board[0], b->board[1], b->board[0], b->board[3], -1, 0,
 		b->board[2] - b->board[0]);
 	for (size_t i = 0; i < nh; i++) {
+		// Of a sheet's size, as at 1:1, about its hole.
+		const double at[2] = { h[i].x, h[i].y };
+
+		if (p->paper) {
+			p->paper(ctx, FAB_PAPER_H, at);
+		}
 		fab_symbol(&pl, h[i].row, h[i].x, h[i].y,
 			   fmax(FAB_SYM, r[h[i].row].d), FAB_SYM_W);
+		if (p->paper) {
+			p->paper(ctx, 0, NULL);
+		}
 	}
 	for (size_t i = 0; i < n; i++) {
 		double y =

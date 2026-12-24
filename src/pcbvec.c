@@ -31,7 +31,8 @@ enum {
 	DECIMAL = 10,
 	LAYER_LEN = 64,
 	UNTESTED_LEN = 1024,
-	ARC = 8 // The chords of a round corner of a flash.
+	ARC = 8, // The chords of a round corner of a flash.
+	NUM_LEN = 64 // Room for a number written.
 };
 #define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 #define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
@@ -484,6 +485,19 @@ static void v_source(void *ctx, const char *file, int line,
 	}
 }
 
+// Writes "paper H" of the capital height h: to 4 places, or to 9 if
+// it needs more (a scale of the sheet's very nearly 1).
+static void put_paper(FILE *out, double h)
+{
+	char s[NUM_LEN];
+
+	(void)snprintf(s, sizeof s, "%.4f", h);
+	if (strtod(s, NULL) != h) {
+		(void)snprintf(s, sizeof s, "%.9f", h);
+	}
+	(void)fprintf(out, "paper %s", s);
+}
+
 // What is drawn at a sheet's size, its capitals h high, a block for
 // its paper or about the point at of the board: its bracket opened, or
 // with h 0 closed.
@@ -491,19 +505,34 @@ static void v_paper(void *ctx, double h, const double *at)
 {
 	struct vec_out *v = ctx;
 
-	if (h > 0 && at) {
-		(void)fprintf(v->out, "paper %.4f %.4f %.4f\n", h, at[0],
-			      at[1]);
-	} else if (h > 0) {
-		(void)fprintf(v->out, "paper %.4f\n", h);
+	if (h > 0) {
+		put_paper(v->out, h);
+		if (at) {
+			(void)fprintf(v->out, " %.4f %.4f", at[0], at[1]);
+		}
+		(void)fputc('\n', v->out);
 	} else {
 		(void)fprintf(v->out, "paper\n");
 	}
 }
 
-static const struct pcb_plot vec = { v_begin, v_end,   v_part,	 v_net,
-				     v_dark,  v_flash, v_line,	 v_region,
-				     v_pin,   v_text,  v_source, v_paper };
+// Lines of widths at a sheet's size, as capitals h high: their
+// bracket opened, or with h 0 closed.
+static void v_widths(void *ctx, double h)
+{
+	struct vec_out *v = ctx;
+
+	if (h > 0) {
+		put_paper(v->out, h);
+		(void)fprintf(v->out, " widths\n");
+	} else {
+		(void)fprintf(v->out, "paper\n");
+	}
+}
+
+static const struct pcb_plot vec = { v_begin,  v_end,	v_part,	  v_net, v_dark,
+				     v_flash,  v_line,	v_region, v_pin, v_text,
+				     v_source, v_paper, v_widths };
 
 // The holes: the vias', the parts' plated holes and their unplated
 // holes, as disks.

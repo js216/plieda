@@ -1180,8 +1180,7 @@ static void block_record(FILE *out, const struct block_lay *bl, const char *r)
 }
 
 // Writes record r of the fabrication drawing to out, scaled by k about
-// the point about of the board (a line only in width), its text upright
-// on the sheet fitted f.
+// the point about of the board, its text upright on the sheet fitted f.
 static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 			 const double about[2], const char *r)
 {
@@ -1203,9 +1202,7 @@ static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 		const char *p = r + strlen("line ");
 		char *end = NULL;
 
-		int line = r[0] == 'l';
-
-		if (line) {
+		if (r[0] == 'l') {
 			(void)fprintf(out, "line %.4f", k * strtod(p, &end));
 			p = end;
 		} else {
@@ -1218,13 +1215,25 @@ static void sized_record(FILE *out, const struct pcb_fit *f, double k,
 				break;
 			}
 			p = end;
-			// A line's points stay, only its width scaled.
-			if (!line) {
-				x = about[c & 1] + (k * (x - about[c & 1]));
-			}
-			(void)fprintf(out, " %.4f", x);
+			(void)fprintf(out, " %.4f",
+				      about[c & 1] + (k * (x - about[c & 1])));
 		}
 		(void)fputc('\n', out);
+	} else {
+		(void)fprintf(out, "%s\n", r);
+	}
+}
+
+// Writes record r of the fabrication drawing to out, a line of its
+// width scaled by k.
+static void widths_record(FILE *out, double k, const char *r)
+{
+	char *end = NULL;
+
+	if (starts(r, "line ")) {
+		double w = strtod(r + strlen("line "), &end);
+
+		(void)fprintf(out, "line %.4f%s\n", k * w, end);
 	} else {
 		(void)fprintf(out, "%s\n", r);
 	}
@@ -1287,17 +1296,26 @@ static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
 		line[strcspn(line, "\n")] = 0;
 		if (starts(line, "paper")) {
 			double h = 0;
-			int k = scan(&r, "paper %lf %lf %lf", &h, &about[0],
-				     &about[1]);
+			int w = -1;
+			int k = scan(&r, "paper %lf widths%n", &h, &w);
 
-			on = k == 1 ? 1 : k == 3 && h > 0 ? 2 : 0;
+			if (k == 1 && w > 0) {
+				on = h > 0 ? 3 : 0;
+			} else {
+				r = line;
+				k = scan(&r, "paper %lf %lf %lf", &h, &about[0],
+					 &about[1]);
+				on = k == 1 ? 1 : k == 3 && h > 0 ? 2 : 0;
+			}
 			blk += (size_t)(on == 1);
-			sized = on == 2 ?
+			sized = on >= 2 ?
 					PCB_DIM_PT / h / (PCB_MM_PT * f->grow) :
 					1;
 			(void)fprintf(out, "%s\n", line);
 		} else if (on == 1) {
 			block_record(out, &bl, line);
+		} else if (on == 3) {
+			widths_record(out, sized, line);
 		} else {
 			sized_record(out, f, on == 2 ? sized : 1, about, line);
 		}

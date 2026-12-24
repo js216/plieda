@@ -86,9 +86,10 @@ void pcb_sheet_free(struct pcb_sheet *s);
 // and each disk by its radius; with texts, its texts' strokes too.
 void pcb_extent(FILE *f, double e[4], int texts);
 // The same, and of what is drawn at the sheet's size about a point of
-// the board (vec(5) paper H X Y): the point and its lines, and at
-// enlargement grow (if not 0) its other records, their capitals
-// PCB_DIM_PT high on the paper.
+// the board (vec(5) paper H X Y): the point, and at enlargement grow
+// (if not 0) its records, their capitals PCB_DIM_PT high on the paper;
+// and lines of widths at the sheet's size (paper H widths), at grow
+// (if not 0) of those widths.
 void pcb_extent_at(FILE *f, double e[4], int texts, double grow);
 
 // The blocks for paper of a vec(5) file (its paper brackets): the box

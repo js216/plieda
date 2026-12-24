@@ -62,7 +62,8 @@ about GROUP PART...     parts outside the group its notes speak of
 untested TEXT           what of the page is untested, for the viewers
 paper H                 a block for paper begins, its capitals H high
 paper H X Y             what is drawn at a sheet's size about X Y begins
-paper                   and either ends
+paper H widths          lines of widths at a sheet's size begin
+paper                   and any ends
 fault X Y TEXT          a fault of the drawing at X Y, or - - for none
 warning X Y TEXT        a warning of the drawing at X Y
 # TEXT                  a comment
@@ -166,10 +167,13 @@ A paper bracket holds a block of a drawing beside the board (a note
 of a fabrication drawing, its drill table) that a sheet's page lays
 on its paper, not with the board, its capitals H high in the file;
 without a sheet it is where the file has it.
-With X Y, what it holds (a dimension's value, its arrowheads, its
-lines) is drawn with the board but scaled about the point X Y of the
-board so that its capitals, H high in the file, have the sheet's size;
-a line keeps its points, only its width scaled.
+With X Y, what it holds (a dimension's value, its arrowheads, the
+symbol of a hole) is drawn with the board but scaled about the point
+X Y of the board so that its capitals, H high in the file, have the
+sheet's size.
+With widths, the lines it holds (a dimension's lines) are drawn with
+the board, their points where the file has them, but their widths
+scaled alike.
 A note gives the middle of its 10-unit box, its group path (- for
 none) and text, and a layout note alike; about names the parts its
 group's notes speak of.

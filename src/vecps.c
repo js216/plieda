@@ -387,9 +387,8 @@ struct pen {
 	int nsp;
 	size_t block; // The blocks for paper begun,
 	int on_paper; // and whether one is open,
-	int open; // or one of what is drawn at the sheet's size,
-	double size; // its scale about the point at of the board (else 0).
-	double at[2];
+	int open; // or one of what is drawn at the sheet's size, or of
+	double widths; // lines of widths at it: their scale (else 0).
 };
 
 // The page a span of a port's list links to, other than k: its number,
@@ -761,21 +760,6 @@ static const char *put_points(const char *s)
 	return end;
 }
 
-// Writes the points of a line record from s as put_points does, inside
-// what is drawn at the sheet's size of pn: each point drawn where the
-// file has it.
-static void sized_points(const char *s, const struct pen *pn)
-{
-	static struct pts ps;
-
-	(void)read_points(s, &ps);
-	for (size_t i = 0; i < ps.n; i++) {
-		ps.p[i].x = pn->at[0] + ((ps.p[i].x - pn->at[0]) / pn->size);
-		ps.p[i].y = pn->at[1] + ((ps.p[i].y - pn->at[1]) / pn->size);
-	}
-	put_pts(&ps);
-}
-
 // Draws a fault record with a place: a red ring there, its text by it.
 static void put_fault(char *buf)
 {
@@ -868,8 +852,17 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 		const char *r = buf;
 		double v[3] = { 0, 0, 0 };
 		int n = scan(&r, "paper %lf %lf %lf", &v[0], &v[1], &v[2]);
+		int w = -1;
 
-		if (n == 3 && v[0] > 0) {
+		r = buf;
+		if (scan(&r, "paper %lf widths%n", &v[0], &w) == 1 && w > 0 &&
+		    v[0] > 0) {
+			// Lines of widths at the sheet's size.
+			printf("gsave\n");
+			pn->open = 1;
+			pn->widths =
+				PCB_DIM_PT / v[0] / (PCB_MM_PT * lk->fit->grow);
+		} else if (n == 3 && v[0] > 0) {
 			// At the sheet's size about (v[1], v[2]) of the board.
 			double k =
 				PCB_DIM_PT / v[0] / (PCB_MM_PT * lk->fit->grow);
@@ -878,9 +871,6 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 			       "%.4f translate\n",
 			       v[1], v[2], k, -v[1], -v[2]);
 			pn->open = 1;
-			pn->size = k;
-			pn->at[0] = v[1];
-			pn->at[1] = v[2];
 		} else if (n == 1 && lk->at) {
 			const double *at = lk->at[pn->block++];
 
@@ -893,7 +883,7 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 			printf("grestore\n");
 			pn->on_paper = 0;
 			pn->open = 0;
-			pn->size = 0;
+			pn->widths = 0;
 		}
 	} else if (starts(buf, "dark") || starts(buf, "ink")) {
 		printf("%.3f %.3f %.3f setrgbcolor\n", rgb[0], rgb[1], rgb[2]);
@@ -916,13 +906,10 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 		double w = strtod(s, &end);
 
 		printf("%.4f setlinewidth newpath",
-		       lk->outline ? OUTLINE_W : w);
-		if (pn->size > 0) {
-			// Sized, its points where the file has them.
-			sized_points(end, pn);
-		} else {
-			put_points(end);
-		}
+		       lk->outline    ? OUTLINE_W :
+		       pn->widths > 0 ? w * pn->widths :
+					w);
+		put_points(end);
 		printf(" stroke\n");
 	} else if (starts(buf, "poly")) {
 		printf("newpath");
@@ -1718,12 +1705,9 @@ static void draw_run(const struct lines *ls, struct run ru,
 static void draw(const char *path, const struct look *lk)
 {
 	struct lines ls = read_lines(path, lk->k);
-	struct pen pn = { .nsp = 0,
-			  .block = 0,
-			  .on_paper = 0,
-			  .open = 0,
-			  .size = 0,
-			  .at = { 0, 0 } };
+	struct pen pn = {
+		.nsp = 0, .block = 0, .on_paper = 0, .open = 0, .widths = 0
+	};
 	size_t nl = ls.n;
 
 	printf("%.3f %.3f %.3f setrgbcolor\n", lk->rgb[0], lk->rgb[1],

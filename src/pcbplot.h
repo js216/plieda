@@ -44,8 +44,10 @@ struct plot_pin {
 // and that what follows, up to a call of h 0, is of capitals h high
 // and drawn at a sheet's size rather than the board's: with at NULL a
 // block of text laid on its paper, else drawn with the board, scaled
-// about the point at of the board, a line's points kept and only its
-// width scaled; for a writer that marks them (NULL for none).
+// about the point at of the board; for a writer that marks them (NULL
+// for none); and that the lines that follow, up to a call of h 0, are
+// drawn with the board but of widths at a sheet's size, as capitals h
+// high, for a writer that marks them (NULL for none).
 struct pcb_plot {
 	void (*begin)(void *ctx, struct plot_file f);
 	void (*end)(void *ctx);
@@ -60,6 +62,7 @@ struct pcb_plot {
 	void (*source)(void *ctx, const char *file, int line,
 		       const struct pcb_label *text);
 	void (*paper)(void *ctx, double h, const double *at);
+	void (*widths)(void *ctx, double h);
 };
 
 // Draws each copper layer (its pours as filled, pcb_pours, each piece

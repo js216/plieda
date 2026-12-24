@@ -201,16 +201,22 @@ static void record_extent(char *buf, double e[4], int texts)
 // Whether buf is a paper record: 0 not, 1 one that opens a block for
 // paper (its capital height into *h), 2 one that opens what is drawn
 // at the sheet's size about a point of the board (*h, and the point
-// into at), -1 one that closes either.
+// into at), 3 one that opens lines of widths at the sheet's size (*h),
+// -1 one that closes any.
 static int paper_record(const char *buf, double *h, double at[2])
 {
 	const char *r = buf;
 	int n = 0;
+	int w = -1;
 
 	if (!starts(buf, "paper") ||
 	    (buf[5] && buf[5] != ' ' && buf[5] != '\n' && buf[5] != '\r')) {
 		return 0;
 	}
+	if (scan(&r, "paper %lf widths%n", h, &w) == 1 && w > 0) {
+		return 3;
+	}
+	r = buf;
 	n = scan(&r, "paper %lf %lf %lf", h, &at[0], &at[1]);
 	return n == 3 ? 2 : n == 1 ? 1 : -1;
 }
@@ -236,29 +242,36 @@ void pcb_extent_at(FILE *f, double e[4], int texts, double grow)
 		}
 		if (p) {
 			in = p;
-		} else if (!in ||
-			   (in == 2 && grow <= 0 && starts(buf, "line "))) {
+		} else if (!in || (in == 3 && !(grow > 0 && h > 0))) {
 			record_extent(buf, e, texts);
-		} else if (in == 2 && grow > 0 && h > 0) {
+		} else if (in == 3) {
+			// A line of its width scaled by k, its half width d
+			// less.
 			double b[4] = { NONE_YET, NONE_YET, -NONE_YET,
 					-NONE_YET };
-			double k = PCB_DIM_PT / h / (PCB_MM_PT * grow);
-			// A line keeps its points, its width scaled: k 1 for
-			// them, its half width d less.
-			int line = starts(buf, "line ");
-			double kp = line ? 1 : k;
 			double d = 0;
 
-			if (line) {
+			if (starts(buf, "line ")) {
+				double k = PCB_DIM_PT / h / (PCB_MM_PT * grow);
+
 				d = strtod(buf + strlen("line "), NULL) *
 				    (1 - k) / 2;
 			}
 			record_extent(buf, b, texts);
 			for (int c = 0; b[2] >= b[0] && c < 4; c++) {
-				double v =
-					at[c & 1] + (kp * (b[c] - at[c & 1]));
+				double v = b[c] + (c < 2 ? d : -d);
 
-				v += c < 2 ? d : -d;
+				e[c] = c < 2 ? fmin(e[c], v) : fmax(e[c], v);
+			}
+		} else if (in == 2 && grow > 0 && h > 0) {
+			double b[4] = { NONE_YET, NONE_YET, -NONE_YET,
+					-NONE_YET };
+			double k = PCB_DIM_PT / h / (PCB_MM_PT * grow);
+
+			record_extent(buf, b, texts);
+			for (int c = 0; b[2] >= b[0] && c < 4; c++) {
+				double v = at[c & 1] + (k * (b[c] - at[c & 1]));
+
 				e[c] = c < 2 ? fmin(e[c], v) : fmax(e[c], v);
 			}
 		}
