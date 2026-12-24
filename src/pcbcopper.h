@@ -251,8 +251,6 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 // Whether point (x, y) of track t lies in a pad or on a via of its net.
 int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
 		      double x, double y);
-// Whether a jog of track i, the run from p[2] to p[4] of the points p
-// (four, of the track's width, pads and net), has a way round that
 // Whether pcbcheck notes the run from point j - 1 to j of track i as a
 // jog (pcb(5), Shape): shorter than the track is wide, not under
 // PCB_SHORT_RUN, not both its ends in a pad or on a via of its net,

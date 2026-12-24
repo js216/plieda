@@ -1527,17 +1527,61 @@ static int run_long(const struct pcb_copper *cu, size_t i, double x0, double y0,
 		pcb_in_pad_or_via(cu, t, x1, y1));
 }
 
+// Whether point j of the points p, between two runs, turns at an acute
+// angle but in a pad or on a via of the net of track i.
+static int turn_acute(const struct pcb_copper *cu, size_t i, const double *p,
+		      size_t j)
+{
+	const double *a = &p[(2 * j) - 2];
+	double ux = a[2] - a[0];
+	double uy = a[3] - a[1];
+	double vx = a[4] - a[2];
+	double vy = a[5] - a[3];
+
+	return (ux * vx) + (uy * vy) <
+		       -PCB_SQUARE * hypot(ux, uy) * hypot(vx, vy) &&
+	       !pcb_in_pad_or_via(cu, &cu->b->track_[i], a[2], a[3]);
+}
+
+// Whether the one run from point j - 2 to j + 1 of the n points xy
+// of track i, the way round the jog from j - 1 to j, turns at an acute
+// angle from neither run beyond it (turn_acute).
+static int turns_kept(const struct pcb_copper *cu, size_t i, const double *xy,
+		      size_t n, size_t j)
+{
+	double q[8]; // Points j - 3, j - 2, j + 1 and j + 2, those there are.
+	int before = j >= 3;
+	int after = j + 2 < n;
+	size_t k = 0;
+
+	if (before) {
+		memcpy(q, &xy[(2 * j) - 6], 2 * sizeof *q);
+		k = 2;
+	}
+	memcpy(&q[k], &xy[(2 * j) - 4], 2 * sizeof *q);
+	memcpy(&q[k + 2], &xy[(2 * j) + 2], 2 * sizeof *q);
+	if (after) {
+		memcpy(&q[k + 4], &xy[(2 * j) + 4], 2 * sizeof *q);
+	}
+	return !(before && turn_acute(cu, i, q, 1)) &&
+	       !(after && turn_acute(cu, i, q, before ? 2 : 1));
+}
+
 // fits: the runs either side met at one corner, forward on both, its
 // turns no sharper; else, the runs either side parallel, one straight
 // run along x or y or at 45 degrees from the start of the run before
 // to the end of the run after; keeping the stubs, the new runs keeping
 // the clearance and rule holegap from copper of other nets and rule
 // edge from the edge, touching no pad of their net but where they join
-// it (pcb_joins_pad), and none of them under PCB_SHORT_RUN but in a pad
-// or on a via of its net: 1 the runs met, at m, 2 one run; else 0.
-static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
-			double m[2])
+// it (pcb_joins_pad), none of them under PCB_SHORT_RUN but in a pad
+// or on a via of its net, and the one run turning at an acute angle
+// from neither run beyond (turn_acute): 1 the runs met, at m, 2 one
+// run; else 0.  The jog is the run from point j - 1 to j of the n
+// points xy, 2 <= j < n - 1.
+static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
+			size_t n, size_t j, double m[2])
 {
+	const double *p = &xy[(2 * j) - 4]; // Points j - 2 to j + 1.
 	const double u[2] = { p[2] - p[0], p[3] - p[1] };
 	const double v[2] = { p[6] - p[4], p[7] - p[5] };
 	double den = (u[0] * v[1]) - (u[1] * v[0]);
@@ -1564,6 +1608,7 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
 	}
 	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
 			       run_long(cu, i, p[0], p[1], p[6], p[7]) &&
+			       turns_kept(cu, i, xy, n, j) &&
 			       run_fits(cu, i, p[0], p[1], p[6], p[7]) ?
 		       2 :
 		       0;
@@ -1581,7 +1626,7 @@ int pcb_jog_noted(const struct pcb_copper *cu, size_t i, size_t j, double m[2])
 	    j < 2 || j + 1 >= t->n) {
 		return 0;
 	}
-	return pcb_jog_fits(cu, i, &t->xy[(2 * j) - 4], m);
+	return pcb_jog_fits(cu, i, t->xy, t->n, j, m);
 }
 
 // Whether the run from point j - 1 to j of the n points p, of track i
@@ -1603,23 +1648,7 @@ static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
 	}
 	return len < PCB_SHORT_RUN - SLACK ||
 	       (len < t->w - SLACK && j >= 2 && j + 1 < n &&
-		pcb_jog_fits(cu, i, &p[(2 * j) - 4], m) != 0);
-}
-
-// Whether point j of the points p, between two runs, turns at an acute
-// angle but in a pad or on a via of the net of track i.
-static int turn_acute(const struct pcb_copper *cu, size_t i, const double *p,
-		      size_t j)
-{
-	const double *a = &p[(2 * j) - 2];
-	double ux = a[2] - a[0];
-	double uy = a[3] - a[1];
-	double vx = a[4] - a[2];
-	double vy = a[5] - a[3];
-
-	return (ux * vx) + (uy * vy) <
-		       -PCB_SQUARE * hypot(ux, uy) * hypot(vx, vy) &&
-	       !pcb_in_pad_or_via(cu, &cu->b->track_[i], a[2], a[3]);
+		pcb_jog_fits(cu, i, p, n, j, m) != 0);
 }
 
 // Whether the corner at point k of track i, of runs at right angles,
