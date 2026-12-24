@@ -429,14 +429,20 @@ static void reach_free(struct pnr *p)
 static void put_bytes(unsigned char **buf, size_t *len, size_t *cap,
 		      const void *v, size_t n)
 {
-	if (*len + n > *cap) {
-		*cap = (*len + n) * 2;
-		*buf = realloc(*buf, *cap);
-		if (!*buf) {
-			pcb_die("pnr: out of memory");
+	if (!*buf || *len + n > *cap) {
+		size_t room = ((*len + n) * 2) + 1;
+		unsigned char *q = pcb_alloc(room);
+
+		if (*buf && *len) {
+			memcpy(q, *buf, *len);
 		}
+		free(*buf);
+		*buf = q;
+		*cap = room;
 	}
-	memcpy(*buf + *len, v, n);
+	if (n) {
+		memcpy(*buf + *len, v, n);
+	}
 	*len += n;
 }
 
