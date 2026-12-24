@@ -1089,8 +1089,62 @@ static size_t target_pad(const struct pnr *p, const struct pnr_conn *c)
 	return to;
 }
 
+// Whether point (x, y) on layer l of net n lies on a track or via of a
+// way gone and in no pad.
+static int on_gone(const struct pnr *p, const uint8_t *gone, int n, int l,
+		   double x, double y)
+{
+	const struct pcb *b = &p->b;
+	size_t at = 0;
+	int on = 0;
+
+	for (size_t i = p->ntrack0; i < b->ntrack && !on; i++) {
+		const struct pcb_track *t = &b->track_[i];
+
+		for (size_t k = 0;
+		     t->net == n && t->layer == l &&
+		     gone[p->tway[i - p->ntrack0]] && !on && k + 1 < t->n;
+		     k++) {
+			double a[2];
+
+			on = pcb_seg_dist((const double[2]){ x, y },
+					  &t->xy[2 * k], &t->xy[(2 * k) + 2],
+					  a) <= PCB_TOUCH;
+		}
+	}
+	for (size_t i = p->nvia0; i < b->nvia && !on; i++) {
+		on = b->via[i].net == n && gone[p->vway[i - p->nvia0]] &&
+		     hypot(b->via[i].x - x, b->via[i].y - y) <= PCB_TOUCH;
+	}
+	return on && !pcb_pad_at(&p->cu, n, l, x, y, &at);
+}
+
+// Marks gone each way that starts or ends on a way gone, in no pad,
+// which would hang without it; whether any.
+static int rip_hung(const struct pnr *p, uint8_t *gone)
+{
+	const struct pcb *b = &p->b;
+	int any = 0;
+
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		size_t w = p->tway[i - p->ntrack0];
+
+		for (int e = 0; !gone[w] && e < 2; e++) {
+			const double *q = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+
+			if (on_gone(p, gone, t->net, t->layer, q[0], q[1])) {
+				gone[w] = 1;
+				any = 1;
+			}
+		}
+	}
+	return any;
+}
+
 // Takes away the ways pnr laid with a track or via that comes within r
-// of the line from (x, y) to (u, v), each whole; whether any.
+// of the line from (x, y) to (u, v), each whole, and those that would
+// hang without them; whether any.
 static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 {
 	struct pcb *b = &p->b;
@@ -1123,6 +1177,8 @@ static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 				 at) < r + (b->via[i].dia / 2)) {
 			gone[p->vway[i - p->nvia0]] = 1;
 		}
+	}
+	while (rip_hung(p, gone)) {
 	}
 	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
 		if (gone[p->tway[i - p->ntrack0]]) {

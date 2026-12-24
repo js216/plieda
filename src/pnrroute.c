@@ -3442,6 +3442,79 @@ static void cut_corners(struct lat *a, struct way *w)
 	}
 }
 
+// How far along the run from a to b, of length len along unit u, a
+// track item o lies on it: the farthest point of o's line on the run,
+// from a, if o's line holds a and runs along the run; else 0.
+static double along_on(const struct pcb_item *o, const double a[2],
+		       const double u[2], double len)
+{
+	const double e[2][2] = { { o->ax, o->ay }, { o->bx, o->by } };
+	double far = 0;
+	double at[2];
+
+	if (pcb_seg_dist(a, e[0], e[1], at) > PCB_TOUCH) {
+		return 0;
+	}
+	for (int k = 0; k < 2; k++) {
+		double dx = e[k][0] - a[0];
+		double dy = e[k][1] - a[1];
+		double t = (dx * u[0]) + (dy * u[1]);
+
+		if (fabs((dx * u[1]) - (dy * u[0])) > PCB_TOUCH) {
+			return 0; // Not along the run.
+		}
+		far = fmax(far, fmin(t, len));
+	}
+	return far;
+}
+
+// Takes off way w the runs from its start that lie on a track of the
+// source's piece, on its layer and as wide: the way starts where it
+// leaves that copper, but where that leaves a run under SHORT.
+static void trim_own(const struct lat *a, struct way *w)
+{
+	const struct pnr *p = a->p;
+
+	while (w->n >= 2 && w->layer[0] == w->layer[1]) {
+		const double *q = w->xy;
+		double len = hypot(q[2] - q[0], q[3] - q[1]);
+		double far = 0;
+		double u[2];
+
+		if (len < PCB_TOUCH) {
+			break;
+		}
+		u[0] = (q[2] - q[0]) / len;
+		u[1] = (q[3] - q[1]) / len;
+		for (size_t i = 0; i < p->nit; i++) {
+			const struct pcb_item *o = &p->it[i];
+
+			if (o->kind == PCB_SEG && o->net == a->net &&
+			    o->layer == w->layer[0] &&
+			    2 * o->r >= w->wd[1] - 1e-9 &&
+			    pnr_find(p, p->piece[i]) == a->srcroot) {
+				far = fmax(far, along_on(o, q, u, len));
+			}
+		}
+		if (far >= len - PCB_TOUCH) {
+			// The run lies on it whole: the way starts at its end.
+			memmove(w->xy, w->xy + 2,
+				2 * (w->n - 1) * sizeof *w->xy);
+			memmove(w->layer, w->layer + 1,
+				(w->n - 1) * sizeof *w->layer);
+			memmove(w->wd, w->wd + 1, (w->n - 1) * sizeof *w->wd);
+			w->n--;
+			continue;
+		}
+		// Not leaving a run under SHORT.
+		if (far > PCB_TOUCH && len - far >= SHORT) {
+			w->xy[0] = snap(q[0] + (far * u[0]));
+			w->xy[1] = snap(q[1] + (far * u[1]));
+		}
+		break;
+	}
+}
+
 // Lays way w of net n: its tracks and vias into the board and
 // its items into piece.
 static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
@@ -3778,6 +3851,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				continue;
 			}
 			if (way_fits(&a, &w, 0, at, &l)) {
+				trim_own(&a, &w);
 				cut_jogs(&a, &w);
 				cut_corners(&a, &w);
 				lay(p, &w, c->net, piece);
