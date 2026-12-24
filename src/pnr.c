@@ -1974,11 +1974,13 @@ static int route(struct pnr *p)
 			size_t to = cs[i].to;
 			int hinted = 0;
 			double within = 0;
+			int capped = 0;
 
 			if (pnr_route(p, &cs[i], 0)) {
 				continue;
 			}
 			within = p->within;
+			capped = p->capped;
 			done = 0;
 			if (to == SIZE_MAX) {
 				double best = HUGE_VAL;
@@ -2070,7 +2072,11 @@ static int route(struct pnr *p)
 					blocker(p, cs[i].from, to, cs[i].net,
 						why, sizeof why);
 				}
-				if (within > 0) {
+				if (capped) {
+					(void)snprintf(far, sizeof far,
+						       " within %ld steps",
+						       (long)PNR_JOIN_STEPS);
+				} else if (within > 0) {
 					(void)snprintf(far, sizeof far,
 						       " within %.0f mm",
 						       within);

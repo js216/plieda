@@ -14,6 +14,7 @@
 
 #define PNR_VIA_OUT 2.0 // How far past its stub a via hint's via may stand, mm.
 #define PNR_MOST_PLACED 8 // The most parts one run places.
+#define PNR_JOIN_STEPS 4000000L // Search steps of one join, at most.
 
 // The statements of the hints (pnrhint(5)).
 enum { H_NEAR, H_SKIP, H_FIRST, H_CHAIN, H_LAYER, H_WIDTH, H_VIA, H_KEEPOUT };
@@ -109,16 +110,23 @@ struct pnr {
 	uint8_t *reftried;
 	long budget; // Search steps left.
 	long steps; // Search steps taken.
+	long jleft; // Search steps left of the join being tried.
 	// Of the last connection not made, the bound its way passed, mm, or
 	// 0 if none.
 	double within;
+	// Whether the last connection not made ran out of search steps.
+	int capped;
 	// Whether tracks may cross the planes of other nets.
 	int planes;
 	// The joins tried and failed (try_join), each by a hash of all it
-	// reads, and the bound it told failing (within), 0 for none.
+	// reads, and the bound it told failing (within), 0 for none; of one
+	// that ran out of search steps (capped), by a hash of the copper
+	// near its window (box) only.
 	struct pnr_tried {
 		uint64_t key;
 		double within;
+		int capped;
+		double box[4];
 	} *tried;
 	size_t ntried;
 	int failed;

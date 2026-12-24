@@ -149,6 +149,9 @@ runs only where a way off it is much longer.
 .IP \(bu 2
 No way is longer than three times the distance between its ends and
 10 mm more.
+The search for the way of one connection takes at most 4000000 steps;
+one that took them all is not searched again until copper near where
+it searched changes.
 .IP \(bu 2
 A pad over a plane of its net, not joined to it, is joined to the
 plane by a via beside it, but where other copper of its net is nearer
@@ -305,6 +308,7 @@ could not make is a line
 .nf
 pnr: NET: PART.PIN to PART.PIN: no way
 pnr: NET: PART.PIN to PART.PIN: no way within N mm
+pnr: NET: PART.PIN to PART.PIN: no way within N steps
 pnr: NET: PART.PIN to PART.PIN: no way off the planes of other nets; one across them is in the result
 pnr: PART: no place
 pnr: PART (REF): no place for its designator beside it; left where it is, on a silk fault
@@ -313,9 +317,10 @@ pnr: PART (REF): no place for its designator beside it; left where it is, on a s
 .PP
 each with what stood in the way (a designator with no place does not
 fail the run); within N mm where no way is as short
-as the bound above, N being that bound; and where a pad of the
-connection is of a part a near hint put on side WAY of a pin, toward
-another pad of the pin's part, after it
+as the bound above, N being that bound; within N steps where none was
+found in the steps a search may take, N being that number; and where a
+pad of the connection is of a part a near hint put on side WAY of a
+pin, toward another pad of the pin's part, after it
 .PP
 .RS
 .nf
