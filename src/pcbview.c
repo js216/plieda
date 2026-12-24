@@ -342,8 +342,7 @@ struct own {
 };
 
 // The board shown: the viewer; the layers, their files; whether the bar
-// and the outline show, the layer key hovered, the runs drawn (r0 up to
-// r1) and the layer drawn; the
+// and the outline show, the layer key hovered, the layer drawn; the
 // color of the names drawn; the rank above all: each Shift of a layer
 // key gives its layers the next, so they go on top and the rest keep
 // their order; the names of the vias, once for all the layers;
@@ -361,7 +360,6 @@ struct pcbv {
 	size_t nls;
 	char **paths;
 	int bar_on, outline, hover;
-	size_t r0, r1;
 	const struct layer *now;
 	const double *name_color;
 	size_t ranks;
@@ -465,18 +463,13 @@ static void style(FILE *in, struct layer *l)
 	}
 }
 
-// The runs drawn: those from r0 up to r1; a zone's outline only when
-// the zones are outlines, its fill only else.
+// The runs drawn: a zone's outline only when the zones are outlines,
+// its fill only else.
 static int want(const struct vg *vg, const struct vg_run *r)
 {
 	const struct pcbv *pv = vg->user;
 
-	size_t i = (size_t)(r - pv->now->f.run);
-
-	if (!(r->edge ? pv->outline : !(pv->outline && r->zone))) {
-		return 0;
-	}
-	return i >= pv->r0 && i < pv->r1;
+	return r->edge ? pv->outline : !(pv->outline && r->zone);
 }
 
 static int dark(const struct vg *vg, const struct vg_run *r)
@@ -609,9 +602,7 @@ static void draw_layer(struct pcbv *pv, const struct layer *l, double depth)
 
 		glColorMask(on, on, on, on);
 		glDepthMask(d && l->rgba[3] >= 1 ? GL_TRUE : GL_FALSE);
-		pv->r0 = s;
-		pv->r1 = e;
-		vg_draw(&pv->vg, &l->f, want, color);
+		vg_draw_runs(&pv->vg, &l->f, s, e, want, color);
 		e = s;
 	}
 	glColorMask(1, 1, 1, 1);
@@ -1527,20 +1518,20 @@ static int any_run(const struct vg *vg, const struct vg_run *r)
 	return !r->edge;
 }
 
+static const double white_ink[3] = { 1, 1, 1 };
+
 static void white(struct vg *vg, const struct vg_run *r)
 {
-	(void)vg;
 	(void)r;
-	glColor4d(1, 1, 1, 1);
+	vg_color(vg, white_ink, 1);
 }
 
 // Into the stencil of an opening of the mask: a dark run opens it, a
 // clear one closes it again.
 static void open_ink(struct vg *vg, const struct vg_run *r)
 {
-	(void)vg;
 	glStencilFunc(GL_ALWAYS, r->dark ? REAL_OPEN : 0, 0);
-	glColor4d(1, 1, 1, 1);
+	vg_color(vg, white_ink, 1);
 }
 
 // Whether a layer is of the board as made: copper, mask, silkscreen,

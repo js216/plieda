@@ -96,6 +96,12 @@ struct vg_elem {
 	int source; // Of a label of a sheet, its index into source; else -1.
 };
 
+// Spans of a buffer's corners, n of them: each from first, count long.
+struct vg_spans {
+	int *first, *count;
+	size_t n, cap;
+};
+
 struct vg_file {
 	// The triangles, and the segments: their ends, and their half widths
 	// and corners.
@@ -482,6 +488,10 @@ struct vg {
 	long carry_page;
 	// What vg_color gives is dimmed: the old place of a part moved.
 	int dim;
+	// The color vg_color gave last, as GL took it; the triangles and
+	// the segments of the runs vg_draw draws at once.
+	double ink[4];
+	struct vg_spans tris, segs;
 	// The line of the box of the part last copied (-1 none), lit till
 	// then (ms).
 	int info_lit;
@@ -549,10 +559,17 @@ void vg_turn_part(const struct vg *vg, struct vg_file *f, int part, int piece,
 // file has it, its box's middle, into d.
 void vg_label_shift(const struct vg_file *f, int k, double d[2]);
 // Draws the runs of f that want takes, each in the color each sets; one
-// moved at its old place, dimmed, and at the new over the others.
+// moved at its old place, dimmed, and at the new over the others.  each
+// sets the color by vg_color; any other state it sets is to be of the
+// run's polarity (dark) alone, as runs alike in it and colored alike
+// may be drawn at once.
 void vg_draw(struct vg *vg, const struct vg_file *f,
 	     int (*want)(const struct vg *vg, const struct vg_run *),
 	     void (*each)(struct vg *vg, const struct vg_run *));
+// The same of the runs of f from r0 up to r1 alone.
+void vg_draw_runs(struct vg *vg, const struct vg_file *f, size_t r0, size_t r1,
+		  int (*want)(const struct vg *vg, const struct vg_run *),
+		  void (*each)(struct vg *vg, const struct vg_run *));
 // The part of the element of f under (x, y), the smallest, or else of
 // the nearest within tol, if it scores less than *area: it becomes *best
 // and its score *area (its area, or for one near a far larger number by

@@ -43,7 +43,8 @@ enum {
 	SEG_TEXT = 4,
 	SEG_KEPT = 5, // A segment kept off the GPU: its ends, its half width.
 	TEXT_FIELDS = 5, // The numbers before the text of a text record.
-	LINE_LEN = 256 // Room for a line looked at for the layer.
+	LINE_LEN = 256, // Room for a line looked at for the layer.
+	SPANS_LEAST = 64 // The spans of a batch first made room for.
 };
 
 // Whether s starts with pre.
@@ -1126,12 +1127,12 @@ static void shader(struct vg *vg, GLenum kind, const char *src)
 	glAttachShader(vg->prog, sh);
 }
 
-// Draws count corners of segments from the first: of file f, as the
-// viewer draws (its text fitted as text); or with no file those just
-// made in the room of a file being read, in pixels, a text over the
-// drawing, fitted and whole.
-static void segments(struct vg *vg, const struct vg_file *f, int first,
-		     int count, int text)
+// Draws n spans of corners of segments, each count[i] from first[i]:
+// of file f, as the viewer draws (its text fitted as text); or with no
+// file those just made in the room of a file being read, in pixels, a
+// text over the drawing, fitted and whole.
+static void segment_spans(struct vg *vg, const struct vg_file *f,
+			  const int *first, const int *count, int n, int text)
 {
 	size_t stride = SEG_HC * sizeof(float);
 	uintptr_t hc = f ? 0 : (uintptr_t)vg->hc;
@@ -1159,12 +1160,19 @@ static void segments(struct vg *vg, const struct vg_file *f, int first,
 	glVertexAttribPointer((GLuint)vg->a_txt, 4, GL_FLOAT, GL_FALSE,
 			      (GLsizei)stride,
 			      (const void *)(hc + (SEG_TEXT * sizeof(float))));
-	glDrawArrays(GL_TRIANGLES, first, count);
+	glMultiDrawArrays(GL_TRIANGLES, first, count, n);
 	glBlendEquation(GL_FUNC_ADD);
 	glDisableVertexAttribArray((GLuint)vg->a_seg);
 	glDisableVertexAttribArray((GLuint)vg->a_hc);
 	glDisableVertexAttribArray((GLuint)vg->a_txt);
 	glUseProgram(0);
+}
+
+// Draws count corners of segments from the first, as segment_spans.
+static void segments(struct vg *vg, const struct vg_file *f, int first,
+		     int count, int text)
+{
+	segment_spans(vg, f, &first, &count, 1, text);
 }
 
 // Quarter turns counterclockwise of the offset (x, y), q of them.
@@ -1364,13 +1372,14 @@ static void draw_at(struct vg *vg, const struct vg_file *f,
 	}
 }
 
-// Draws the runs of f that want takes and a move shows elsewhere, there,
-// each text of a run by itself.
-static void draw_moved(struct vg *vg, const struct vg_file *f,
+// Draws the runs of f from r0 to r1 that want takes and a move shows
+// elsewhere, there, each text of a run by itself.
+static void draw_moved(struct vg *vg, const struct vg_file *f, size_t r0,
+		       size_t r1,
 		       int (*want)(const struct vg *vg, const struct vg_run *),
 		       void (*each)(struct vg *vg, const struct vg_run *))
 {
-	for (size_t i = 0; i < f->nrun; i++) {
+	for (size_t i = r0; i < r1; i++) {
 		const struct vg_run *r = &f->run[i];
 
 		if ((!vg_turns(&r->on) && !r->lone) || !want(vg, r)) {
@@ -1395,30 +1404,117 @@ static void draw_moved(struct vg *vg, const struct vg_file *f,
 	}
 }
 
-void vg_draw(struct vg *vg, const struct vg_file *f,
-	     int (*want)(const struct vg *vg, const struct vg_run *),
-	     void (*each)(struct vg *vg, const struct vg_run *))
+// Runs drawn as one: alike in polarity and (fitted) in text, colored
+// alike; the first of them, whether any, whether it is dimmed, and
+// their color.  Their triangles and segments are vg's tris and segs.
+struct batch {
+	struct vg_run r;
+	int any, dim;
+	double ink[4];
+};
+
+// Adds to sp the span of count corners from first: the last grown if
+// it ends there.
+static void span_add(struct vg_spans *sp, int first, int count)
+{
+	if (!count) {
+		return;
+	}
+	if (sp->n && sp->first[sp->n - 1] + sp->count[sp->n - 1] == first) {
+		sp->count[sp->n - 1] += count;
+		return;
+	}
+	if (sp->n == sp->cap) {
+		sp->cap = sp->cap ? 2 * sp->cap : SPANS_LEAST;
+		sp->first = more(sp->first, sp->cap * sizeof *sp->first);
+		sp->count = more(sp->count, sp->cap * sizeof *sp->count);
+	}
+	sp->first[sp->n] = first;
+	sp->count[sp->n] = count;
+	sp->n++;
+}
+
+// Draws the runs of b, if any, in their color: their triangles, then
+// their segments, each kind in the order of the runs.
+static void batch_draw(struct vg *vg, const struct vg_file *f, struct batch *b)
+{
+	if (b->any) {
+		glColor4dv(b->ink);
+		if (vg->tris.n) {
+			glBindBuffer(GL_ARRAY_BUFFER, f->buf);
+			glVertexPointer(2, GL_FLOAT, 0, NULL);
+			glMultiDrawArrays(GL_TRIANGLES, vg->tris.first,
+					  vg->tris.count, (int)vg->tris.n);
+		}
+		if (vg->segs.n) {
+			segment_spans(vg, f, vg->segs.first, vg->segs.count,
+				      (int)vg->segs.n, b->r.text);
+		}
+	}
+	b->any = 0;
+	vg->tris.n = vg->segs.n = 0;
+}
+
+// Whether run r is drawn as the runs of b are but for color: alike in
+// polarity, in being dimmed, and in text where text is fitted.
+static int batch_goes_on(const struct vg *vg, const struct batch *b,
+			 const struct vg_run *r, int dim)
+{
+	return b->any && r->dark == b->r.dark && dim == b->dim &&
+	       (!vg->fit || r->text == b->r.text);
+}
+
+void vg_draw_runs(struct vg *vg, const struct vg_file *f, size_t r0, size_t r1,
+		  int (*want)(const struct vg *vg, const struct vg_run *),
+		  void (*each)(struct vg *vg, const struct vg_run *))
 {
 	// With the stencil what is drawn first stays on top, else the last.
 	int first = glIsEnabled(GL_STENCIL_TEST);
+	struct batch b;
 
+	b.any = 0;
+	vg->tris.n = vg->segs.n = 0;
+	r1 = r1 < f->nrun ? r1 : f->nrun;
 	if (first) {
-		draw_moved(vg, f, want, each);
+		draw_moved(vg, f, r0, r1, want, each);
 	}
-	for (size_t i = 0; i < f->nrun; i++) {
+	for (size_t i = r0; i < r1; i++) {
 		const struct vg_run *r = &f->run[i];
+		int dim = 0;
 
 		if (!want(vg, r)) {
 			continue;
 		}
-		vg->dim = vg_turns(&r->on) || r->lone;
+		dim = vg_turns(&r->on) || r->lone;
+		// What each sets but the color is of the run's polarity: the
+		// runs before drawn first if this one differs.
+		if (!batch_goes_on(vg, &b, r, dim)) {
+			batch_draw(vg, f, &b);
+		}
+		vg->dim = dim;
 		each(vg, r);
 		vg->dim = 0;
-		draw_at(vg, f, r, r->sfirst, r->scount, NULL);
+		if (!b.any || memcmp(b.ink, vg->ink, sizeof b.ink)) {
+			batch_draw(vg, f, &b);
+			b.r = *r;
+			b.dim = dim;
+			memcpy(b.ink, vg->ink, sizeof b.ink);
+			b.any = 1;
+		}
+		span_add(&vg->tris, r->first, r->count);
+		span_add(&vg->segs, r->sfirst, r->scount);
 	}
+	batch_draw(vg, f, &b);
 	if (!first) {
-		draw_moved(vg, f, want, each);
+		draw_moved(vg, f, r0, r1, want, each);
 	}
+}
+
+void vg_draw(struct vg *vg, const struct vg_file *f,
+	     int (*want)(const struct vg *vg, const struct vg_run *),
+	     void (*each)(struct vg *vg, const struct vg_run *))
+{
+	vg_draw_runs(vg, f, 0, f->nrun, want, each);
 }
 
 void vg_stroke(struct vg *vg, double x, double y, const char *s)

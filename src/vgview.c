@@ -356,8 +356,11 @@ void vg_color(struct vg *vg, const double c[3], double a)
 	for (int i = 0; vg->dim && i < 3; i++) {
 		d[i] = (c[i] * DIM) + (vg->light ? 1 - DIM : 0);
 	}
-	glColor4d(lin ? linear(d[0]) : d[0], lin ? linear(d[1]) : d[1],
-		  lin ? linear(d[2]) : d[2], a);
+	for (int i = 0; i < 3; i++) {
+		vg->ink[i] = lin ? linear(d[i]) : d[i];
+	}
+	vg->ink[3] = a;
+	glColor4dv(vg->ink);
 }
 
 void vg_box_ground(const struct vg *vg, double a)
