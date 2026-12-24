@@ -1227,6 +1227,10 @@ static void segment_spans(struct vg *vg, const struct vg_file *f,
 	if (f && vg->brighter) {
 		glBlendEquation(GL_MAX);
 	}
+	// The vertex array is not the shader's: it may still name a buffer
+	// since deleted, so as nothing, and a driver that reads every array
+	// on would read from there.
+	glDisableClientState(GL_VERTEX_ARRAY);
 	glEnableVertexAttribArray((GLuint)vg->a_seg);
 	glEnableVertexAttribArray((GLuint)vg->a_hc);
 	glEnableVertexAttribArray((GLuint)vg->a_txt);
@@ -1244,6 +1248,7 @@ static void segment_spans(struct vg *vg, const struct vg_file *f,
 	glDisableVertexAttribArray((GLuint)vg->a_seg);
 	glDisableVertexAttribArray((GLuint)vg->a_hc);
 	glDisableVertexAttribArray((GLuint)vg->a_txt);
+	glEnableClientState(GL_VERTEX_ARRAY);
 	glUseProgram(0);
 }
 
@@ -1784,6 +1789,9 @@ void vg_init(struct vg *vg)
 	vg->prog = glCreateProgram();
 	shader(vg, GL_VERTEX_SHADER, vs);
 	shader(vg, GL_FRAGMENT_SHADER, fs);
+	// Compatibility GL draws only with the attribute 0 on: the ends are
+	// always.
+	glBindAttribLocation(vg->prog, 0, "seg");
 	glLinkProgram(vg->prog);
 	vg->u_view = glGetUniformLocation(vg->prog, "view");
 	vg->u_zoom = glGetUniformLocation(vg->prog, "zoom");
