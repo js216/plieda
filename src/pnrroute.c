@@ -36,6 +36,7 @@
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
+#define NEAR_OWN (PITCH * UM) // Least gap to a pad of its net not joined.
 #define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
 #define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
@@ -472,9 +473,10 @@ static int via_far(const struct pcb *b, const struct pnr *p,
 }
 
 // Whether new copper x, a segment of a track or a via of net x->net,
-// keeps every rule, each m beyond it, and touches no pad of its net but
-// where it joins it; nohints, but the keepout hints.  Where it does not
-// into at.
+// keeps every rule, each m beyond it, and comes within NEAR_OWN of no
+// pad of its net but where it joins it (else a gap finer than the
+// lattice, which copper as made would close, parts it from the pad);
+// nohints, but the keepout hints.  Where it does not into at.
 static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		double m, int nohints, double at[2])
 {
@@ -507,8 +509,8 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		}
 		g = pcb_gap(o, x, at);
 		if (o->net == x->net && x->net >= 0) {
-			if (o->kind == PCB_PAD && g <= PCB_TOUCH &&
-			    !pcb_joins_pad(*o, *x)) {
+			if (o->kind == PCB_PAD && g < NEAR_OWN + m &&
+			    (g > PCB_TOUCH || !pcb_joins_pad(*o, *x))) {
 				return 0;
 			}
 			if (via && o->kind == PCB_PAD &&
