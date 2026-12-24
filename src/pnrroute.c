@@ -2121,6 +2121,131 @@ static size_t ray_at(const struct lat *a, size_t k, int l)
 static int way_fits(struct lat *a, const struct way *w, size_t from,
 		    double at[2], int *l);
 
+// The copper way w lays, as lay lays it: a segment for each run, a via
+// where it changes layer and at its end if via_end, into *out (made);
+// how many.
+static size_t way_items(const struct pcb *b, int net, const struct way *w,
+			struct pcb_item **out)
+{
+	struct pcb_item *it = pcb_alloc((w->n + 1) * sizeof *it);
+	size_t n = 0;
+
+	for (size_t i = 0; i < w->n; i++) {
+		struct pcb_item *t = &it[n];
+		int via = i + 1 < w->n ?
+				  w->layer[i] != w->layer[i + 1] :
+				  w->via_end &&
+					  !(i > 0 &&
+					    w->layer[i] != w->layer[i - 1]);
+
+		memset(t, 0, sizeof *t);
+		t->net = net;
+		t->ax = w->xy[2 * i];
+		t->ay = w->xy[(2 * i) + 1];
+		t->track = SIZE_MAX;
+		if (via) {
+			t->kind = PCB_VIA;
+			t->layer = -1;
+			t->bx = t->ax;
+			t->by = t->ay;
+			t->r = b->via_dia / 2;
+			t->drill = b->via_drill;
+		} else if (i + 1 < w->n) {
+			t->kind = PCB_SEG;
+			t->layer = w->layer[i];
+			t->bx = w->xy[(2 * i) + 2];
+			t->by = w->xy[(2 * i) + 3];
+			t->r = w->wd[i + 1] / 2;
+		} else {
+			continue;
+		}
+		pcb_item_box(t);
+		n++;
+	}
+	*out = it;
+	return n;
+}
+
+// Whether point pt lies in copper of x's net on the layers of items x
+// and y: an item of the board but o, or of the n items of way copper wi
+// but x and y.
+static int own_covers(const struct pnr *p, struct query *qy,
+		      const struct pcb_item *x, const struct pcb_item *y,
+		      size_t o, const struct pcb_item *wi, size_t n,
+		      const double pt[2])
+{
+	const double box[4] = { pt[0], pt[1], pt[0], pt[1] };
+	size_t nq = query(p, qy, box);
+
+	for (size_t k = 0; k < nq; k++) {
+		const struct pcb_item *z = &p->it[qy->got[k]];
+
+		if (qy->got[k] != o && z->net == x->net &&
+		    pcb_same_layer(z, x) && pcb_same_layer(z, y) &&
+		    pcb_disk_gap(z, pt[0], pt[1], 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < n; k++) {
+		const struct pcb_item *z = &wi[k];
+
+		if (z != x && z != y && pcb_same_layer(z, x) &&
+		    pcb_same_layer(z, y) &&
+		    pcb_disk_gap(z, pt[0], pt[1], 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether no copper way w of net lays comes nearer other copper of the
+// net, on the board or of the way, than the net's rule clearance
+// without touching it (pnr(1)), but where more copper of the net fills
+// the gap at the point midway; where it does into at, its layer into
+// *l.
+static int way_apart(const struct pnr *p, struct query *qy, int net,
+		     const struct way *w, double at[2], int *l)
+{
+	double cl = p->b.net[net].clearance;
+	struct pcb_item *wi = NULL;
+	size_t n = way_items(&p->b, net, w, &wi);
+	size_t *got = NULL;
+	int ok = 1;
+
+	for (size_t i = 0; i < n && ok; i++) {
+		const struct pcb_item *x = &wi[i];
+		const double c[4] = { x->box[0] - cl, x->box[1] - cl,
+				      x->box[2] + cl, x->box[3] + cl };
+		size_t nq = query(p, qy, c);
+		double g = 0;
+		double mid[2];
+
+		got = pcb_grow(got, nq, sizeof *got);
+		memcpy(got, qy->got, nq * sizeof *got);
+		for (size_t k = 0; k < nq + n && ok; k++) {
+			const struct pcb_item *y = k < nq ? &p->it[got[k]] :
+							    &wi[k - nq];
+
+			if ((k >= nq && k - nq <= i) || y->net != net ||
+			    !pcb_same_layer(x, y)) {
+				continue;
+			}
+			g = pcb_gap(x, y, mid);
+			if (g > PCB_TOUCH && g < cl - PCB_TOUCH &&
+			    !own_covers(p, qy, x, y, k < nq ? got[k] : SIZE_MAX,
+					wi, n, mid)) {
+				ok = 0;
+				at[0] = mid[0];
+				at[1] = mid[1];
+				*l = x->layer;
+			}
+		}
+	}
+	free(got);
+	free(wi);
+	return ok;
+}
+
 // Puts an end of way w (its last point if last, else its first) on
 // (x, y), entered along x if along_x, else along y: the lattice line
 // the way runs on into that end is moved onto the end's, and the first
@@ -2699,7 +2824,8 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	if (run - ((along_x ? s.w : s.h) / 2) < w->wd[1] - 1e-5) {
 		return 0; // Straight past the pad's edge by its width.
 	}
-	return way_shape_ok(w);
+	return way_shape_ok(w) && way_apart(a->p, &a->qy, a->net, w,
+					    (double[2]){ 0, 0 }, (int[1]){ 0 });
 }
 
 // Seeds h with the stubs out of pad s, the source of the search, at
@@ -3727,6 +3853,39 @@ static void trim_own(const struct lat *a, struct way *w)
 	}
 }
 
+// Does final pass k to way w (trim_pad, trim_own, cut_jogs,
+// cut_corners), but where the way kept its copper apart from its net's
+// (way_apart) and the pass would not.
+static void polish(struct lat *a, struct way *w, int k)
+{
+	struct way c = *w;
+	double at[2];
+	int l = 0;
+	int apart = way_apart(a->p, &a->qy, a->net, w, at, &l);
+
+	c.xy = pcb_alloc((2 * w->n + 1) * sizeof *c.xy);
+	c.layer = pcb_alloc((w->n + 1) * sizeof *c.layer);
+	c.wd = pcb_alloc((w->n + 1) * sizeof *c.wd);
+	memcpy(c.xy, w->xy, 2 * w->n * sizeof *c.xy);
+	memcpy(c.layer, w->layer, w->n * sizeof *c.layer);
+	memcpy(c.wd, w->wd, w->n * sizeof *c.wd);
+	if (k == 0) {
+		trim_pad(a, w);
+	} else if (k == 1) {
+		trim_own(a, w);
+	} else if (k == 2) {
+		cut_jogs(a, w);
+	} else {
+		cut_corners(a, w);
+	}
+	if (apart && !way_apart(a->p, &a->qy, a->net, w, at, &l)) {
+		way_free(w);
+		*w = c;
+		return;
+	}
+	way_free(&c);
+}
+
 // Whether way w comes back over its source pad once off it, which
 // trim_pad could not start it at: the way out to where it turns back
 // a stub that its way off the pad is not; the point where it first
@@ -4092,11 +4251,11 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				continue;
 			}
 			if (way_fits(&a, &w, 0, at, &l)) {
-				trim_pad(&a, &w);
-				trim_own(&a, &w);
-				cut_jogs(&a, &w);
-				cut_corners(&a, &w);
-				ok = !back_over(&a, &w, at, &l);
+				for (int pass = 0; pass < 4; pass++) {
+					polish(&a, &w, pass);
+				}
+				ok = !back_over(&a, &w, at, &l) &&
+				     way_apart(p, &a.qy, c->net, &w, at, &l);
 				if (ok) {
 					lay(p, &w, c->net, piece);
 				}
@@ -4263,7 +4422,9 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 			     hypot(t.bx - t.ax, t.by - t.ay) >= SHORT - 1e-9 &&
 			     fits(p, &qy, &t, SLACK, 0, at);
 		}
-		ok = ok && len <= c->most && w.n >= 2;
+		ok = ok && len <= c->most && w.n >= 2 &&
+		     way_apart(p, &qy, c->net, &w, (double[2]){ 0, 0 },
+			       (int[1]){ 0 });
 		if (ok) {
 			lay(p, &w, c->net, piece);
 		}
@@ -4363,6 +4524,7 @@ static int straight_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
 			double xy[4];
 			double at[2];
 			double len = 0;
+			struct way run = { NULL, NULL, NULL, 0, 0 };
 
 			if (y->kind != PCB_PAD || y->net != c->net ||
 			    (c->to != SIZE_MAX ?
@@ -4411,9 +4573,15 @@ static int straight_join(struct pnr *p, const struct pnr_conn *c, size_t ra,
 			    !fits(p, &qy, &g, SLACK, nohints, at)) {
 				continue;
 			}
+			way_add(&run, xy[0], xy[1], l, 0);
+			way_add(&run, xy[2], xy[3], l, c->width);
+			if (!way_apart(p, &qy, c->net, &run, at, &l)) {
+				way_free(&run);
+				continue;
+			}
 			way_free(&best);
-			way_add(&best, xy[0], xy[1], l, 0);
-			way_add(&best, xy[2], xy[3], l, c->width);
+			best = run;
+			memset(&run, 0, sizeof run);
 			most = len;
 		}
 	}
