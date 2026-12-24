@@ -481,6 +481,13 @@ size_t pcb_find(const struct pcb_copper *cu, size_t i)
 
 static void pcb_join(const struct pcb_copper *cu, size_t a, size_t c)
 {
+	if (cu->log) {
+		struct pcb_joinlog *l = cu->log;
+
+		l->pair = pcb_grow((void *)l->pair, l->n, sizeof *l->pair);
+		l->pair[l->n][0] = a;
+		l->pair[l->n++][1] = c;
+	}
 	a = pcb_find(cu, a);
 	c = pcb_find(cu, c);
 	if (a != c) {
@@ -744,15 +751,23 @@ static void join_only(struct pcb_copper *cu, size_t a, size_t c, void *ctx)
 	(void)pcb_pair(cu, a, c, &g, at);
 }
 
-void pcb_connect(struct pcb_copper *cu, const struct pcb *b)
+void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
+		     struct pcb_joinlog *log)
 {
 	pcb_gather(cu, b);
+	cu->log = log;
 	pcb_cu_pours(cu);
 	for (size_t k = 0; k < b->npour; k++) {
 		pcb_join_pour(cu, k);
 	}
 	pcb_pairs(cu, join_only, NULL);
 	pcb_joined_pins(cu);
+	cu->log = NULL;
+}
+
+void pcb_connect(struct pcb_copper *cu, const struct pcb *b)
+{
+	pcb_connect_log(cu, b, NULL);
 }
 
 void pcb_cu_free(struct pcb_copper *cu)

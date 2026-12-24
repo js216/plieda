@@ -3736,6 +3736,8 @@ static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
 	p->wpad = pcb_grow((void *)p->wpad, id, sizeof *p->wpad);
 	p->whint = pcb_grow(p->whint, id, sizeof *p->whint);
 	p->whint[id] = p->hintnow;
+	p->wdecap = pcb_grow(p->wdecap, id, sizeof *p->wdecap);
+	p->wdecap[id] = (uint8_t)(p->decapnow != 0);
 	for (int e = 0; e < 2; e++) {
 		size_t k = e ? w->n - 1 : 0;
 		size_t at = 0;
@@ -4508,12 +4510,14 @@ int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 	size_t i0 = p->nit;
 
 	p->hintnow = conn_hint(p, c, nohints);
+	p->decapnow = c->decap;
 	p->within = 0;
 	ok = route_conn(p, c, nohints);
 	if (ok) {
 		join_touched(p, c->net, i0);
 	}
 	p->hintnow = 0;
+	p->decapnow = 0;
 	return ok;
 }
 

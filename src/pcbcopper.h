@@ -35,6 +35,12 @@ struct pcb_item {
 	size_t part, pad, track, seg, via;
 };
 
+// The joins made, in turn: a pair of nodes each (pcb_connect_log).
+struct pcb_joinlog {
+	size_t (*pair)[2];
+	size_t n;
+};
+
 // The copper of board b: its pieces and the first of each part's pads
 // among them; the nodes of what touches, the items, then the pieces of
 // each pour from pbase (up, the union-find of them); the pairs of
@@ -52,6 +58,7 @@ struct pcb_copper {
 	size_t *pbase, nnode;
 	struct pcb_area *pours;
 	double reach;
+	struct pcb_joinlog *log; // If set, each join is added to it.
 };
 
 // ---- Distances
@@ -160,6 +167,11 @@ void pcb_cu_pours(struct pcb_copper *cu);
 void pcb_join_pour(const struct pcb_copper *cu, size_t i);
 // All of the above: the copper of b gathered and joined.
 void pcb_connect(struct pcb_copper *cu, const struct pcb *b);
+// pcb_connect, each join it makes added to log: the nodes of what
+// remains joined without some pieces are those the joins of no such
+// piece join, for a test of copper taken away without joining anew.
+void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
+		     struct pcb_joinlog *log);
 void pcb_cu_free(struct pcb_copper *cu);
 
 // Whether the point (x, y), an end of segment item s, touches copper

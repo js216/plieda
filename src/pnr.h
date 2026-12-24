@@ -79,6 +79,10 @@ struct pnr {
 	struct pcb_end (*wpad)[2];
 	int *whint;
 	int hintnow;
+	// Of each way, whether it is of a decoupling capacitor's join (a
+	// connection of decap), and that of the connection being made.
+	uint8_t *wdecap;
+	int decapnow;
 	int *tline;
 	// The groups of -g; with any, whether each part is in one, and
 	// whether each net has a pin of such a part (else NULL: all).

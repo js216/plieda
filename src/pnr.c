@@ -1144,14 +1144,42 @@ static int rip_hung(const struct pnr *p, uint8_t *gone)
 	return any;
 }
 
+// Takes away the tracks and vias of the ways gone; whether any.
+static int drop_ways(struct pnr *p, const uint8_t *gone)
+{
+	struct pcb *b = &p->b;
+	size_t n = p->ntrack0;
+	size_t m = p->nvia0;
+	int any = 0;
+
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		if (gone[p->tway[i - p->ntrack0]]) {
+			free(b->track_[i].xy);
+			any = 1;
+		} else {
+			p->tway[n - p->ntrack0] = p->tway[i - p->ntrack0];
+			b->track_[n++] = b->track_[i];
+		}
+	}
+	b->ntrack = n;
+	for (size_t i = p->nvia0; i < b->nvia; i++) {
+		if (gone[p->vway[i - p->nvia0]]) {
+			any = 1;
+		} else {
+			p->vway[m - p->nvia0] = p->vway[i - p->nvia0];
+			b->via[m++] = b->via[i];
+		}
+	}
+	b->nvia = m;
+	return any;
+}
+
 // Takes away the ways pnr laid with a track or via that comes within r
 // of the line from (x, y) to (u, v), each whole, and those that would
 // hang without them; whether any.
 static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 {
-	struct pcb *b = &p->b;
-	size_t n = p->ntrack0;
-	size_t m = p->nvia0;
+	const struct pcb *b = &p->b;
 	uint8_t *gone = pcb_alloc(p->nway + 1); // Of each way.
 	int any = 0;
 
@@ -1182,27 +1210,152 @@ static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 	}
 	while (rip_hung(p, gone)) {
 	}
-	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
-		if (gone[p->tway[i - p->ntrack0]]) {
-			free(b->track_[i].xy);
-			any = 1;
-		} else {
-			p->tway[n - p->ntrack0] = p->tway[i - p->ntrack0];
-			b->track_[n++] = b->track_[i];
-		}
-	}
-	b->ntrack = n;
-	for (size_t i = p->nvia0; i < b->nvia; i++) {
-		if (gone[p->vway[i - p->nvia0]]) {
-			any = 1;
-		} else {
-			p->vway[m - p->nvia0] = p->vway[i - p->nvia0];
-			b->via[m++] = b->via[i];
-		}
-	}
-	b->nvia = m;
+	any = drop_ways(p, gone);
 	free(gone);
 	return any;
+}
+
+// The root of node i in the union-find up.
+static size_t up_find(size_t *up, size_t i)
+{
+	while (up[i] != i) {
+		up[i] = up[up[i]];
+		i = up[i];
+	}
+	return i;
+}
+
+// Whether the nodes of cu that are pads of a net or kept pieces of a
+// pour (into term), joined as was gives their roots, are joined as
+// before by the joins of log but those of an item dead: up and first
+// of nodes, worked in.
+static int joined_as_was(const struct pcb_copper *cu,
+			 const struct pcb_joinlog *log, const size_t *was,
+			 const uint8_t *term, const uint8_t *dead, size_t *up,
+			 size_t *first)
+{
+	for (size_t i = 0; i < cu->nnode; i++) {
+		up[i] = i;
+		first[i] = SIZE_MAX;
+	}
+	for (size_t k = 0; k < log->n; k++) {
+		size_t a = log->pair[k][0];
+		size_t c = log->pair[k][1];
+
+		if (!dead[a] && !dead[c]) {
+			a = up_find(up, a);
+			c = up_find(up, c);
+			up[a] = c;
+		}
+	}
+	for (size_t i = 0; i < cu->nnode; i++) {
+		size_t r = 0;
+
+		if (!term[i]) {
+			continue;
+		}
+		r = up_find(up, i);
+		if (first[was[i]] == SIZE_MAX) {
+			first[was[i]] = r;
+		} else if (first[was[i]] != r) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Takes away each way pnr laid that its net is joined without, the
+// last laid first: where, it and the ways that would hang without it
+// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect) joins
+// each pad and kept piece of a pour to what it joined before; but no
+// way of a decoupling capacitor's join or shaped by a hint.
+static void prune(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	struct pcb_copper cu;
+	struct pcb_joinlog log = { NULL, 0 };
+	uint8_t *gone = pcb_alloc(p->nway + 1); // Of each way.
+	uint8_t *now = pcb_alloc(p->nway + 1);
+	uint8_t *laid = pcb_alloc(p->nway + 1); // Of copper still.
+	size_t nn = 0;
+	size_t *was = NULL;
+	size_t *up = NULL;
+	size_t *first = NULL;
+	uint8_t *term = NULL;
+	uint8_t *dead = NULL;
+	int any = 0;
+
+	pnr_begin(p); // For rip_hung.
+	pcb_connect_log(&cu, b, &log);
+	nn = cu.nnode;
+	was = pcb_alloc((nn + 1) * sizeof *was);
+	up = pcb_alloc((nn + 1) * sizeof *up);
+	first = pcb_alloc((nn + 1) * sizeof *first);
+	term = pcb_alloc(nn + 1);
+	dead = pcb_alloc(nn + 1);
+	for (size_t i = 0; i < nn; i++) {
+		was[i] = pcb_find(&cu, i);
+	}
+	for (size_t i = 0; i < cu.nit; i++) {
+		term[i] = cu.it[i].kind == PCB_PAD && cu.it[i].net >= 0;
+	}
+	for (size_t r = 0; r < b->npour; r++) {
+		for (size_t k = cu.pbase[r]; k < cu.pbase[r + 1]; k++) {
+			term[k] = cu.pours[r].kept[k - cu.pbase[r]] != 0;
+		}
+	}
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		laid[p->tway[i - p->ntrack0]] = 1;
+	}
+	for (size_t i = p->nvia0; i < b->nvia; i++) {
+		laid[p->vway[i - p->nvia0]] = 1;
+	}
+	for (size_t w = p->nway; w-- > 0;) {
+		int ok = 1;
+
+		if (!laid[w] || gone[w] || p->whint[w] || p->wdecap[w]) {
+			continue;
+		}
+		memcpy(now, gone, p->nway);
+		now[w] = 1;
+		while (rip_hung(p, now)) {
+		}
+		for (size_t k = 0; k < p->nway && ok; k++) {
+			ok = !now[k] || gone[k] ||
+			     (!p->whint[k] && !p->wdecap[k]);
+		}
+		if (!ok) {
+			continue;
+		}
+		for (size_t i = 0; i < cu.nit; i++) {
+			const struct pcb_item *x = &cu.it[i];
+
+			dead[i] =
+				(uint8_t)((x->kind == PCB_SEG &&
+					   x->track >= p->ntrack0 &&
+					   now[p->tway[x->track - p->ntrack0]]) ||
+					  (x->kind == PCB_VIA &&
+					   x->via >= p->nvia0 &&
+					   now[p->vway[x->via - p->nvia0]]));
+		}
+		if (joined_as_was(&cu, &log, was, term, dead, up, first)) {
+			memcpy(gone, now, p->nway);
+			any = 1;
+		}
+	}
+	pcb_cu_free(&cu);
+	if (any) {
+		(void)drop_ways(p, gone);
+	}
+	free((void *)log.pair);
+	free(was);
+	free(up);
+	free(first);
+	free(term);
+	free(dead);
+	free(gone);
+	free(now);
+	free(laid);
 }
 
 // A pin of item i, for a message: PART.PIN.
@@ -3219,6 +3372,7 @@ int main(int argc, char **argv)
 	if (!route(&p)) {
 		p.failed = 1;
 	}
+	prune(&p);
 	via_check(&p, joined);
 	free(joined);
 	refs(&p);
@@ -3310,6 +3464,7 @@ int main(int argc, char **argv)
 	free(p.vway);
 	free((void *)p.wpad);
 	free(p.whint);
+	free(p.wdecap);
 	free(p.tline);
 	free(tmp);
 	free(fail);
