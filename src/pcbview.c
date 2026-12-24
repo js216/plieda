@@ -382,7 +382,8 @@ struct pcbv {
 	// The sheet (-S, NULL none): its template, the libraries of its
 	// logo (-L) and its fields (-f); the window it is laid round, of
 	// the board and of the fabrication drawing but its blocks for
-	// paper; the sheet laid, and as what (sheet_make; 0 none); the
+	// paper, and its fit (if fitted, sheet_fit; once a read); the
+	// sheet laid, and as what (sheet_make; 0 none); the
 	// text of the fabrication drawing as read (NULL none), its blocks
 	// laid on the sheet with it.
 	const char *sheet_path;
@@ -390,6 +391,8 @@ struct pcbv {
 	char **lib, **field;
 	size_t nlib, nfield;
 	double win[4];
+	struct pcb_fit fit;
+	int fitted;
 	char *fab_text;
 	size_t fab_len;
 	struct vg_file sheet_f;
@@ -987,6 +990,7 @@ static void sheet_windows(struct pcbv *pv)
 		}
 	}
 	pv->sheet_as = 0;
+	pv->fitted = 0;
 }
 
 // The point q of the sheet (points) on the board (mm), as fit lays it,
@@ -1007,8 +1011,8 @@ static void sheet_point(const struct pcb_fit *f, int flip, const double q[2],
 	}
 }
 
-// The sheet's fit and the box of its paper on the board, into
-// vg.sheet_box; whether there is a sheet.
+// The sheet's fit, fitted once a read, and the box of its paper on
+// the board, into vg.sheet_box; whether there is a sheet.
 static int sheet_fit(struct pcbv *pv, struct pcb_fit *f)
 {
 	const double *win = pv->win;
@@ -1018,17 +1022,19 @@ static int sheet_fit(struct pcbv *pv, struct pcb_fit *f)
 	if (!pv->vg.has_sheet) {
 		return 0;
 	}
-	if (pv->fab_text) {
+	if (!pv->fitted && pv->fab_text) {
 		FILE *in = fmemopen(pv->fab_text, pv->fab_len, "r");
 
 		if (!in) {
 			out_of_memory();
 		}
-		pcb_sheet_fit_drawing(&pv->sheet, win, in, 0, f);
+		pcb_sheet_fit_drawing(&pv->sheet, win, in, 0, &pv->fit);
 		(void)fclose(in);
-	} else {
-		pcb_sheet_fit(&pv->sheet, win, 0, f);
+	} else if (!pv->fitted) {
+		pcb_sheet_fit(&pv->sheet, win, 0, &pv->fit);
 	}
+	pv->fitted = 1;
+	*f = pv->fit;
 	b[0] = b[1] = NONE_YET;
 	b[2] = b[3] = -NONE_YET;
 	for (int c = 0; c < 4; c++) {
