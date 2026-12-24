@@ -472,8 +472,9 @@ static int via_far(const struct pcb *b, const struct pnr *p,
 }
 
 // Whether new copper x, a segment of a track or a via of net x->net,
-// keeps every rule, each m beyond it; nohints, but the keepout hints.
-// Where it does not into at.
+// keeps every rule, each m beyond it, and touches no pad of its net but
+// where it joins it; nohints, but the keepout hints.  Where it does not
+// into at.
 static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		double m, int nohints, double at[2])
 {
@@ -506,6 +507,10 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		}
 		g = pcb_gap(o, x, at);
 		if (o->net == x->net && x->net >= 0) {
+			if (o->kind == PCB_PAD && g <= PCB_TOUCH &&
+			    !pcb_joins_pad(*o, *x)) {
+				return 0;
+			}
 			if (via && o->kind == PCB_PAD &&
 			    pcb_soldered(&b->part[o->part], o->pad) &&
 			    !pcb_in_hot_pin(b, o, x->ax, x->ay) &&

@@ -497,11 +497,7 @@ int pcb_tied(const struct pcb *b, const struct pcb_item *a,
 	       f->pad[a->pad].tie && f->pad[a->pad].tie == f->pad[c->pad].tie;
 }
 
-// Whether copper c, a segment of a track or a via, joins pad a: they
-// overlap, and soundly, not by a graze or a nick of a corner: their
-// overlap holds a disk half as wide as the narrower of the two (the
-// pad's narrow side, the track's width, the via's diameter).
-static int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
+int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
 {
 	double side = (a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 0) + (2 * a.r);
 	double in = fmin(side, 2 * c.r) / 4;
@@ -1406,7 +1402,8 @@ static int joined_there(const struct pcb_copper *cu, size_t i, double x,
 
 // Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
 // the clearance and rule holegap from copper of other nets and rule
-// edge from the edge.
+// edge from the edge, and touches no pad of its net but where it joins
+// it (pcb_joins_pad).
 static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 		    double bx, double by)
 {
@@ -1433,7 +1430,15 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 		const struct pcb_item *o = &cu->it[j];
 		double d = 0;
 
-		if (o->net == t->net || !pcb_same_layer(o, &c)) {
+		if (!pcb_same_layer(o, &c)) {
+			continue;
+		}
+		if (o->net == t->net) {
+			if (o->kind == PCB_PAD && t->net >= 0 &&
+			    pcb_gap(o, &c, at) <= PCB_TOUCH &&
+			    !pcb_joins_pad(*o, c)) {
+				return 0; // A graze.
+			}
 			continue;
 		}
 		d = pcb_clearance(b, o, &c);

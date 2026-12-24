@@ -128,6 +128,11 @@ int pcb_tied(const struct pcb *b, const struct pcb_item *a,
 
 // What two items near each other are to each other (pcb_pair).
 enum { PCB_APART, PCB_SAME, PCB_OTHER };
+// Whether copper c, a segment of a track or a via, joins pad a: they
+// overlap, and soundly, not by a graze or a nick of a corner: their
+// overlap holds a disk half as wide as the narrower of the two (the
+// pad's narrow side, the track's width, the via's diameter).
+int pcb_joins_pad(struct pcb_item a, struct pcb_item c);
 // Joins items a < c as they join: segments of one track, pads of one
 // pin of a part where they touch, and two items of one net where they
 // touch, but a pad and a track or via that only graze it, kept in
@@ -243,7 +248,8 @@ int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
 // run along x or y or at 45 degrees from the start of the run before
 // to the end of the run after; keeping the stubs, the new runs keeping
 // the clearance and rule holegap from copper of other nets and rule
-// edge from the edge, and none of them under PCB_SHORT_RUN but in a pad
+// edge from the edge, touching no pad of their net but where they join
+// it (pcb_joins_pad), and none of them under PCB_SHORT_RUN but in a pad
 // or on a via of its net.
 int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p);
 // Whether pcbcheck notes the corner at point k of track i (pcb(5),
