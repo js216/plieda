@@ -2096,6 +2096,9 @@ static int route(struct pnr *p)
 
 #define REF_GRID 0.25 // The spots tried for a designator, this far apart, mm.
 #define REF_GIVE 4 // Neighbours' designators that give way to one, at most.
+#define REF_CLEAR 1e-6 // Clear of a keep surely, beyond its gap, mm.
+#define REF_CELL 1.0 // The side of a cell of the grid of keeps, mm.
+#define REF_CELLS 1024.0 // Cells of that grid along x or y, at most.
 #define REF_ROUNDS 3 // Checks after that designators are moved off, at most.
 
 // Whether part q gets a ref line of pnr before the check after: placed,
@@ -2169,6 +2172,7 @@ static double box_gap(const double a[4], const double c[4])
 // (boxes, the gap kept), unplated holes (disks).
 struct ref_keep {
 	double s[4], r; // A segment and its half width, or a box and gap.
+	double bb[4]; // The box of the segment, or the box.
 	int box, court; // A box; a courtyard (kept off, not a fault).
 	size_t ref; // The part whose designator's ink it is, or SIZE_MAX.
 };
@@ -2210,6 +2214,10 @@ static void add_keep(struct ref_keep **k, size_t *n, const double s[4],
 {
 	*k = pcb_grow(*k, *n, sizeof **k);
 	memcpy((*k)[*n].s, s, sizeof(*k)[*n].s);
+	(*k)[*n].bb[0] = fmin(s[0], box ? s[0] : s[2]);
+	(*k)[*n].bb[1] = fmin(s[1], box ? s[1] : s[3]);
+	(*k)[*n].bb[2] = fmax(s[2], box ? s[2] : s[0]);
+	(*k)[*n].bb[3] = fmax(s[3], box ? s[3] : s[1]);
 	(*k)[*n].r = r;
 	(*k)[*n].box = box;
 	(*k)[*n].court = court;
@@ -2321,17 +2329,19 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 
 // The parts, into who, whose designators a designator of box t meets
 // among the keeps k, with court the courtyards too; their number, or -1
-// if it meets anything else, the edge or more than most of them.
-static int ref_meets(const struct pnr *p, const double t[4],
-		     const struct ref_keep *k, size_t nk, int court,
-		     size_t *who, int most)
+// if it meets anything else, the edge or more than most of them.  Of k
+// only the nk keeps ix names, in its order, if ix is not NULL.
+static int ref_meets_of(const struct pnr *p, const double t[4],
+			const struct ref_keep *k, const size_t *ix, size_t nk,
+			int court, size_t *who, int most)
 {
 	int n = 0;
 
 	if (pcb_edge_dist(&p->b, 1, t, 0, NULL) < 0) {
 		return -1;
 	}
-	for (size_t i = 0; i < nk; i++) {
+	for (size_t x = 0; x < nk; x++) {
+		size_t i = ix ? ix[x] : x;
 		double at[2];
 		int j = 0;
 
@@ -2355,6 +2365,166 @@ static int ref_meets(const struct pnr *p, const double t[4],
 		}
 	}
 	return n;
+}
+
+static int ref_meets(const struct pnr *p, const double t[4],
+		     const struct ref_keep *k, size_t nk, int court,
+		     size_t *who, int most)
+{
+	return ref_meets_of(p, t, k, NULL, nk, court, who, most);
+}
+
+// The keeps k of nk by the cells of a grid of side REF_CELL from (x0,
+// y0), nx by ny: of cell c those from at[c] to at[c + 1] of idx, each in
+// every cell its box grown by its gap and REF_CLEAR meets; a keep apart
+// from all cells a box meets is clear of it.  seen and got: of a query.
+struct ref_grid {
+	const struct ref_keep *k;
+	double x0, y0;
+	size_t nx, ny;
+	size_t *at, *idx, *got;
+	unsigned *seen;
+	unsigned mark;
+};
+
+// The cells, into c (i0 j0 i1 j1), that box b meets, clamped to g.
+static void grid_cells(const struct ref_grid *g, const double b[4], long c[4])
+{
+	c[0] = (long)floor((b[0] - g->x0) / REF_CELL);
+	c[1] = (long)floor((b[1] - g->y0) / REF_CELL);
+	c[2] = (long)floor((b[2] - g->x0) / REF_CELL);
+	c[3] = (long)floor((b[3] - g->y0) / REF_CELL);
+	for (int a = 0; a < 4; a++) {
+		long most = (long)(a % 2 ? g->ny : g->nx) - 1;
+
+		c[a] = c[a] < 0 ? 0 : c[a] > most ? most : c[a];
+	}
+}
+
+// The box of keep e grown by its gap and REF_CLEAR, into b.
+static void keep_reach(const struct ref_keep *e, double b[4])
+{
+	double r = fmax(e->r, 0) + REF_CLEAR;
+
+	b[0] = e->bb[0] - r;
+	b[1] = e->bb[1] - r;
+	b[2] = e->bb[2] + r;
+	b[3] = e->bb[3] + r;
+}
+
+// The box of the n spots sp, into w.
+static void spots_box(const struct ref_spot *sp, size_t n, double w[4])
+{
+	memset(w, 0, 4 * sizeof *w);
+	for (size_t i = 0; i < n; i++) {
+		w[0] = i ? fmin(w[0], sp[i].t[0]) : sp[i].t[0];
+		w[1] = i ? fmin(w[1], sp[i].t[1]) : sp[i].t[1];
+		w[2] = i ? fmax(w[2], sp[i].t[2]) : sp[i].t[2];
+		w[3] = i ? fmax(w[3], sp[i].t[3]) : sp[i].t[3];
+	}
+}
+
+// The grid of the keeps k of nk over the box of the n spots sp, which
+// those spots are tested in; a keep beyond it in the cells at its edge.
+static struct ref_grid ref_grid(const struct ref_keep *k, size_t nk,
+				const struct ref_spot *sp, size_t n)
+{
+	struct ref_grid g;
+	double w[4];
+	size_t *cur = NULL;
+
+	memset(&g, 0, sizeof g);
+	g.k = k;
+	spots_box(sp, n, w);
+	g.x0 = w[0];
+	g.y0 = w[1];
+	g.nx = (size_t)fmin(REF_CELLS, floor((w[2] - w[0]) / REF_CELL) + 1);
+	g.ny = (size_t)fmin(REF_CELLS, floor((w[3] - w[1]) / REF_CELL) + 1);
+	g.at = pcb_alloc(((g.nx * g.ny) + 1) * sizeof *g.at);
+	memset(g.at, 0, ((g.nx * g.ny) + 1) * sizeof *g.at);
+	cur = pcb_alloc(((g.nx * g.ny) + 1) * sizeof *cur);
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = 0; i < nk; i++) {
+			double b[4];
+			long c[4];
+
+			keep_reach(&k[i], b);
+			grid_cells(&g, b, c);
+			for (long j = c[1]; j <= c[3]; j++) {
+				for (long x = c[0]; x <= c[2]; x++) {
+					size_t q =
+						((size_t)j * g.nx) + (size_t)x;
+
+					if (pass) {
+						g.idx[cur[q]++] = i;
+					} else {
+						g.at[q + 1]++;
+					}
+				}
+			}
+		}
+		if (!pass) {
+			for (size_t q = 0; q < g.nx * g.ny; q++) {
+				g.at[q + 1] += g.at[q];
+			}
+			g.idx = pcb_alloc((g.at[g.nx * g.ny] + 1) *
+					  sizeof *g.idx);
+			memcpy(cur, g.at, (g.nx * g.ny) * sizeof *cur);
+		}
+	}
+	free(cur);
+	g.seen = pcb_alloc((nk + 1) * sizeof *g.seen);
+	memset(g.seen, 0, (nk + 1) * sizeof *g.seen);
+	g.got = pcb_alloc((nk + 1) * sizeof *g.got);
+	return g;
+}
+
+static void grid_free(struct ref_grid *g)
+{
+	free(g->at);
+	free(g->idx);
+	free(g->seen);
+	free(g->got);
+}
+
+static int by_size(const void *lhs, const void *rhs)
+{
+	size_t a = *(const size_t *)lhs;
+	size_t c = *(const size_t *)rhs;
+
+	return (a > c) - (a < c);
+}
+
+// ref_meets of the keeps of g: only those whose cells box t meets, in
+// their order.
+static int ref_meets_grid(const struct pnr *p, const double t[4],
+			  struct ref_grid *g, int court, size_t *who, int most)
+{
+	long c[4];
+	size_t n = 0;
+
+	if (++g->mark == 0) {
+		g->mark = 1;
+	}
+	grid_cells(g, t, c);
+	for (long j = c[1]; j <= c[3]; j++) {
+		for (long x = c[0]; x <= c[2]; x++) {
+			size_t q = ((size_t)j * g->nx) + (size_t)x;
+
+			for (size_t e = g->at[q]; e < g->at[q + 1]; e++) {
+				size_t i = g->idx[e];
+
+				if (g->seen[i] != g->mark) {
+					g->seen[i] = g->mark;
+					g->got[n++] = i;
+				}
+			}
+		}
+	}
+	if (n > 1) {
+		qsort(g->got, n, sizeof *g->got, by_size);
+	}
+	return ref_meets_of(p, t, g->k, g->got, n, court, who, most);
 }
 
 // The box of the designator of part q with its middle at (0, 0), turned
@@ -2449,14 +2619,9 @@ static struct ref_keep *ref_spot_keeps(const struct pnr *p, size_t q,
 				       const struct ref_spot *sp, size_t n,
 				       size_t *nk)
 {
-	double w[4] = { 0, 0, 0, 0 };
+	double w[4];
 
-	for (size_t i = 0; i < n; i++) {
-		w[0] = i ? fmin(w[0], sp[i].t[0]) : sp[i].t[0];
-		w[1] = i ? fmin(w[1], sp[i].t[1]) : sp[i].t[1];
-		w[2] = i ? fmax(w[2], sp[i].t[2]) : sp[i].t[2];
-		w[3] = i ? fmax(w[3], sp[i].t[3]) : sp[i].t[3];
-	}
+	spots_box(sp, n, w);
 	return ref_keeps(p, q, ss, pend, w, nk);
 }
 
@@ -2494,6 +2659,7 @@ static const struct ref_yield *ref_yield_of(struct pnr *p, size_t o,
 	struct ref_spot at;
 	struct ref_keep *k = NULL;
 	struct ref_yield *e = NULL;
+	struct ref_grid g;
 	size_t nk = 0;
 	size_t n = 0;
 
@@ -2511,11 +2677,13 @@ static const struct ref_yield *ref_yield_of(struct pnr *p, size_t o,
 	}
 	e->sp = ref_spots(p, o, &at, &n);
 	k = ref_spot_keeps(p, o, ss, pend, e->sp, n, &nk);
+	g = ref_grid(k, nk, e->sp, n);
 	for (size_t i = 0; i < n; i++) {
-		if (ref_meets(p, e->sp[i].t, k, nk, court, NULL, 0) == 0) {
+		if (ref_meets_grid(p, e->sp[i].t, &g, court, NULL, 0) == 0) {
 			e->sp[e->n++] = e->sp[i];
 		}
 	}
+	grid_free(&g);
 	free(k);
 	return e;
 }
@@ -2553,6 +2721,7 @@ static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
 	struct ref_yield *y = NULL;
 	struct ref_spot *sp = NULL;
 	struct ref_keep *k = NULL;
+	struct ref_grid g;
 	size_t ny = 0;
 	size_t ns = 0;
 	size_t nk = 0;
@@ -2561,9 +2730,10 @@ static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
 	m->n = 0;
 	sp = ref_spots(p, q, NULL, &ns);
 	k = ref_spot_keeps(p, q, &ss, pend, sp, ns, &nk);
+	g = ref_grid(k, nk, sp, ns);
 	for (size_t i = 0; i < ns && (!m->n || sp[i].cost < m->cost); i++) {
 		size_t who[REF_GIVE];
-		int n = ref_meets(p, sp[i].t, k, nk, off > 0, who, most);
+		int n = ref_meets_grid(p, sp[i].t, &g, off > 0, who, most);
 		struct ref_moves t = { { q }, { sp[i] }, 1, sp[i].cost };
 		int ok = n >= 0;
 
@@ -2582,6 +2752,7 @@ static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
 	}
 	free(y);
 	free(sp);
+	grid_free(&g);
 	free(k);
 	pcb_free_silk(&ss);
 	return m->n > 0;
