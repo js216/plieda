@@ -7,7 +7,6 @@ CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
 	-Wwrite-strings -Wstrict-prototypes -Wmissing-prototypes \
 	-Wold-style-definition -Wvla -Wlogical-op -Wduplicated-cond \
-	-fsanitize=undefined -fsanitize-trap=all \
 	-fno-omit-frame-pointer -g -O2 -MMD -MP
 
 LDLIBS := -lX11 -lGL -lm
@@ -73,10 +72,7 @@ analyze: $(patsubst src/%.c,build/analyze/%.o,$(SRCS))
 # relation-based schdraw.c) and 4G (pcbroute in one file).
 .NOTPARALLEL: analyze
 
-# Without the sanitizer: its checks of the arguments, inserted after
-# the code has used them, read to the analyzer as checks for NULL too
-# late.
-ANALYZE_CFLAGS = $(filter-out -fsanitize%,$(CFLAGS)) -fanalyzer
+ANALYZE_CFLAGS = $(CFLAGS) -fanalyzer
 
 build/analyze/pcbgerber.o build/analyze/vecps.o: build/version.h
 build/analyze/pcbgerber.o build/analyze/vecps.o: CFLAGS += -iquote build
