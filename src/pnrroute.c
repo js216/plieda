@@ -4521,6 +4521,81 @@ int pnr_route(struct pnr *p, const struct pnr_conn *c, int nohints)
 	return ok;
 }
 
+// Track i with the corner at point k cut at 45 degrees, legs its
+// width, as pcbcheck would cut it (pcb_cut_noted), if the cut keeps
+// the rules (fits); whether it did.
+static int cut_noted(struct pnr *p, struct query *qy, size_t i, size_t k)
+{
+	struct pcb_track *t = &p->b.track_[i];
+	const double *a = &t->xy[(2 * k) - 2];
+	double la = hypot(a[2] - a[0], a[3] - a[1]);
+	double lc = hypot(a[4] - a[2], a[5] - a[3]);
+	struct pcb_item s;
+	double at[2];
+	double *xy = NULL;
+	size_t n = 0;
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.net = t->net;
+	s.layer = t->layer;
+	s.ax = snap(a[2] - (t->w * (a[2] - a[0]) / la));
+	s.ay = snap(a[3] - (t->w * (a[3] - a[1]) / la));
+	s.bx = snap(a[2] + (t->w * (a[4] - a[2]) / lc));
+	s.by = snap(a[3] + (t->w * (a[5] - a[3]) / lc));
+	s.r = t->w / 2;
+	s.track = SIZE_MAX;
+	pcb_item_box(&s);
+	if (!fits(p, qy, &s, SLACK, 0, at)) {
+		return 0;
+	}
+	xy = pcb_alloc(2 * (t->n + 1) * sizeof *xy);
+	for (size_t m = 0; m < t->n; m++) {
+		if (m != k) {
+			xy[2 * n] = t->xy[2 * m];
+			xy[(2 * n++) + 1] = t->xy[(2 * m) + 1];
+			continue;
+		}
+		// A leg the whole run: the cut starts (ends) where it does.
+		if (la - t->w >= PCB_SQUARE) {
+			xy[2 * n] = s.ax;
+			xy[(2 * n++) + 1] = s.ay;
+		}
+		if (lc - t->w >= PCB_SQUARE) {
+			xy[2 * n] = s.bx;
+			xy[(2 * n++) + 1] = s.by;
+		}
+	}
+	free(t->xy);
+	t->xy = xy;
+	t->n = n;
+	return 1;
+}
+
+void pnr_cut_noted(struct pnr *p)
+{
+	struct pcb *b = &p->b;
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+	size_t most = 0; // Each cut takes a corner of those there were.
+	int cut = 1;
+
+	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+		most += b->track_[i].n;
+	}
+	while (cut && most--) {
+		cut = 0;
+		pnr_begin(p);
+		for (size_t i = p->ntrack0; i < b->ntrack && !cut; i++) {
+			for (size_t k = 1; k + 1 < b->track_[i].n && !cut;
+			     k++) {
+				cut = pcb_cut_noted(&p->cu, i, k) &&
+				      cut_noted(p, &qy, i, k);
+			}
+		}
+		free_query(&qy);
+	}
+}
+
 // ---- Placing
 
 // Whether an overlap statement lets the courtyards of q and o overlap.
