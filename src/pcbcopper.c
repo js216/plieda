@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define STEP 0.05 // The step along a track that finds the pours it is on.
+#define OUTSIDE 1e-3 // Past a box of a set's rings by this, outside them.
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
 #define LOAD_PINS 3 // A part of this many pads or more is a load.
 #define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
@@ -702,6 +703,7 @@ void pcb_join_pour(const struct pcb_copper *cu, size_t i)
 	const struct pcb_area *a = &cu->pours[i];
 	const struct pcb_net *t = &b->net[r->net];
 	char *on = pcb_alloc(a->cut.npiece + 1);
+	double box[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
 
 	for (size_t j = 0; j < t->nend; j++) {
 		const struct pcb_end *e = &t->end[j];
@@ -719,6 +721,16 @@ void pcb_join_pour(const struct pcb_copper *cu, size_t i)
 		}
 	}
 	free(on);
+	// The box of the rings of the pour, mm, a little more: a point
+	// outside it is in no piece.
+	for (size_t g = 0; g < a->cut.n; g++) {
+		const int64_t *o = a->cut.r[g].box;
+
+		box[0] = fmin(box[0], ((double)o[0] * PG_UNIT) - OUTSIDE);
+		box[1] = fmin(box[1], ((double)o[1] * PG_UNIT) - OUTSIDE);
+		box[2] = fmax(box[2], ((double)o[2] * PG_UNIT) + OUTSIDE);
+		box[3] = fmax(box[3], ((double)o[3] * PG_UNIT) + OUTSIDE);
+	}
 	for (size_t k = 0; k < cu->nit; k++) {
 		const struct pcb_item *x = &cu->it[k];
 		double len = hypot(x->bx - x->ax, x->by - x->ay);
@@ -726,7 +738,11 @@ void pcb_join_pour(const struct pcb_copper *cu, size_t i)
 						    0;
 
 		if (x->net != r->net || x->kind == PCB_PAD ||
-		    (x->kind == PCB_SEG && x->layer != r->layer)) {
+		    (x->kind == PCB_SEG && x->layer != r->layer) ||
+		    fmax(x->ax, x->bx) < box[0] ||
+		    fmin(x->ax, x->bx) > box[2] ||
+		    fmax(x->ay, x->by) < box[1] ||
+		    fmin(x->ay, x->by) > box[3]) {
 			continue;
 		}
 		for (size_t s = 0; s <= steps; s++) {
