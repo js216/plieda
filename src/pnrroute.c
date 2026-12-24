@@ -472,11 +472,37 @@ static int via_far(const struct pcb *b, const struct pnr *p,
 	return 1;
 }
 
+// Whether point at lies in copper of the net of new copper x on its
+// layer and that of item o: an item but o and the runs of x's track.
+static int own_fills(struct pnr *p, const struct pcb_item *x, size_t o,
+		     const double at[2])
+{
+	struct query qy = { NULL, 0, NULL, 0, 0 };
+	size_t n =
+		query(p, &qy, (const double[4]){ at[0], at[1], at[0], at[1] });
+	int found = 0;
+
+	for (size_t k = 0; k < n && !found; k++) {
+		const struct pcb_item *z = &p->it[qy.got[k]];
+
+		found = qy.got[k] != o &&
+			!(z->kind == PCB_SEG && x->track != SIZE_MAX &&
+			  z->track == x->track) &&
+			z->net == x->net && pcb_same_layer(z, x) &&
+			pcb_same_layer(z, &p->it[o]) &&
+			pcb_disk_gap(z, at[0], at[1], 0) <= PCB_TOUCH;
+	}
+	free_query(&qy);
+	return found;
+}
+
 // Whether new copper x, a segment of a track or a via of net x->net,
 // keeps every rule, each m beyond it, and comes within NEAR_OWN of no
-// pad of its net but where it joins it (else a gap finer than the
-// lattice, which copper as made would close, parts it from the pad);
-// nohints, but the keepout hints.  Where it does not into at.
+// pad of its net but where it joins it or more copper of the net fills
+// the gap at the point midway, as pcbcheck's way round a jog (else a
+// gap finer than the lattice, which copper as made would close, parts
+// it from the pad); nohints, but the keepout hints.  Where it does not
+// into at.
 static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		double m, int nohints, double at[2])
 {
@@ -510,7 +536,8 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		g = pcb_gap(o, x, at);
 		if (o->net == x->net && x->net >= 0) {
 			if (o->kind == PCB_PAD && g < NEAR_OWN + m &&
-			    (g > PCB_TOUCH || !pcb_joins_pad(*o, *x))) {
+			    (g > PCB_TOUCH ? !own_fills(p, x, qy->got[k], at) :
+					     !pcb_joins_pad(*o, *x))) {
 				return 0;
 			}
 			if (via && o->kind == PCB_PAD &&
@@ -4937,7 +4964,7 @@ static int track_run_fits(struct pnr *p, struct query *qy,
 	s.bx = bx;
 	s.by = by;
 	s.r = t->w / 2;
-	s.track = SIZE_MAX;
+	s.track = (size_t)(t - p->b.track_);
 	pcb_item_box(&s);
 	return fits(p, qy, &s, SLACK, 0, at);
 }
