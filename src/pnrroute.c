@@ -440,6 +440,37 @@ static int outer(const struct pcb *b, int l)
 	return l == 0 || l + 1 == (int)b->nlayer;
 }
 
+// Whether boxes a and c are more than t apart along x or y.
+static int box_far(const double a[4], const double c[4], double t)
+{
+	return fmax(fmax(a[0] - c[2], c[0] - a[2]),
+		    fmax(a[1] - c[3], c[1] - a[3])) > t + 1e-6;
+}
+
+// Whether via x keeps each rule of fits from item o, m beyond it, by
+// their boxes alone: the box of o's copper, of its hole and of its mask
+// opening further from x's than any rule they keep (rule viagap and
+// the clearances and hole gaps are no more than cu.reach).
+static int via_far(const struct pcb *b, const struct pnr *p,
+		   const struct pcb_item *o, const struct pcb_item *x, double m)
+{
+	double hx = (o->ax + o->bx) / 2;
+	double hy = (o->ay + o->by) / 2;
+	double h = o->drill / 2;
+	const double hole[4] = { hx - h, hy - h, hx + h, hy + h };
+
+	if (!box_far(o->box, x->box, p->cu.reach + m) ||
+	    (o->drill > 0 && !box_far(hole, x->box, p->cu.reach + m))) {
+		return 0;
+	}
+	if (o->kind == PCB_PAD) {
+		struct pcb_item op = pcb_opening_item(b, o);
+
+		return box_far(op.box, x->box, b->maskweb + m);
+	}
+	return 1;
+}
+
 // Whether new copper x, a segment of a track or a via of net x->net,
 // keeps every rule, each m beyond it; nohints, but the keepout hints.
 // Where it does not into at.
@@ -470,7 +501,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		const struct pcb_item *o = &p->it[qy->got[k]];
 		double g = 0;
 
-		if (!pcb_same_layer(o, x)) {
+		if (!pcb_same_layer(o, x) || (via && via_far(b, p, o, x, m))) {
 			continue;
 		}
 		g = pcb_gap(o, x, at);
@@ -2913,22 +2944,23 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		if (how != HOW_NONE && how >= HOW_VIA && how < HOW_STUB) {
 			continue; // No via after a via.
 		}
-		if (a->L > 1 && via_fits(a, k)) {
-			for (size_t l = 0; l < a->L; l++) {
-				size_t n = (l * LC) + k;
-				float c = a->g[st] + (float)VIA_COST;
+		// A via here, to each layer it would reach the cell of
+		// sooner; whether it fits asked only then.
+		for (size_t l = 0; a->L > 1 && l < a->L; l++) {
+			size_t n = (l * LC) + k;
+			float c = a->g[st] + (float)VIA_COST;
 
-				if (l == m || blocked(a, l, k) ||
-				    own_bars(a, st, n) ||
-				    !layer_ok(a, l, k, s.x, s.y)) {
-					continue;
-				}
-				if (c < a->g[n]) {
-					a->g[n] = c;
-					a->how[n] = (uint8_t)(HOW_VIA + m);
-					push(&h, c + h_of(a, k), n);
-				}
+			if (l == m || !(c < a->g[n]) || blocked(a, l, k) ||
+			    own_bars(a, st, n) ||
+			    !layer_ok(a, l, k, s.x, s.y)) {
+				continue;
 			}
+			if (!via_fits(a, k)) {
+				break;
+			}
+			a->g[n] = c;
+			a->how[n] = (uint8_t)(HOW_VIA + m);
+			push(&h, c + h_of(a, k), n);
 		}
 	}
 	free(h.v);
