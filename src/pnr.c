@@ -6,7 +6,8 @@
 //
 // Reads the board source (pcb(5)) with the parts no part statement
 // places left unplaced, and the hints (pnrhint(5)); runs pcbcheck on the
-// source, and stops on a fault it cannot mend (never the silkscreen's);
+// source, and stops on a fault it cannot mend (never the silkscreen's;
+// with -g, only one pcbcheck -g of the groups tells);
 // places each unplaced part greedily (near its hint's thing, else its
 // nets' placed pads), silk left out of it; joins the pieces of each net
 // by a tree of connections, each searched on a lattice and tested
@@ -17,7 +18,8 @@
 // faults aside, else to the name with .fail before .pcb.  All or
 // nothing: a part not placed or a connection not made fails the run
 // too.  With -g, only the parts of the groups are placed and only their
-// nets joined, and the check after leaves out what lies outside them.
+// nets joined, and the check after leaves out what lies outside them
+// and the faults the board had before outside them.
 
 #include "pnr.h"
 #include <ctype.h>
@@ -469,10 +471,11 @@ int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
 
 // ---- pcbcheck
 
-// Runs pcbcheck -k on file, its lines into *out (their number
-// returned), stdout and stderr; its exit status into *st (-1 if it did
-// not exit).
-static size_t check(const struct pnr *p, const char *file, char ***out, int *st)
+// Runs pcbcheck -k on file, with scoped -g of each group, its lines
+// into *out (their number returned), stdout and stderr; its exit status
+// into *st (-1 if it did not exit).
+static size_t check(const struct pnr *p, const char *file, int scoped,
+		    char ***out, int *st)
 {
 	int fd[2];
 	pid_t pid = 0;
@@ -496,12 +499,17 @@ static size_t check(const struct pnr *p, const char *file, char ***out, int *st)
 			path = NULL;
 		}
 	}
-	argv = (char **)pcb_alloc((2 * p->nlib + 4) * sizeof *argv);
+	argv = (char **)pcb_alloc((2 * p->nlib + 2 * p->ngroup + 4) *
+				  sizeof *argv);
 	argv[n++] = path ? path : pcb_strdup("pcbcheck");
 	argv[n++] = pcb_strdup("-k");
 	for (size_t i = 0; i < p->nlib; i++) {
 		argv[n++] = pcb_strdup("-L");
 		argv[n++] = pcb_strdup(p->lib[i]);
+	}
+	for (size_t i = 0; scoped && i < p->ngroup; i++) {
+		argv[n++] = pcb_strdup("-g");
+		argv[n++] = pcb_strdup(p->group[i]);
 	}
 	argv[n++] = pcb_strdup(file);
 	argv[n] = NULL;
@@ -639,6 +647,81 @@ static int is_ours(const struct pnr *p, const char *line, const char *file)
 	}
 	free(name);
 	return ours;
+}
+
+// Whether fault lines a of file fa and c of file fc are one fault: of
+// one kind, with the same words from the line number on (with near,
+// the words before the place, " at X Y", only).
+static int same_fault(const char *a, const char *fa, const char *c,
+		      const char *fc, int near)
+{
+	const char *ra = after_file(a, fa);
+	const char *rc = after_file(c, fc);
+	const char *pa = near ? strstr(ra, " at ") : NULL;
+	const char *pc = near ? strstr(rc, " at ") : NULL;
+	size_t ka = strcspn(a, " ");
+
+	if (ka != strcspn(c, " ") || strncmp(a, c, ka) != 0) {
+		return 0;
+	}
+	for (const char *s = pa; s; s = strstr(s + 1, " at ")) {
+		pa = s;
+	}
+	for (const char *s = pc; s; s = strstr(s + 1, " at ")) {
+		pc = s;
+	}
+	if (pa && pc) {
+		size_t na = (size_t)(pa - ra);
+
+		return na == (size_t)(pc - rc) && !strncmp(ra, rc, na);
+	}
+	return !strcmp(ra, rc);
+}
+
+// Whether fault line of file is one the board had before that lies
+// outside the groups (p->stand).
+static int is_standing(const struct pnr *p, const char *line, const char *file)
+{
+	for (size_t k = 0; is_fault(line) && k < p->nstand; k++) {
+		if (same_fault(line, file, p->stand[k], p->src, 0)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Of the check before of the source (before, nb), prints each fault
+// that stops the run and returns how many: of a kind pnr cannot mend
+// (not unplaced, pieces, decap or silk), and with -g a fault of the
+// source or one the check of the groups (in, ni; NULL if it did not
+// judge) tells; the rest of those kinds go into p->stand.
+static size_t stops(struct pnr *p, char **before, size_t nb, char **in,
+		    size_t ni)
+{
+	size_t n = 0;
+
+	for (size_t k = 0; k < nb; k++) {
+		const char *l = before[k];
+		int stop = !p->ngroup || !in || !strncmp(l, "source ", 7);
+
+		if (!is_fault(l) || !strncmp(l, "unplaced ", 9) ||
+		    !strncmp(l, "pieces ", 7) || !strncmp(l, "decap ", 6) ||
+		    is_silk(l)) {
+			continue;
+		}
+		for (size_t i = 0; !stop && i < ni; i++) {
+			stop = same_fault(l, p->src, in[i], p->src, 1);
+		}
+		if (stop) {
+			printf("%s\n", strchr(l, ' ') ? strchr(l, ' ') + 1 : l);
+			n++;
+		} else {
+			p->stand = (const char **)pcb_grow(
+				(void *)p->stand, p->nstand, sizeof *p->stand);
+			p->stand[p->nstand++] = l;
+		}
+	}
+	return n;
 }
 
 // Marks the parts of the groups of -g and the nets with a pin of one;
@@ -3137,9 +3220,6 @@ static int same_dir(const char *a, const char *c)
 	       sa.st_dev == sc.st_dev && sa.st_ino == sc.st_ino;
 }
 
-// Prints the faults of the result the run answers for, those the
-// source had marked (before pnr), with name for the temporary file's;
-// returns how many.
 // Of a fault told at rest (":LINE: ..."), of a track pnr laid, the
 // connection its way made and the hint line that shaped it: words to
 // append to the fault, "" for none.
@@ -3181,6 +3261,10 @@ static const char *way_said(const struct pnr *p, const char *rest)
 	return buf;
 }
 
+// Prints the faults of the result the run answers for and those it
+// passes as the board's before outside the groups, those the source
+// had marked (before pnr), with name for the temporary file's; returns
+// how many.
 static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 		   const char *name, char **before, size_t nb)
 {
@@ -3190,7 +3274,7 @@ static size_t tell(const struct pnr *p, char **l, size_t n, const char *tmp,
 		const char *rest = after_file(l[i], tmp);
 		int old = 0;
 
-		if (!is_ours(p, l[i], tmp)) {
+		if (!is_ours(p, l[i], tmp) && !is_standing(p, l[i], tmp)) {
 			continue;
 		}
 		faults++;
@@ -3346,24 +3430,20 @@ int main(int argc, char **argv)
 			return EXIT_FAILURE;
 		}
 	}
-	// The check before: faults pnr cannot mend stop it; the silkscreen
-	// never does.
-	nb = check(&p, p.src, &before, &st);
+	// The check before: faults pnr cannot mend stop it, with -g only
+	// those of the groups; the silkscreen never does.
+	nb = check(&p, p.src, 0, &before, &st);
 	{
-		int stop = 0;
+		char **in = NULL;
+		size_t ni = 0;
+		size_t n = 0;
 
-		for (size_t k = 0; k < nb; k++) {
-			const char *l = before[k];
-
-			if (!is_fault(l) || !strncmp(l, "unplaced ", 9) ||
-			    !strncmp(l, "pieces ", 7) ||
-			    !strncmp(l, "decap ", 6) || is_silk(l)) {
-				continue;
-			}
-			printf("%s\n", strchr(l, ' ') ? strchr(l, ' ') + 1 : l);
-			stop = 1;
+		if (p.ngroup) {
+			ni = check(&p, p.src, 1, &in, &st);
 		}
-		if (stop) {
+		n = stops(&p, before, nb, st == 0 || st == 1 ? in : NULL, ni);
+		free_lines(in, ni);
+		if (n) {
 			pnr_say("%s: faults pnr cannot mend; nothing done",
 				p.src);
 			return EXIT_FAILURE;
@@ -3401,7 +3481,7 @@ int main(int argc, char **argv)
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
 	}
-	na = check(&p, tmp, &after, &st);
+	na = check(&p, tmp, 0, &after, &st);
 	// Designators move off the silk faults of the result, any part's.
 	for (int r = 0; r < REF_ROUNDS && ref_mend(&p, after, na); r++) {
 		f = fopen(tmp, "w");
@@ -3410,7 +3490,7 @@ int main(int argc, char **argv)
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
 		free_lines(after, na);
-		na = check(&p, tmp, &after, &st);
+		na = check(&p, tmp, 0, &after, &st);
 	}
 	if (refs_settle(&p)) {
 		f = fopen(tmp, "w");
@@ -3419,7 +3499,7 @@ int main(int argc, char **argv)
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
 		free_lines(after, na);
-		na = check(&p, tmp, &after, &st);
+		na = check(&p, tmp, 0, &after, &st);
 	}
 	ref_left(&p, after, na);
 	fail = fail_name(p.out);
@@ -3428,7 +3508,8 @@ int main(int argc, char **argv)
 	// 1).
 	ok = st == 0 || st == 1;
 	for (size_t k = 0; k < na && ok; k++) {
-		ok = !is_ours(&p, after[k], tmp);
+		ok = !is_ours(&p, after[k], tmp) ||
+		     is_standing(&p, after[k], tmp);
 	}
 	if (!ok || p.failed) {
 		size_t k = tell(&p, after, na, tmp, fail, before, nb);
@@ -3454,7 +3535,10 @@ int main(int argc, char **argv)
 		pcb_die("pnr: %s: cannot write", p.out);
 	}
 	{
-		size_t m = tell_notes(&p, after, na, tmp, p.out, last);
+		size_t m = 0;
+
+		(void)tell(&p, after, na, tmp, p.out, before, nb);
+		m = tell_notes(&p, after, na, tmp, p.out, last);
 
 		pnr_say("%zu part%s placed, %zu track%s and %zu via%s laid, "
 			"%zu note%s, %ld steps",
@@ -3465,6 +3549,7 @@ int main(int argc, char **argv)
 	}
 	free_lines(before, nb);
 	free_lines(after, na);
+	free((void *)p.stand);
 	pnr_end(&p);
 	free(p.tway);
 	free(p.tried);

@@ -89,6 +89,11 @@ struct pnr {
 	char **group;
 	size_t ngroup;
 	uint8_t *partin, *netin;
+	// With -g, the faults of the check before that no check of the
+	// groups tells, of kinds pnr cannot mend: they neither stop nor
+	// fail the run.
+	const char **stand;
+	size_t nstand;
 	// Of each part, whether pnr has moved its designator off a silk
 	// fault of the check after, or tried to (NULL: none).
 	uint8_t *reftried;

@@ -355,7 +355,18 @@ net in pieces, a decoupling capacitor too far by copper from its pin or
 the silkscreen, by the kind
 .IR pcbcheck (1)
 gives each fault (unplaced, pieces, decap, silk), is not worked on, and
-nothing is written.
+nothing is written; with
+.BR \-g ,
+only such a fault as
+.IR pcbcheck (1)
+\-g of the same groups tells stops it (one about a part in them or a
+net with a pin of one, or of the board as a whole: its outline, rules,
+fiducials, fabrication notes; any fault of the source), and the faults
+printed are those.
+Such a fault the board had outside the groups, found again in the
+result, is printed marked (before pnr), on success too, and does not
+fail the run; a fault of the result the board did not have before
+fails it as above, wherever it lies.
 A fault of the silkscreen (silk) never fails the run and is not told
 but as above;
 each designator out of the groups that
@@ -396,7 +407,8 @@ Exit status 0 when the result was written and
 .IR pcbcheck (1)
 finds no fault in it that is the run's (none of the silkscreen; with
 .BR \-g ,
-none out of the groups), 1 otherwise.
+none out of the groups as above, nor one the board had before outside
+them), 1 otherwise.
 The same input gives the same output.
 .SH SEE ALSO
 pnrhint(5), pcb(5), pcbfp(5), pcbcheck(1), pcbview(1)
