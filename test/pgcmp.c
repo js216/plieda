@@ -15,6 +15,11 @@
 //	line each, "case N OP: what", then the most distance seen, in
 //	units; with -o writes each result into FILE; with -c writes the
 //	two sets of case CASE on stdout, as -o does.
+// pgcmp -r FILE [-t] [-o FILE]
+//	the same of the cases of FILE, each two sets as -o writes them, the
+//	operation that of the first, but that the boundary of a result of
+//	more than 50000 edges is not checked; with -t tells the processor
+//	time of each instead, "case N OP: E edges, R rings, T s".
 // pgcmp -d A B
 //	reads two files that -o wrote, from the same cases, and tells each
 //	result whose boundaries lie more than TOL apart, or whose pieces
@@ -30,12 +35,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define TOL 10.0 // Units.
 #define FAR 1000.0 // How far a point is looked from, in units.
 #define CELL_MIN 16.0 // The least side of a cell of the grids, in units.
-#define GRID_SIDE 1024 // The most cells of a grid along an axis.
 #define OFF 0.3 // How far off an edge its sides are tried, in units.
+#define NEAR_MAX 50000 // The most edges of a case of -r checked for TOL.
 
 static const char *const op_name[] = { "union", "diff", "common" };
 static int failed;
@@ -91,8 +97,8 @@ static struct seg *segs_of(const struct pg_set *s, size_t *n)
 	return g;
 }
 
-// The segments in a grid of cells, those of cell c from at[c] to
-// at[c + 1] in id, each in every cell its stretch passes.
+// The segments in a grid of cells, about one for each, those of cell c
+// from at[c] to at[c + 1] in id, each in every cell its stretch passes.
 struct grid {
 	double x0, y0, side;
 	size_t w, h;
@@ -169,7 +175,9 @@ static struct grid grid_of(const struct seg *g, size_t n)
 		x1 = i == 0 || hx > x1 ? hx : x1;
 		y1 = i == 0 || hy > y1 ? hy : y1;
 	}
-	gr.side = fmax(CELL_MIN, fmax(x1 - gr.x0, y1 - gr.y0) / GRID_SIDE);
+	// About a cell for each segment.
+	gr.side = fmax(CELL_MIN, sqrt((x1 - gr.x0 + 1) * (y1 - gr.y0 + 1) /
+				      (double)(n + 1)));
 	gr.w = (size_t)((x1 - gr.x0) / gr.side) + 1;
 	gr.h = (size_t)((y1 - gr.y0) / gr.side) + 1;
 	gr.at = xcalloc((gr.w * gr.h) + 1, sizeof *gr.at);
@@ -773,6 +781,10 @@ static int read_set(FILE *f, struct pg_set *s, int *c, int *op)
 			}
 			r->p[k].x = x;
 			r->p[k].y = y;
+			r->box[0] = k == 0 || x < r->box[0] ? x : r->box[0];
+			r->box[1] = k == 0 || y < r->box[1] ? y : r->box[1];
+			r->box[2] = k == 0 || x > r->box[2] ? x : r->box[2];
+			r->box[3] = k == 0 || y > r->box[3] ? y : r->box[3];
 		}
 		s->n++;
 	}
@@ -886,12 +898,68 @@ static int compare(const char *pa, const char *pb)
 	return failed;
 }
 
+// The cases of file path, each two sets as -o writes them, the first
+// with the operation: each done and checked, into out if not NULL; with
+// timed, the processor time of each told instead of checking it.
+static void run_file(const char *path, FILE *out, int timed)
+{
+	FILE *f = fopen(path, "r");
+	struct pg_set a;
+	struct pg_set b;
+	int c = 0;
+	int op = 0;
+	int cb = 0;
+	int ob = 0;
+
+	if (!f) {
+		die("pgcmp: cannot read %s", path);
+	}
+	while (read_set(f, &a, &c, &op)) {
+		clock_t t0 = clock();
+		struct pg_set s;
+		size_t n = 0;
+
+		if (!read_set(f, &b, &cb, &ob) || op < PG_UNION ||
+		    op > PG_COMMON) {
+			die("pgcmp: %s: a case without its second set", path);
+		}
+		kind = -1;
+		s = pg_op(&a, &b, op);
+		for (size_t i = 0; i < a.n; i++) {
+			n += a.r[i].n;
+		}
+		for (size_t i = 0; i < b.n; i++) {
+			n += b.r[i].n;
+		}
+		if (timed) {
+			printf("case %d %s: %zu edges, %zu rings, %.3f s\n", c,
+			       op_name[op], n, s.n,
+			       (double)(clock() - t0) / CLOCKS_PER_SEC);
+		} else {
+			check_clean(&s, c, op);
+			if (n <= NEAR_MAX) {
+				check_near(&a, &b, &s, c, op);
+			}
+		}
+		if (out) {
+			write_set(out, &s, c, op);
+		}
+		pg_free(&s);
+		pg_free(&a);
+		pg_free(&b);
+	}
+	fclose(f);
+}
+
 int main(int argc, char **argv)
 {
 	static const char usage[] =
-		"usage: pgcmp [-s SEED] [-n COUNT] [-c CASE] [-o FILE] | -d A B";
+		"usage: pgcmp [-s SEED] [-n COUNT] [-c CASE] [-o FILE] [-r FILE "
+		"[-t]] | -d A B";
 	int count = 300;
 	int show = -1;
+	int timed = 0;
+	const char *from = NULL;
 	FILE *out = NULL;
 
 	if (argc == 4 && !strcmp(argv[1], "-d")) {
@@ -902,6 +970,10 @@ int main(int argc, char **argv)
 			rng = strtoull(argv[++i], NULL, 10) * 2654435761u + 1;
 		} else if (i + 1 < argc && !strcmp(argv[i], "-n")) {
 			count = atoi(argv[++i]);
+		} else if (i + 1 < argc && !strcmp(argv[i], "-r")) {
+			from = argv[++i];
+		} else if (!strcmp(argv[i], "-t")) {
+			timed = 1;
 		} else if (i + 1 < argc && !strcmp(argv[i], "-c")) {
 			show = atoi(argv[++i]);
 		} else if (i + 1 < argc && !strcmp(argv[i], "-o")) {
@@ -912,6 +984,10 @@ int main(int argc, char **argv)
 		} else {
 			die("%s", usage);
 		}
+	}
+	if (from) {
+		run_file(from, out, timed);
+		count = 0;
 	}
 	for (int c = 0; c < count; c++) {
 		struct pg_set a = { NULL, 0, 0 };

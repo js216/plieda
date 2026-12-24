@@ -3,26 +3,26 @@
 // Copyright (c) 2026 Stanford Research Systems, Inc.
 
 // See pgon.h.  An operation takes the edges of both sets and cuts them
-// where they cross or touch, until no two cross: a crossing is rounded
-// to the nearest unit, and then each edge that passes through the unit
-// square of a rounded crossing or of a corner (the square half open, as
-// rounding takes points to it) is cut through it (snap rounding), so
-// rounding leaves no crossing behind; the pieces are tried again, which
-// finds none.  The edges two sets share join.  Each edge then knows how
-// often each set winds round the side above it (or, of an upright edge,
-// its right), by a ray from its middle across the edges it passes; that
-// tells which side of it is inside the result, and so whether it bounds
-// it and which way.  The edges that bound it join into rings, at each
-// corner turning onto the next edge round the inside; a ring that comes
-// back to a corner it passed splits there.  A ring counterclockwise is
-// an outline, clockwise a hole, which belongs to the least outline
-// round it.  All of it is exact in the units but the rounded points,
-// each within a unit of where it was.  Its limits: the pairs of edges
-// are tried by a sweep in x in bands of y and the rays in columns, so
-// many long edges side by side, all in one band or column, are slow;
-// should the cutting not come to an end, it stops after ROUNDS rounds,
-// leaving what still crosses; the result has no least width: a neck of
-// it may be a unit wide.
+// where they cross or touch, so that no two cross, in one round: a
+// crossing is rounded to the nearest unit, and then each edge that
+// passes through the unit square of a rounded crossing or of a corner
+// (the square half open, as rounding takes points to it) is cut
+// through it, in the order it passes them (snap rounding), which leaves
+// no two pieces crossing nor meeting but at their ends.  The edges two
+// sets share join.  Each edge then knows how often each set winds round
+// the side left of it, by going round the faces of the drawing from a
+// ray up from the middle of an edge of each piece of it that hangs
+// together (or, should the edges be found crossing, from a ray of each
+// edge); that tells which side of it is inside the result, and so
+// whether it bounds it and which way.  The edges that bound it join
+// into rings, at each corner turning onto the next edge round the
+// inside; a ring that comes back to a corner it passed splits there.  A
+// ring counterclockwise is an outline, clockwise a hole, which belongs
+// to the least outline round it.  All of it is exact in the units but
+// the rounded points, each within a unit of where it was.  Its limits:
+// the pairs of edges are tried by a sweep in x in bands of y, so many
+// long edges side by side, all in one band, are slow; the result has no
+// least width: a neck of it may be a unit wide.
 
 #include "pgon.h"
 #include "util.h"
@@ -37,8 +37,6 @@
 #define FINE 5.0 // How far a chord of an offset stands off its arc, in units.
 enum {
 	MIN_DISK = 8, // The least chords of a circle.
-	ROUNDS = 16, // How often the edges are cut, at most.
-	CYCLE = 4, // The most rounds the cutting is seen to go round in.
 	EDGES_PER_COLUMN = 4, // About as many edges a column of the rays.
 	MAX_COLUMNS = 4096,
 	MAX_RAY_COLUMNS = 1 << 18,
@@ -48,11 +46,12 @@ enum {
 };
 
 // An edge from a to b, a before b (in x, then y), and how many times
-// each of the two sets runs along it from a to b, less from b to a.
+// each of the two sets runs along it from a to b, less from b to a;
+// once cut, the numbers of its ends (number_points).
 struct edge {
 	struct pg_pt a, b;
 	int c[2];
-	int fresh; // Made by the last round of cuts: to be tried again.
+	size_t id[2];
 };
 
 struct edges {
@@ -621,7 +620,7 @@ static void push(struct edges *es, struct pg_pt p, struct pg_pt q,
 	e.b = pt_less(p, q) ? q : p;
 	e.c[0] = pt_less(p, q) ? c[0] : -c[0];
 	e.c[1] = pt_less(p, q) ? c[1] : -c[1];
-	e.fresh = 1;
+	e.id[0] = e.id[1] = 0;
 	if (es->n == es->cap) {
 		es->cap = es->cap ? 2 * es->cap : 64;
 		es->e = xrealloc(es->e, es->cap * sizeof *es->e);
@@ -648,21 +647,21 @@ struct cut {
 	struct pg_pt p;
 };
 
+// The cuts found; those an end of another edge in a hot square of an
+// edge makes (near), which snap rounding takes, should a crossing be
+// rounded; and the rounded crossings (hot).
 struct cuts {
-	struct cut *c;
-	size_t n, cap;
-	int rounded; // Whether a crossing was rounded.
+	struct cut *c, *near;
+	size_t n, cap, nnear, nearcap;
+	struct pg_pt *hot;
+	size_t nhot, hotcap;
 };
 
 static void add_cut(struct cuts *cs, size_t e, struct pg_pt p)
 {
-	if (cs->n == cs->cap) {
-		cs->cap = cs->cap ? 2 * cs->cap : 64;
-		cs->c = xrealloc(cs->c, cs->cap * sizeof *cs->c);
-	}
-	cs->c[cs->n].e = e;
-	cs->c[cs->n].p = p;
-	cs->n++;
+	struct cut c = { e, p };
+
+	PUSH(cs->c, cs->n, cs->cap, c);
 }
 
 // Whether p, in line with edge e, lies inside it, not at an end.
@@ -727,12 +726,26 @@ static int wide_less(struct wide a, struct wide b)
 	return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo;
 }
 
+// How far from a whole number a guess at num d / den and a half must
+// lie to be taken as it is: more than it can be off (under 3e-7, num
+// and den within 2^63 and d within 2^29, of a long double of no fewer
+// than 53 bits; of 64 bits, under 1e-10).
+#define SURE 1e-6L
+
 // num d / den rounded, a half up, exactly: the whole number q with
 // 2 den q no more than 2 num d + den and 2 den (q + 1) more, den above
-// nought, found from near, a guess at it within one.
-static int64_t rounded(int64_t num, int64_t d, int64_t den, int64_t near)
+// nought, from v, a guess at num d / den: its own rounding where that
+// lies well inside a unit, else found from it in whole numbers.
+static int64_t rounded(int64_t num, int64_t d, int64_t den, long double v)
 {
-	struct wide twice = wide_add(wide_mul(2 * num, d), wide_mul(den, 1));
+	int64_t near = floor_of(v + 0.5L);
+	long double f = v + 0.5L - (long double)near;
+	struct wide twice;
+
+	if (f > SURE && f < 1 - SURE) {
+		return near;
+	}
+	twice = wide_add(wide_mul(2 * num, d), wide_mul(den, 1));
 
 	while (wide_less(twice, wide_mul(2 * den, near))) {
 		near--;
@@ -743,16 +756,125 @@ static int64_t rounded(int64_t num, int64_t d, int64_t den, int64_t near)
 	return near;
 }
 
-// The cuts edges i and j make in each other: at their crossing, rounded,
-// or where an end of one lies on the other.
-static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
+static inline int64_t y_lo(const struct edge *e)
 {
-	const struct edge *e = &es->e[i];
-	const struct edge *f = &es->e[j];
+	return e->a.y < e->b.y ? e->a.y : e->b.y;
+}
+
+static inline int64_t y_hi(const struct edge *e)
+{
+	return e->a.y < e->b.y ? e->b.y : e->a.y;
+}
+
+// A bound on how far along an edge, num / den of it (den above
+// nought), and whether the bound itself is left out.
+struct along {
+	int64_t num, den;
+	int open;
+};
+
+// The sign of bound p less bound q.
+static inline int64_t along_cmp(struct along p, struct along q)
+{
+	int64_t l = p.num * q.den;
+	int64_t r = q.num * p.den;
+
+	return (l > r) - (l < r);
+}
+
+// Narrows [lo, hi] along an edge to where v + t d, t from 0 to 1, is
+// no less than -1 and less than 1: one axis of the square.  Returns 0
+// where no t has it.
+static inline int clip(struct along *lo, struct along *hi, int64_t v, int64_t d)
+{
+	// Where v + t d comes to -1 (kept) and to 1 (left out), in the
+	// order t meets them.
+	struct along in = { -1 - v, d, 0 };
+	struct along out = { 1 - v, d, 1 };
+
+	if (d == 0) {
+		return v >= -1 && v < 1;
+	}
+	if (d < 0) {
+		in = (struct along){ v - 1, -d, 1 };
+		out = (struct along){ v + 1, -d, 0 };
+	}
+	if (along_cmp(in, *lo) > 0 || (along_cmp(in, *lo) == 0 && in.open)) {
+		*lo = in;
+	}
+	if (along_cmp(out, *hi) < 0 || (along_cmp(out, *hi) == 0 && out.open)) {
+		*hi = out;
+	}
+	return 1;
+}
+
+// Whether edge e passes through the unit square of h, not at an end:
+// the points from h less a half up to (not at) h and a half, in x and
+// in y, the square that rounding takes them to.  A hot square so
+// half open, each point of the plane is in one; an edge through a
+// corner of four passes through one of them there, not all four,
+// which would put its cuts there in no order along it.  First the
+// line of e by the closed square: of 2 h, doubled, its corners lie 1
+// off in x and y, so its turn from e (as orient) is that of 2 h, 4 t,
+// less or more 2 dx and 2 dy, t the turn of h: the corners straddle
+// e, or one lies on it, when 4 |t| is no more than 2 |dx| + 2 |dy|.
+// Then e by the half-open square, exactly: the stretch of it, doubled
+// about 2 h, that lies in it in x and in y.
+static inline int near_pixel(const struct edge *e, struct pg_pt h)
+{
+	int64_t dx = e->b.x - e->a.x;
+	int64_t dy = e->b.y - e->a.y;
+	int64_t t = 0;
+	struct along lo = { 0, 1, 0 };
+	struct along hi = { 1, 1, 0 };
+	int64_t c = 0;
+
+	if (pt_eq(h, e->a) || pt_eq(h, e->b) || h.x < e->a.x || h.x > e->b.x ||
+	    h.y < y_lo(e) || h.y > y_hi(e)) {
+		return 0;
+	}
+	t = (dx * (h.y - e->a.y)) - (dy * (h.x - e->a.x));
+	if (2 * (t < 0 ? -t : t) > dx + (dy < 0 ? -dy : dy)) {
+		return 0;
+	}
+	if (!clip(&lo, &hi, 2 * (e->a.x - h.x), 2 * dx) ||
+	    !clip(&lo, &hi, 2 * (e->a.y - h.y), 2 * dy)) {
+		return 0;
+	}
+	c = along_cmp(lo, hi);
+	return c < 0 || (c == 0 && !lo.open && !hi.open);
+}
+
+// Keeps as near a cut of edge e, index i, at the end p of another edge,
+// where e passes the square of p.
+static inline void near_end(struct cuts *cs, const struct edge *e, size_t i,
+			    struct pg_pt p)
+{
+	if (p.x >= e->a.x && p.x <= e->b.x && p.y >= y_lo(e) &&
+	    p.y <= y_hi(e) && near_pixel(e, p)) {
+		struct cut c = { i, p };
+
+		PUSH(cs->near, cs->nnear, cs->nearcap, c);
+	}
+}
+
+// The cuts edges i and j make in each other: at their crossing, rounded,
+// or where an end of one lies on the other; and those near, of an end
+// of one in a hot square the other passes.  An edge that passes the
+// square of an end of another has a box that meets the other's: each
+// holds the end, whole numbers.
+static void meet(struct cuts *cs, const struct edge *e, size_t i,
+		 const struct edge *f, size_t j)
+{
 	int o1 = 0;
 	int o2 = 0;
 	int o3 = 0;
 	int o4 = 0;
+
+	near_end(cs, e, i, f->a);
+	near_end(cs, e, i, f->b);
+	near_end(cs, f, j, e->a);
+	near_end(cs, f, j, e->b);
 
 	// Of two edges from one point, the other end of one off the
 	// other's line, neither crosses the other nor has an end on it:
@@ -792,15 +914,13 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 		}
 		t = (long double)num / (long double)den;
 		// From the end of e, so the crossing moves with the edges.
-		x.x = e->a.x +
-		      rounded(num, d.x, den, floor_of((t * d.x) + 0.5L));
-		x.y = e->a.y +
-		      rounded(num, d.y, den, floor_of((t * d.y) + 0.5L));
+		x.x = e->a.x + rounded(num, d.x, den, t * (long double)d.x);
+		x.y = e->a.y + rounded(num, d.y, den, t * (long double)d.y);
 
 		if (!pt_eq(x, e->a) && !pt_eq(x, e->b)) {
 			add_cut(cs, i, x);
 		}
-		cs->rounded = 1;
+		PUSH(cs->hot, cs->nhot, cs->hotcap, x);
 		if (!pt_eq(x, f->a) && !pt_eq(x, f->b)) {
 			add_cut(cs, j, x);
 		}
@@ -820,22 +940,12 @@ static void meet(struct cuts *cs, const struct edges *es, size_t i, size_t j)
 	}
 }
 
-static inline int64_t y_lo(const struct edge *e)
-{
-	return e->a.y < e->b.y ? e->a.y : e->b.y;
-}
-
-static inline int64_t y_hi(const struct edge *e)
-{
-	return e->a.y < e->b.y ? e->b.y : e->a.y;
-}
-
-// An edge as the sweep of find_cuts holds it: its ends in x and y, its
-// index and whether it is fresh.
+// An edge as the sweep of find_cuts holds it: the edge, its least and
+// most y, and its index.
 struct span {
-	int64_t ax, bx, lo, hi;
+	struct edge e;
+	int64_t lo, hi;
 	size_t i;
-	int fresh;
 };
 
 // The indices of the edges of es by the x of their left ends, then by
@@ -893,35 +1003,34 @@ static size_t *by_left(const struct edges *es)
 }
 
 // Tries edge e of the sweep with each of the n edges live that it
-// meets, one of the two fresh, in the band of least y base; drops
+// meets in the band of least y base; drops
 // those that end before it starts, keeping the order of the rest, and
 // returns how many are left.
-static size_t sweep(struct cuts *cs, const struct edges *es, struct span *live,
-		    size_t n, struct span e, int64_t base)
+static size_t sweep(struct cuts *cs, struct span *live, size_t n,
+		    const struct span *e, int64_t base)
 {
 	size_t m = 0;
 
 	// The edges still live kept without a branch, which the data
 	// would mispredict.
 	for (size_t l = 0; l < n; l++) {
-		const struct span f = live[l];
-		int64_t y0 = e.lo > f.lo ? e.lo : f.lo;
-		int on = f.bx >= e.ax;
+		const struct span *f = &live[l];
+		int64_t y0 = e->lo > f->lo ? e->lo : f->lo;
+		int on = f->e.b.x >= e->e.a.x;
 
-		live[m] = f;
-		m += (size_t)on;
-		if (on && (e.fresh || f.fresh) && y0 <= e.hi && y0 <= f.hi &&
-		    y0 >= base) {
-			meet(cs, es, f.i, e.i);
+		if (on && y0 <= e->hi && y0 <= f->hi && y0 >= base) {
+			meet(cs, &f->e, f->i, &e->e, e->i);
 		}
+		live[m] = *f;
+		m += (size_t)on;
 	}
 	return m;
 }
 
-// The cuts of every two edges whose boxes meet, one of them fresh: in
-// bands across y, each swept in x, a pair tried in the band where the
-// lower of their low ends lies.  The edges go into the bands in the
-// order of their left ends, then of index, which each band is swept in.
+// The cuts of every two edges whose boxes meet: in bands across y,
+// each swept in x, a pair tried in the band where the higher of their
+// low ends lies.  The edges go into the bands in the order of their
+// left ends, then of index, which each band is swept in.
 static void find_cuts(const struct edges *es, struct cuts *cs)
 {
 	size_t nb = (es->n / EDGES_PER_BAND) + 1;
@@ -930,12 +1039,10 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	int64_t tall = 1;
 	size_t *at = NULL;
 	size_t *fill = NULL;
-	size_t *fresh = NULL;
 	size_t *band = xmalloc((2 * es->n + 1) * sizeof *band);
 	size_t *order = NULL;
 	struct span *sp = NULL;
 	struct span *live = xmalloc((es->n + 1) * sizeof *live);
-	struct span *lfresh = xmalloc((es->n + 1) * sizeof *lfresh);
 
 	nb = nb > MAX_BANDS ? MAX_BANDS : nb;
 	for (size_t i = 0; i < es->n; i++) {
@@ -957,17 +1064,14 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 	}
 	sp = xmalloc((at[nb] + 1) * sizeof *sp);
 	fill = xcalloc(nb + 1, sizeof *fill);
-	fresh = xcalloc(nb + 1, sizeof *fresh);
 	order = by_left(es);
 	for (size_t k = 0; k < es->n; k++) {
 		size_t i = order[k];
 		const struct edge *e = &es->e[i];
-		const struct span one = { e->a.x,  e->b.x, y_lo(e),
-					  y_hi(e), i,	   e->fresh };
+		const struct span one = { *e, y_lo(e), y_hi(e), i };
 
 		for (size_t b = band[2 * i]; b <= band[(2 * i) + 1]; b++) {
 			sp[at[b] + fill[b]++] = one;
-			fresh[b] += (size_t)(one.fresh != 0);
 		}
 	}
 	free(fill);
@@ -977,37 +1081,18 @@ static void find_cuts(const struct edges *es, struct cuts *cs)
 		const struct span *in = &sp[at[b]];
 		size_t n = at[b + 1] - at[b];
 		size_t nlive = 0;
-		size_t nfresh = 0;
 		// The least y of the band: a pair whose lower low end lies
 		// below it is tried in a band before.
 		int64_t base = lo + ((int64_t)b * tall);
 
-		// A band of no fresh edge tries no pair.
-		if (!fresh[b]) {
-			continue;
-		}
 		for (size_t k = 0; k < n; k++) {
-			const struct span e = in[k];
-
-			// A fresh edge is tried with all the live ones; one not
-			// fresh only with the fresh, kept apart for it where
-			// the band holds edges not fresh.
-			if (e.fresh) {
-				nlive = sweep(cs, es, live, nlive, e, base);
-			} else {
-				nfresh = sweep(cs, es, lfresh, nfresh, e, base);
-			}
-			live[nlive++] = e;
-			if (e.fresh && fresh[b] < n) {
-				lfresh[nfresh++] = e;
-			}
+			nlive = sweep(cs, live, nlive, &in[k], base);
+			live[nlive++] = in[k];
 		}
 	}
 	free(at);
-	free(fresh);
 	free(sp);
 	free(live);
-	free(lfresh);
 }
 
 // The cuts of cs by edge, of the n edges, keeping their order (a
@@ -1096,85 +1181,6 @@ static size_t distinct_pts(struct pg_pt *h, size_t n)
 	return m;
 }
 
-// A bound on how far along an edge, num / den of it (den above
-// nought), and whether the bound itself is left out.
-struct along {
-	int64_t num, den;
-	int open;
-};
-
-// The sign of bound p less bound q.
-static inline int64_t along_cmp(struct along p, struct along q)
-{
-	int64_t l = p.num * q.den;
-	int64_t r = q.num * p.den;
-
-	return (l > r) - (l < r);
-}
-
-// Narrows [lo, hi] along an edge to where v + t d, t from 0 to 1, is
-// no less than -1 and less than 1: one axis of the square.  Returns 0
-// where no t has it.
-static inline int clip(struct along *lo, struct along *hi, int64_t v, int64_t d)
-{
-	// Where v + t d comes to -1 (kept) and to 1 (left out), in the
-	// order t meets them.
-	struct along in = { -1 - v, d, 0 };
-	struct along out = { 1 - v, d, 1 };
-
-	if (d == 0) {
-		return v >= -1 && v < 1;
-	}
-	if (d < 0) {
-		in = (struct along){ v - 1, -d, 1 };
-		out = (struct along){ v + 1, -d, 0 };
-	}
-	if (along_cmp(in, *lo) > 0 || (along_cmp(in, *lo) == 0 && in.open)) {
-		*lo = in;
-	}
-	if (along_cmp(out, *hi) < 0 || (along_cmp(out, *hi) == 0 && out.open)) {
-		*hi = out;
-	}
-	return 1;
-}
-
-// Whether edge e passes through the unit square of h, not at an end:
-// the points from h less a half up to (not at) h and a half, in x and
-// in y, the square that rounding takes them to.  A hot square so
-// half open, each point of the plane is in one; an edge through a
-// corner of four passes through one of them there, not all four,
-// which would put its cuts there in no order along it.  First the
-// line of e by the closed square: of 2 h, doubled, its corners lie 1
-// off in x and y, so its turn from e (as orient) is that of 2 h, 4 t,
-// less or more 2 dx and 2 dy, t the turn of h: the corners straddle
-// e, or one lies on it, when 4 |t| is no more than 2 |dx| + 2 |dy|.
-// Then e by the half-open square, exactly: the stretch of it, doubled
-// about 2 h, that lies in it in x and in y.
-static inline int near_pixel(const struct edge *e, struct pg_pt h)
-{
-	int64_t dx = e->b.x - e->a.x;
-	int64_t dy = e->b.y - e->a.y;
-	int64_t t = 0;
-	struct along lo = { 0, 1, 0 };
-	struct along hi = { 1, 1, 0 };
-	int64_t c = 0;
-
-	if (pt_eq(h, e->a) || pt_eq(h, e->b) || h.x < e->a.x || h.x > e->b.x ||
-	    h.y < y_lo(e) || h.y > y_hi(e)) {
-		return 0;
-	}
-	t = (dx * (h.y - e->a.y)) - (dy * (h.x - e->a.x));
-	if (2 * (t < 0 ? -t : t) > dx + (dy < 0 ? -dy : dy)) {
-		return 0;
-	}
-	if (!clip(&lo, &hi, 2 * (e->a.x - h.x), 2 * dx) ||
-	    !clip(&lo, &hi, 2 * (e->a.y - h.y), 2 * dy)) {
-		return 0;
-	}
-	c = along_cmp(lo, hi);
-	return c < 0 || (c == 0 && !lo.open && !hi.open);
-}
-
 // The cell of the snap grid of point p, its column times side and its
 // row.
 static inline int64_t snap_cell(struct pg_pt p, const int64_t box[4],
@@ -1208,35 +1214,24 @@ static void snap_cells(const struct pg_pt *h, size_t n, const int64_t box[4],
 	free(fill);
 }
 
-// Snap rounding: cuts each edge through every hot point it passes
-// within half a unit of, the ends of the edges and the cuts so far, so
-// no edge is left crossing another near a rounded point.  The points are
-// found in a grid of cells, each edge looking in the cells of each
-// column it spans that its stretch there reaches.  With last, where the
-// round before snapped too, an edge not fresh, which no hot point of
-// that round cut, is tried only with the cuts so far: the other points
-// were all hot then (the ends of the edges are those of that round's
-// edges and its cuts), and the cuts each edge gets come as they would
-// from all.
-static void snap(const struct edges *es, struct cuts *cs, int last)
+// Snap rounding: cuts each edge through every hot point whose square it
+// passes, the ends of the edges (the cuts near) and the rounded
+// crossings, so no edge is left crossing another near a rounded point.
+// The crossings are found in a grid of cells, each edge looking in the
+// cells of each column it spans that its stretch there reaches.
+static void snap(const struct edges *es, struct cuts *cs)
 {
-	size_t n = 0;
-	struct pg_pt *h = xmalloc(((2 * es->n) + cs->n + 1) * sizeof *h);
+	size_t n = cs->nhot;
+	struct pg_pt *h = cs->hot;
 	int64_t box[4];
 	int64_t side = 1;
 	int64_t wide = 1;
 	int64_t tall = 1;
 	size_t *at = NULL;
 	struct pg_pt *cell = NULL;
-	size_t *cut_at = NULL;
-	struct pg_pt *cut_cell = NULL;
 
-	for (size_t i = 0; i < es->n; i++) {
-		h[n++] = es->e[i].a;
-		h[n++] = es->e[i].b;
-	}
-	for (size_t i = 0; i < cs->n; i++) {
-		h[n++] = cs->c[i].p;
+	for (size_t k = 0; k < cs->nnear; k++) {
+		PUSH(cs->c, cs->n, cs->cap, cs->near[k]);
 	}
 	n = distinct_pts(h, n);
 	box[0] = box[2] = h[0].x;
@@ -1255,23 +1250,19 @@ static void snap(const struct edges *es, struct cuts *cs, int last)
 	at = xcalloc((size_t)(side * side) + 1, sizeof *at);
 	cell = xmalloc((n + 1) * sizeof *cell);
 	snap_cells(h, n, box, wide, tall, side, at, cell);
-	if (last) {
-		size_t m = 0;
-
-		for (size_t i = 0; i < cs->n; i++) {
-			h[m++] = cs->c[i].p;
-		}
-		m = distinct_pts(h, m);
-		cut_at = xcalloc((size_t)(side * side) + 1, sizeof *cut_at);
-		cut_cell = xmalloc((m + 1) * sizeof *cut_cell);
-		snap_cells(h, m, box, wide, tall, side, cut_at, cut_cell);
-	}
 	for (size_t i = 0, ne = es->n; i < ne; i++) {
 		const struct edge *e = &es->e[i];
-		int64_t c0 = (e->a.x - box[0]) / wide;
-		int64_t c1 = (e->b.x - box[0]) / wide;
-		const size_t *pat = last && !e->fresh ? cut_at : at;
-		const struct pg_pt *pts = last && !e->fresh ? cut_cell : cell;
+		// The columns of the grid e spans, which may reach past it.
+		int64_t c0 = e->a.x < box[0] ? 0 : (e->a.x - box[0]) / wide;
+		int64_t c1 = e->b.x > box[2] ? side - 1 :
+					       (e->b.x - box[0]) / wide;
+		const size_t *pat = at;
+		const struct pg_pt *pts = cell;
+
+		if (e->b.x < box[0] || e->a.x > box[2] || y_hi(e) < box[1] ||
+		    y_lo(e) > box[3]) {
+			continue;
+		}
 
 		for (int64_t cx = c0; cx <= c1; cx++) {
 			// The stretch of e in this column, a unit more.
@@ -1325,44 +1316,63 @@ static void snap(const struct edges *es, struct cuts *cs, int last)
 			}
 		}
 	}
-	free(h);
 	free(at);
 	free(cell);
-	free(cut_at);
-	free(cut_cell);
 }
 
-// A hash of the ends and freshness of edge e.
-static uint64_t twin_hash(const struct edge *e)
+// Numbers the ends of the edges of es, a number for each point, from
+// nought in the order they are first met, into the id of each edge, by
+// a table of open addressing; returns how many points.
+static size_t number_points(struct edges *es)
 {
-	const uint64_t v[5] = { (uint64_t)e->a.x, (uint64_t)e->a.y,
-				(uint64_t)e->b.x, (uint64_t)e->b.y,
-				(uint64_t)e->fresh };
-	uint64_t h = 0x9e3779b97f4a7c15u;
+	size_t size = 16;
+	struct pt_slot {
+		struct pg_pt p;
+		size_t id;
+	} *slot = NULL;
+	size_t n = 0;
 
-	for (int k = 0; k < 5; k++) {
-		h = (h ^ v[k]) * 0xff51afd7ed558ccdu;
-		h ^= h >> 32;
+	while (size < 2 * es->n) {
+		size *= 2;
 	}
-	return h;
+	slot = xmalloc(size * sizeof *slot);
+	for (size_t k = 0; k < size; k++) {
+		slot[k].id = (size_t)-1;
+	}
+	for (size_t i = 0; i < es->n; i++) {
+		struct edge *e = &es->e[i];
+
+		for (int z = 0; z < 2; z++) {
+			struct pg_pt p = z ? e->b : e->a;
+			size_t k = pt_hash(p) & (size - 1);
+
+			while (slot[k].id != (size_t)-1 &&
+			       !pt_eq(slot[k].p, p)) {
+				k = (k + 1) & (size - 1);
+			}
+			if (slot[k].id == (size_t)-1) {
+				slot[k].p = p;
+				slot[k].id = n++;
+			}
+			e->id[z] = slot[k].id;
+		}
+	}
+	free(slot);
+	return n;
 }
 
-// Takes each edge that runs between the same two points as one before
-// it, as fresh, into that one: the sets that run along it added, kept
-// even when they come to none.  The two would be cut alike, and their
-// pieces joined at the end (join_same), so this changes nothing but
-// the work: overlapping stadiums make many such twins, which else
-// multiply round by round.  The edges left keep their order.  The
-// first of each is found by a table of open addressing.
-static void join_twins(struct edges *es)
+// Joins each edge that runs between the same two points as one before
+// it into that one, the sets that run along it added, and drops those
+// no set runs along at all; the edges left keep their order.  The
+// first of each is found by a table of open addressing on the numbers
+// of its ends.
+static void join_same(struct edges *es)
 {
 	size_t size = 16;
 	size_t *slot = NULL;
 	size_t m = 0;
+	size_t n = 0;
 
-	if (es->n < 2) {
-		return;
-	}
 	while (size < 2 * es->n) {
 		size *= 2;
 	}
@@ -1372,13 +1382,15 @@ static void join_twins(struct edges *es)
 	}
 	for (size_t i = 0; i < es->n; i++) {
 		const struct edge e = es->e[i];
-		size_t k = (size_t)twin_hash(&e) & (size - 1);
+		uint64_t v = (((uint64_t)e.id[0] * 0x9e3779b97f4a7c15U) ^
+			      (uint64_t)e.id[1]) *
+			     0xff51afd7ed558ccdU;
+		size_t k = (size_t)(v ^ (v >> 32)) & (size - 1);
 
 		for (; slot[k] != (size_t)-1; k = (k + 1) & (size - 1)) {
 			struct edge *f = &es->e[slot[k]];
 
-			if (pt_eq(f->a, e.a) && pt_eq(f->b, e.b) &&
-			    f->fresh == e.fresh) {
+			if (f->id[0] == e.id[0] && f->id[1] == e.id[1]) {
 				f->c[0] += e.c[0];
 				f->c[1] += e.c[1];
 				break;
@@ -1391,138 +1403,58 @@ static void join_twins(struct edges *es)
 			slot[k] = m++;
 		}
 	}
-	es->n = m;
 	free(slot);
-}
-
-// Whether the n edges e and f are the same, in order.
-static int same_edges(const struct edge *e, const struct edge *f, size_t n)
-{
-	for (size_t i = 0; i < n; i++) {
-		if (!pt_eq(e[i].a, f[i].a) || !pt_eq(e[i].b, f[i].b) ||
-		    e[i].c[0] != f[i].c[0] || e[i].c[1] != f[i].c[1] ||
-		    e[i].fresh != f[i].fresh) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
-// Cuts the edges of es until no two cross: whether it came to that.  A
-// round is a function of the edges alone, so where one gives back the
-// edges of a round CYCLE or fewer before, the rounds go round from
-// there: they stop where all of them would have left the edges.
-static int cut_all(struct edges *es)
-{
-	// The edges as the last rounds left them, the last first.
-	struct edges was[CYCLE];
-	size_t nwas = 0;
-	int plain = 0;
-	int snapped = 0; // Whether the round before snapped.
-
-	for (int round = 0; round < ROUNDS; round++) {
-		struct cuts cs = { NULL, 0, 0, 0 };
-		struct edges out = { NULL, 0, 0 };
-		size_t *at = NULL;
-		size_t back = 0;
-
-		find_cuts(es, &cs);
-		if (cs.rounded) {
-			snap(es, &cs, snapped);
-		}
-		snapped = cs.rounded;
-		if (!cs.n) {
-			plain = 1;
-			break;
-		}
-		at = cuts_by_edge(&cs, es->n);
-		for (size_t i = 0; i < es->n; i++) {
-			const struct edge *e = &es->e[i];
-			struct pg_pt from = e->a;
-			size_t k0 = at[i];
-			size_t k = at[i + 1];
-
-			sort_along(&cs.c[k0], k - k0, e);
-			for (size_t j = k0; j < k; j++) {
-				push(&out, from, cs.c[j].p, e->c);
-				from = cs.c[j].p;
-			}
-			push(&out, from, e->b, e->c);
-			out.e[out.n - 1].fresh = k > k0;
-		}
-		free(at);
-		free(cs.c);
-		if (nwas == CYCLE) {
-			free(was[CYCLE - 1].e);
-			nwas--;
-		}
-		memmove(&was[1], &was[0], nwas * sizeof *was);
-		was[0] = *es;
-		nwas++;
-		*es = out;
-		join_twins(es);
-		// The edges after round + 1 rounds as those after back
-		// fewer: from there they go round in turns of back, so
-		// ROUNDS rounds leave those left rounds into a turn.
-		for (back = 1; back <= nwas; back++) {
-			if (es->n == was[back - 1].n &&
-			    same_edges(es->e, was[back - 1].e, es->n)) {
-				break;
-			}
-		}
-		if (back <= nwas) {
-			size_t left = (size_t)(ROUNDS - (round + 1)) % back;
-
-			if (left) {
-				struct edges t = was[back - 1 - left];
-
-				was[back - 1 - left] = *es;
-				*es = t;
-			}
-			break;
-		}
-	}
-	for (size_t i = 0; i < nwas; i++) {
-		free(was[i].e);
-	}
-	return plain;
-}
-
-static int ends_before(const struct edge *e, const struct edge *f)
-{
-	int c = pt_cmp(e->a, f->a);
-
-	return c ? c < 0 : pt_less(e->b, f->b);
-}
-
-STABLE_SORT(sort_ends, struct edge, ends_before)
-
-// Joins the edges that run between the same two points, and drops those
-// no set runs along at all.
-static void join_same(struct edges *es)
-{
-	size_t m = 0;
-
-	// Of two empty sets there is no edge, and no array to sort.
-	if (!es->n) {
-		return;
-	}
-	sort_ends(es->e, es->n);
-	for (size_t i = 0; i < es->n; i++) {
-		if (m && pt_eq(es->e[m - 1].a, es->e[i].a) &&
-		    pt_eq(es->e[m - 1].b, es->e[i].b)) {
-			es->e[m - 1].c[0] += es->e[i].c[0];
-			es->e[m - 1].c[1] += es->e[i].c[1];
-		} else {
-			es->e[m++] = es->e[i];
-		}
-	}
-	es->n = 0;
 	for (size_t i = 0; i < m; i++) {
 		if (es->e[i].c[0] || es->e[i].c[1]) {
-			es->e[es->n++] = es->e[i];
+			es->e[n++] = es->e[i];
 		}
 	}
+	es->n = n;
+}
+
+// Cuts the edges of es where they cross or touch, so that no two cross
+// nor meet but at their ends: each where an end of another lies on it,
+// and where two cross, at the crossing rounded; then, if any crossing
+// was rounded, through each hot point (snap).  The pieces of snap
+// rounding, each edge cut through the hot squares it passes in the
+// order it passes them, cross nowhere (the theorem of snap rounding),
+// and meet only at their ends: an end of one inside another would be
+// a hot point in a square the other's edge passes, through which that
+// edge is cut.  So one round does it.
+static void cut_all(struct edges *es)
+{
+	struct cuts cs = { NULL, NULL, 0, 0, 0, 0, NULL, 0, 0 };
+	struct edges out = { NULL, 0, 0 };
+	size_t *at = NULL;
+
+	find_cuts(es, &cs);
+	if (cs.nhot) {
+		snap(es, &cs);
+	}
+	free(cs.near);
+	free(cs.hot);
+	if (!cs.n) {
+		free(cs.c);
+		return;
+	}
+	at = cuts_by_edge(&cs, es->n);
+	out.cap = es->n + cs.n + 1;
+	out.e = xmalloc(out.cap * sizeof *out.e);
+	for (size_t i = 0; i < es->n; i++) {
+		const struct edge *e = &es->e[i];
+		struct pg_pt from = e->a;
+
+		sort_along(&cs.c[at[i]], at[i + 1] - at[i], e);
+		for (size_t j = at[i]; j < at[i + 1]; j++) {
+			push(&out, from, cs.c[j].p, e->c);
+			from = cs.c[j].p;
+		}
+		push(&out, from, e->b, e->c);
+	}
+	free(at);
+	free(cs.c);
+	free(es->e);
+	*es = out;
 }
 
 // An edge as a ray from a point meets it, in units doubled: its ends,
@@ -1756,22 +1688,6 @@ struct arrow {
 	struct pg_pt from, to;
 };
 
-// An arrow and how many came before it.
-struct karrow {
-	struct arrow a;
-	size_t k;
-};
-
-// Whether arrow p comes before arrow q by where it starts, then by how
-// many came before it.
-static int back_before(const struct karrow *p, const struct karrow *q)
-{
-	return pt_less(p->a.from, q->a.from) ||
-	       (pt_eq(p->a.from, q->a.from) && p->k < q->k);
-}
-
-STABLE_SORT(sort_back, struct karrow, back_before)
-
 // A ray rays_left casts: from m (as ray_from gives it) of edge i, and
 // what it counts into l.
 struct ray {
@@ -1863,50 +1779,22 @@ static int way_before(struct pg_pt u, struct pg_pt v)
 	return hu != hv ? hu < hv : cross(u, v) > 0;
 }
 
-// The darts of the edges of es into d, those of each point together,
-// counterclockwise from +x (by a table of open addressing, then by
+// The darts of the edges of es into d, those of each of the ng points
+// together (by the numbers of the ends), counterclockwise from +x (by
 // insertion), the darts of point g from (*at)[g] to (*at)[g + 1];
-// returns how many points, or 0 where two darts of a point go one way
-// (edges along each other).
-static size_t darts_round(const struct edges *es, struct dart *d, size_t **at)
+// returns 0 where two darts of a point go one way (edges along each
+// other).
+static int darts_round(const struct edges *es, size_t ng, struct dart *d,
+		       size_t **at)
 {
 	size_t nd = 2 * es->n;
-	size_t size = 16;
-	size_t *slot = NULL;
-	size_t *group = xmalloc((nd + 1) * sizeof *group);
-	struct pg_pt *pt = xmalloc((nd + 1) * sizeof *pt);
 	size_t *fill = NULL;
-	size_t ng = 0;
 	int ok = 1;
 
-	while (size < 2 * nd) {
-		size *= 2;
-	}
-	slot = xmalloc(size * sizeof *slot);
-	for (size_t k = 0; k < size; k++) {
-		slot[k] = (size_t)-1;
-	}
-	for (size_t j = 0; j < nd; j++) {
-		const struct edge *e = &es->e[j / 2];
-		struct pg_pt p = j % 2 ? e->b : e->a;
-		uint64_t v = (((uint64_t)p.x * 0x9e3779b97f4a7c15U) ^
-			      (uint64_t)p.y) *
-			     0xff51afd7ed558ccdU;
-		size_t k = (size_t)(v ^ (v >> 32)) & (size - 1);
-
-		while (slot[k] != (size_t)-1 && !pt_eq(pt[slot[k]], p)) {
-			k = (k + 1) & (size - 1);
-		}
-		if (slot[k] == (size_t)-1) {
-			pt[ng] = p;
-			slot[k] = ng++;
-		}
-		group[j] = slot[k];
-	}
 	*at = xcalloc(ng + 2, sizeof **at);
 	fill = xcalloc(ng + 1, sizeof *fill);
 	for (size_t j = 0; j < nd; j++) {
-		(*at)[group[j] + 1]++;
+		(*at)[es->e[j / 2].id[j % 2] + 1]++;
 	}
 	for (size_t g = 0; g < ng; g++) {
 		(*at)[g + 1] += (*at)[g];
@@ -1915,8 +1803,9 @@ static size_t darts_round(const struct edges *es, struct dart *d, size_t **at)
 		const struct edge *e = &es->e[j / 2];
 		struct dart t = { j % 2 ? sub(e->a, e->b) : sub(e->b, e->a),
 				  j };
+		size_t g = e->id[j % 2];
 
-		d[(*at)[group[j]] + fill[group[j]]++] = t;
+		d[(*at)[g] + fill[g]++] = t;
 	}
 	for (size_t g = 0; ok && g < ng; g++) {
 		for (size_t q = (*at)[g] + 1; q < (*at)[g + 1]; q++) {
@@ -1933,29 +1822,26 @@ static size_t darts_round(const struct edges *es, struct dart *d, size_t **at)
 			ok = way_before(d[q - 1].dir, d[q].dir);
 		}
 	}
-	free(slot);
-	free(group);
-	free(pt);
 	free(fill);
-	return ok ? ng : 0;
+	return ok;
 }
 
-// How often each set winds round the side left of each edge of es,
-// into l, where no two edges cross or meet but at their ends: each
-// face of them, between two darts from a point turning counterclockwise
-// one to the next, the first's left and the next one's right, and the
-// two sides of an edge differing by the sets that run along it.  One
-// ray (rays_left) gives one side of an edge of each piece of the
-// drawing that hangs together, and the rest follow round its points,
-// first from none and then from what the ray gives.  Returns 0, and
-// nothing sure in l, where two ways would give a side apart, which no
-// such drawing does.
-static int face_winds(const struct edges *es, int (*l)[2])
+// How often each set winds round the side left of each edge of es (its
+// ends numbered, of ng points), into l, where no two edges cross or
+// meet but at their ends: each face of them, between two darts from a
+// point turning counterclockwise one to the next, the first's left and
+// the next one's right, and the two sides of an edge differing by the
+// sets that run along it.  One ray (rays_left) gives one side of an
+// edge of each piece of the drawing that hangs together, and the rest
+// follow round its points, first from none and then from what the ray
+// gives.  Returns 0, and nothing sure in l, where two ways would give a
+// side apart, which no such drawing does.
+static int face_winds(const struct edges *es, size_t ng, int (*l)[2])
 {
 	size_t nd = 2 * es->n;
 	struct dart *d = xmalloc((nd + 1) * sizeof *d);
 	size_t *at = NULL;
-	size_t ng = darts_round(es, d, &at);
+	int ok = darts_round(es, ng, d, &at);
 	// Of each dart in the order round the points, the one at the
 	// other end of its edge, the next round its point, and what the
 	// sets that run along its edge add crossing it from its left.
@@ -1971,7 +1857,6 @@ static int face_winds(const struct edges *es, int (*l)[2])
 	size_t *seed = xmalloc((es->n + 1) * sizeof *seed);
 	int(*sw)[2] = NULL;
 	size_t seeds = 0;
-	int ok = ng > 0 || !nd;
 
 	for (size_t g = 0; ok && g < ng; g++) {
 		for (size_t q = at[g]; q < at[g + 1]; q++) {
@@ -2047,22 +1932,26 @@ static int face_winds(const struct edges *es, int (*l)[2])
 	return ok;
 }
 
-// The edges of es that bound the result of op, the inside on the left;
-// of edges cut till none cross (plain), the windings by face_winds,
-// else by the rays.
-static struct arrow *bounds(const struct edges *es, int op, int plain,
+static int arrow_before(const struct arrow *p, const struct arrow *q)
+{
+	int c = pt_cmp(p->from, q->from);
+
+	return c ? c < 0 : pt_less(p->to, q->to);
+}
+
+STABLE_SORT(sort_arrows, struct arrow, arrow_before)
+
+// The edges of es, which cross nowhere (their ends numbered, of ng
+// points), that bound the result of op, the inside on the left, by
+// where they start, then where they go: the windings by face_winds, or,
+// should it find them crossing, by the rays.
+static struct arrow *bounds(const struct edges *es, size_t ng, int op,
 			    size_t *n)
 {
 	struct arrow *ar = xmalloc((es->n + 1) * sizeof *ar);
 	int(*w)[2] = xmalloc((es->n + 1) * sizeof *w);
-	struct karrow *fw = xmalloc((es->n + 1) * sizeof *fw);
-	struct karrow *bw = xmalloc((es->n + 1) * sizeof *bw);
-	size_t nf = 0;
-	size_t nb = 0;
-	size_t fi = 0;
-	size_t bi = 0;
 
-	if (!plain || !face_winds(es, w)) {
+	if (!face_winds(es, ng, w)) {
 		struct columns cx = make_columns(es, 0);
 		struct columns cy = make_columns(es, 1);
 
@@ -2078,33 +1967,20 @@ static struct arrow *bounds(const struct edges *es, int op, int plain,
 			}
 		}
 	}
+	*n = 0;
 	for (size_t i = 0; i < es->n; i++) {
 		const struct edge *e = &es->e[i];
 		const int l[2] = { w[i][0], w[i][1] };
 		const int r[2] = { l[0] - e->c[0], l[1] - e->c[1] };
 
 		if (inside(op, l) && !inside(op, r)) {
-			fw[nf] = (struct karrow){ { e->a, e->b }, nf + nb };
-			nf++;
+			ar[(*n)++] = (struct arrow){ e->a, e->b };
 		} else if (inside(op, r) && !inside(op, l)) {
-			bw[nb] = (struct karrow){ { e->b, e->a }, nf + nb };
-			nb++;
+			ar[(*n)++] = (struct arrow){ e->b, e->a };
 		}
 	}
-	// Those along their edges come by their ends, as the edges do; those
-	// back sorted alike, and the two merged, in the order a sort of all
-	// by where they start gives.
-	sort_back(bw, nb);
-	*n = 0;
-	while (fi < nf || bi < nb) {
-		ar[(*n)++] =
-			bi == nb || (fi < nf && back_before(&fw[fi], &bw[bi])) ?
-				fw[fi++].a :
-				bw[bi++].a;
-	}
+	sort_arrows(ar, *n);
 	free((void *)w);
-	free(fw);
-	free(bw);
 	return ar;
 }
 
@@ -2743,7 +2619,7 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	struct pg_set s = { NULL, 0, 0 };
 	struct arrow *ar = NULL;
 	size_t n = 0;
-	int plain = 0;
+	size_t ng = 0;
 	struct pg_pt o = least_xy(a, b);
 	uint64_t h = set_hash(
 		set_hash(0xcbf29ce484222325u ^ (uint64_t)op, a, o), b, o);
@@ -2754,9 +2630,10 @@ struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op)
 	}
 	take(&es, a, 0);
 	take(&es, b, 1);
-	plain = cut_all(&es);
+	cut_all(&es);
+	ng = number_points(&es);
 	join_same(&es);
-	ar = bounds(&es, op, plain, &n);
+	ar = bounds(&es, ng, op, &n);
 	link(&s, ar, n);
 	free(ar);
 	free(es.e);
