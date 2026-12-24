@@ -4,25 +4,25 @@
 
 // See pgon.h.  An operation takes the edges of both sets and cuts them
 // where they cross or touch, until no two cross: a crossing is rounded
-// to the nearest unit, and then each edge that passes within half a
-// unit of a rounded crossing or of a corner is cut through it (snap
-// rounding), so rounding leaves no crossing behind; the pieces are
-// tried again for an edge that now lies along another.  The edges two
-// sets share join.  Each edge then knows how often each set winds round
-// the side above it (or, of an upright edge, its right), by a ray from
-// its middle across the edges it passes; that tells which side of it is
-// inside the result, and so whether it bounds it and which way.  The
-// edges that bound it join into rings, at each corner turning onto the
-// next edge round the inside; a ring that comes back to a corner it
-// passed splits there.  A ring counterclockwise is an outline,
-// clockwise a hole, which belongs to the least outline round it.  All
-// of it is exact in the units but the rounded points, each within a
-// unit of where it was.  Its limits: the pairs of edges are tried by a
-// sweep in x in bands of y and the rays in columns, so many long edges
-// side by side, all in one band or column, are slow; the cutting stops
-// after ROUNDS rounds, leaving what still crosses (snapping may go
-// round, cutting the same edges again and again); the result has no
-// least width: a neck of it may be a unit wide.
+// to the nearest unit, and then each edge that passes through the unit
+// square of a rounded crossing or of a corner (the square half open, as
+// rounding takes points to it) is cut through it (snap rounding), so
+// rounding leaves no crossing behind; the pieces are tried again, which
+// finds none.  The edges two sets share join.  Each edge then knows how
+// often each set winds round the side above it (or, of an upright edge,
+// its right), by a ray from its middle across the edges it passes; that
+// tells which side of it is inside the result, and so whether it bounds
+// it and which way.  The edges that bound it join into rings, at each
+// corner turning onto the next edge round the inside; a ring that comes
+// back to a corner it passed splits there.  A ring counterclockwise is
+// an outline, clockwise a hole, which belongs to the least outline
+// round it.  All of it is exact in the units but the rounded points,
+// each within a unit of where it was.  Its limits: the pairs of edges
+// are tried by a sweep in x in bands of y and the rays in columns, so
+// many long edges side by side, all in one band or column, are slow;
+// should the cutting not come to an end, it stops after ROUNDS rounds,
+// leaving what still crosses; the result has no least width: a neck of
+// it may be a unit wide.
 
 #include "pgon.h"
 #include "util.h"
@@ -1096,24 +1096,83 @@ static size_t distinct_pts(struct pg_pt *h, size_t n)
 	return m;
 }
 
-// Whether edge e passes through the unit square round h, not at an end:
-// whether the corners of the square are not all on one side of it,
-// strictly.  Doubled, a corner is 2 h less or more 1 in x and in y, so
-// its turn from e (as orient) is that of 2 h, 4 t, less or more 2 dx
-// and 2 dy of e, t the turn of h: the corners straddle e, or one lies
-// on it, when 4 |t| is no more than 2 |dx| + 2 |dy|.
+// A bound on how far along an edge, num / den of it (den above
+// nought), and whether the bound itself is left out.
+struct along {
+	int64_t num, den;
+	int open;
+};
+
+// The sign of bound p less bound q.
+static inline int64_t along_cmp(struct along p, struct along q)
+{
+	int64_t l = p.num * q.den;
+	int64_t r = q.num * p.den;
+
+	return (l > r) - (l < r);
+}
+
+// Narrows [lo, hi] along an edge to where v + t d, t from 0 to 1, is
+// no less than -1 and less than 1: one axis of the square.  Returns 0
+// where no t has it.
+static inline int clip(struct along *lo, struct along *hi, int64_t v, int64_t d)
+{
+	// Where v + t d comes to -1 (kept) and to 1 (left out), in the
+	// order t meets them.
+	struct along in = { -1 - v, d, 0 };
+	struct along out = { 1 - v, d, 1 };
+
+	if (d == 0) {
+		return v >= -1 && v < 1;
+	}
+	if (d < 0) {
+		in = (struct along){ v - 1, -d, 1 };
+		out = (struct along){ v + 1, -d, 0 };
+	}
+	if (along_cmp(in, *lo) > 0 || (along_cmp(in, *lo) == 0 && in.open)) {
+		*lo = in;
+	}
+	if (along_cmp(out, *hi) < 0 || (along_cmp(out, *hi) == 0 && out.open)) {
+		*hi = out;
+	}
+	return 1;
+}
+
+// Whether edge e passes through the unit square of h, not at an end:
+// the points from h less a half up to (not at) h and a half, in x and
+// in y, the square that rounding takes them to.  A hot square so
+// half open, each point of the plane is in one; an edge through a
+// corner of four passes through one of them there, not all four,
+// which would put its cuts there in no order along it.  First the
+// line of e by the closed square: of 2 h, doubled, its corners lie 1
+// off in x and y, so its turn from e (as orient) is that of 2 h, 4 t,
+// less or more 2 dx and 2 dy, t the turn of h: the corners straddle
+// e, or one lies on it, when 4 |t| is no more than 2 |dx| + 2 |dy|.
+// Then e by the half-open square, exactly: the stretch of it, doubled
+// about 2 h, that lies in it in x and in y.
 static inline int near_pixel(const struct edge *e, struct pg_pt h)
 {
 	int64_t dx = e->b.x - e->a.x;
 	int64_t dy = e->b.y - e->a.y;
 	int64_t t = 0;
+	struct along lo = { 0, 1, 0 };
+	struct along hi = { 1, 1, 0 };
+	int64_t c = 0;
 
 	if (pt_eq(h, e->a) || pt_eq(h, e->b) || h.x < e->a.x || h.x > e->b.x ||
 	    h.y < y_lo(e) || h.y > y_hi(e)) {
 		return 0;
 	}
 	t = (dx * (h.y - e->a.y)) - (dy * (h.x - e->a.x));
-	return 2 * (t < 0 ? -t : t) <= dx + (dy < 0 ? -dy : dy);
+	if (2 * (t < 0 ? -t : t) > dx + (dy < 0 ? -dy : dy)) {
+		return 0;
+	}
+	if (!clip(&lo, &hi, 2 * (e->a.x - h.x), 2 * dx) ||
+	    !clip(&lo, &hi, 2 * (e->a.y - h.y), 2 * dy)) {
+		return 0;
+	}
+	c = along_cmp(lo, hi);
+	return c < 0 || (c == 0 && !lo.open && !hi.open);
 }
 
 // The cell of the snap grid of point p, its column times side and its
