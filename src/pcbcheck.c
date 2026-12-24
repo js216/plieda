@@ -32,8 +32,8 @@
 //   end touching no other copper;
 //   a track narrower than its net's width but no neck (neck), or
 //   narrower than rule trackmin or its net's min;
-//   a track's shape: a run askew, a pad left a way it may not or a turn
-//   short of its stub (shapes); a decoupling capacitor too far by
+//   a track's shape: a run askew, a pad left a way it may not
+//   (shapes); a decoupling capacitor too far by
 //   copper from its pin (decaps); a test point without probe room
 //   (probes); a rail as a long track or without a pour (rails); a small
 //   part of two pins heated unevenly (heat);
@@ -79,7 +79,8 @@
 //   via's drill wider than rule tentdrill (tented_vias).
 // Notes, not faults, tell a ring under rule ringnote or viaringnote, a
 // part's plated hole nearer a track of another net than rule holenote,
-// what a track's shape could do better, a
+// what a track's shape could do better (a turn in a pad's mask
+// opening, too), a
 // decoupling capacitor far from its pin or behind a series part, a
 // small part of two pins joined unevenly (even_joins), and a point of
 // the board far from a test point on a ground (ground_probes).
@@ -2131,10 +2132,40 @@ static int is_join(const struct check *ck, const struct pcb_track *t,
 	return 0;
 }
 
+// Notes track t turning at p, past by past mm the edge of pad item
+// at (named nm), if p lies in the pad's mask opening on the track's
+// layer, an outer one; returns whether it noted it.
+static int turn_in_opening(struct check *ck, const struct pcb_track *t,
+			   size_t at, const double p[2], double past,
+			   const char *nm)
+{
+	const struct pcb_item *x = &ck->cu.it[at];
+	struct pcb_end e = { x->part, x->pad };
+	int bottom = t->layer != 0;
+	double box[4];
+	struct pcb_item o;
+
+	if ((bottom && t->layer != (int)ck->b.nlayer - 1) ||
+	    !pcb_opening(&ck->b, e, bottom, box)) {
+		return 0;
+	}
+	o = pcb_opening_item(&ck->b, x);
+	if (pcb_disk_gap(&o, p[0], p[1], 0) > SLACK) {
+		return 0;
+	}
+	note(ck, t->line, p[0], p[1],
+	     "a track of %s turns %.3f mm past the edge of %s, inside its "
+	     "mask opening (%.3f)",
+	     ck->b.net[t->net].name, past, nm,
+	     ck->b.part[x->part].fp->pad[x->pad].mask);
+	return 1;
+}
+
 // Tells end e (0 its first point, 1 its last) of track i if it leaves
-// the pad of its net it ends in a way it may not, or turns nearer the
-// pad's edge than its width; the index of the run that crosses the
-// pad's edge into *cross (0 for none).  Returns whether it told it.
+// the pad of its net it ends in a way it may not (a fault), or notes
+// it turning past the pad's edge inside its mask opening; the index of
+// the run that crosses the pad's edge into *cross (0 for none).
+// Returns whether it told it.
 static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 {
 	const struct pcb_track *t = &ck->b.track_[i];
@@ -2162,20 +2193,16 @@ static int exit_square(struct check *ck, size_t i, int e, int dj, size_t *cross)
 			       ck->b.net[t->net].name, nm, degrees(d[0], d[1]),
 			       ways[s.diag][pcb_exit_axes(&s, t->w, p)]);
 	} else {
-		(void)snprintf(
-			msg, sizeof msg,
-			"a track of %s turns %.3f mm past the edge of %s, "
-			"under %.3f (the track's width)",
-			ck->b.net[t->net].name, d[0], nm, t->w);
+		return turn_in_opening(ck, t, at, p, d[0], nm);
 	}
 	shape_told(ck, t->line, dj, p, msg);
 	return 1;
 }
 
 // Tells the shape of each track (pcb(5), Shape): a run askew, a track
-// leaving a pad a way it may not or turning short of its stub (faults); a
-// turn at an acute angle, a short run, a jog, and a right angle a cut at
-// 45 degrees would fit (notes).
+// leaving a pad a way it may not (faults); a turn in a pad's mask
+// opening, a turn at an acute angle, a short run, a jog, and a right
+// angle a cut at 45 degrees would fit (notes).
 static void shapes(struct check *ck)
 {
 	const struct pcb *b = &ck->b;

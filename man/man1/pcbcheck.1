@@ -77,8 +77,7 @@ trackmin
 Widths).
 .TP
 .B Shape
-a run askew; a track leaving a pad a way it may not, or turning nearer the
-pad's edge than its width
+a run askew; a track leaving a pad a way it may not
 .RI ( pcb (5),
 Shape), but in the join of a decoupling capacitor to its pin, a note.
 .TP
@@ -194,7 +193,8 @@ statement.
 .SS Notes
 Notes are not faults: FILE:LINE: note: WORDS at X Y, of a track
 .RI ( pcb (5),
-Shape): a turn at an acute angle, an acid trap; a run under 0.05 mm
+Shape): a turn inside the mask opening of the pad a track leaves; a
+turn at an acute angle, an acid trap; a run under 0.05 mm
 long; a jog that a way round fits; a right angle that a cut at 45
 degrees fits; a break of shape in the join of a decoupling capacitor
 to its pin.
@@ -311,7 +311,7 @@ a track end on no other copper
 a track too narrow
 .TP
 .B shape
-a run askew, a pad left a way it may not or a turn short of its stub
+a run askew or a pad left a way it may not
 .TP
 .B decap
 a decoupling capacitor too far by copper from its pin

@@ -399,9 +399,6 @@ its ends; of any other, a round one too, either way.
 Where it may go either way it may go at 45 degrees to them too (45,
 135, 225 or 315).
 Of a pad of a part at 45, 135, 225 or 315, the same turned 45 degrees.
-The run that crosses the pad's edge goes straight on past the edge by
-the track's width before it turns, unless it ends there, or on a via
-it reaches.
 Two pads of one net, neither of a part at 45, 135, 225 or 315, may be
 joined by a bridge, square though it leaves
 a long pad across its length: one straight run along x or y from the
@@ -410,13 +407,18 @@ either pad along the run, the track no wider than either across it.
 The join of a decoupling capacitor to the pin it decouples, a track
 from the one pad to the other, may break these, as a note.
 .PP
-These are notes, not faults: a track turning at an acute angle (its
+These are notes, not faults: a track on an outer layer whose run that
+crosses a pad's edge turns inside the pad's mask opening, past the edge
+by no more than the pad's mask margin (mask M of its pad record, else
+rule maskmargin; a tented pad has none), unless it ends there, or on a
+via it reaches; a track turning at an acute angle (its
 runs meeting at under 90 degrees, but in a pad or on a via of its net),
 an acid trap; a run under 0.05 mm long, but in a pad or on a via of its
 net; a jog, a run between two others shorter than the track is wide,
 where a way round it fits (the runs either side met at one corner, or,
 parallel, joined by one straight run square as above, keeping the
-clearance, holegap, edge and the stubs, touching no pad of its net but
+clearance, holegap, edge and the stubs (no turn nearer the edge of a pad
+the track ends in than its width), touching no pad of its net but
 where it joins it, coming no nearer other copper of its net, but the
 track's, than its clearance without touching it but where more copper
 of the net fills the gap midway, and leaving no run under

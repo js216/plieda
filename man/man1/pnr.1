@@ -128,7 +128,10 @@ It leaves a pad along the pad's axis: of a pad twice as long as wide or
 more, along its length, or across a long side where the pad is three
 times as wide as the track or more and the track a width clear of its
 ends; of any other pad, along x or y.
-It runs straight past the pad's edge by its width before it bends.
+It runs straight past the pad's edge by its width before it bends,
+unless it ends there or on a via it reaches: stricter than
+.IR pcb (5),
+Shape, which notes only a turn inside the pad's mask opening.
 It runs no track to a pad of a part at 45, 135, 225 or 315 degrees.
 .IP \(bu 2
 Two pads of one net facing each other along x or y may be joined by one
