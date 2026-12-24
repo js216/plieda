@@ -2722,10 +2722,13 @@ static char *plane_fields(const char *path, const struct pcb_fit *f)
 // The board, of the outline's files fs (n of them), into the clip:
 // inside the outline by parity, as pcbview's stencil has it (a
 // triangle from the first point to each segment of each line record);
-// all if the outline has no segment.
+// all if the outline has no segment.  A closed line record is put as
+// its own subpath and an open one closed through that first point:
+// the same parity, without the thin triangles a raster widens.
 static void clip_board(const struct sheet_file *fs, size_t n)
 {
-	double p0[2] = { NAN, NAN };
+	struct pts ps = { NULL, 0, 0 };
+	struct pt p0 = { NAN, NAN };
 	int any = 0;
 
 	printf("newpath\n");
@@ -2733,41 +2736,38 @@ static void clip_board(const struct sheet_file *fs, size_t n)
 		struct lines ls = read_lines(fs[k].path, 0);
 
 		for (size_t i = 0; i < ls.n; i++) {
-			const char *s = ls.line[i] + strlen("line ");
-			char *end = NULL;
-			double a[2] = { NAN, NAN };
+			ps.n = 0;
+			if (starts(ls.line[i], "line ")) {
+				char *end = NULL;
 
-			if (!starts(ls.line[i], "line ")) {
-				free(ls.line[i]);
-				continue;
-			}
-			(void)strtod(s, &end); // Its width.
-			for (s = end;; s = end) {
-				double b[2];
-
-				b[0] = strtod(s, &end);
-				if (end == s) {
-					break;
-				}
-				b[1] = strtod(end, &end);
-				if (isnan(p0[0])) {
-					p0[0] = b[0];
-					p0[1] = b[1];
-				} else if (!isnan(a[0])) {
-					printf("%.4f %.4f moveto %.4f %.4f "
-					       "lineto %.4f %.4f lineto "
-					       "closepath\n",
-					       p0[0], p0[1], a[0], a[1], b[0],
-					       b[1]);
-					any = 1;
-				}
-				a[0] = b[0];
-				a[1] = b[1];
+				// Its width, then its points.
+				(void)strtod(ls.line[i] + strlen("line "),
+					     &end);
+				(void)read_points(end, &ps);
 			}
 			free(ls.line[i]);
+			if (ps.n && isnan(p0.x)) {
+				p0 = ps.p[0];
+			}
+			if (ps.n < 2) {
+				continue;
+			}
+			const struct pt *e = &ps.p[ps.n - 1];
+			int open = e->x != ps.p[0].x || e->y != ps.p[0].y;
+
+			if (open) {
+				printf("%.4f %.4f moveto\n", p0.x, p0.y);
+			}
+			for (size_t j = 0; j < ps.n; j++) {
+				printf("%.4f %.4f %s\n", ps.p[j].x, ps.p[j].y,
+				       j || open ? "lineto" : "moveto");
+			}
+			printf("closepath\n");
+			any = 1;
 		}
 		free((void *)ls.line);
 	}
+	free(ps.p);
 	printf("%snewpath\n", any ? "eoclip " : "");
 }
 
