@@ -12,8 +12,9 @@
 # today, each by a bug of test/known.  Prints each failure, a line
 # each, "seed SEED: PROPERTY: what" (or "case NAME: what"), then a
 # count; a known failure is counted, not printed, and a known one that
-# no longer fails is told, to be taken off.  Exit status 1 on a failure
-# not known.
+# no longer fails is told, to be taken off.  A seed.sh or case that
+# writes on stderr, or exits other than 0 with nothing printed or 1
+# with failures, fails harness.  Exit status 1 on a failure not known.
 
 set -u
 LC_ALL=C
@@ -47,7 +48,19 @@ trap 'exit 2' INT TERM
 		sh "$2" "$d"
 	else
 		sh test/seed.sh -p "$3" "$2" "$d"
-	fi >"$d.out"
+	fi >"$d.out" 2>"$d.err"
+	st=$?
+	# A pass exits 0 and prints nothing, a failure exits 1 and prints
+	# its lines; else, or with anything on stderr, the script itself is
+	# at fault.
+	[ -s "$d.out" ] && out=1 || out=0
+	[ -s "$d.err" ] && out=err
+	case $st:$out in
+	0:0 | 1:1) ;;
+	*) [ "$1" = case ] && n=$(basename "$2") || n=seed.sh
+		echo "$1 $2: harness: $n exits $st$(test -s "$d.err" &&
+			echo ", on stderr: $(head -1 "$d.err" | cut -c1-200)")" >>"$d.out" ;;
+	esac
 	exit 0' "$work"
 
 # The failures, known or not.
