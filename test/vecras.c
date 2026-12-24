@@ -26,6 +26,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -396,53 +397,45 @@ static void draw(const struct grid *g, const struct file *f)
 	}
 }
 
-// Grows the ink of a grid by k pixels each way (a square), into d.
+// o[i] |= p[i] for i in [0, n), 8 bytes at a time.
+static void or_into(unsigned char *o, const unsigned char *p, size_t n)
+{
+	size_t i = 0;
+	for (; i + 8 <= n; i += 8) {
+		uint64_t u, v;
+		memcpy(&u, o + i, 8);
+		memcpy(&v, p + i, 8);
+		u |= v;
+		memcpy(o + i, &u, 8);
+	}
+	for (; i < n; i++) {
+		o[i] |= p[i];
+	}
+}
+
+// Grows the ink of a grid by k pixels each way (a square), into d: each
+// row ored with itself shifted by up to k pixels, then with the rows up
+// to k above and below, going through memory in order.
 static unsigned char *dilate(const struct grid *g, int k)
 {
-	size_t w = (size_t)g->w, h = (size_t)g->h;
+	size_t w = (size_t)g->w, h = (size_t)g->h, u = (size_t)k;
 	unsigned char *t = calloc(w * h, 1), *d = calloc(w * h, 1);
 	if (!t || !d) {
 		die("out of memory", NULL);
 	}
 	for (size_t y = 0; y < h; y++) {
 		const unsigned char *p = g->p + y * w;
-		int last = -1000000;
-		for (size_t x = 0; x < w; x++) {
-			if (p[x]) {
-				last = (int)x;
-			}
-			if ((int)x - last <= k) {
-				t[y * w + x] = 1;
-			}
-		}
-		last = 1000000;
-		for (size_t x = w; x-- > 0;) {
-			if (p[x]) {
-				last = (int)x;
-			}
-			if (last - (int)x <= k) {
-				t[y * w + x] = 1;
-			}
+		unsigned char *o = t + y * w;
+		memcpy(o, p, w);
+		for (size_t s = 1; s <= u && s < w; s++) {
+			or_into(o, p + s, w - s);
+			or_into(o + s, p, w - s);
 		}
 	}
-	for (size_t x = 0; x < w; x++) {
-		int last = -1000000;
-		for (size_t y = 0; y < h; y++) {
-			if (t[y * w + x]) {
-				last = (int)y;
-			}
-			if ((int)y - last <= k) {
-				d[y * w + x] = 1;
-			}
-		}
-		last = 1000000;
-		for (size_t y = h; y-- > 0;) {
-			if (t[y * w + x]) {
-				last = (int)y;
-			}
-			if (last - (int)y <= k) {
-				d[y * w + x] = 1;
-			}
+	for (size_t y = 0; y < h; y++) {
+		size_t y0 = y < u ? 0 : y - u, y1 = y + u < h ? y + u : h - 1;
+		for (size_t r = y0; r <= y1; r++) {
+			or_into(d + y * w, t + r * w, w);
 		}
 	}
 	free(t);
