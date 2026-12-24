@@ -2,7 +2,7 @@
 // gen.c -- A random design from a seed: a schematic and its bare board
 // Copyright (c) 2026 Stanford Research Systems, Inc.
 
-// gen [-c] [-L lib] [-x N,...] seed dir
+// gen [-L lib] [-x N,...] seed dir
 //
 // Writes dir/t.sch, a schematic of parts of the library (symbols, pin
 // tables, footprints) joined at random by labels and flags, and
@@ -11,8 +11,7 @@
 // routed by pnr a group at a time.  The design is a function of the
 // seed alone, and a kind, footprint or value added to the lists below
 // changes only the parts that take it; -x leaves out the parts of the numbers given (from 0, in
-// the order made), all else the same, to shrink a failing design; -c
-// keeps rule conngap, which pnr does not keep in placing (test/known).
+// the order made), all else the same, to shrink a failing design.
 
 #include <errno.h>
 #include <math.h>
@@ -333,14 +332,8 @@ static int nparts;
 int main(int argc, char **argv)
 {
 	int skip[MAXX], nskip = 0;
-	int c, conngap = 0;
+	int c;
 	while (argc > 2 && argv[1][0] == '-') {
-		if (!strcmp(argv[1], "-c")) {
-			conngap = 1;
-			argc--;
-			argv++;
-			continue;
-		}
 		if (!strcmp(argv[1], "-L") && argc > 3) {
 			lib = argv[2];
 		} else if (!strcmp(argv[1], "-x") && argc > 3) {
@@ -359,7 +352,7 @@ int main(int argc, char **argv)
 		argv += 2;
 	}
 	if (argc != 3) {
-		die("usage: gen [-c] [-L lib] [-x N,...] seed dir");
+		die("usage: gen [-L lib] [-x N,...] seed dir");
 	}
 	seed = strtoull(argv[1], NULL, 10);
 	const char *dir = argv[2];
@@ -605,13 +598,8 @@ int main(int argc, char **argv)
 	if (layers != 2) {
 		fprintf(f, "layers %d\n", layers);
 	}
-	// No fiducials; and pnr places parts by their courtyards alone, not
-	// rule conngap from a through-hole connector (pnr(1)): with -c, rule
-	// conngap as by default.
+	// No fiducials.
 	fprintf(f, "rule fiducials 0\n");
-	if (!conngap) {
-		fprintf(f, "rule conngap 0\n");
-	}
 	if (hasgnd && count[0] >= 2) {
 		if (layers == 4 && plane) {
 			fprintf(f, "plane GND in1\n");

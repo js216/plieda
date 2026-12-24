@@ -3,14 +3,14 @@
 # seed.sh -- Check the properties of the random design of one seed
 # Copyright (c) 2026 Stanford Research Systems, Inc.
 #
-# seed.sh [-c] [-x N,...] [-p PNRCPU] seed dir
+# seed.sh [-x N,...] [-p PNRCPU] seed dir
 #
 # Makes the design of the seed (gen) in dir, an empty directory, runs
 # every program on it and checks the properties that must hold of what
 # they write.  Each property that fails is a line on stdout,
 #	seed SEED: PROPERTY: what went wrong
-# and the exit status is 1 if any did.  -c and -x are passed to gen
-# (-c keeps rule conngap, -x leaves parts out); -p is pnr's budget of
+# and the exit status is 1 if any did.  -x is passed to gen (it
+# leaves parts out); -p is pnr's budget of
 # processor time a run, in seconds (default 20).  B is the directory
 # of the programs (default build), T of the test programs (default
 # $B/test), L the library (default lib), all as seen from the
@@ -20,18 +20,16 @@ set -u
 LC_ALL=C
 export LC_ALL
 x=
-c=
 pnrcpu=20
 while [ $# -gt 2 ]; do
 	case $1 in
-	-c) c=-c; shift ;;
 	-x) x=$2; shift 2 ;;
 	-p) pnrcpu=$2; shift 2 ;;
 	*) break ;;
 	esac
 done
 if [ $# -ne 2 ]; then
-	echo "usage: seed.sh [-c] [-x N,...] [-p PNRCPU] seed dir" >&2
+	echo "usage: seed.sh [-x N,...] [-p PNRCPU] seed dir" >&2
 	exit 2
 fi
 seed=$1
@@ -87,7 +85,7 @@ run() {
 }
 
 cd "$d" || exit 2
-"$T/gen" $c -L "$L" ${x:+-x "$x"} "$seed" . || { fail gen "gen fails"; exit 1; }
+"$T/gen" -L "$L" ${x:+-x "$x"} "$seed" . || { fail gen "gen fails"; exit 1; }
 
 # The schematic.
 run status 0.5 100 0 t.nl schnet.err "$B/schnet" -L "$L" t.sch || exit 1

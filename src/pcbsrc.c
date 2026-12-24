@@ -287,6 +287,53 @@ const char *pcb_ref(const struct pcb_part *q)
 	return q->ref && *q->ref ? q->ref : q->name;
 }
 
+#define CONN_REF "J" // The designators of connectors begin so.
+
+int pcb_th_connector(const struct pcb_part *q)
+{
+	if (strncmp(pcb_ref(q), CONN_REF, strlen(CONN_REF)) != 0) {
+		return 0;
+	}
+	for (size_t k = 0; k < q->fp->npad; k++) {
+		if (q->fp->pad[k].hole) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int pcb_smt(const struct pcb_part *q)
+{
+	int soldered = 0;
+
+	for (size_t k = 0; k < q->fp->npad; k++) {
+		if (q->fp->pad[k].hole) {
+			return 0;
+		}
+		soldered |= !q->fp->pad[k].nopaste;
+	}
+	return soldered;
+}
+
+int pcb_conngap_pair(const struct pcb *b, size_t q, size_t o)
+{
+	const struct pcb_part *x = &b->part[q];
+	const struct pcb_part *y = &b->part[o];
+
+	if (x->bottom != y->bottom || !((pcb_th_connector(x) && pcb_smt(y)) ||
+					(pcb_th_connector(y) && pcb_smt(x)))) {
+		return 0;
+	}
+	for (size_t i = 0; i < b->noverlap; i++) {
+		const struct pcb_overlap *v = &b->overlap[i];
+
+		if ((v->a == q && v->c == o) || (v->a == o && v->c == q)) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 int pcb_assembled(const struct pcb_part *q)
 {
 	return q->fp && !q->dnp && !q->nobom && !q->fp->nobom &&

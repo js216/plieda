@@ -76,6 +76,10 @@ double pcb_clearance(const struct pcb *b, const struct pcb_item *x,
 		     const struct pcb_item *y);
 double pcb_gap(const struct pcb_item *a, const struct pcb_item *c,
 	       double at[2]);
+// The gap between the courtyards of parts q and o, 0 where they meet;
+// a point between into at.
+double pcb_courts_gap(const struct pcb_part *q, const struct pcb_part *o,
+		      double at[2]);
 // The gap from the wall of the plated hole of item h to the copper of
 // item c; HUGE_VAL if h has none.
 double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c);

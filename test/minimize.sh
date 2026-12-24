@@ -3,26 +3,24 @@
 # minimize.sh -- Shrink the design of a failing seed, the failure kept
 # Copyright (c) 2026 Stanford Research Systems, Inc.
 #
-# minimize.sh [-c] [-p PNRCPU] seed property
+# minimize.sh [-p PNRCPU] seed property
 #
 # Leaves out the parts of the seed's design one at a time (gen -x), each
 # for good where seed.sh still fails the property without it, and
 # prints the parts left out, and the command that shows the failure on
-# what is left; -c and -p as of seed.sh.  Run from the directory of
+# what is left; -p as of seed.sh.  Run from the directory of
 # PliEDA, its programs built.
 
 set -u
 pnrcpu=60
-c=
 while [ $# -gt 2 ]; do
 	case $1 in
-	-c) c=-c; shift ;;
 	-p) pnrcpu=$2; shift 2 ;;
 	*) break ;;
 	esac
 done
 if [ $# -ne 2 ]; then
-	echo "usage: minimize.sh [-c] [-p PNRCPU] seed property" >&2
+	echo "usage: minimize.sh [-p PNRCPU] seed property" >&2
 	exit 2
 fi
 seed=$1
@@ -36,7 +34,7 @@ trap 'exit 2' INT TERM
 fails() {
 	rm -rf "${work:?}/d"
 	mkdir "$work/d"
-	sh test/seed.sh $c -p "$pnrcpu" ${1:+-x "$1"} "$seed" "$work/d" \
+	sh test/seed.sh -p "$pnrcpu" ${1:+-x "$1"} "$seed" "$work/d" \
 		>"$work/out" 2>&1
 	grep -q "^seed $seed: $prop: " "$work/out"
 }
@@ -60,4 +58,4 @@ done
 fails "$out"
 grep "^seed $seed: $prop: " "$work/out"
 echo "parts left out: ${out:-none}"
-echo "mkdir DIR && sh test/seed.sh ${c:+-c }-p $pnrcpu${out:+ -x $out} $seed DIR"
+echo "mkdir DIR && sh test/seed.sh -p $pnrcpu${out:+ -x $out} $seed DIR"

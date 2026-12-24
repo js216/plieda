@@ -387,6 +387,16 @@ const char *pcb_layer_name(const struct pcb *b, int l);
 void pcb_untested(const struct pcb_part *q, char *buf, size_t n);
 
 const char *pcb_ref(const struct pcb_part *q);
+// Whether part q is a through-hole connector: of a designator that
+// begins with J, with a plated hole.
+int pcb_th_connector(const struct pcb_part *q);
+// Whether part q is mounted on its surface: soldered pads, no plated
+// hole.
+int pcb_smt(const struct pcb_part *q);
+// Whether parts q and o of one side must keep their courtyards rule
+// conngap apart: the one a through-hole connector, the other mounted
+// on its surface (pcb(5)), no overlap statement naming them.
+int pcb_conngap_pair(const struct pcb *b, size_t q, size_t o);
 // Whether the part q of the board is assembled by the supplier, placed
 // (pcbcpl(1)): on the board, fitted, on the bill of materials (neither
 // it nor its footprint bom no), of a footprint not cpl no, and of no

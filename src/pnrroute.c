@@ -4317,9 +4317,11 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	double rq[4];
 	size_t np = b->npart;
 	const size_t *near = NULL;
+	double cg = 0; // Rule conngap, where pt may keep it.
 
 	pcb_court(pt, cq);
 	reach_box(b, pt, rq);
+	cg = pcb_th_connector(pt) || pcb_smt(pt) ? fmax(b->conngap, 0) : 0;
 	for (size_t i = 0; !pt->overedge && i < pcb_ncourt(pt); i++) {
 		struct fp_court c = pcb_court_piece(pt, i);
 		const double s[4] = { c.v[0], c.v[1], c.v[0], c.v[1] };
@@ -4329,10 +4331,12 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		}
 	}
 	// Of reach, only the parts of the cells rq meets, grown by more
-	// than the 2e-6 below, can meet it.
+	// than the 2e-6 below and by rule conngap where it may hold, can
+	// meet it.
 	if (p->reach && p->rstart) {
-		const double g[4] = { rq[0] - 1e-3, rq[1] - 1e-3, rq[2] + 1e-3,
-				      rq[3] + 1e-3 };
+		const double e = 1e-3 + cg;
+		const double g[4] = { rq[0] - e, rq[1] - e, rq[2] + e,
+				      rq[3] + e };
 
 		np = reach_near(p, g);
 		near = p->rgot;
@@ -4341,23 +4345,29 @@ int pnr_part_fits(struct pnr *p, size_t q)
 		size_t o = near ? near[z] : z;
 		const struct pcb_part *r = &b->part[o];
 		double cr[4];
+		double at[2];
+		// Of a through-hole connector and a part mounted on its
+		// surface, their courtyards rule conngap apart (pcb(5)).
+		double e = 0;
 
 		if (o == q || !r->placed) {
 			continue;
 		}
+		e = cg > 0 && pcb_conngap_pair(b, q, o) ? cg : 0;
 		// Parts whose courtyards and keep-outs are apart clear.
-		if (p->reach && (p->reach[o][0] > rq[2] + 2e-6 ||
-				 p->reach[o][2] < rq[0] - 2e-6 ||
-				 p->reach[o][1] > rq[3] + 2e-6 ||
-				 p->reach[o][3] < rq[1] - 2e-6)) {
+		if (p->reach && (p->reach[o][0] > rq[2] + e + 2e-6 ||
+				 p->reach[o][2] < rq[0] - e - 2e-6 ||
+				 p->reach[o][1] > rq[3] + e + 2e-6 ||
+				 p->reach[o][3] < rq[1] - e - 2e-6)) {
 			continue;
 		}
 		pcb_court(r, cr);
-		if (r->bottom == pt->bottom &&
-		    // Courtyards whose boxes are apart do not meet.
-		    cr[0] <= cq[2] + 2e-6 && cr[2] >= cq[0] - 2e-6 &&
-		    cr[1] <= cq[3] + 2e-6 && cr[3] >= cq[1] - 2e-6 &&
-		    !overlap_ok(b, q, o) && pcb_courts_meet(pt, r, 1e-6)) {
+		// Courtyards whose boxes are apart do not meet.
+		if (r->bottom == pt->bottom && cr[0] <= cq[2] + e + 2e-6 &&
+		    cr[2] >= cq[0] - e - 2e-6 && cr[1] <= cq[3] + e + 2e-6 &&
+		    cr[3] >= cq[1] - e - 2e-6 &&
+		    ((!overlap_ok(b, q, o) && pcb_courts_meet(pt, r, 1e-6)) ||
+		     (e > 0 && pcb_courts_gap(pt, r, at) < e - 1e-6))) {
 			return 0;
 		}
 		for (int k = 0; k < 2; k++) {

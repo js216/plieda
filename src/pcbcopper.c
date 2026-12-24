@@ -1214,6 +1214,50 @@ int pcb_exit_axes(const struct pcb_spot *s, double w, const double p[2])
 	return alx ? 1 : 2;
 }
 
+// Piece c of a courtyard as an item, for gap.
+static struct pcb_item court_item(const struct fp_court *c)
+{
+	struct pcb_item y;
+
+	memset(&y, 0, sizeof y);
+	y.rect = !c->round;
+	y.ax = c->v[0];
+	y.ay = c->v[1];
+	y.bx = c->round ? c->v[0] : c->v[2];
+	y.by = c->round ? c->v[1] : c->v[3];
+	y.r = c->round ? c->v[2] : 0;
+	y.diag = c->diag && !c->round;
+	memcpy(y.box, c->v, sizeof y.box);
+	return y;
+}
+
+double pcb_courts_gap(const struct pcb_part *q, const struct pcb_part *o,
+		      double at[2])
+{
+	double g = HUGE_VAL;
+
+	at[0] = q->x;
+	at[1] = q->y;
+	for (size_t i = 0; i < pcb_ncourt(q); i++) {
+		struct fp_court a = pcb_court_piece(q, i);
+		struct pcb_item x = court_item(&a);
+
+		for (size_t k = 0; k < pcb_ncourt(o); k++) {
+			struct fp_court c = pcb_court_piece(o, k);
+			struct pcb_item y = court_item(&c);
+			double here[2];
+			double d = pcb_gap(&x, &y, here);
+
+			if (d < g) {
+				g = d;
+				at[0] = here[0];
+				at[1] = here[1];
+			}
+		}
+	}
+	return g;
+}
+
 int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t)
 {
 	const double *p = t->xy;
