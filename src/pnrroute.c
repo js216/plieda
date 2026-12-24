@@ -2313,9 +2313,80 @@ static int necks_ok(const struct lat *a, const struct way *w, size_t src,
 	return 1;
 }
 
+// Ends way w, whose last run lies on a lattice line beside the middle
+// of pad s (along x if along_x) by less than the shortest run at 45
+// degrees, in to the middle at width wd: on along the line, a jog off
+// it the other way, on along that line, and a jog onto the pad's line,
+// each jog at 45 degrees, each run along a line no shorter than the
+// shortest laid nor than the way's width, so that neither jog is one a
+// way round would take.  Whether the runs fit, the pad entered
+// straight past its edge by its width.
+static int twin_jog(struct lat *a, struct way *w, const struct pcb_spot *s,
+		    int along_x, double wd)
+{
+	size_t n = w->n;
+	int l = w->layer[n - 1];
+	double ww = w->wd[n - 1];
+	double half = (along_x ? s->w : s->h) / 2;
+	// The point the way ends at, along the line and across it.
+	double qa = along_x ? w->xy[(2 * n) - 2] : w->xy[(2 * n) - 1];
+	double qc = along_x ? w->xy[(2 * n) - 1] : w->xy[(2 * n) - 2];
+	double ta = along_x ? s->x : s->y;
+	double tc = along_x ? s->y : s->x;
+	double u = ta > qa ? 1 : -1; // Toward the pad.
+	double e = tc - qc;
+	double sg = e > 0 ? 1 : -1;
+	static const double off[] = { -1, 2 }; // The first jog, pitches.
+	// The runs along the line: no jog between them (pcbcheck(1)).
+	double run = fmax(SHORT, ww);
+	// The point before, the run from which must go on toward the pad.
+	double ba = along_x ? w->xy[(2 * n) - 4] : w->xy[(2 * n) - 3];
+	double at[2];
+
+	if (fabs(e) <= (UM / 2) + 1e-9 || fabs(e) > SHORT / M_SQRT2 ||
+	    u * (qa - ba) <= 0) {
+		return 0;
+	}
+	for (size_t k = 0; k < sizeof off / sizeof off[0]; k++) {
+		double m1 = sg * off[k] * PITCH * UM;
+		double m2 = e - m1;
+		double pa[4];
+		double pc[4];
+		double last = 0;
+
+		pa[0] = qa + (u * run);
+		pc[0] = qc;
+		pa[1] = pa[0] + (u * fabs(m1));
+		pc[1] = qc + m1;
+		pa[2] = pa[1] + (u * run);
+		pc[2] = pc[1];
+		pa[3] = pa[2] + (u * fabs(m2));
+		pc[3] = tc;
+		last = fabs(ta - pa[3]);
+		if (fabs(m2) < (SHORT / M_SQRT2) - 1e-9 ||
+		    u * (ta - pa[3]) < 0 || last - half < wd - 1e-9 ||
+		    (wd < a->w - 1e-9 && last - half > a->p->b.neck)) {
+			continue;
+		}
+		w->n = n;
+		for (size_t i = 0; i < 4; i++) {
+			way_add(w, along_x ? pa[i] : pc[i],
+				along_x ? pc[i] : pa[i], l, ww);
+		}
+		way_add(w, s->x, s->y, l, wd);
+		if (way_fits(a, w, n - 1, at, &l)) {
+			return 1;
+		}
+		l = w->layer[n - 1];
+	}
+	w->n = n;
+	return 0;
+}
+
 // Ends way w, which ends at a lattice point on ray r, in to the pad's
 // middle at width wd: the way's line moved onto the pad's axis
-// (align_end).  Whether it may so end and the runs moved fit.
+// (align_end), else, where that leaves a run too short, two jogs
+// (twin_jog).  Whether it may so end and the runs moved fit.
 static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 {
 	const struct ray *y = &a->ray[r];
@@ -2326,12 +2397,21 @@ static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 	long from = 0;
 	double at[2];
 	int l = w->layer[w->n - 1];
+	size_t n = w->n;
+	double *xy = pcb_alloc(2 * n * sizeof *xy);
 
+	memcpy(xy, w->xy, 2 * n * sizeof *xy);
 	way_add(w, s.x, s.y, l, wd);
 	from = align_end(w, 1, s.x, s.y, along_x);
-	if (from < 0) {
-		return 0;
+	if (from < 0 || !way_shape_ok(w)) {
+		// Off the pad's line by less than the shortest run at 45
+		// degrees, with no corner to slide so far: two jogs.
+		w->n = n;
+		memcpy(w->xy, xy, 2 * n * sizeof *xy);
+		free(xy);
+		return twin_jog(a, w, &s, along_x, wd);
 	}
+	free(xy);
 	way_snap(w);
 	run = along_x ? fabs(w->xy[(2 * w->n) - 4] - s.x) :
 			fabs(w->xy[(2 * w->n) - 3] - s.y);
@@ -3130,7 +3210,8 @@ static void octi(double u[2])
 // either side met at one corner, forward on both and keeping the stubs,
 // else, those runs parallel, one straight run along x or y or at 45
 // degrees from the start of the one before to the end of the one after,
-// neither an end of the way, which keeps the line it ends on.  If so, the way with that way round into c.
+// neither an end of the way, which keeps the line it ends on.  If so, the way
+// with that way round into c.
 static int jog_round(struct lat *a, const struct way *w, size_t j,
 		     struct way *c)
 {
@@ -3525,8 +3606,8 @@ static double along_on(const struct pcb_item *o, const double a[2],
 // way that leaves the pad and comes back over it starts there, at the
 // point of the last such run nearest the pad's middle, where that lies
 // in the pad, the run on from it straight along an axis the pad may be
-// left by there (pcb_exit_axes; not a diag pad) and as long as a stub, and what is left keeps the shape of a
-// way.
+// left by there (pcb_exit_axes; not a diag pad) and as long as a stub, and what
+// is left keeps the shape of a way.
 static void trim_pad(const struct lat *a, struct way *w)
 {
 	const struct pnr *p = a->p;
