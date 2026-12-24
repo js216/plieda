@@ -169,6 +169,11 @@ for g in $(grep -v '^board$' groups); do
 		# pnr's own copper keeps the rules (pnr(1)).
 		grep '; laid by pnr ' told.raw >laid
 		[ -s laid ] && fail pnrrule "pnr -g $g lays copper at fault: $(head -1 laid | cut -c1-250)"
+		# Its stubs, stricter than pcbcheck (pnr(1)), as of the whole
+		# board below.
+		run stub 5 200 0,1 stub.out stub.err "$T/stub" -L "$L" \
+			t.fail.pcb &&
+			[ "$st" = 1 ] && fail stub "pnr -g $g: $(wc -l <stub.out) turns short of a stub: $(head -1 stub.out | cut -c1-200)"
 		echo "pnr -g $g failed" >pnr.failed
 		exit $bad
 	fi
@@ -237,6 +242,12 @@ grep -e 'note: a track of [^ ]* jogs' -e 'note: a track of [^ ]* turns at' \
 # clearance without touching it (pnr(1)), measured exactly (near).
 run near 5 200 0,1 near.out near.err "$T/near" -L "$L" t.pcb &&
 	[ "$st" = 1 ] && fail near "$(wc -l <near.out) near misses of a net's copper: $(head -1 near.out | cut -c1-200)"
+
+# A track runs straight past a pad's edge by its width before it turns
+# (pnr(1)), stricter than pcbcheck's note of a turn in a pad's mask
+# opening (pcb(5), Shape), measured exactly (stub).
+run stub 5 200 0,1 stub.out stub.err "$T/stub" -L "$L" t.pcb &&
+	[ "$st" = 1 ] && fail stub "$(wc -l <stub.out) turns short of a stub: $(head -1 stub.out | cut -c1-200)"
 
 # Faults put into the finished board, one at a time: pcbcheck finds
 # each.  The pads come from pcbvec's drawing of the top, a line each:

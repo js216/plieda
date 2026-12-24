@@ -39,7 +39,7 @@ if [ $# -ne 1 ]; then
 	exit 2
 fi
 out=$1
-for p in gen near trun vecras; do
+for p in gen near stub trun vecras; do
 	[ -x build/test/$p ] || { echo "fuzz.sh: no build/test/$p: run make test" >&2; exit 2; }
 done
 mkdir -p "$out" || exit 2
