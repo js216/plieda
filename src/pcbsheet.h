@@ -131,9 +131,13 @@ char **pcb_sheet_fill(const struct pcb_sheet *s, const struct pcb_fit *f,
 // sharing theirs, the room it is drawn in narrowed by them and a gap,
 // so that the gaps from the room's edge to them, from them to the
 // window and from it to the room's other edge are even, unless that
-// gap would be under PCB_BLOCK_GAP.
-void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
-			   FILE *drawing, int turn, struct pcb_fit *f);
+// gap would be under PCB_BLOCK_GAP.  If the blocks so find no spot,
+// the scale is stepped down (the next whole enlargement, from 1:1 the
+// next tenth of reduction) until they do, a turn (if turn 0) chosen
+// if it gives the larger such scale, down to 1:10; returns 1 if the
+// blocks find a spot (or there are none), else 0, f as first fitted.
+int pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
+			  FILE *drawing, int turn, struct pcb_fit *f);
 
 // Turns the text t of a text record (v: size, angle, align, x, y) of
 // a board fitted as f a half about the middle of its box if it would

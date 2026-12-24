@@ -111,9 +111,13 @@ page of both sides the same scale and turn, but its own place), seen
 from the top, nothing mirrored but a realistic page of the bottom: the
 largest
 whole enlargement (1:1, 2:1, ...) that fits the room of the page, else
-the reduction that fits, rounded up to a tenth (1:1.7).
+the reduction that fits, rounded up to a tenth (1:1.7); if a drawing's
+blocks for paper (below) find no spot at that scale, the next smaller
+one where they do: the next smaller whole enlargement, from 1:1 the
+next tenth of reduction (1:1.1, 1:1.2, ...), down to 1:10.
 The board is turned a quarter counterclockwise, its x up the page, on
-every page alike, when that gives a larger scale;
+every page alike, when that gives a larger scale, a drawing's blocks
+counted so;
 .B \-t
 turns it always and
 .B \-u
@@ -141,7 +145,7 @@ nearest after them).
 Free is inside the paper's margin (the room's narrowest), 8 points or
 more from the board's window, the caption and each record of the
 template but a frame (one round all the room), and between columns.
-If no spot holds them, vecps fails.
+If no spot holds them at any scale down to 1:10, vecps fails.
 What a drawing draws at the sheet's size about a point of the board
 (its dimensions' values and arrowheads, its holes' symbols) is scaled
 about that point so that its capitals are 6 points high, and the

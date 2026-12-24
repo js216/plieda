@@ -19,6 +19,8 @@
 #define LETTER_H 612.0
 #define PAGE_EDGE 36.0 // and the margins of both its sides.
 #define REDUCE_STEP 10.0 // A reduction is rounded up to a tenth.
+#define LEAST_GROW 0.1 // The least scale a drawing's blocks are fitted at,
+#define GROW_EPS 1e-9 // and how far under it a scale may be by rounding.
 #define BAR_MM 10.0 // The scale bar, in mm, and its width, in points.
 #define BAR_LW 0.5
 #define NONE_YET 1e300 // Beyond any box.
@@ -338,6 +340,13 @@ static double fit(double w, double h, const double room[4])
 			  floor(1 / need);
 }
 
+// The ratio of f's scale, into f->ratio.
+static void write_ratio(struct pcb_fit *f)
+{
+	(void)snprintf(f->ratio, sizeof f->ratio, f->grow < 1 ? "1:%g" : "%g:1",
+		       f->grow < 1 ? 1 / f->grow : f->grow);
+}
+
 void pcb_sheet_fit(const struct pcb_sheet *s, const double win[4], int turn,
 		   struct pcb_fit *f)
 {
@@ -355,8 +364,7 @@ void pcb_sheet_fit(const struct pcb_sheet *s, const double win[4], int turn,
 	if (!f->turned) {
 		f->grow = grow;
 	}
-	(void)snprintf(f->ratio, sizeof f->ratio, f->grow < 1 ? "1:%g" : "%g:1",
-		       f->grow < 1 ? 1 / f->grow : f->grow);
+	write_ratio(f);
 }
 
 // The value of the field name: the last of the page's own that gives
@@ -1073,8 +1081,9 @@ void pcb_upright(double v[5], int align, const char *t, const struct pcb_fit *f)
 // paper lie beside it on s (its fields none filled): by the blocks and
 // a gap, so that the gaps from the room's edge to the blocks, from them
 // to the window and from it to the room's other edge are even, if not
-// under PCB_BLOCK_GAP.
-static void spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
+// under PCB_BLOCK_GAP.  Whether the blocks find a spot (1 if there
+// are none, or the template's records cannot be filled).
+static int spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
 {
 	const struct pcb_fields none = { .page = "", .pages = "", .file = "" };
 	char why[PCB_WHY_LEN] = "";
@@ -1084,6 +1093,7 @@ static void spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
 	double(*at)[2] = NULL;
 	char **rec = NULL;
 	size_t n = 0;
+	int placed = 1;
 
 	rewind(drawing);
 	pcb_blocks_read(drawing, &b);
@@ -1091,7 +1101,8 @@ static void spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
 	pcb_extent_at(drawing, board, 1, f->grow);
 	rec = pcb_sheet_fill(s, f, &none, &n, why);
 	at = xmalloc((b.n ? b.n : 1) * sizeof *at);
-	if (b.n && rec && pcb_sheet_place(s, f, rec, n, board, &b, at)) {
+	placed = !b.n || !rec || pcb_sheet_place(s, f, rec, n, board, &b, at);
+	if (b.n && rec && placed) {
 		double k = b.h > 0 ? PCB_BLOCK_PT / b.h : 1;
 		double e[4];
 		double nw = 0;
@@ -1120,25 +1131,40 @@ static void spread(const struct pcb_sheet *s, struct pcb_fit *f, FILE *drawing)
 	free((void *)rec);
 	free((void *)at);
 	pcb_blocks_free(&b);
+	return placed;
 }
 
-void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
-			   FILE *drawing, int turn, struct pcb_fit *f)
+// pcb_sheet_fit, at scale cap at most (0: any).
+static void fit_under(const struct pcb_sheet *s, const double win[4], int turn,
+		      double cap, struct pcb_fit *f)
+{
+	pcb_sheet_fit(s, win, turn, f);
+	if (cap > 0 && f->grow > cap) {
+		f->grow = cap;
+		write_ratio(f);
+	}
+}
+
+// pcb_sheet_fit_drawing at one scale, cap at most (0: any); whether the
+// drawing's blocks find a spot.
+static int fit_once(const struct pcb_sheet *s, const double win[4],
+		    FILE *drawing, int turn, double cap, struct pcb_fit *f)
 {
 	double w[4];
 
 	memcpy(w, win, sizeof w);
 	if (drawing) {
+		rewind(drawing);
 		pcb_extent_at(drawing, w, 1, 0);
 	}
-	pcb_sheet_fit(s, w, turn, f);
+	fit_under(s, w, turn, cap, f);
 	for (int i = 0; drawing && i < FIT_TRIES; i++) {
 		struct pcb_fit g;
 
 		memcpy(w, win, sizeof w);
 		rewind(drawing);
 		pcb_extent_at(drawing, w, 1, f->grow);
-		pcb_sheet_fit(s, w, turn, &g);
+		fit_under(s, w, turn, cap, &g);
 		if (g.grow == f->grow && g.turned == f->turned) {
 			*f = g;
 			break;
@@ -1146,7 +1172,49 @@ void pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
 		*f = g;
 	}
 	memcpy(f->board, win, sizeof f->board);
-	if (drawing) {
-		spread(s, f, drawing);
+	return drawing ? spread(s, f, drawing) : 1;
+}
+
+// The next scale under grow: the next whole enlargement under it, from
+// 1:1 the next tenth of reduction.
+static double smaller(double grow)
+{
+	return grow > 1 ? grow - 1 :
+			  REDUCE_STEP / (round(REDUCE_STEP / grow) + 1);
+}
+
+int pcb_sheet_fit_drawing(const struct pcb_sheet *s, const double win[4],
+			  FILE *drawing, int turn, struct pcb_fit *f)
+{
+	struct pcb_fit best;
+	int found = 0;
+
+	if (fit_once(s, win, drawing, turn, 0, f)) {
+		return 1;
 	}
+	best = *f;
+	// The blocks find no spot: each turn allowed stepped down until
+	// they do, unturned first, so that a turn wins only a larger scale.
+	for (int t = -1; t <= 1; t += 2) {
+		struct pcb_fit g;
+		int placed = 0;
+
+		if (turn && t != turn) {
+			continue;
+		}
+		placed = fit_once(s, win, drawing, t, 0, &g);
+		while (!placed &&
+		       smaller(g.grow) >= LEAST_GROW * (1 - GROW_EPS)) {
+			placed = fit_once(s, win, drawing, t, smaller(g.grow),
+					  &g);
+		}
+		if (placed && (!found || g.grow > best.grow)) {
+			best = g;
+			found = 1;
+		}
+	}
+	if (found) {
+		*f = best;
+	}
+	return found;
 }
