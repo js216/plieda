@@ -114,9 +114,8 @@ struct vg_spans {
 
 struct vg_file {
 	// The triangles, and the segments: their ends, and their half widths
-	// and corners, each corner's; or each segment's once, for its corners
-	// to read (pbuf, as the texture ptex).
-	unsigned buf, sbuf, hbuf, pbuf, ptex;
+	// and corners.
+	unsigned buf, sbuf, hbuf;
 	struct vg_run *run;
 	struct vg_elem *elem;
 	struct vg_chunk *chunk;
@@ -509,18 +508,10 @@ struct vg {
 	// then (ms).
 	int info_lit;
 	long long info_until;
-	// The shaders of the segments: of their corners each with its own
-	// data, and (if GL has one) of corners reading their segment's.  The
-	// places of corners in their segments, of nplace corners (for the
-	// latter), and the most segments it reads from one file.
-	struct vg_shader {
-		unsigned prog;
-		int u_spin, u_view, u_zoom, u_solid, u_brighter, u_fit;
-		int a_seg, a_hc, a_txt;
-	} sh[2];
-	unsigned place;
-	size_t nplace, most_read;
-	int spin; // The quarter turns a text fitted is drawn turned.
+	// The shader of the segments.
+	unsigned prog;
+	int u_spin, spin; // The quarter turns a text fitted is drawn turned.
+	int u_view, u_zoom, u_solid, u_brighter, u_fit, a_seg, a_hc, a_txt;
 };
 
 // The place the view is at.
