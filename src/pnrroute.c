@@ -3725,6 +3725,33 @@ static void trim_own(const struct lat *a, struct way *w)
 	}
 }
 
+// Whether way w comes back over its source pad once off it, which
+// trim_pad could not start it at: the way out to where it turns back
+// a stub that its way off the pad is not; the point where it first
+// left the pad into at, its layer into *l.
+static int back_over(const struct lat *a, const struct way *w, double at[2],
+		     int *l)
+{
+	const struct pcb_item *x = &a->p->it[a->src];
+	size_t off = 0;
+
+	for (size_t k = 1; k < w->n; k++) {
+		int in = (x->layer < 0 || x->layer == w->layer[k]) &&
+			 pcb_disk_gap(x, w->xy[2 * k], w->xy[(2 * k) + 1], 0) <=
+				 0;
+
+		if (!in && !off) {
+			off = k;
+		} else if (in && off) {
+			at[0] = w->xy[2 * off];
+			at[1] = w->xy[(2 * off) + 1];
+			*l = w->layer[off];
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Lays way w of net n: its tracks and vias into the board and
 // its items into piece.
 static void lay(struct pnr *p, const struct way *w, int n, size_t piece)
@@ -4067,9 +4094,12 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				trim_own(&a, &w);
 				cut_jogs(&a, &w);
 				cut_corners(&a, &w);
-				lay(p, &w, c->net, piece);
-				ok = 1;
-			} else {
+				ok = !back_over(&a, &w, at, &l);
+				if (ok) {
+					lay(p, &w, c->net, piece);
+				}
+			}
+			if (!ok) {
 				// Blocked where it failed, and again.
 				for (size_t m = 0; m < a.L; m++) {
 					if (l < 0 || (int)m == l) {
