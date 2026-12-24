@@ -34,7 +34,7 @@
 #define FULL_TURN (2 * PI)
 #define HALF_TURN PI
 #define QUARTER_TURN (PI / 2)
-#define BAND_EDGES 32 // The edges of a run of stadiums joined first.
+#define FINE 5.0 // How far a chord of an offset stands off its arc, in units.
 enum {
 	MIN_DISK = 8, // The least chords of a circle.
 	ROUNDS = 16, // How often the edges are cut, at most.
@@ -394,83 +394,153 @@ void pg_add(struct pg_set *s, const struct pg_set *o)
 	}
 }
 
-// The rings of the n sets band as one set, not clean.  Frees band.
-static struct pg_set gathered(struct pg_set *band, size_t n)
+// The chords of an arc of radius r (mm) through angle a, of an offset:
+// how many, so each stands off it by FINE at most.
+static size_t fine_chords(double r, double a)
 {
-	struct pg_set none = { NULL, 0, 0 };
+	double most = 2 * acos(r / (r + (FINE * PG_UNIT)));
+	double k = ceil((a / most) - 1e-9);
 
-	for (size_t i = 0; i < n; i++) {
-		none.r = xrealloc(none.r,
-				  (none.n + band[i].n + 1) * sizeof *none.r);
-		memcpy(&none.r[none.n], band[i].r, band[i].n * sizeof *none.r);
-		none.n += band[i].n;
-		free(band[i].r);
-	}
-	free(band);
-	return none;
+	return k < 1 ? 1 : (size_t)k;
 }
 
-// The stadiums of radius r along the edges of the rings of o (those
-// of ring i edge k for which sel[i] has bit k, or all for sel NULL),
-// not clean: those of each run of BAND_EDGES edges of a ring joined,
-// the runs as they are.  What takes them off or holds them takes what
-// any of them covers; joining the runs too would only round their
-// crossings once more.
-static struct pg_set edge_band(const struct pg_set *o, double r,
-			       char *const *sel)
+// The point c + d u, in units, of c in units and d u in mm.
+static struct pg_pt off_pt(struct pg_pt c, double ux, double uy, double d)
 {
-	struct pg_set none = { NULL, 0, 0 };
-	struct pg_set *band = NULL;
-	size_t n = 0;
+	struct pg_pt p = { c.x + unit(d * ux), c.y + unit(d * uy) };
 
-	for (size_t i = 0; i < o->n; i++) {
-		const struct pg_ring *g = &o->r[i];
+	return p;
+}
 
-		for (size_t j = 0; j < g->n; j += BAND_EDGES) {
-			struct pg_set run = { NULL, 0, 0 };
+// Takes into s the raw offset of the n points p, a ring with its inside
+// on the left (taken backwards for back), by r mm to its right, not
+// clean: each edge moved out by r, joined at a corner that turns left
+// by an arc round it, chords outside it, and at one that turns right
+// where the two meet, or, of edges too short for that, through the
+// corner itself.  The points of positive winding of all the rings so
+// made of a set's rings are those within r of it (or, of its rings
+// backwards and a ring round it all, of what lies outside it).
+static void offset_ring(struct pg_set *s, const struct pg_pt *p, size_t n,
+			double r, int back)
+{
+	double(*t)[3] = xmalloc((n + 1) * sizeof *t);
+	struct pg_pt *q = NULL;
+	size_t m = 0;
+	size_t cap = 2 * n;
 
-			for (size_t k = j; k < g->n && k < j + BAND_EDGES;
-			     k++) {
-				struct pg_pt u = g->p[k];
-				struct pg_pt v = g->p[(k + 1) % g->n];
-				const double xy[4] = { (double)u.x * PG_UNIT,
-						       (double)u.y * PG_UNIT,
-						       (double)v.x * PG_UNIT,
-						       (double)v.y * PG_UNIT };
+	// Each edge's direction and length, in mm.
+	for (size_t i = 0; i < n; i++) {
+		struct pg_pt u = p[back ? n - 1 - i : i];
+		struct pg_pt v = p[back ? (2 * n - 2 - i) % n : (i + 1) % n];
+		double dx = (double)(v.x - u.x) * PG_UNIT;
+		double dy = (double)(v.y - u.y) * PG_UNIT;
+		double len = hypot(dx, dy);
 
-				if (!sel || sel[i][k]) {
-					pg_stadium(&run, xy, r);
-				}
+		t[i][0] = dx / len;
+		t[i][1] = dy / len;
+		t[i][2] = len;
+	}
+	q = xmalloc((cap + 1) * sizeof *q);
+	for (size_t i = 0; i < n; i++) {
+		struct pg_pt v = p[back ? n - 1 - i : i];
+		const double *a = t[(i + n - 1) % n];
+		const double *b = t[i];
+		double c = (a[0] * b[1]) - (a[1] * b[0]);
+		double d = (a[0] * b[0]) + (a[1] * b[1]);
+		double turn = c != 0 ? atan2(c, d) : d > 0 ? 0 : HALF_TURN;
+		size_t k = turn > 0 ? fine_chords(r, turn) : 3;
+
+		if (m + k > cap) {
+			cap = 2 * (m + k);
+			q = xrealloc(q, (cap + 1) * sizeof *q);
+		}
+		if (c == 0 && d > 0) {
+			q[m++] = off_pt(v, b[1], -b[0], r);
+		} else if (turn > 0) {
+			// Outward the corner is an arc from the normal of a
+			// to that of b: the corners of its chords' tangents.
+			double step = turn / (double)k;
+			double out = r / cos(step / 2);
+			double a0 = atan2(-a[0], a[1]);
+
+			for (size_t j = 0; j < k; j++) {
+				double w = a0 + (((double)j + 0.5) * step);
+
+				q[m++] = off_pt(v, cos(w), sin(w), out);
 			}
-			band = xrealloc(band, (n + 1) * sizeof *band);
-			band[n++] = pg_op(&run, &none, PG_UNION);
-			pg_free(&run);
+		} else {
+			double h = tan(-turn / 2) * r;
+
+			if (h <= a[2] / 2 && h <= b[2] / 2) {
+				double nx = a[1] + b[1];
+				double ny = -a[0] - b[0];
+
+				q[m++] = off_pt(v, nx, ny, r / (1 + d));
+			} else {
+				q[m++] = off_pt(v, a[1], -a[0], r);
+				q[m++] = v;
+				q[m++] = off_pt(v, b[1], -b[0], r);
+			}
 		}
 	}
-	none = gathered(band, n);
-	return none;
+	free(t);
+	add_ring(s, q, m);
 }
 
-// What the disks of radius r inside the clean set s cover, not clean:
-// its core, the centers of the disks that fit, s less r round its
-// rings, grown back by r.
-static struct pg_set disks_in(const struct pg_set *s, double r)
+// The raw offsets of the rings of o by r, as offset_ring, into s.
+static void offset_rings(struct pg_set *s, const struct pg_set *o, double r,
+			 int back)
 {
-	struct pg_set edges = edge_band(s, r, NULL);
-	struct pg_set core = pg_op(s, &edges, PG_DIFF);
-	struct pg_set grown = edge_band(&core, r, NULL);
+	for (size_t i = 0; i < o->n; i++) {
+		offset_ring(s, o->r[i].p, o->r[i].n, r, back);
+	}
+}
 
-	pg_add(&grown, &core);
-	pg_free(&edges);
-	pg_free(&core);
-	return grown;
+// The box of the rings of s in units, grown by g units, as a ring
+// counterclockwise into t.
+static void box_ring(struct pg_set *t, const struct pg_set *s, int64_t g)
+{
+	int64_t c[4] = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN };
+	struct pg_pt *p = xmalloc(5 * sizeof *p);
+
+	for (size_t i = 0; i < s->n; i++) {
+		const int64_t *k = s->r[i].box;
+
+		c[0] = k[0] < c[0] ? k[0] : c[0];
+		c[1] = k[1] < c[1] ? k[1] : c[1];
+		c[2] = k[2] > c[2] ? k[2] : c[2];
+		c[3] = k[3] > c[3] ? k[3] : c[3];
+	}
+	p[0] = (struct pg_pt){ c[0] - g, c[1] - g };
+	p[1] = (struct pg_pt){ c[2] + g, c[1] - g };
+	p[2] = (struct pg_pt){ c[2] + g, c[3] + g };
+	p[3] = (struct pg_pt){ c[0] - g, c[3] + g };
+	add_ring(t, p, 4);
 }
 
 struct pg_set pg_open(const struct pg_set *s, double r)
 {
-	struct pg_set grown = disks_in(s, r);
-	struct pg_set out = pg_op(&grown, s, PG_COMMON);
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set box = { NULL, 0, 0 };
+	struct pg_set out = { NULL, 0, 0 };
+	struct pg_set core;
+	struct pg_set grown = { NULL, 0, 0 };
 
+	if (r <= 0 || !s->n) {
+		return pg_op(s, &none, PG_UNION);
+	}
+	// The centres of the disks inside s: its box less what lies within
+	// r of the outside of s, the inside of a ring round it all and of
+	// the rings of s backwards.
+	box_ring(&box, s, 0);
+	box_ring(&out, s, unit(4 * r) + 4);
+	offset_rings(&out, s, r, 1);
+	core = pg_op(&box, &out, PG_DIFF);
+	pg_free(&out);
+	pg_free(&box);
+	offset_rings(&grown, &core, r, 0);
+	pg_free(&core);
+	out = pg_op(&grown, s, PG_COMMON);
 	pg_free(&grown);
 	return out;
 }
@@ -478,12 +548,15 @@ struct pg_set pg_open(const struct pg_set *s, double r)
 struct pg_set pg_grow(const struct pg_set *s, double r)
 {
 	struct pg_set none = { NULL, 0, 0 };
-	struct pg_set band = edge_band(s, r, NULL);
+	struct pg_set raw = { NULL, 0, 0 };
 	struct pg_set out;
 
-	pg_add(&band, s);
-	out = pg_op(&band, &none, PG_UNION);
-	pg_free(&band);
+	if (r <= 0) {
+		return pg_op(s, &none, PG_UNION);
+	}
+	offset_rings(&raw, s, r, 0);
+	out = pg_op(&raw, &none, PG_UNION);
+	pg_free(&raw);
 	return out;
 }
 

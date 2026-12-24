@@ -64,10 +64,11 @@ void pg_add(struct pg_set *s, const struct pg_set *o);
 struct pg_set pg_op(const struct pg_set *a, const struct pg_set *b, int op);
 // The clean set s opened by a disk of radius r: what of it the disks of
 // radius r inside it cover (none of a part narrower than 2 r), within s.
-// A disk's arcs are chords outside it, so it takes off up to PG_CHORD
-// more than the disk would.
+// A disk's arcs are chords outside it by under a micrometre, so it
+// takes off a little more than the disk would, never PG_CHORD more.
 struct pg_set pg_open(const struct pg_set *s, double r);
-// The clean set s grown by r: what lies within r of it.
+// The clean set s grown by r: what lies within r of it, its arcs
+// chords outside them by under a micrometre.
 struct pg_set pg_grow(const struct pg_set *s, double r);
 // Takes from each ring of s the corners it can do without, so that
 // none it drops is more than d units, in whole units, off the edge that
