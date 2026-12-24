@@ -42,6 +42,10 @@ enum {
 	SEG_HC = 8,
 	SEG_TEXT = 4,
 	SEG_KEPT = 5, // A segment kept off the GPU: its ends, its half width.
+	SEG_READ = SEG_ENDS + SEG_HC, // The floats of one its corners read,
+	SEG_TEXELS = SEG_READ / 4, // as texels of four.
+	GL_READS = 31, // The GL of a buffer as texture (10 major + minor),
+	SEG_UNIT = 1, // the texture unit it is read from.
 	TEXT_FIELDS = 5, // The numbers before the text of a text record.
 	LINE_LEN = 256, // Room for a line looked at for the layer.
 	SPANS_LEAST = 64, // The spans of a batch first made room for.
@@ -441,12 +445,51 @@ static void upload(unsigned *buf, const float *p, size_t n)
 	glBufferData(GL_ARRAY_BUFFER, (long)(n * 4), p, GL_STATIC_DRAW);
 }
 
+// Uploads the segments just read for their corners to read, each once:
+// its ends, then its half width and glyph, then its text's point and
+// advance (the first corner's); and the places of the corners in their
+// segments, as many as f's.
+static void upload_read(struct vg *vg, struct vg_file *f)
+{
+	size_t n = vg->nsv / SEG_CORNERS;
+	float *v = more(NULL, (n * SEG_READ + 1) * sizeof *v);
+
+	for (size_t k = 0; k < n; k++) {
+		memcpy(v + (k * SEG_READ),
+		       vg->sv + (k * SEG_CORNERS * SEG_ENDS),
+		       SEG_ENDS * sizeof *v);
+		memcpy(v + (k * SEG_READ) + SEG_ENDS,
+		       vg->hc + (k * SEG_CORNERS * SEG_HC), SEG_HC * sizeof *v);
+	}
+	upload(&f->pbuf, v, n * SEG_READ);
+	free(v);
+	glGenTextures(1, &f->ptex);
+	glBindTexture(GL_TEXTURE_BUFFER, f->ptex);
+	glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, f->pbuf);
+	glBindTexture(GL_TEXTURE_BUFFER, 0);
+	if (vg->nsv > vg->nplace) {
+		unsigned char *c = more(NULL, vg->nsv);
+
+		for (size_t i = 0; i < vg->nsv; i++) {
+			c[i] = (unsigned char)(i % SEG_CORNERS);
+		}
+		glDeleteBuffers(1, &vg->place);
+		glGenBuffers(1, &vg->place);
+		glBindBuffer(GL_ARRAY_BUFFER, vg->place);
+		glBufferData(GL_ARRAY_BUFFER, (long)vg->nsv, c, GL_STATIC_DRAW);
+		free(c);
+		vg->nplace = vg->nsv;
+	}
+}
+
 void vg_free(struct vg *vg, struct vg_file *f)
 {
-	if (f->buf || f->sbuf) {
+	if (f->buf || f->sbuf || f->pbuf) {
 		glDeleteBuffers(1, &f->buf);
 		glDeleteBuffers(1, &f->sbuf);
 		glDeleteBuffers(1, &f->hbuf);
+		glDeleteBuffers(1, &f->pbuf);
+		glDeleteTextures(1, &f->ptex);
 	}
 	free(f->run);
 	free(f->elem);
@@ -1059,8 +1102,12 @@ void vg_load_stream(struct vg *vg, struct vg_file *f, FILE *in, double via)
 	vg->state.part = -2; // No run is of this state: the open one ends.
 	run(vg);
 	upload(&f->buf, vg->pt, vg->npt);
-	upload(&f->sbuf, vg->sv, vg->nsv * SEG_ENDS);
-	upload(&f->hbuf, vg->hc, vg->nsv * SEG_HC);
+	if (vg->sh[1].prog && vg->nsv / SEG_CORNERS <= vg->most_read) {
+		upload_read(vg, f);
+	} else {
+		upload(&f->sbuf, vg->sv, vg->nsv * SEG_ENDS);
+		upload(&f->hbuf, vg->hc, vg->nsv * SEG_HC);
+	}
 	f->ntri = vg->npt / TRI_FLOATS;
 	f->nseg = vg->nsv / SEG_CORNERS;
 	keep(vg, f);
@@ -1122,9 +1169,29 @@ void vg_layer_stream(FILE *in, char *name, size_t size)
 // turned as its part is (spin, the cosine and the sine).  A
 // column midway between two pixels goes to the outer, the middle column
 // to the left (col), whatever the rounding of the numbers.
-static const char *const vs =
+// Its inputs, each corner's own (vs_own) or, read by the corner from
+// its segment's, the k-th, its place in it its own (vs_read).
+static const char *const vs_own = "#version 120\n"
+				  "attribute vec4 seg, hc, txt;\n"
+				  "float corner;\n"
+				  "void fetch() {\n"
+				  "  corner = hc.y;\n"
+				  "}\n";
+static const char *const vs_read =
 	"#version 120\n"
-	"attribute vec4 seg, hc, txt;\n"
+	"#extension GL_EXT_gpu_shader4 : require\n"
+	"attribute float place;\n"
+	"uniform samplerBuffer segs;\n"
+	"vec4 seg, hc, txt;\n"
+	"float corner;\n"
+	"void fetch() {\n"
+	"  int k = gl_VertexID / 6;\n"
+	"  seg = texelFetchBuffer(segs, 3 * k);\n"
+	"  hc = texelFetchBuffer(segs, 3 * k + 1);\n"
+	"  txt = texelFetchBuffer(segs, 3 * k + 2);\n"
+	"  corner = place;\n"
+	"}\n";
+static const char *const vs =
 	"uniform vec2 view;\n"
 	"uniform vec3 font;\n"
 	"uniform vec2 spin;\n"
@@ -1135,6 +1202,7 @@ static const char *const vs =
 	"  return floor(t + (t > m ? 0.51 : 0.49));\n"
 	"}\n"
 	"void main() {\n"
+	"  fetch();\n"
 	"  vec4 A = gl_ModelViewProjectionMatrix * vec4(seg.xy, 0.0, 1.0);\n"
 	"  vec4 B = gl_ModelViewProjectionMatrix * vec4(seg.zw, 0.0, 1.0);\n"
 	"  a = (A.xy * 0.5 + 0.5) * view;\n"
@@ -1167,7 +1235,7 @@ static const char *const vs =
 	"  hw = max(w, 1.0) * 0.5;\n"
 	"  e = hw + 1.0;\n"
 	"  vec2 u = l > 0.0 ? (b - a) / l : vec2(1.0, 0.0), n = vec2(-u.y, u.x);\n"
-	"  int c = int(hc.y + 0.5);\n"
+	"  int c = int(corner + 0.5);\n"
 	"  vec2 q = (c == 0 || c == 3 || c == 5) ? a - u * e : b + u * e;\n"
 	"  q += (c == 0 || c == 1 || c == 3) ? -n * e : n * e;\n"
 	"  p = q;\n"
@@ -1191,19 +1259,21 @@ static const char *const fs =
 	"                                  vec4(gl_Color.rgb, a);\n"
 	"}\n";
 
-static void shader(struct vg *vg, GLenum kind, const char *src)
+// Whether the shader of kind from n sources src compiles, attached to
+// prog if so.
+static int shader(unsigned prog, GLenum kind, int n, const char *const *src)
 {
 	GLuint sh = glCreateShader(kind);
 	GLint ok = 0;
 
-	glShaderSource(sh, 1, &src, NULL);
+	glShaderSource(sh, n, src, NULL);
 	glCompileShader(sh);
 	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-	if (!ok) {
-		(void)fprintf(stderr, "a shader does not compile\n");
-		exit(2);
+	if (ok) {
+		glAttachShader(prog, sh);
 	}
-	glAttachShader(vg->prog, sh);
+	glDeleteShader(sh);
+	return ok;
 }
 
 // Draws n spans of corners of segments, each count[i] from first[i]:
@@ -1215,28 +1285,47 @@ static void segment_spans(struct vg *vg, const struct vg_file *f,
 {
 	size_t stride = SEG_HC * sizeof(float);
 	uintptr_t hc = f ? 0 : (uintptr_t)vg->hc;
+	int read = f && f->ptex;
+	const struct vg_shader *sh = &vg->sh[read];
 
-	glUseProgram(vg->prog);
-	glUniform2f(vg->u_view, (float)vg->w, (float)vg->h);
-	glUniform1f(vg->u_zoom, f ? (float)vg->zoom : 1);
-	glUniform1f(vg->u_solid, f ? (float)vg->solid : 1);
-	glUniform1f(vg->u_brighter, f ? (float)vg->brighter : 0);
-	glUniform2f(vg->u_spin, (float)((1 - (vg->spin & 1)) * (1 - vg->spin)),
+	glUseProgram(sh->prog);
+	glUniform2f(sh->u_view, (float)vg->w, (float)vg->h);
+	glUniform1f(sh->u_zoom, f ? (float)vg->zoom : 1);
+	glUniform1f(sh->u_solid, f ? (float)vg->solid : 1);
+	glUniform1f(sh->u_brighter, f ? (float)vg->brighter : 0);
+	glUniform2f(sh->u_spin, (float)((1 - (vg->spin & 1)) * (1 - vg->spin)),
 		    (float)((vg->spin & 1) * (2 - vg->spin)));
-	glUniform1f(vg->u_fit, f ? (float)(vg->fit * (1 + text)) : 2);
+	glUniform1f(sh->u_fit, f ? (float)(vg->fit * (1 + text)) : 2);
 	if (f && vg->brighter) {
 		glBlendEquation(GL_MAX);
 	}
-	glEnableVertexAttribArray((GLuint)vg->a_seg);
-	glEnableVertexAttribArray((GLuint)vg->a_hc);
-	glEnableVertexAttribArray((GLuint)vg->a_txt);
+	if (read) { // The places of the corners, at the attribute 0.
+		glActiveTexture(GL_TEXTURE0 + SEG_UNIT);
+		glBindTexture(GL_TEXTURE_BUFFER, f->ptex);
+		glActiveTexture(GL_TEXTURE0);
+		glEnableVertexAttribArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, vg->place);
+		glVertexAttribPointer(0, 1, GL_UNSIGNED_BYTE, GL_FALSE, 0,
+				      NULL);
+		glMultiDrawArrays(GL_TRIANGLES, first, count, n);
+		glDisableVertexAttribArray(0);
+		glActiveTexture(GL_TEXTURE0 + SEG_UNIT);
+		glBindTexture(GL_TEXTURE_BUFFER, 0);
+		glActiveTexture(GL_TEXTURE0);
+		glBlendEquation(GL_FUNC_ADD);
+		glUseProgram(0);
+		return;
+	}
+	glEnableVertexAttribArray((GLuint)sh->a_seg);
+	glEnableVertexAttribArray((GLuint)sh->a_hc);
+	glEnableVertexAttribArray((GLuint)sh->a_txt);
 	glBindBuffer(GL_ARRAY_BUFFER, f ? f->sbuf : 0);
-	glVertexAttribPointer((GLuint)vg->a_seg, SEG_ENDS, GL_FLOAT, GL_FALSE,
+	glVertexAttribPointer((GLuint)sh->a_seg, SEG_ENDS, GL_FLOAT, GL_FALSE,
 			      0, f ? NULL : vg->sv);
 	glBindBuffer(GL_ARRAY_BUFFER, f ? f->hbuf : 0);
-	glVertexAttribPointer((GLuint)vg->a_hc, 4, GL_FLOAT, GL_FALSE,
+	glVertexAttribPointer((GLuint)sh->a_hc, 4, GL_FLOAT, GL_FALSE,
 			      (GLsizei)stride, (const void *)hc);
-	glVertexAttribPointer((GLuint)vg->a_txt, 4, GL_FLOAT, GL_FALSE,
+	glVertexAttribPointer((GLuint)sh->a_txt, 4, GL_FLOAT, GL_FALSE,
 			      (GLsizei)stride,
 			      (const void *)(hc + (SEG_TEXT * sizeof(float))));
 	if (f) {
@@ -1248,9 +1337,9 @@ static void segment_spans(struct vg *vg, const struct vg_file *f,
 		glDrawArrays(GL_TRIANGLES, first[0], count[0]);
 	}
 	glBlendEquation(GL_FUNC_ADD);
-	glDisableVertexAttribArray((GLuint)vg->a_seg);
-	glDisableVertexAttribArray((GLuint)vg->a_hc);
-	glDisableVertexAttribArray((GLuint)vg->a_txt);
+	glDisableVertexAttribArray((GLuint)sh->a_seg);
+	glDisableVertexAttribArray((GLuint)sh->a_hc);
+	glDisableVertexAttribArray((GLuint)sh->a_txt);
 	glUseProgram(0);
 }
 
@@ -1786,26 +1875,84 @@ void vg_part_box(struct vg *vg, int part, double b[4])
 	}
 }
 
+// Whether GL offers the extension name.
+static int gl_has(const char *name)
+{
+	const char *e = (const char *)glGetString(GL_EXTENSIONS);
+	size_t n = strlen(name);
+
+	for (const char *p = e; p && (p = strstr(p, name)) != NULL; p += n) {
+		if ((p == e || p[-1] == ' ') && (p[n] == ' ' || !p[n])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether GL has buffers as textures (from GL_READS) and the shaders'
+// integers, for corners to read their segments.
+static int gl_reads(void)
+{
+	const char *v = (const char *)glGetString(GL_VERSION);
+	int major = 0;
+	int minor = 0;
+
+	return v && sscanf(v, "%d.%d", &major, &minor) == 2 &&
+	       (major * 10) + minor >= GL_READS && gl_has("GL_EXT_gpu_shader4");
+}
+
+// Makes the shader sh of the segments with inputs head, 0 if GL has
+// none such.
+static void make_shader(struct vg_shader *sh, const char *head)
+{
+	const char *const src[] = { head, vs };
+	GLint ok = 0;
+
+	sh->prog = glCreateProgram();
+	glBindAttribLocation(sh->prog, 0, "place");
+	if (!shader(sh->prog, GL_VERTEX_SHADER, 2, src) ||
+	    !shader(sh->prog, GL_FRAGMENT_SHADER, 1, &fs)) {
+		glDeleteProgram(sh->prog);
+		sh->prog = 0;
+		return;
+	}
+	glLinkProgram(sh->prog);
+	glGetProgramiv(sh->prog, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		glDeleteProgram(sh->prog);
+		sh->prog = 0;
+		return;
+	}
+	sh->u_view = glGetUniformLocation(sh->prog, "view");
+	sh->u_zoom = glGetUniformLocation(sh->prog, "zoom");
+	sh->u_solid = glGetUniformLocation(sh->prog, "solid");
+	sh->u_brighter = glGetUniformLocation(sh->prog, "brighter");
+	sh->u_spin = glGetUniformLocation(sh->prog, "spin");
+	sh->u_fit = glGetUniformLocation(sh->prog, "fit");
+	sh->a_seg = glGetAttribLocation(sh->prog, "seg");
+	sh->a_hc = glGetAttribLocation(sh->prog, "hc");
+	sh->a_txt = glGetAttribLocation(sh->prog, "txt");
+	glUseProgram(sh->prog);
+	glUniform3f(glGetUniformLocation(sh->prog, "font"), STROKE_ADVANCE,
+		    (float)(2 - 2 * STROKE_NARROW), (float)(4 * STROKE_NARROW));
+	glUniform1i(glGetUniformLocation(sh->prog, "segs"), SEG_UNIT);
+	glUseProgram(0);
+}
+
 void vg_init(struct vg *vg)
 {
-	vg->prog = glCreateProgram();
-	shader(vg, GL_VERTEX_SHADER, vs);
-	shader(vg, GL_FRAGMENT_SHADER, fs);
-	glLinkProgram(vg->prog);
-	vg->u_view = glGetUniformLocation(vg->prog, "view");
-	vg->u_zoom = glGetUniformLocation(vg->prog, "zoom");
-	vg->u_solid = glGetUniformLocation(vg->prog, "solid");
-	vg->u_brighter = glGetUniformLocation(vg->prog, "brighter");
+	GLint most = 0;
 
-	vg->a_seg = glGetAttribLocation(vg->prog, "seg");
-	vg->a_hc = glGetAttribLocation(vg->prog, "hc");
-	vg->a_txt = glGetAttribLocation(vg->prog, "txt");
-	vg->u_spin = glGetUniformLocation(vg->prog, "spin");
-	vg->u_fit = glGetUniformLocation(vg->prog, "fit");
-	glUseProgram(vg->prog);
-	glUniform3f(glGetUniformLocation(vg->prog, "font"), STROKE_ADVANCE,
-		    (float)(2 - 2 * STROKE_NARROW), (float)(4 * STROKE_NARROW));
-	glUseProgram(0);
+	make_shader(&vg->sh[0], vs_own);
+	if (!vg->sh[0].prog) {
+		(void)fprintf(stderr, "a shader does not compile\n");
+		exit(2);
+	}
+	if (gl_reads()) {
+		make_shader(&vg->sh[1], vs_read);
+		glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
+		vg->most_read = (size_t)most / SEG_TEXELS;
+	}
 }
 
 // Whether a run is of what a part draws, its labels aside: dark, of a
