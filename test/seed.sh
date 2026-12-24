@@ -233,6 +233,11 @@ grep -e 'note: a track of [^ ]* jogs' -e 'note: a track of [^ ]* turns at' \
 	-e 'note: a track of [^ ]* has a run' check.k >shapes
 [ -s shapes ] && fail shape "$(wc -l <shapes) shape notes of pnr's tracks: $(head -1 shapes | sed 's/^note //' | cut -c1-200)"
 
+# No copper of a net comes nearer other copper of that net than rule
+# clearance without touching it (pnr(1)), measured exactly (near).
+run near 5 200 0,1 near.out near.err "$T/near" -L "$L" t.pcb &&
+	[ "$st" = 1 ] && fail near "$(wc -l <near.out) near misses of a net's copper: $(head -1 near.out | cut -c1-200)"
+
 # Faults put into the finished board, one at a time: pcbcheck finds
 # each.  The pads come from pcbvec's drawing of the top, a line each:
 # PIN NET X Y X0 Y0 X1 Y1.

@@ -8,3 +8,5 @@
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
 pnrrule pnr lays copper pcbcheck finds at fault: a track that turns past a pad's edge under its width (seed.sh -x 0,2,3,6,9,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,28,29,30,31,32,33,34 2593201980)
+near pnr lays copper of a net within 0.03 mm of other copper of the net without touching it, a track or via (seed 155; seeds 75, 256, 335)
+near pnr's last bend of a track into a pad leaves a slot narrower than clearance between the track and the pad (seed 107; seeds 102, 126)
