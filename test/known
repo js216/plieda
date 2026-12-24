@@ -7,7 +7,5 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 48 s for one of 10 parts (seed 2255572546), its searches that fail each exhausting the board within their bound
-shape pnr lays tracks pcbcheck notes: a right angle where a cut at 45 degrees fits (seed.sh -x 0,3 2593200929), a jog where a way round fits (seed.sh -x 0,3,4,8,9 2593201523)
-redundant pnr lays copper its net is joined without (seed 2593200946)
-pnrrule pnr lays copper pcbcheck finds at fault: a track that ends on no copper (seed 2593201475), a track that turns past a pad's edge under its width (seed.sh -x 0,2,3,6,9,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,28,29,30,31,32,33,34 2593201980)
-idempotence pnr run again on a finished board moves a designator (seed 2593201352)
+redundant pnr lays copper its net is joined without: a way whose run into its target pad passes over the source pad (seed 2593200946, on the placement of 6faa8c0; no seed of today shows it)
+pnrrule pnr lays copper pcbcheck finds at fault: a track that turns past a pad's edge under its width (seed.sh -x 0,2,3,6,9,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,28,29,30,31,32,33,34 2593201980)
