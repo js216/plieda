@@ -3500,6 +3500,60 @@ static double along_on(const struct pcb_item *o, const double a[2],
 	return far;
 }
 
+// Takes off way w what lies before a run back over its source pad: a
+// way that leaves the pad and comes back over it starts there, at the
+// point of the last such run nearest the pad's middle, where that lies
+// in the pad, the run on from it straight along an axis the pad may be
+// left by there (pcb_exit_axes; not a diag pad) and as long as a stub, and what is left keeps the shape of a
+// way.
+static void trim_pad(const struct lat *a, struct way *w)
+{
+	const struct pnr *p = a->p;
+	const struct pcb_item *x = &p->it[a->src];
+	struct pcb_spot s = pcb_spot_of(&p->cu, a->src);
+	const double mid[2] = { s.x, s.y };
+
+	for (size_t i = w->n - 1; i-- > 1;) {
+		const double *q = &w->xy[2 * i];
+		double at[2];
+		double wd = w->wd[i + 1];
+		int d = 0;
+		struct way c = { NULL, NULL, NULL, 0, 0 };
+
+		if (w->layer[i] != w->layer[i + 1] ||
+		    (x->layer >= 0 && x->layer != w->layer[i])) {
+			continue;
+		}
+		(void)pcb_seg_dist(mid, q, q + 2, at);
+		if (pcb_disk_gap(x, at[0], at[1], 0) > 0 ||
+		    (fabs(q[2] - at[0]) > PCB_SQUARE &&
+		     fabs(q[3] - at[1]) > PCB_SQUARE)) {
+			continue;
+		}
+		d = fabs(q[3] - at[1]) <= PCB_SQUARE ? (q[2] > at[0] ? 0 : 4) :
+		    q[3] > at[1]		     ? 2 :
+						       6;
+		if (s.diag ||
+		    !(pcb_exit_axes(&s, wd, at) & (d == 0 || d == 4 ? 1 : 2)) ||
+		    hypot(q[2] - s.x, q[3] - s.y) <
+			    ((double)out_len(&s, d, wd) * UM) - PCB_SQUARE) {
+			continue;
+		}
+		way_add(&c, at[0], at[1], w->layer[i], 0);
+		for (size_t k = i + 1; k < w->n; k++) {
+			way_add(&c, w->xy[2 * k], w->xy[(2 * k) + 1],
+				w->layer[k], w->wd[k]);
+		}
+		c.via_end = w->via_end;
+		if (way_shape_ok(&c)) {
+			way_free(w);
+			*w = c;
+			return;
+		}
+		way_free(&c);
+	}
+}
+
 // Takes off way w the runs from its start that lie on a track of the
 // source's piece, on its layer and as wide: the way starts where it
 // leaves that copper, but where that leaves a run under SHORT.
@@ -3883,6 +3937,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				continue;
 			}
 			if (way_fits(&a, &w, 0, at, &l)) {
+				trim_pad(&a, &w);
 				trim_own(&a, &w);
 				cut_jogs(&a, &w);
 				cut_corners(&a, &w);
