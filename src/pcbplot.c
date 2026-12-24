@@ -509,8 +509,10 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 }
 
 // The whole plane r, of its net: the board rule edge in, dark,
-// then cleared round the cutouts by as much, the rule areas forbidding
-// pours on its layer, and round what is not of its net (pcb_pours).
+// then cleared round the cutouts by as much and by the rule areas
+// forbidding pours on its layer, within the plane (a cutout off the
+// edge clears nothing past it), and round what is not of its net
+// (pcb_pours).
 static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 {
 	const struct pcb *b = pl->b;
@@ -519,7 +521,7 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	const double t[4] = { b->board[0] + in, b->board[1] + in,
 			      b->board[2] - in, b->board[3] - in };
 	struct pg_set less = { NULL, 0, 0 };
-	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set plane = { NULL, 0, 0 };
 	struct pg_set clear;
 	struct pcb_rulearea *a = NULL;
 	size_t na = 0;
@@ -550,9 +552,11 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 		}
 	}
 	pcb_free_ruleareas(a, na);
-	clear = pg_op(&less, &none, PG_UNION);
+	pg_box(&plane, t, 0);
+	clear = pg_op(&less, &plane, PG_COMMON);
 	clear_set(pl, &clear);
 	pg_free(&clear);
+	pg_free(&plane);
 	pg_free(&less);
 	plane_pads(pl, r, t);
 	plane_holes(pl, r, t);
