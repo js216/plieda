@@ -183,8 +183,6 @@ int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
 // holds the point (x, y), into *at; whether there is one.
 int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 	       size_t *at);
-// Whether a via of net n stands with its copper over (x, y).
-int pcb_via_over(const struct pcb *b, int n, double x, double y);
 
 // ---- Keepout areas and mask
 
@@ -255,16 +253,6 @@ int pcb_in_pad_or_via(const struct pcb_copper *cu, const struct pcb_track *t,
 		      double x, double y);
 // Whether a jog of track i, the run from p[2] to p[4] of the points p
 // (four, of the track's width, pads and net), has a way round that
-// fits: the runs either side met at one corner, forward on both, its
-// turns no sharper; else, the runs either side parallel, one straight
-// run along x or y or at 45 degrees from the start of the run before
-// to the end of the run after; keeping the stubs, the new runs keeping
-// the clearance and rule holegap from copper of other nets and rule
-// edge from the edge, touching no pad of their net but where they join
-// it (pcb_joins_pad), and none of them under PCB_SHORT_RUN but in a pad
-// or on a via of its net: 1 the runs met, at m, 2 one run; else 0.
-int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
-		 double m[2]);
 // Whether pcbcheck notes the run from point j - 1 to j of track i as a
 // jog (pcb(5), Shape): shorter than the track is wide, not under
 // PCB_SHORT_RUN, not both its ends in a pad or on a via of its net,

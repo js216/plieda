@@ -829,7 +829,8 @@ int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 	return 0;
 }
 
-int pcb_via_over(const struct pcb *b, int n, double x, double y)
+// Whether a via of net n stands with its copper over (x, y).
+static int pcb_via_over(const struct pcb *b, int n, double x, double y)
 {
 	for (size_t i = 0; i < b->nvia; i++) {
 		const struct pcb_via *v = &b->via[i];
@@ -1497,8 +1498,16 @@ static int run_long(const struct pcb_copper *cu, size_t i, double x0, double y0,
 		pcb_in_pad_or_via(cu, t, x1, y1));
 }
 
-int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
-		 double m[2])
+// fits: the runs either side met at one corner, forward on both, its
+// turns no sharper; else, the runs either side parallel, one straight
+// run along x or y or at 45 degrees from the start of the run before
+// to the end of the run after; keeping the stubs, the new runs keeping
+// the clearance and rule holegap from copper of other nets and rule
+// edge from the edge, touching no pad of their net but where they join
+// it (pcb_joins_pad), and none of them under PCB_SHORT_RUN but in a pad
+// or on a via of its net: 1 the runs met, at m, 2 one run; else 0.
+static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *p,
+			double m[2])
 {
 	const double u[2] = { p[2] - p[0], p[3] - p[1] };
 	const double v[2] = { p[6] - p[4], p[7] - p[5] };
