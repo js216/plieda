@@ -2343,8 +2343,32 @@ static int by_turn(const void *lhs, const void *rhs)
 	return (a->part > c->part) - (a->part < c->part);
 }
 
+// Tells that part q's designator has no spot beside it.
+static void ref_none(const struct pnr *p, size_t q)
+{
+	pnr_say("%s (%s): no place for its designator beside it; left where "
+		"it is, on a silk fault",
+		p->b.part[q].name, pcb_ref(&p->b.part[q]));
+}
+
+// Tells each designator that found no spot while others moved, for
+// another try that the rounds ran out before, and that a silk fault of
+// the check after, its n lines l, still names.
+static void ref_left(const struct pnr *p, char **l, size_t n)
+{
+	for (size_t i = 0; p->reftried && i < n; i++) {
+		long q = ref_to_move(p, l[i]);
+
+		if (q >= 0 && p->reftried[q] == 2) {
+			p->reftried[q] = 1;
+			ref_none(p, (size_t)q);
+		}
+	}
+}
+
 // Moves each designator that a silk fault of the check after, its n
-// lines l, names (ref_to_move) and that pnr has not tried yet to a spot
+// lines l, names (ref_to_move) and that pnr has not tried yet, or tried
+// with no spot before others moved, to a spot
 // beside its part, by the first of the ways that has one: off the
 // courtyards before over them, where no other gives way before where
 // some do: without, in the order of the netlist, with, the cheapest
@@ -2370,7 +2394,7 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	for (size_t i = 0; i < n; i++) {
 		long q = ref_to_move(p, l[i]);
 
-		if (q >= 0 && !p->reftried[q]) {
+		if (q >= 0 && p->reftried[q] != 1) {
 			pend[q] = p->reftried[q] = 1;
 		}
 	}
@@ -2409,10 +2433,12 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		}
 	}
 	for (size_t q = 0; q < b->npart; q++) {
-		if (pend[q]) {
-			pnr_say("%s (%s): no place for its designator beside "
-				"it; left where it is, on a silk fault",
-				b->part[q].name, pcb_ref(&b->part[q]));
+		if (pend[q] && any) {
+			// Others moved: tried again on the board as it is,
+			// if a fault still names it (else told by ref_left).
+			p->reftried[q] = 2;
+		} else if (pend[q]) {
+			ref_none(p, q);
 		}
 	}
 	free(turn);
@@ -3190,6 +3216,7 @@ int main(int argc, char **argv)
 		free_lines(after, na);
 		na = check(&p, tmp, &after, &st);
 	}
+	ref_left(&p, after, na);
 	fail = fail_name(p.out);
 	// Faults outside the groups (with -g) and of the silkscreen pass,
 	// but not a check that did not judge (exit status other than 0 or
