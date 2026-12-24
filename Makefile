@@ -36,7 +36,8 @@ build/version.h:
 build/pcbgerber.o build/vecps.o: build/version.h
 build/pcbgerber.o build/vecps.o: CFLAGS += -iquote build
 
-build/%.o: src/%.c
+# The flags are here: a change to them builds everything again.
+build/%.o: src/%.c Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -50,7 +51,7 @@ build/%: build/%.o build/libplieda.a
 TESTPROGS := gen near stub trun vecras
 TESTJOBS := 8
 
-build/test/%: test/%.c build/libplieda.a
+build/test/%: test/%.c build/libplieda.a Makefile
 	@mkdir -p build/test
 	$(CC) $(CFLAGS) -iquote src $(LDFLAGS) $< build/libplieda.a -lm -o $@
 
@@ -77,7 +78,7 @@ ANALYZE_CFLAGS = $(CFLAGS) -fanalyzer
 build/analyze/pcbgerber.o build/analyze/vecps.o: build/version.h
 build/analyze/pcbgerber.o build/analyze/vecps.o: CFLAGS += -iquote build
 
-build/analyze/%.o: src/%.c
+build/analyze/%.o: src/%.c Makefile
 	@mkdir -p build/analyze
 	$(CC) $(ANALYZE_CFLAGS) -c $< -o $@
 
