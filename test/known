@@ -6,5 +6,4 @@
 # failures test/seeds lists of them without printing them; fuzz.sh
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
-redundant pnr lays copper its net is joined without: tracks that hook back over themselves and lie on each other (seed 345)
-slow pnr runs past its budget of processor time on a small design: 46 s for one of 10 parts (seed 2255572546), its searches that fail each exhausting the board within their bound
+slow pnr runs past its budget of processor time on a small design: 48 s for one of 10 parts (seed 2255572546), its searches that fail each exhausting the board within their bound
