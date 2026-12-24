@@ -4238,7 +4238,8 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 // joins them as the search cannot: a bridge (pcb_bridge), or leaving
 // each pad as it may (pcb_exit) across a gap too short for a stub out
 // of the one and the least run into the other, a width each and the
-// lattice's rounding, touching no other copper of its net.
+// lattice's rounding; either touching no other copper of its net, which
+// a shorter way would join.
 static int straight_ok(struct pnr *p, struct query *qy,
 		       const struct pcb_item *g, const struct pcb_track *t,
 		       size_t i, size_t j)
@@ -4256,15 +4257,13 @@ static int straight_ok(struct pnr *p, struct query *qy,
 	double sg = 0;
 	struct pcb_item e;
 
-	if (pcb_bridge(&p->cu, t)) {
-		return 1;
-	}
-	if (s[0].diag || s[1].diag || gap < PCB_SQUARE ||
-	    gap >= (2 * t->w) + (PITCH * UM) ||
-	    pcb_exit(&p->cu, t, 0, &pad, &cross, at, d) != PCB_EXIT_OK ||
-	    pad != i ||
-	    pcb_exit(&p->cu, t, 1, &pad, &cross, at, d) != PCB_EXIT_OK ||
-	    pad != j) {
+	if (!pcb_bridge(&p->cu, t) &&
+	    (s[0].diag || s[1].diag || gap < PCB_SQUARE ||
+	     gap >= (2 * t->w) + (PITCH * UM) ||
+	     pcb_exit(&p->cu, t, 0, &pad, &cross, at, d) != PCB_EXIT_OK ||
+	     pad != i ||
+	     pcb_exit(&p->cu, t, 1, &pad, &cross, at, d) != PCB_EXIT_OK ||
+	     pad != j)) {
 		return 0;
 	}
 	// Of the run, the line across the gap, pad edge to pad edge:
