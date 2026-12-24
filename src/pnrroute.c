@@ -4110,14 +4110,15 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	return 0;
 }
 
-// The pad of piece a of net n nearest the copper of piece c, or SIZE_MAX.
-static size_t pad_near(const struct pnr *p, int n, size_t a, size_t c)
+// The pad of piece a of net n but pad x nearest the copper of piece c,
+// or SIZE_MAX.
+static size_t pad_near(const struct pnr *p, int n, size_t a, size_t c, size_t x)
 {
 	double best = HUGE_VAL;
 	size_t got = SIZE_MAX;
 
 	for (size_t i = 0; i < p->nit; i++) {
-		if (p->it[i].net != n || p->it[i].kind != PCB_PAD ||
+		if (i == x || p->it[i].net != n || p->it[i].kind != PCB_PAD ||
 		    pnr_find(p, p->piece[i]) != a) {
 			continue;
 		}
@@ -4384,6 +4385,7 @@ static int route_conn(struct pnr *p, const struct pnr_conn *c, int nohints)
 	size_t rc = c->to != SIZE_MAX ? pnr_find(p, p->piece[c->to]) :
 					pnr_find(p, c->c);
 	size_t other = SIZE_MAX;
+	size_t next = SIZE_MAX;
 
 	if (ra == rc) {
 		return 1;
@@ -4412,9 +4414,22 @@ static int route_conn(struct pnr *p, const struct pnr_conn *c, int nohints)
 	// nor of one over a plane of the target, a via's way to it.
 	other = (nohints || !via_hinted(p, c->from)) &&
 				!plane_under(p, c->from, rc) ?
-			pad_near(p, c->net, rc, ra) :
+			pad_near(p, c->net, rc, ra, SIZE_MAX) :
 			SIZE_MAX;
 	if (other != SIZE_MAX && try_join(p, c, other, ra, 0, nohints, rc)) {
+		p->up[ra] = rc;
+		return 1;
+	}
+	// Each of those pads walled in by copper of other nets: from the
+	// next nearest pad of either piece.
+	next = pad_near(p, c->net, ra, rc, c->from);
+	if (next != SIZE_MAX && try_join(p, c, next, rc, 0, nohints, ra)) {
+		p->up[rc] = ra;
+		return 1;
+	}
+	next = other != SIZE_MAX ? pad_near(p, c->net, rc, ra, other) :
+				   SIZE_MAX;
+	if (next != SIZE_MAX && try_join(p, c, next, ra, 0, nohints, rc)) {
 		p->up[ra] = rc;
 		return 1;
 	}
