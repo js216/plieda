@@ -685,6 +685,9 @@ void vg_corner(struct vg *vg, const char *s);
 // second and reads them anew (viewer->reload) once they have changed
 // and keep still.
 int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf);
+// Says why (of the file at path) in vg->trouble and on stderr, as
+// vg_snapshot says a failure, the files read anew once they change.
+void vg_trouble(struct vg *vg, const char *path, const char *why);
 // Says on stderr, once for the file at path, how many of its records
 // vg_load_stream did not know and passed over, and forgets them.
 void vg_unknown(struct vg *vg, const char *path);

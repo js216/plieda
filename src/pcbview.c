@@ -1245,6 +1245,10 @@ static void widths_record(FILE *out, double k, const char *r)
 	}
 }
 
+// What the window says if the blocks for paper of the fabrication
+// drawing find no spot on the sheet.
+#define NO_ROOM "its notes find no room on the sheet; shown without them"
+
 // Lays the blocks for paper of the fabrication drawing on the sheet
 // fitted f, its records filled rec (n of them), where vecps lays them
 // on the drawing's page, and its other texts upright on the sheet, as
@@ -1266,6 +1270,7 @@ static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
 	int on = 0; // In a block for paper (1), or of a sheet's size (2).
 	double about[2] = { 0, 0 };
 	double sized = 1;
+	char why[VG_TROUBLE_LEN];
 
 	while (li < pv->nls && pv->ls[li].key != 'f') {
 		li++;
@@ -1282,21 +1287,20 @@ static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
 	pcb_extent_at(in, board, 1, f->grow);
 	rewind(in);
 	at = xmalloc((b.n ? b.n : 1) * sizeof *at);
+	(void)snprintf(why, sizeof why, "%s: %s", pv->paths[li], NO_ROOM);
 	if (!pcb_sheet_place(&pv->sheet, f, rec, n, board, &b, at)) {
-		(void)fprintf(stderr,
-			      "pcbview: %s: its notes find no room on the "
-			      "sheet\n",
-			      pv->paths[li]);
+		if (strcmp(pv->vg.trouble, why) != 0) { // Said once.
+			vg_trouble(&pv->vg, pv->paths[li], NO_ROOM);
+		}
 		b.n = 0;
+	} else if (!strcmp(pv->vg.trouble, why)) {
+		*pv->vg.trouble = 0;
 	}
 	out = open_memstream(&buf, &len);
 	if (!out) {
 		out_of_memory();
 	}
 	while (get_line(&line, &cap, in) > 0) {
-		struct block_lay bl = { f, pv->vg.flip,
-					b.h > 0 ? PCB_BLOCK_PT / b.h : 1,
-					at[blk ? blk - 1 : 0] };
 		const char *r = line;
 
 		line[strcspn(line, "\n")] = 0;
@@ -1319,7 +1323,16 @@ static void fab_lay(struct pcbv *pv, const struct pcb_fit *f, char *const *rec,
 					1;
 			(void)fprintf(out, "%s\n", line);
 		} else if (on == 1) {
-			block_record(out, &bl, line);
+			// Of the blocks laid; none if they found no spot.
+			if (blk <= b.n) {
+				struct block_lay bl = {
+					f, pv->vg.flip,
+					b.h > 0 ? PCB_BLOCK_PT / b.h : 1,
+					at[blk - 1]
+				};
+
+				block_record(out, &bl, line);
+			}
 		} else if (on == 3) {
 			widths_record(out, sized, line);
 		} else {

@@ -665,6 +665,14 @@ static unsigned long long files_state(const struct vg *vg)
 	return h;
 }
 
+void vg_trouble(struct vg *vg, const char *path, const char *why)
+{
+	(void)snprintf(vg->trouble, sizeof vg->trouble, "%s: %s", path, why);
+	(void)fprintf(stderr, "%s\n", vg->trouble);
+	vg->trouble_path = path;
+	vg->stale = vg->seen = files_state(vg);
+}
+
 int vg_snapshot(struct vg *vg, const char *path, FILE **in, char **buf)
 {
 	FILE *f = fopen(path, "rb");
