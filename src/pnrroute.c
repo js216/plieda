@@ -4078,6 +4078,8 @@ static int straight_ok(struct pnr *p, struct query *qy,
 	double at[2];
 	double d[2];
 	size_t n = 0;
+	double sg = 0;
+	struct pcb_item e;
 
 	if (pcb_bridge(&p->cu, t)) {
 		return 1;
@@ -4090,13 +4092,27 @@ static int straight_ok(struct pnr *p, struct query *qy,
 	    pad != j) {
 		return 0;
 	}
+	// Of the run, the line across the gap, pad edge to pad edge:
+	// copper of the net in the pads (a track into the target's middle)
+	// does not count.
+	sg = alx ? (t->xy[2] > t->xy[0] ? 1 : -1) :
+		   (t->xy[3] > t->xy[1] ? 1 : -1);
+	memset(&e, 0, sizeof e);
+	e.kind = PCB_SEG;
+	e.net = g->net;
+	e.layer = g->layer;
+	e.ax = t->xy[0] + (alx ? sg * s[0].w / 2 : 0);
+	e.ay = t->xy[1] + (alx ? 0 : sg * s[0].h / 2);
+	e.bx = t->xy[2] - (alx ? sg * s[1].w / 2 : 0);
+	e.by = t->xy[3] - (alx ? 0 : sg * s[1].h / 2);
+	pcb_item_box(&e);
 	n = query(p, qy, g->box);
 	for (size_t k = 0; k < n; k++) {
 		size_t o = qy->got[k];
 
 		if (o != i && o != j && p->it[o].net == g->net &&
 		    pcb_same_layer(&p->it[o], g) &&
-		    pcb_gap(&p->it[o], g, at) <= PCB_TOUCH) {
+		    pcb_gap(&p->it[o], &e, at) <= PCB_TOUCH) {
 			return 0;
 		}
 	}
