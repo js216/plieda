@@ -48,7 +48,7 @@ build/%: build/%.o build/libplieda.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # The programs of the tests in test/, for make test; not installed.
-TESTPROGS := gen near stub trun vecras
+TESTPROGS := gen near opening stub trun vecras
 TESTJOBS := 8
 
 build/test/%: test/%.c build/libplieda.a Makefile

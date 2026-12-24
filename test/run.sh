@@ -26,7 +26,7 @@ elif [ $# -ne 0 ]; then
 	echo "usage: run.sh [-j N]" >&2
 	exit 2
 fi
-for p in gen near stub trun vecras; do
+for p in gen near opening stub trun vecras; do
 	[ -x build/test/$p ] || { echo "run.sh: no build/test/$p: run make test" >&2; exit 2; }
 done
 work=$(mktemp -d) || exit 2
