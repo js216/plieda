@@ -2296,7 +2296,12 @@ static int jog_fits(const struct check *ck, size_t i, const double *p)
 			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
 		const double m[2] = { p[0] + (s * u[0]), p[1] + (s * u[1]) };
 
-		return s > 0 && r < 1 && (u[0] * v[0]) + (u[1] * v[1]) >= 0 &&
+		// No sharper: at a right angle within PCB_SQUARE, as the
+		// points of a cut (cut_fits) are worked out, not read.
+		return s > 0 && r < 1 &&
+		       (u[0] * v[0]) + (u[1] * v[1]) >=
+			       -PCB_SQUARE * hypot(u[0], u[1]) *
+				       hypot(v[0], v[1]) &&
 		       keeps_stubs(ck, i, m[0], m[1]) &&
 		       run_fits(ck, i, p[0], p[1], m[0], m[1]) &&
 		       run_fits(ck, i, m[0], m[1], p[6], p[7]);
