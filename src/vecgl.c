@@ -1239,7 +1239,14 @@ static void segment_spans(struct vg *vg, const struct vg_file *f,
 	glVertexAttribPointer((GLuint)vg->a_txt, 4, GL_FLOAT, GL_FALSE,
 			      (GLsizei)stride,
 			      (const void *)(hc + (SEG_TEXT * sizeof(float))));
-	glMultiDrawArrays(GL_TRIANGLES, first, count, n);
+	if (f) {
+		glMultiDrawArrays(GL_TRIANGLES, first, count, n);
+	} else {
+		// From arrays of the client, one span, by itself: Mesa's gallium
+		// (nouveau) copies a wrong range of them for glMultiDrawArrays
+		// and reads past their end.
+		glDrawArrays(GL_TRIANGLES, first[0], count[0]);
+	}
 	glBlendEquation(GL_FUNC_ADD);
 	glDisableVertexAttribArray((GLuint)vg->a_seg);
 	glDisableVertexAttribArray((GLuint)vg->a_hc);
