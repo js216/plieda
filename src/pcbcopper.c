@@ -1416,10 +1416,31 @@ static int joined_there(const struct pcb_copper *cu, size_t i, double x,
 	return 0;
 }
 
+// Whether point at lies in copper of the net of item c on its layer and
+// that of item o: an item of cu but o and the runs of track i.
+static int own_fills(const struct pcb_copper *cu, size_t i,
+		     const struct pcb_item *o, const struct pcb_item *c,
+		     const double at[2])
+{
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *z = &cu->it[k];
+
+		if (z != o && !(z->kind == PCB_SEG && z->track == i) &&
+		    z->net == c->net && pcb_same_layer(z, c) &&
+		    pcb_same_layer(z, o) &&
+		    pcb_disk_gap(z, at[0], at[1], 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
 // the clearance and rule holegap from copper of other nets and rule
-// edge from the edge, and touches no pad of its net but where it joins
-// it (pcb_joins_pad).
+// edge from the edge, touches no pad of its net but where it joins it
+// (pcb_joins_pad), and comes no nearer other copper of its net, but
+// the track's, than its clearance without touching it, but where more
+// copper of the net fills the gap at the point midway (pnr(1)).
 static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 		    double bx, double by)
 {
@@ -1450,10 +1471,18 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			continue;
 		}
 		if (o->net == t->net) {
+			double g = pcb_gap(o, &c, at);
+
 			if (o->kind == PCB_PAD && t->net >= 0 &&
-			    pcb_gap(o, &c, at) <= PCB_TOUCH &&
-			    !pcb_joins_pad(*o, c)) {
+			    g <= PCB_TOUCH && !pcb_joins_pad(*o, c)) {
 				return 0; // A graze.
+			}
+			if (t->net >= 0 &&
+			    !(o->kind == PCB_SEG && o->track == i) &&
+			    g > PCB_TOUCH &&
+			    g < b->net[t->net].clearance - PCB_TOUCH &&
+			    !own_fills(cu, i, o, &c, at)) {
+				return 0; // A slot.
 			}
 			continue;
 		}
