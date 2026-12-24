@@ -42,7 +42,7 @@
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
-enum { OWN_PAD = 1, OWN_TRACK = 2, OWN_PIECE = 4 };
+enum { OWN_PAD = 1, OWN_TRACK = 2, OWN_PIECE = 4, OWN_GOAL = 8 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 static const int DY[NDIR] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 
@@ -1231,8 +1231,8 @@ struct lat {
 	size_t W, H, L, N;
 	uint8_t *blk, *goal, *pour, *via, *how;
 	// Of each cell, whether a track of the search there touches the
-	// source pad (OWN_PAD), a track of its piece (OWN_TRACK) or other
-	// copper of its piece (OWN_PIECE).
+	// source pad (OWN_PAD), a track of its piece (OWN_TRACK), other
+	// copper of its piece (OWN_PIECE) or a pad of the target (OWN_GOAL).
 	uint8_t *own;
 	// Of each cell, whether a track of the search there comes nearer
 	// copper of its net than clearance without touching it (slot).
@@ -1359,7 +1359,8 @@ static void cell_test(struct lat *a, size_t k)
 	unsigned long all = (1UL << a->L) - 1;
 	unsigned long pad = 0; // Bit m: on layer m touching the source pad,
 	unsigned long track = 0; // a track of its piece,
-	unsigned long piece = 0; // other copper of its piece.
+	unsigned long piece = 0; // other copper of its piece,
+	unsigned long goal = 0; // a pad of the target.
 	double cl = a->net >= 0 ? b->net[a->net].clearance : 0;
 	unsigned long band = 0; // Bit m: on layer m near copper of its net.
 	int edge = x - b->board[0] < 1 + b->edge + a->w ||
@@ -1387,6 +1388,12 @@ static void cell_test(struct lat *a, size_t k)
 				double d = pt_dist(o, x, y) - hw;
 
 				band |= d > PCB_TOUCH && d < cl ? on : 0;
+				if (o->kind == PCB_PAD && d < PCB_TOUCH &&
+				    (a->single ? oi == a->target :
+						 pnr_find(p, p->piece[oi]) ==
+							 a->target)) {
+					goal |= on;
+				}
 				if (pnr_find(p, p->piece[oi]) == a->srcroot &&
 				    d < PCB_TOUCH) {
 					if (oi == a->src) {
@@ -1492,7 +1499,8 @@ static void cell_test(struct lat *a, size_t k)
 		a->own[(m * LC) + k] =
 			(uint8_t)((((pad >> m) & 1) ? OWN_PAD : 0) |
 				  (((track >> m) & 1) ? OWN_TRACK : 0) |
-				  (((piece >> m) & 1) ? OWN_PIECE : 0));
+				  (((piece >> m) & 1) ? OWN_PIECE : 0) |
+				  (((goal >> m) & 1) ? OWN_GOAL : 0));
 		*v = *v		      ? *v :
 		     ((bad >> m) & 1) ? 2 :
 		     ((pl >> m) & 1)  ? 4 :
@@ -3150,11 +3158,15 @@ static size_t goals_live(struct lat *a, const struct pcb_spot *s, int via_out)
 
 // Whether the search may not go from state st to state n, which comes
 // back onto the copper it leaves: a pad or via of the source's piece,
-// or a track of it, but from copper of the piece, along it.
+// or a track of it, but from copper of the piece, along it; or which
+// runs over a pad of the target but at a goal, on past copper it
+// would join (else more copper than joins them).
 static int own_bars(const struct lat *a, size_t st, size_t n)
 {
 	return (a->own[n] & OWN_PIECE) ||
-	       ((a->own[n] & OWN_TRACK) && !a->own[st]);
+	       ((a->own[n] & OWN_TRACK) &&
+		!(a->own[st] & (OWN_PAD | OWN_TRACK | OWN_PIECE))) ||
+	       ((a->own[n] & OWN_GOAL) && !a->goal[n]);
 }
 
 // Searches the way from pad item src to the goals; whether found, into
