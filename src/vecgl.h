@@ -370,12 +370,13 @@ struct vg {
 	// is drawn over it, larger than the window by a margin mx, my on
 	// each side: the framebuffer it is drawn in (multisampled as the
 	// window is) and its buffers, the framebuffer of its texture (0
-	// none yet), their size, the view's center it was made at, and
-	// whether it holds the drawing as it is.  A drag only pans the
-	// view, grows its box or measures, so a frame of it moves the
-	// picture.
+	// none yet), their size, the view's center it was made at, where
+	// in the texture its lower left is (it wraps round: a pan moves it
+	// and draws only what it uncovers), and whether it holds the
+	// drawing as it is.  A drag only pans the view, grows its box or
+	// measures, so a frame of it moves the picture.
 	unsigned rfbo, rcol, rdep, fbo, tex;
-	int tw, th, mx, my;
+	int tw, th, mx, my, ox, oy;
 	double cx, cy;
 	int scene_ok;
 	// The names of the parts, nets and classes of nets (vecgl.c).

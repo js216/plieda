@@ -1067,14 +1067,18 @@ static void moved_picture(struct vg *vg, int sx, int sy)
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, vg->tex);
 	glColor3f(1, 1, 1);
+	// From its lower left in the texture, round its edges.
+	double u = (double)vg->ox / vg->tw;
+	double v = (double)vg->oy / vg->th;
+
 	glBegin(GL_QUADS);
-	glTexCoord2i(0, 0);
+	glTexCoord2d(u, v);
 	glVertex2i(sx, sy);
-	glTexCoord2i(1, 0);
+	glTexCoord2d(u + 1, v);
 	glVertex2i(sx + vg->tw, sy);
-	glTexCoord2i(1, 1);
+	glTexCoord2d(u + 1, v + 1);
 	glVertex2i(sx + vg->tw, sy + vg->th);
-	glTexCoord2i(0, 1);
+	glTexCoord2d(u, v + 1);
 	glVertex2i(sx, sy + vg->th);
 	glEnd();
 	glBindTexture(GL_TEXTURE_2D, 0);
@@ -1092,6 +1096,8 @@ static void size_picture(struct vg *vg, int tw, int th)
 	glBindTexture(GL_TEXTURE_2D, vg->tex);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexImage2D(GL_TEXTURE_2D, 0, vg->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
 		     tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	glBindTexture(GL_TEXTURE_2D, 0);
@@ -1229,15 +1235,114 @@ static int make_picture(struct vg *vg)
 	glViewport(0, 0, w, h);
 	vg->cx = vg->x;
 	vg->cy = vg->y;
+	vg->ox = vg->oy = 0;
 	vg->scene_ok = 1;
+	return 1;
+}
+
+// Draws into the picture its pixels from (qx, qy), w by h of them, at
+// the view of the picture: in the buffers where the picture's lower
+// left is (ox, oy), that rectangle cut where it wraps round their
+// edges, each piece by itself.  The framebuffer of the picture's
+// samples is bound.
+static void picture_part(struct vg *vg, int qx, int qy, int w, int h)
+{
+	int tx = (vg->ox + qx) % vg->tw;
+	int ty = (vg->oy + qy) % vg->th;
+	double d[2];
+	double x = vg->x;
+	double y = vg->y;
+	int ww = vg->w;
+	int wh = vg->h;
+
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+	if (tx + w > vg->tw) {
+		picture_part(vg, qx, qy, vg->tw - tx, h);
+		picture_part(vg, qx + vg->tw - tx, qy, w - (vg->tw - tx), h);
+		return;
+	}
+	if (ty + h > vg->th) {
+		picture_part(vg, qx, qy, w, vg->th - ty);
+		picture_part(vg, qx, qy + vg->th - ty, w, h - (vg->th - ty));
+		return;
+	}
+	// The view of the piece: its middle, as the picture's view has it.
+	unseen(vg, (qx + (w / 2.0) - (vg->tw / 2.0)) / vg->zoom,
+	       (qy + (h / 2.0) - (vg->th / 2.0)) / vg->zoom, d);
+	vg->x = vg->cx + d[0];
+	vg->y = vg->cy + d[1];
+	vg->w = w;
+	vg->h = h;
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(tx, ty, w, h);
+	glViewport(tx, ty, w, h);
+	glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT |
+		GL_DEPTH_BUFFER_BIT);
+	glMatrixMode(GL_PROJECTION);
+	glPushMatrix();
+	view_matrix(vg, w, h);
+	vg->viewer->draw(vg);
+	glPopMatrix();
+	vg->x = x;
+	vg->y = y;
+	vg->w = ww;
+	vg->h = wh;
+	// Its samples resolved as make_picture resolves them.
+	glDisable(GL_FRAMEBUFFER_SRGB);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vg->fbo);
+	glBlitFramebuffer(tx, ty, tx + w, ty + h, tx, ty, tx + w, ty + h,
+			  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	if (vg->srgb) {
+		glEnable(GL_FRAMEBUFFER_SRGB);
+	}
+	glDisable(GL_SCISSOR_TEST);
+}
+
+// The picture moved by (sx, sy) pixels, as shown, made the picture at
+// the view so moved: what it holds still kept, where it is in its
+// buffers moved, and only what the move uncovers drawn.  Returns
+// whether it could; else the picture is to be made anew.
+static int shift_picture(struct vg *vg, int sx, int sy)
+{
+	double d[2];
+
+	if (abs(sx) >= vg->tw || abs(sy) >= vg->th || !picture_fits(vg)) {
+		return 0;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, vg->rfbo);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) !=
+	    GL_FRAMEBUFFER_COMPLETE) {
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		return 0;
+	}
+	// Its middle where the pixels moved put it; its pixel q is the one
+	// at q - (sx, sy) before.
+	unseen(vg, sx / vg->zoom, sy / vg->zoom, d);
+	vg->cx -= d[0];
+	vg->cy -= d[1];
+	vg->ox = (((vg->ox - sx) % vg->tw) + vg->tw) % vg->tw;
+	vg->oy = (((vg->oy - sy) % vg->th) + vg->th) % vg->th;
+	// The columns uncovered, whole, and the rows uncovered beside them.
+	int c0 = sx > 0 ? 0 : vg->tw + sx;
+	int r0 = sy > 0 ? 0 : vg->th + sy;
+	int keep0 = sx > 0 ? sx : 0;
+
+	picture_part(vg, c0, 0, abs(sx), vg->th);
+	picture_part(vg, keep0, r0, vg->tw - abs(sx), abs(sy));
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, vg->w, vg->h);
 	return 1;
 }
 
 // The viewer's drawing.  Once a drag moves it is drawn as a picture
 // larger than the window, and a frame of the drag shows the picture
 // moved with the view, so a pan or a box grows at the speed of the
-// window, not of the drawing; the picture is made anew when a pan
-// passes its margin, when the drag pauses (vg_loop) and when it ends.
+// window, not of the drawing; when a pan passes its margin the picture
+// is moved and what that uncovers drawn (shift_picture); it is made
+// anew when the drag pauses (vg_loop) and when it ends.
 // A button held still shows the drawing as it was.
 // The picture is sRGB as the window is, so its samples are resolved as
 // the window's are and come back as they were.
@@ -1256,8 +1361,12 @@ static void draw_scene(struct vg *vg)
 		vg->viewer->draw(vg);
 		return;
 	}
-	if (vg->down && vg->moved &&
-	    (!vg->scene_ok || abs(sx) > vg->mx || abs(sy) > vg->my)) {
+	if (vg->down && vg->moved && vg->scene_ok &&
+	    (abs(sx) > vg->mx || abs(sy) > vg->my)) {
+		vg->scene_ok = shift_picture(vg, sx, sy);
+		sx = sy = 0;
+	}
+	if (vg->down && vg->moved && !vg->scene_ok) {
 		vg->scene_ok = make_picture(vg);
 		sx = sy = 0;
 	}
