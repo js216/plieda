@@ -838,11 +838,6 @@ void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
 	cu->log = NULL;
 }
 
-void pcb_connect(struct pcb_copper *cu, const struct pcb *b)
-{
-	pcb_connect_log(cu, b, NULL);
-}
-
 void pcb_cu_free(struct pcb_copper *cu)
 {
 	free(cu->it);

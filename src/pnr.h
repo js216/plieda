@@ -126,6 +126,11 @@ struct pnr {
 	// since: items, the piece of each (a node of cu), and a union-find
 	// over the nodes as pnr joins them.
 	struct pcb_copper cu;
+	// The joins that made cu (pcb_connect_log), and the copper and
+	// parts it was made of (pnr_begin), as bytes.
+	struct pcb_joinlog log;
+	unsigned char *made;
+	size_t nmade;
 	struct pcb_item *it;
 	size_t nit;
 	size_t *piece;

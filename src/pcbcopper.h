@@ -168,11 +168,10 @@ void pcb_cu_pours(struct pcb_copper *cu);
 // Joins the kept pieces of pour i to what of its net they touch: its
 // pads (pcb_pad_pieces), vias, and the tracks of its layer.
 void pcb_join_pour(const struct pcb_copper *cu, size_t i);
-// All of the above: the copper of b gathered and joined.
-void pcb_connect(struct pcb_copper *cu, const struct pcb *b);
-// pcb_connect, each join it makes added to log: the nodes of what
-// remains joined without some pieces are those the joins of no such
-// piece join, for a test of copper taken away without joining anew.
+// All of the above: the copper of b gathered and joined, each join it
+// makes added to log (NULL for none): the nodes of what remains joined
+// without some pieces are those the joins of no such piece join, for a
+// test of copper taken away without joining anew.
 void pcb_connect_log(struct pcb_copper *cu, const struct pcb *b,
 		     struct pcb_joinlog *log);
 void pcb_cu_free(struct pcb_copper *cu);

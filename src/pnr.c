@@ -1349,14 +1349,13 @@ static int joined_as_was(const struct pcb_copper *cu,
 
 // Takes away each way pnr laid that its net is joined without, the
 // last laid first: where, it and the ways that would hang without it
-// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect) joins
+// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect_log) joins
 // each pad and kept piece of a pour to what it joined before; but no
 // way of a decoupling capacitor's join or shaped by a hint.
 static void prune(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
-	struct pcb_copper cu;
-	struct pcb_joinlog log = { NULL, 0 };
+	struct pcb_copper *cu = &p->cu;
 	uint8_t *gone = pcb_alloc(p->nway + 1); // Of each way.
 	uint8_t *now = pcb_alloc(p->nway + 1);
 	uint8_t *laid = pcb_alloc(p->nway + 1); // Of copper still.
@@ -1368,23 +1367,22 @@ static void prune(struct pnr *p)
 	uint8_t *dead = NULL;
 	int any = 0;
 
-	pnr_begin(p); // For rip_hung.
-	pcb_connect_log(&cu, b, &log);
-	nn = cu.nnode;
+	pnr_begin(p); // For rip_hung, and the copper as joined.
+	nn = cu->nnode;
 	was = pcb_alloc((nn + 1) * sizeof *was);
 	up = pcb_alloc((nn + 1) * sizeof *up);
 	first = pcb_alloc((nn + 1) * sizeof *first);
 	term = pcb_alloc(nn + 1);
 	dead = pcb_alloc(nn + 1);
 	for (size_t i = 0; i < nn; i++) {
-		was[i] = pcb_find(&cu, i);
+		was[i] = pcb_find(cu, i);
 	}
-	for (size_t i = 0; i < cu.nit; i++) {
-		term[i] = cu.it[i].kind == PCB_PAD && cu.it[i].net >= 0;
+	for (size_t i = 0; i < cu->nit; i++) {
+		term[i] = cu->it[i].kind == PCB_PAD && cu->it[i].net >= 0;
 	}
 	for (size_t r = 0; r < b->npour; r++) {
-		for (size_t k = cu.pbase[r]; k < cu.pbase[r + 1]; k++) {
-			term[k] = cu.pours[r].kept[k - cu.pbase[r]] != 0;
+		for (size_t k = cu->pbase[r]; k < cu->pbase[r + 1]; k++) {
+			term[k] = cu->pours[r].kept[k - cu->pbase[r]] != 0;
 		}
 	}
 	for (size_t i = p->ntrack0; i < b->ntrack; i++) {
@@ -1410,8 +1408,8 @@ static void prune(struct pnr *p)
 		if (!ok) {
 			continue;
 		}
-		for (size_t i = 0; i < cu.nit; i++) {
-			const struct pcb_item *x = &cu.it[i];
+		for (size_t i = 0; i < cu->nit; i++) {
+			const struct pcb_item *x = &cu->it[i];
 
 			dead[i] =
 				(uint8_t)((x->kind == PCB_SEG &&
@@ -1421,16 +1419,14 @@ static void prune(struct pnr *p)
 					   x->via >= p->nvia0 &&
 					   now[p->vway[x->via - p->nvia0]]));
 		}
-		if (joined_as_was(&cu, &log, was, term, dead, up, first)) {
+		if (joined_as_was(cu, &p->log, was, term, dead, up, first)) {
 			memcpy(gone, now, p->nway);
 			any = 1;
 		}
 	}
-	pcb_cu_free(&cu);
 	if (any) {
 		(void)drop_ways(p, gone);
 	}
-	free((void *)log.pair);
 	free(was);
 	free(up);
 	free(first);

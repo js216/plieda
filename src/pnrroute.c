@@ -413,12 +413,107 @@ static void disks(struct pnr *p)
 	}
 }
 
+// The grid of reach, freed.
+static void reach_free(struct pnr *p)
+{
+	free(p->rstart);
+	free(p->rlist);
+	free(p->rgot);
+	free(p->rstamp);
+	p->rstart = p->rlist = p->rgot = NULL;
+	p->rstamp = NULL;
+}
+
+// Adds the n bytes v to the bytes of buf (*len, room *cap).
+static void put_bytes(unsigned char **buf, size_t *len, size_t *cap,
+		      const void *v, size_t n)
+{
+	if (*len + n > *cap) {
+		*cap = (*len + n) * 2;
+		*buf = realloc(*buf, *cap);
+		if (!*buf) {
+			pcb_die("pnr: out of memory");
+		}
+	}
+	memcpy(*buf + *len, v, n);
+	*len += n;
+}
+
+// What pnr_begin reads of the board that pnr changes, as bytes: the
+// tracks, the vias and the parts' places; their number into *n.
+static unsigned char *made_of(const struct pcb *b, size_t *n)
+{
+	unsigned char *buf = NULL;
+	size_t cap = 0;
+
+	*n = 0;
+	put_bytes(&buf, n, &cap, &b->ntrack, sizeof b->ntrack);
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const int g[3] = { t->net, t->layer, t->line };
+
+		put_bytes(&buf, n, &cap, g, sizeof g);
+		put_bytes(&buf, n, &cap, &t->w, sizeof t->w);
+		put_bytes(&buf, n, &cap, &t->n, sizeof t->n);
+		put_bytes(&buf, n, &cap, t->xy, 2 * t->n * sizeof *t->xy);
+	}
+	put_bytes(&buf, n, &cap, &b->nvia, sizeof b->nvia);
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const int g[2] = { v->net, v->line };
+		const double x[4] = { v->x, v->y, v->dia, v->drill };
+
+		put_bytes(&buf, n, &cap, g, sizeof g);
+		put_bytes(&buf, n, &cap, x, sizeof x);
+	}
+	put_bytes(&buf, n, &cap, &b->npart, sizeof b->npart);
+	for (size_t i = 0; i < b->npart; i++) {
+		const struct pcb_part *q = &b->part[i];
+		const int g[7] = { q->rot,   q->bottom, q->placed,  q->line,
+				   q->solid, q->spokes, q->overedge };
+		const double x[3] = { q->x, q->y, q->spokewidth };
+
+		put_bytes(&buf, n, &cap, g, sizeof g);
+		put_bytes(&buf, n, &cap, x, sizeof x);
+	}
+	return buf;
+}
+
+// Whether the copper as joined is as pnr_begin made it, of the board as
+// it is: nothing laid nor joined since, and the board's copper and
+// parts as they were.
+static int as_begun(const struct pnr *p)
+{
+	unsigned char *now = NULL;
+	size_t n = 0;
+	int same = 0;
+
+	if (!p->it || !p->made || p->nit != p->cu.nit) {
+		return 0;
+	}
+	for (size_t i = 0; i < p->nnode; i++) {
+		if (p->up[i] != i) {
+			return 0;
+		}
+	}
+	now = made_of(&p->b, &n);
+	same = n == p->nmade && !memcmp(now, p->made, n);
+	free(now);
+	return same;
+}
+
 void pnr_begin(struct pnr *p)
 {
 	const struct pcb *b = &p->b;
 
+	// Made anew, it would be as it is.
+	if (as_begun(p)) {
+		reach_free(p);
+		return;
+	}
 	pnr_end(p);
-	pcb_connect(&p->cu, b);
+	p->made = made_of(b, &p->nmade);
+	pcb_connect_log(&p->cu, b, &p->log);
 	p->nit = 0;
 	p->nnode = p->cu.nnode;
 	p->up = pcb_alloc((p->nnode + 1) * sizeof *p->up);
@@ -480,20 +575,15 @@ void pnr_begin(struct pnr *p)
 	}
 }
 
-// The grid of reach, freed.
-static void reach_free(struct pnr *p)
-{
-	free(p->rstart);
-	free(p->rlist);
-	free(p->rgot);
-	free(p->rstamp);
-	p->rstart = p->rlist = p->rgot = NULL;
-	p->rstamp = NULL;
-}
-
 void pnr_end(struct pnr *p)
 {
 	pcb_cu_free(&p->cu);
+	free((void *)p->log.pair);
+	p->log.pair = NULL;
+	p->log.n = 0;
+	free(p->made);
+	p->made = NULL;
+	p->nmade = 0;
 	free(p->it);
 	free(p->piece);
 	free(p->up);
