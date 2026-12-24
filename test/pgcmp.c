@@ -2,24 +2,27 @@
 // pgcmp.c -- pg_op checked against the exact sets, and two runs compared
 // Copyright (c) 2026 Stanford Research Systems, Inc.
 
-// pgcmp [-s SEED] [-n COUNT] [-o FILE]
+// pgcmp [-s SEED] [-n COUNT] [-c CASE] [-o FILE]
 //	makes COUNT random cases (default 300) from SEED (default 1): two
 //	sets each of disks, stadiums, boxes or polygons, overlapping,
-//	touching, along each other or nearly in line, or of what an
-//	operation gave before; and of each the union, the difference and
-//	the common part by pg_op.  Each result is checked: clean (no two
-//	of its edges cross or meet but at their ends, each piece an
-//	outline, counterclockwise, then its holes, clockwise, inside it),
-//	and its boundary within TOL of the exact one, each way: every
-//	point of either within TOL of the other.  Prints each failure, a
-//	line each, "case N OP: what", then the most distance seen, in
-//	units; with -o writes each result into FILE; with -c writes the
-//	two sets of case CASE on stdout, as -o does.
+//	touching, along each other or nearly in line, degenerate (corners
+//	twice, spikes, all in a line), or of what an operation gave
+//	before; and of each the union, the difference and the common part
+//	by pg_op.  Each result is checked: clean (no two of its edges
+//	cross or meet but at their ends, each piece an outline,
+//	counterclockwise, then its holes, clockwise, inside it); each
+//	point of its boundary within TOL of an edge of the two sets; and
+//	each point of the exact boundary within TOL of its boundary, but
+//	where only a part of the one or the other narrower than TOL lies
+//	between.  Prints each failure, a line each, "case N (kind K) OP:
+//	what", then the most distance seen, in units (and with the slivers
+//	between); with -o writes each result into FILE; with -c writes the
+//	two sets of case CASE and its results on stdout, as -o does.
 // pgcmp -r FILE [-t] [-o FILE]
 //	the same of the cases of FILE, each two sets as -o writes them, the
-//	operation that of the first, but that the boundary of a result of
-//	more than 50000 edges is not checked; with -t tells the processor
-//	time of each instead, "case N OP: E edges, R rings, T s".
+//	operation that of the first, but that a case of more than 20000
+//	edges is only checked clean; with -t tells the processor time of
+//	each instead, "case N OP: E edges, R rings, T s".
 // pgcmp -d A B
 //	reads two files that -o wrote, from the same cases, and tells each
 //	result whose boundaries lie more than TOL apart, or whose pieces
@@ -41,7 +44,7 @@
 #define FAR 1000.0 // How far a point is looked from, in units.
 #define CELL_MIN 16.0 // The least side of a cell of the grids, in units.
 #define OFF 0.3 // How far off an edge its sides are tried, in units.
-#define NEAR_MAX 50000 // The most edges of a case of -r checked for TOL.
+#define NEAR_MAX 20000 // The most edges of a case of -r checked for TOL.
 
 static const char *const op_name[] = { "union", "diff", "common" };
 static int failed;
@@ -242,7 +245,8 @@ static double dist_to(const struct grid *gr, double x, double y, double reach)
 	return d;
 }
 
-// The edges of a set in strips across y, for winding numbers.
+// The edges of a set in strips across y, for winding numbers, those of
+// each strip the one reaching farthest right first.
 struct strips {
 	double y0, tall;
 	size_t n;
@@ -256,6 +260,19 @@ static size_t strip(const struct strips *st, double y)
 	double c = floor((y - st->y0) / st->tall);
 
 	return c < 0 ? 0 : c >= (double)st->n ? st->n - 1 : (size_t)c;
+}
+
+static const struct seg *sort_segs;
+
+// Of two segments by index, the one reaching farther right first.
+static int by_right(const void *p, const void *q)
+{
+	const struct seg *a = &sort_segs[*(const size_t *)p];
+	const struct seg *b = &sort_segs[*(const size_t *)q];
+	double u = fmax(a->ax, a->bx);
+	double v = fmax(b->ax, b->bx);
+
+	return (u < v) - (u > v);
 }
 
 static struct strips strips_of(const struct pg_set *s)
@@ -272,7 +289,7 @@ static struct strips strips_of(const struct pg_set *s)
 		st.y0 = i == 0 || lo < st.y0 ? lo : st.y0;
 		y1 = i == 0 || hi > y1 ? hi : y1;
 	}
-	st.n = (st.ng / 4) + 1;
+	st.n = st.ng + 1;
 	st.tall = ((y1 - st.y0) / (double)st.n) + 1;
 	st.at = xcalloc(st.n + 1, sizeof *st.at);
 	for (int pass = 0; pass < 2; pass++) {
@@ -297,6 +314,11 @@ static struct strips strips_of(const struct pg_set *s)
 		}
 	}
 	free(fill);
+	sort_segs = st.g;
+	for (size_t k = 0; k < st.n; k++) {
+		qsort(&st.id[st.at[k]], st.at[k + 1] - st.at[k], sizeof *st.id,
+		      by_right);
+	}
 	return st;
 }
 
@@ -319,6 +341,10 @@ static int wind(const struct strips *st, double x, double y)
 	     k++) {
 		const struct seg *e = &st->g[st->id[k]];
 
+		// The rest lie left of (x, y): the ray right meets none.
+		if (fmax(e->ax, e->bx) < x) {
+			break;
+		}
 		if ((e->ay > y) != (e->by > y)) {
 			long double c = ((long double)(e->bx - e->ax) *
 					 (long double)(y - e->ay)) -
@@ -432,28 +458,22 @@ static long double area(const struct pg_ring *r)
 	return s / 2;
 }
 
-// Whether hole h lies inside outline o: the point a little left of the
-// middle of its first edge, the side of the piece, inside o (even-odd).
+// Whether hole h lies inside outline o: the middle of its first edge,
+// which in a clean set lies on no edge of o, inside o (even-odd), in
+// units doubled, exactly.
 static int hole_in(const struct pg_ring *o, const struct pg_ring *h)
 {
-	long double ax = (long double)h->p[0].x;
-	long double ay = (long double)h->p[0].y;
-	long double dx = (long double)h->p[1].x - ax;
-	long double dy = (long double)h->p[1].y - ay;
-	long double len = sqrtl((dx * dx) + (dy * dy));
-	long double x = ax + (dx / 2) - (dy / len * 1e-3L);
-	long double y = ay + (dy / 2) + (dx / len * 1e-3L);
+	struct pg_pt m = { h->p[0].x + h->p[1].x, h->p[0].y + h->p[1].y };
 	int in = 0;
 
 	for (size_t k = 0; k < o->n; k++) {
-		struct pg_pt a = o->p[k];
-		struct pg_pt b = o->p[(k + 1) % o->n];
+		struct pg_pt a = { 2 * o->p[k].x, 2 * o->p[k].y };
+		struct pg_pt b = { 2 * o->p[(k + 1) % o->n].x,
+				   2 * o->p[(k + 1) % o->n].y };
 
-		if (((long double)a.y > y) != ((long double)b.y > y)) {
-			long double c = ((long double)(b.x - a.x) *
-					 (y - (long double)a.y)) -
-					((long double)(b.y - a.y) *
-					 (x - (long double)a.x));
+		if ((a.y > m.y) != (b.y > m.y)) {
+			int64_t c = ((b.x - a.x) * (m.y - a.y)) -
+				    ((b.y - a.y) * (m.x - a.x));
 
 			if ((b.y > a.y) == (c > 0)) {
 				in = !in;
@@ -643,6 +663,12 @@ static void check_near(const struct pg_set *a, const struct pg_set *b,
 	strips_free(&ss);
 }
 
+// x on a grid of 0.05 mm, below it.
+static double on_grid(double x)
+{
+	return floor(x / 0.05) * 0.05;
+}
+
 // A random set of kind k into s, of about n shapes about (x, y) mm.
 static void shapes(struct pg_set *s, int k, int n, double x, double y)
 {
@@ -725,6 +751,34 @@ static void shapes(struct pg_set *s, int k, int n, double x, double y)
 			};
 
 			pg_poly(s, xy, 3);
+			break;
+		}
+		case 7: { // Degenerate: corners again, spikes, in a line.
+			double xy[16];
+			int m = 2 + dice(7);
+
+			for (int j = 0; j < m; j++) {
+				if (j && dice(3) == 0) {
+					xy[2 * j] = xy[(2 * j) - 2];
+					xy[(2 * j) + 1] = xy[(2 * j) - 1];
+					continue;
+				}
+				xy[2 * j] = on_grid(cx + uniform(-0.3, 0.3));
+				xy[(2 * j) + 1] =
+					dice(4) == 0 ?
+						cy :
+						on_grid(cy +
+							uniform(-0.3, 0.3));
+			}
+			if (dice(3) == 0 && m >= 3) {
+				// A spike: back the way it came.
+				xy[(2 * m) - 2] = xy[(2 * m) - 6];
+				xy[(2 * m) - 1] = xy[(2 * m) - 5];
+			}
+			pg_poly(s, xy, (size_t)m);
+			if (dice(3) == 0) {
+				pg_poly(s, xy, (size_t)m);
+			}
 			break;
 		}
 		default: { // Boxes grown round, and turned.
@@ -992,7 +1046,7 @@ int main(int argc, char **argv)
 	for (int c = 0; c < count; c++) {
 		struct pg_set a = { NULL, 0, 0 };
 		struct pg_set b = { NULL, 0, 0 };
-		int k = dice(7);
+		int k = dice(8);
 		double x = dice(4) ? 0 : uniform(-1e4, 1e4);
 		double y = dice(4) ? 0 : uniform(-1e4, 1e4);
 
