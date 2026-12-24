@@ -3580,8 +3580,79 @@ static int via_hinted(const struct pnr *p, size_t i)
 	return k == SIZE_MAX || pnr_via_own(p, i) ? 0 : 2 + p->h[k].way;
 }
 
+// Hashes the n bytes v into h (FNV-1a).
+static uint64_t hash(uint64_t h, const void *v, size_t n)
+{
+	const unsigned char *c = v;
+
+	for (size_t i = 0; i < n; i++) {
+		h = (h ^ c[i]) * 1099511628211u;
+	}
+	return h;
+}
+
+// A hash of what try_join reads of a join of pad src to the target: the
+// connection, the parts placed, the copper and which of it is of the
+// source's piece and which of the target's, whether hints count and
+// tracks may cross planes.  The copper is summed, a hash of each track,
+// via and item, whatever the order pnr laid it in.
+static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
+			 size_t src, size_t target, int single, int nohints)
+{
+	const struct pcb *b = &p->b;
+	const uint64_t h0 = 14695981039346656037u;
+	uint64_t h = h0;
+	uint64_t sum = 0;
+	size_t sr = pnr_find(p, p->piece[src]);
+	const int f[5] = { c->net, c->layer, single, nohints, p->planes };
+
+	h = hash(h, f, sizeof f);
+	h = hash(h, &c->width, sizeof c->width);
+	h = hash(h, &src, sizeof src);
+	if (single) {
+		h = hash(h, &target, sizeof target);
+	}
+	for (size_t i = 0; i < b->npart; i++) {
+		const struct pcb_part *q = &b->part[i];
+		const int g[3] = { q->placed, q->rot, q->bottom };
+
+		h = hash(h, g, sizeof g);
+		h = hash(h, &q->x, sizeof q->x);
+		h = hash(h, &q->y, sizeof q->y);
+	}
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		const int g[2] = { t->net, t->layer };
+		uint64_t e = hash(h0, g, sizeof g);
+
+		e = hash(e, &t->w, sizeof t->w);
+		sum += hash(e, t->xy, 2 * t->n * sizeof *t->xy);
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double g[4] = { v->x, v->y, v->dia, v->drill };
+
+		sum += hash(hash(h0, &v->net, sizeof v->net), g, sizeof g);
+	}
+	for (size_t i = 0; i < p->nit; i++) {
+		const struct pcb_item *o = &p->it[i];
+		size_t r = pnr_find(p, p->piece[i]);
+		const int g[3] = { o->kind, o->layer,
+				   r == sr     ? 1 :
+				   r == target ? 2 :
+						 0 };
+		const double x[5] = { o->ax, o->ay, o->bx, o->by, o->r };
+
+		if (g[2]) {
+			sum += hash(hash(h0, g, sizeof g), x, sizeof x);
+		}
+	}
+	return hash(h, &sum, sizeof sum);
+}
+
 // Tries to join pad src to the target (a piece's root, or with single a
-// pad item) in windows of growing size; whether it did.
+// pad item) in windows of growing size; whether it did.  A join tried
+// and failed on the same board is not tried again: it fails as before.
 static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		    size_t target, int single, int nohints, size_t piece)
 {
@@ -3593,7 +3664,16 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	int seeded = 0;
 	double bound = 0;
 	double most = 0; // The widest window a way within the bound needs.
+	uint64_t key = 0;
+	double within = 0;
 
+	key = join_key(p, c, src, target, single, nohints);
+	for (size_t k = 0; k < p->ntried; k++) {
+		if (p->tried[k].key == key) {
+			p->within = fmax(p->within, p->tried[k].within);
+			return 0;
+		}
+	}
 	nearest(p, target, single, c->net, s.x, s.y, t);
 	bound = (DETOUR * hypot(s.x - t[0], s.y - t[1])) + DETOUR_ADD;
 	most = ((bound - hypot(s.x - t[0], s.y - t[1])) / 2) + 1;
@@ -3718,6 +3798,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		}
 		if (gw >= most && !whole) {
 			p->within = fmax(p->within, bound);
+			within = bound;
 		}
 		if (gw >= most || whole) {
 			break;
@@ -3725,6 +3806,12 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	}
 	if (via_out && !seeded) {
 		p->h[pnr_via_hint(p, src)].noroom = 1;
+	}
+	// Failed within the budget, not for want of it: so again.
+	if (p->steps <= p->budget) {
+		p->tried = pcb_grow(p->tried, p->ntried, sizeof *p->tried);
+		p->tried[p->ntried].key = key;
+		p->tried[p->ntried++].within = within;
 	}
 	return 0;
 }

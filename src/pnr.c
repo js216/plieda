@@ -3177,6 +3177,7 @@ int main(int argc, char **argv)
 	free_lines(after, na);
 	pnr_end(&p);
 	free(p.tway);
+	free(p.tried);
 	free(p.vway);
 	free((void *)p.wpad);
 	free(p.whint);

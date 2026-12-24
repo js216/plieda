@@ -95,6 +95,13 @@ struct pnr {
 	double within;
 	// Whether tracks may cross the planes of other nets.
 	int planes;
+	// The joins tried and failed (try_join), each by a hash of all it
+	// reads, and the bound it told failing (within), 0 for none.
+	struct pnr_tried {
+		uint64_t key;
+		double within;
+	} *tried;
+	size_t ntried;
 	int failed;
 	// The copper as joined at the start of a pass, and what pnr laid
 	// since: items, the piece of each (a node of cu), and a union-find
