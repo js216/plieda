@@ -4412,6 +4412,14 @@ static size_t reach_near(struct pnr *p, const double c[4])
 	return n;
 }
 
+// The gap a pad of net n keeps from a pad of another part, of net m:
+// room for a track of any other net between them, so that neither
+// part's placement walls in a pin of the other.
+static double lane(const struct pcb *b, int n, int m)
+{
+	return clear_of(b, n, -1, 1) + b->track + clear_of(b, m, -1, 1);
+}
+
 int pnr_part_fits(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
@@ -4501,7 +4509,8 @@ int pnr_part_fits(struct pnr *p, size_t q)
 	}
 	for (size_t k = 0; ok && k < pt->fp->npad; k++) {
 		struct pcb_item x = pcb_pad_item(b, q, k);
-		double reach = p->cu.reach + 1;
+		// Room for a lane: two clearances and a track.
+		double reach = (2 * p->cu.reach) + b->track + 1;
 		double c[4];
 		size_t n = 0;
 		double at[2];
@@ -4527,7 +4536,9 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			if (pcb_same_layer(o, &x) &&
 			    !(o->net == x.net && x.net >= 0) &&
 			    (pcb_gap(o, &x, at) <
-				     clear_of(b, o->net, x.net, 1) ||
+				     (o->kind == PCB_PAD ?
+					      lane(b, o->net, x.net) :
+					      clear_of(b, o->net, x.net, 1)) ||
 			     !pcb_holes_keep(b, o, &x, 0))) {
 				ok = 0;
 			}
