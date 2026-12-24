@@ -20,8 +20,9 @@
 // unit of where it was.  Its limits: the pairs of edges are tried by a
 // sweep in x in bands of y and the rays in columns, so many long edges
 // side by side, all in one band or column, are slow; the cutting stops
-// after ROUNDS rounds, leaving what still crosses (none has yet); the
-// result has no least width: a neck of it may be a unit wide.
+// after ROUNDS rounds, leaving what still crosses (snapping may go
+// round, cutting the same edges again and again); the result has no
+// least width: a neck of it may be a unit wide.
 
 #include "pgon.h"
 #include "util.h"
@@ -37,6 +38,7 @@
 enum {
 	MIN_DISK = 8, // The least chords of a circle.
 	ROUNDS = 16, // How often the edges are cut, at most.
+	CYCLE = 4, // The most rounds the cutting is seen to go round in.
 	EDGES_PER_COLUMN = 4, // About as many edges a column of the rays.
 	MAX_COLUMNS = 4096,
 	EDGES_PER_BAND = 32, // About as many edges a band of the sweep.
@@ -1223,20 +1225,43 @@ static void join_twins(struct edges *es)
 	free(slot);
 }
 
-// Cuts the edges of es until no two cross: whether it came to that.
+// Whether the n edges e and f are the same, in order.
+static int same_edges(const struct edge *e, const struct edge *f, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (!pt_eq(e[i].a, f[i].a) || !pt_eq(e[i].b, f[i].b) ||
+		    e[i].c[0] != f[i].c[0] || e[i].c[1] != f[i].c[1] ||
+		    e[i].fresh != f[i].fresh) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// Cuts the edges of es until no two cross: whether it came to that.  A
+// round is a function of the edges alone, so where one gives back the
+// edges of a round CYCLE or fewer before, the rounds go round from
+// there: they stop where all of them would have left the edges.
 static int cut_all(struct edges *es)
 {
+	// The edges as the last rounds left them, the last first.
+	struct edges was[CYCLE];
+	size_t nwas = 0;
+	int plain = 0;
+
 	for (int round = 0; round < ROUNDS; round++) {
 		struct cuts cs = { NULL, 0, 0, 0 };
 		struct edges out = { NULL, 0, 0 };
 		size_t *at = NULL;
+		size_t back = 0;
 
 		find_cuts(es, &cs);
 		if (cs.rounded) {
 			snap(es, &cs);
 		}
 		if (!cs.n) {
-			return 1;
+			plain = 1;
+			break;
 		}
 		at = cuts_by_edge(&cs, es->n);
 		for (size_t i = 0; i < es->n; i++) {
@@ -1255,11 +1280,40 @@ static int cut_all(struct edges *es)
 		}
 		free(at);
 		free(cs.c);
-		free(es->e);
+		if (nwas == CYCLE) {
+			free(was[CYCLE - 1].e);
+			nwas--;
+		}
+		memmove(&was[1], &was[0], nwas * sizeof *was);
+		was[0] = *es;
+		nwas++;
 		*es = out;
 		join_twins(es);
+		// The edges after round + 1 rounds as those after back
+		// fewer: from there they go round in turns of back, so
+		// ROUNDS rounds leave those left rounds into a turn.
+		for (back = 1; back <= nwas; back++) {
+			if (es->n == was[back - 1].n &&
+			    same_edges(es->e, was[back - 1].e, es->n)) {
+				break;
+			}
+		}
+		if (back <= nwas) {
+			size_t left = (size_t)(ROUNDS - (round + 1)) % back;
+
+			if (left) {
+				struct edges t = was[back - 1 - left];
+
+				was[back - 1 - left] = *es;
+				*es = t;
+			}
+			break;
+		}
 	}
-	return 0;
+	for (size_t i = 0; i < nwas; i++) {
+		free(was[i].e);
+	}
+	return plain;
 }
 
 static int ends_before(const struct edge *e, const struct edge *f)
