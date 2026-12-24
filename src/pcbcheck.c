@@ -136,6 +136,11 @@ struct check {
 	char *netin; // With -g, the nets with a pin of a part in the groups.
 	int with; // The line of another item the finding is about, or 0.
 	int net; // The net the finding is of, or -1.
+	// Of each item of the copper, on each side, whether it is a pad
+	// with a mask opening there (has), and the opening as an item
+	// (pcb_opening_item); found once (openings).
+	char *has[2];
+	struct pcb_item *open[2];
 };
 
 // What a line of the source is to the groups of -g: of the board as a
@@ -878,12 +883,207 @@ static int boxes_apart(const double p[4], const double q[4], double d)
 		    fmax(q[1] - p[3], p[1] - q[3])) > d + 1e-6;
 }
 
+// Finds the mask openings of the pads of the copper on each side, into
+// ck->has and ck->open.
+static void openings(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	size_t n = ck->cu.nit;
+
+	for (int side = 0; side < 2; side++) {
+		ck->open[side] = pcb_alloc((n + 1) * sizeof *ck->open[side]);
+		ck->has[side] = pcb_alloc(n + 1);
+		for (size_t i = 0; i < n; i++) {
+			const struct pcb_item *x = &ck->cu.it[i];
+			struct pcb_end e = { x->part, x->pad };
+			double o[4];
+
+			ck->has[side][i] = x->kind == PCB_PAD &&
+					   pcb_opening(b, e, side, o);
+			if (ck->has[side][i]) {
+				ck->open[side][i] = pcb_opening_item(b, x);
+			}
+		}
+	}
+}
+
+// ---- A grid of boxes
+
+// Boxes (x0 y0 x1 y1) by the square cells of a grid that they cover,
+// to find those near a box without trying all: the boxes of cell c
+// from at[c] to at[c + 1] in id; seen and stamp keep a box found
+// once a search, got holds the boxes found, in order.
+struct grid {
+	double x0, y0, side;
+	size_t nx, ny, n;
+	size_t *at, *id;
+	unsigned *seen;
+	unsigned stamp;
+	size_t *got;
+	size_t ngot;
+};
+
+enum { GRID_MAX = 1024 }; // The most cells along x or y.
+
+// The cell along an axis of v, from v0 by cells of side, of n:
+// clamped, so a box past the grid falls into its edge cells.
+static size_t grid_cell(double v, double v0, double side, size_t n)
+{
+	double c = floor((v - v0) / side);
+
+	if (!(c > 0)) {
+		return 0;
+	}
+	return c >= (double)n ? n - 1 : (size_t)c;
+}
+
+// The cells of box p in g, x then y, from c[0] to c[2], c[1] to c[3].
+static void grid_span(const struct grid *g, const double p[4], size_t c[4])
+{
+	c[0] = grid_cell(p[0], g->x0, g->side, g->nx);
+	c[1] = grid_cell(p[1], g->y0, g->side, g->ny);
+	c[2] = grid_cell(p[2], g->x0, g->side, g->nx);
+	c[3] = grid_cell(p[3], g->y0, g->side, g->ny);
+}
+
+// Whether box p is one to grid: of no NaN, not inside out.
+static int grid_box_ok(const double p[4])
+{
+	return p[0] <= p[2] && p[1] <= p[3];
+}
+
+// Puts into g the n boxes box (4 doubles each), of those whose use is
+// not 0 (all for use NULL).
+static void grid_make(struct grid *g, const double *box, const char *use,
+		      size_t n)
+{
+	double lo[2] = { HUGE_VAL, HUGE_VAL };
+	double hi[2] = { -HUGE_VAL, -HUGE_VAL };
+	size_t m = 0;
+	size_t *fill = NULL;
+
+	memset(g, 0, sizeof *g);
+	g->n = n;
+	for (size_t i = 0; i < n; i++) {
+		const double *p = &box[4 * i];
+
+		if ((use && !use[i]) || !grid_box_ok(p) || !isfinite(p[0]) ||
+		    !isfinite(p[1]) || !isfinite(p[2]) || !isfinite(p[3])) {
+			continue;
+		}
+		lo[0] = fmin(lo[0], p[0]);
+		lo[1] = fmin(lo[1], p[1]);
+		hi[0] = fmax(hi[0], p[2]);
+		hi[1] = fmax(hi[1], p[3]);
+		m++;
+	}
+	g->x0 = m ? lo[0] : 0;
+	g->y0 = m ? lo[1] : 0;
+	// About a box a cell: of the area they span, a cell each.
+	g->side = m ? sqrt(fmax(hi[0] - lo[0], 1e-3) *
+			   fmax(hi[1] - lo[1], 1e-3) / (double)m) :
+		      1;
+	g->side = fmax(g->side, fmax(hi[0] - lo[0], hi[1] - lo[1]) / GRID_MAX);
+	g->side = m ? fmax(g->side, 1e-3) : 1;
+	g->nx = m ? (size_t)((hi[0] - lo[0]) / g->side) + 1 : 1;
+	g->ny = m ? (size_t)((hi[1] - lo[1]) / g->side) + 1 : 1;
+	g->nx = g->nx > GRID_MAX ? GRID_MAX : g->nx;
+	g->ny = g->ny > GRID_MAX ? GRID_MAX : g->ny;
+	g->at = pcb_alloc((g->nx * g->ny + 1) * sizeof *g->at);
+	memset(g->at, 0, (g->nx * g->ny + 1) * sizeof *g->at);
+	fill = pcb_alloc((g->nx * g->ny + 1) * sizeof *fill);
+	memset(fill, 0, (g->nx * g->ny + 1) * sizeof *fill);
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = 0; i < n; i++) {
+			const double *p = &box[4 * i];
+			size_t c[4];
+
+			if ((use && !use[i]) || !grid_box_ok(p)) {
+				continue;
+			}
+			grid_span(g, p, c);
+			for (size_t x = c[0]; x <= c[2]; x++) {
+				for (size_t y = c[1]; y <= c[3]; y++) {
+					size_t k = (x * g->ny) + y;
+
+					if (pass) {
+						g->id[g->at[k] + fill[k]++] = i;
+					} else {
+						g->at[k + 1]++;
+					}
+				}
+			}
+		}
+		for (size_t k = 0; !pass && k < g->nx * g->ny; k++) {
+			g->at[k + 1] += g->at[k];
+		}
+		if (!pass) {
+			g->id = pcb_alloc((g->at[g->nx * g->ny] + 1) *
+					  sizeof *g->id);
+		}
+	}
+	free(fill);
+	g->seen = pcb_alloc((n + 1) * sizeof *g->seen);
+	memset(g->seen, 0, (n + 1) * sizeof *g->seen);
+	g->got = pcb_alloc((n + 1) * sizeof *g->got);
+}
+
+static int by_index(const void *p, const void *q)
+{
+	size_t a = *(const size_t *)p;
+	size_t c = *(const size_t *)q;
+
+	return (a > c) - (a < c);
+}
+
+// Finds into g->got, in order, the boxes of g whose cells meet box p
+// grown by d: all those within d of it, and some farther.
+static void grid_near(struct grid *g, const double p[4], double d)
+{
+	const double q[4] = { p[0] - d, p[1] - d, p[2] + d, p[3] + d };
+	size_t c[4];
+
+	g->ngot = 0;
+	if (!(q[0] <= q[2] && q[1] <= q[3])) {
+		return;
+	}
+	if (++g->stamp == 0) {
+		g->stamp = 1;
+		memset(g->seen, 0, (g->n + 1) * sizeof *g->seen);
+	}
+	grid_span(g, q, c);
+	for (size_t x = c[0]; x <= c[2]; x++) {
+		for (size_t y = c[1]; y <= c[3]; y++) {
+			size_t k = (x * g->ny) + y;
+
+			for (size_t j = g->at[k]; j < g->at[k + 1]; j++) {
+				size_t i = g->id[j];
+
+				if (g->seen[i] != g->stamp) {
+					g->seen[i] = g->stamp;
+					g->got[g->ngot++] = i;
+				}
+			}
+		}
+	}
+	qsort(g->got, g->ngot, sizeof *g->got, by_index);
+}
+
+static void grid_free(struct grid *g)
+{
+	free(g->at);
+	free(g->id);
+	free(g->seen);
+	free(g->got);
+}
+
 // The gap from the filled polygon s (a clean set) to item x, 0 where
 // they meet: from the edges of its rings, or 0 with the point (px, py)
-// of x inside it; of the pieces kept holds (all where it is NULL).
+// of x inside it; of the pieces kept holds (all where it is NULL).  A
+// gap over cap is not sought: then some gap over cap.
 static double fill_gap(const struct pg_set *s, const char *kept,
 		       const struct pcb_item *x, double px, double py,
-		       double at[2])
+		       double at[2], double cap)
 {
 	double best = HUGE_VAL;
 	long in = pg_piece_at(s, px, py);
@@ -894,39 +1094,74 @@ static double fill_gap(const struct pg_set *s, const char *kept,
 		return 0;
 	}
 	for (size_t r = 0; r < s->n; r++) {
-		const int64_t *o = s->r[r].box;
-		double *xy = NULL;
+		const struct pg_ring *g = &s->r[r];
+		const int64_t *o = g->box;
 
-		if ((kept && !kept[s->r[r].piece]) ||
+		if ((kept && !kept[g->piece]) ||
 		    hypot(fmax(fmax((double)o[0] * PG_UNIT - x->box[2],
 				    x->box[0] - (double)o[2] * PG_UNIT),
 			       0),
 			  fmax(fmax((double)o[1] * PG_UNIT - x->box[3],
 				    x->box[1] - (double)o[3] * PG_UNIT),
-			       0)) > best) {
+			       0)) > fmin(best, cap + 1e-6)) {
 			continue;
 		}
-		xy = pg_ring_xy(&s->r[r]);
-		for (size_t k = 0; k < s->r[r].n; k++) {
+		for (size_t k = 0; k < g->n; k++) {
 			struct pcb_item e;
 			double q[2];
-			double g = 0;
+			double d = 0;
+			// The edge's points as pg_ring_xy gives them.
+			double ax = (double)g->p[k].x * PG_UNIT;
+			double ay = (double)g->p[k].y * PG_UNIT;
+			double bx = (double)g->p[(k + 1) % g->n].x * PG_UNIT;
+			double by = (double)g->p[(k + 1) % g->n].y * PG_UNIT;
+			double far = fmin(best, cap) + 1e-6;
 
+			// No nearer than its box: none to try.
+			if (fmin(ax, bx) - x->box[2] > far ||
+			    x->box[0] - fmax(ax, bx) > far ||
+			    fmin(ay, by) - x->box[3] > far ||
+			    x->box[1] - fmax(ay, by) > far) {
+				continue;
+			}
 			memset(&e, 0, sizeof e);
-			e.ax = xy[2 * k];
-			e.ay = xy[(2 * k) + 1];
-			e.bx = xy[(2 * k) + 2];
-			e.by = xy[(2 * k) + 3];
-			g = pcb_gap(&e, x, q);
-			if (g < best) {
-				best = g;
+			e.ax = ax;
+			e.ay = ay;
+			e.bx = bx;
+			e.by = by;
+			d = pcb_gap(&e, x, q);
+			if (d < best) {
+				best = d;
 				at[0] = q[0];
 				at[1] = q[1];
 			}
 		}
-		free(xy);
 	}
 	return best;
+}
+
+// The box of the copper of each item into box (4 a box), or for
+// openings 1 of its mask opening on side, where it has one; of those
+// use says (kind: of the item's kind; with openings, of a pad only
+// where it has one) into use.
+static double *item_boxes(const struct check *ck, int side, int kind,
+			  int openings, int layer, char *use)
+{
+	size_t n = ck->cu.nit;
+	double *box = pcb_alloc((4 * n + 4) * sizeof *box);
+
+	for (size_t i = 0; i < n; i++) {
+		const struct pcb_item *x = &ck->cu.it[i];
+
+		use[i] =
+			(x->kind == kind && (layer < 0 || x->layer == layer)) ||
+			(openings && ck->has[side][i]);
+		memcpy(&box[4 * i],
+		       openings && ck->has[side][i] ? ck->open[side][i].box :
+						      x->box,
+		       sizeof x->box);
+	}
+	return box;
 }
 
 // Tells mask openings nearer each other than rule maskweb (but of the
@@ -935,34 +1170,42 @@ static double fill_gap(const struct pg_set *s, const char *kept,
 static void mask(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
+	char *use = pcb_alloc(ck->cu.nit + 1);
 	char n1[NAME_LEN];
 	char n2[NAME_LEN];
 
 	for (int side = 0; side < 2; side++) {
+		struct grid gr;
+		double *box = item_boxes(ck, side, PCB_VIA, 1, -1, use);
+
+		grid_make(&gr, box, use, ck->cu.nit);
+		free(box);
 		for (size_t i = 0; i < ck->cu.nit; i++) {
 			const struct pcb_item *x = &ck->cu.it[i];
-			struct pcb_end e = { x->part, x->pad };
-			struct pcb_item ox;
-			double o[4];
+			const struct pcb_item *ox = &ck->open[side][i];
 
-			if (x->kind != PCB_PAD || !pcb_opening(b, e, side, o)) {
+			if (!ck->has[side][i]) {
 				continue;
 			}
-			ox = pcb_opening_item(&ck->b, x);
-			for (size_t j = i + 1; j < ck->cu.nit; j++) {
+			// The vias and openings not apart from this one by
+			// more than the rule, and some more.
+			grid_near(&gr, ox->box, fmax(b->maskweb, 0) + 1e-3);
+			for (size_t m = 0; m < gr.ngot; m++) {
+				size_t j = gr.got[m];
 				const struct pcb_item *y = &ck->cu.it[j];
-				struct pcb_end f = { y->part, y->pad };
-				double p[4];
 				double at[2];
 				double g = 0;
 
+				if (j <= i) {
+					continue;
+				}
 				if (y->kind == PCB_VIA && y->net == x->net) {
 					continue; // Rule viagap's.
 				}
 				if (y->kind == PCB_VIA) {
-					g = pcb_gap(&ox, y, at);
+					g = pcb_gap(ox, y, at);
 				} else if (y->kind != PCB_PAD ||
-					   !pcb_opening(b, f, side, p) ||
+					   !ck->has[side][j] ||
 					   pcb_tied(&ck->b, x, y) ||
 					   (y->part == x->part &&
 					    (b->part[x->part].fp->maskbridge ||
@@ -974,10 +1217,7 @@ static void mask(struct check *ck)
 							     .name)))) {
 					continue;
 				} else {
-					struct pcb_item oy =
-						pcb_opening_item(&ck->b, y);
-
-					g = pcb_gap(&ox, &oy, at);
+					g = pcb_gap(ox, &ck->open[side][j], at);
 				}
 				if (g < b->maskweb - SLACK &&
 				    !(x->net == y->net && x->net >= 0 &&
@@ -994,6 +1234,27 @@ static void mask(struct check *ck)
 				}
 			}
 		}
+		grid_free(&gr);
+	}
+	free(use);
+}
+
+// The box of the kept pieces of the copper a of a pour, its rings',
+// x0 y0 x1 y1 mm; inside out where none is kept.
+static void kept_box(const struct pcb_area *a, double box[4])
+{
+	box[0] = box[1] = HUGE_VAL;
+	box[2] = box[3] = -HUGE_VAL;
+	for (size_t r = 0; r < a->cut.n; r++) {
+		const int64_t *o = a->cut.r[r].box;
+
+		if (!a->kept[a->cut.r[r].piece]) {
+			continue;
+		}
+		box[0] = fmin(box[0], (double)o[0] * PG_UNIT);
+		box[1] = fmin(box[1], (double)o[1] * PG_UNIT);
+		box[2] = fmax(box[2], (double)o[2] * PG_UNIT);
+		box[3] = fmax(box[3], (double)o[3] * PG_UNIT);
 	}
 }
 
@@ -1002,34 +1263,45 @@ static void mask(struct check *ck)
 static void mask_copper(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
+	char *use = pcb_alloc(ck->cu.nit + 1);
+	double(*pbox)[4] = pcb_alloc((b->npour + 1) * sizeof *pbox);
 	char n1[NAME_LEN];
 	char n2[NAME_LEN];
 
+	for (size_t k = 0; k < b->npour; k++) {
+		kept_box(&ck->cu.pours[k], pbox[k]);
+	}
 	for (int side = 0; side < 2; side++) {
 		int layer = side ? (int)b->nlayer - 1 : 0;
+		struct grid gr;
+		double *box = item_boxes(ck, side, PCB_SEG, 0, layer, use);
 
+		grid_make(&gr, box, use, ck->cu.nit);
+		free(box);
 		for (size_t i = 0; i < ck->cu.nit; i++) {
 			const struct pcb_item *x = &ck->cu.it[i];
-			struct pcb_end e = { x->part, x->pad };
-			struct pcb_item ox;
-			double o[4];
+			const struct pcb_item *ox = &ck->open[side][i];
 			double at[2];
 			double g = 0;
 
-			if (x->kind != PCB_PAD || !pcb_opening(b, e, side, o)) {
+			if (!ck->has[side][i]) {
 				continue;
 			}
-			ox = pcb_opening_item(b, x);
 			ck->with = x->line;
-			for (size_t j = 0; j < ck->cu.nit; j++) {
+			// The tracks not apart from the opening by more than
+			// the rule, and some more.
+			grid_near(&gr, ox->box, fmax(b->masktrack, 0) + 1e-3);
+			for (size_t m = 0; m < gr.ngot; m++) {
+				size_t j = gr.got[m];
 				const struct pcb_item *y = &ck->cu.it[j];
 
 				if (y->kind != PCB_SEG || y->layer != layer ||
 				    y->net == x->net ||
-				    boxes_apart(ox.box, y->box, b->masktrack)) {
+				    boxes_apart(ox->box, y->box,
+						b->masktrack)) {
 					continue;
 				}
-				g = pcb_gap(&ox, y, at);
+				g = pcb_gap(ox, y, at);
 				if (g < b->masktrack - SLACK) {
 					fault(ck, "mask", y->line, at[0], at[1],
 					      "%s is %.3f mm from the mask "
@@ -1043,13 +1315,18 @@ static void mask_copper(struct check *ck)
 			for (size_t k = 0; k < b->npour; k++) {
 				const struct pcb_pour *r = &b->pour[k];
 
-				if (r->layer != layer || r->net == x->net) {
+				// A pour whose kept copper is apart from the
+				// opening by more than the rule is farther.
+				if (r->layer != layer || r->net == x->net ||
+				    boxes_apart(ox->box, pbox[k],
+						fmax(b->masktrack, 0) + 1e-3)) {
 					continue;
 				}
 				g = fill_gap(&ck->cu.pours[k].cut,
-					     ck->cu.pours[k].kept, &ox,
-					     (ox.ax + ox.bx) / 2,
-					     (ox.ay + ox.by) / 2, at);
+					     ck->cu.pours[k].kept, ox,
+					     (ox->ax + ox->bx) / 2,
+					     (ox->ay + ox->by) / 2, at,
+					     b->masktrack);
 				if (g < b->masktrack - SLACK) {
 					fault(ck, "mask", r->line, at[0], at[1],
 					      "the %s of %s is %.3f mm from the "
@@ -1063,7 +1340,10 @@ static void mask_copper(struct check *ck)
 			}
 			ck->with = 0;
 		}
+		grid_free(&gr);
 	}
+	free(use);
+	free((void *)pbox);
 }
 
 // ---- Parts
@@ -1280,13 +1560,84 @@ static int one_thing(const struct pcb_stroke *s, const struct pcb_stroke *t)
 	return s->part == t->part && s->ref == t->ref && s->line == t->line;
 }
 
+// What the ink is tried against, found once: the mask openings of each
+// side, of the items of the copper (has, of each item whether it has
+// one there), the unplated holes of the placed parts and their parts,
+// in order, and grids of them.
+struct ink_near {
+	struct grid og[2];
+	struct pcb_disk *hole;
+	size_t *holepart;
+	size_t nhole;
+	struct grid hg;
+};
+
+static void ink_near_make(const struct check *ck, struct ink_near *in)
+{
+	const struct pcb *b = &ck->b;
+	size_t n = ck->cu.nit;
+	double *box = pcb_alloc((4 * n + 4) * sizeof *box);
+
+	for (int side = 0; side < 2; side++) {
+		for (size_t i = 0; i < n; i++) {
+			if (ck->has[side][i]) {
+				memcpy(&box[4 * i], ck->open[side][i].box,
+				       sizeof ck->open[side][i].box);
+			}
+		}
+		grid_make(&in->og[side], box, ck->has[side], n);
+	}
+	free(box);
+	in->hole = NULL;
+	in->holepart = NULL;
+	in->nhole = 0;
+	for (size_t q = 0; q < b->npart; q++) {
+		const struct pcb_part *p = &b->part[q];
+
+		for (size_t k = 0; p->placed && k < p->fp->nnpth; k++) {
+			in->hole =
+				pcb_grow(in->hole, in->nhole, sizeof *in->hole);
+			in->holepart = pcb_grow(in->holepart, in->nhole,
+						sizeof *in->holepart);
+			pcb_npth_at(p, k, &in->hole[in->nhole]);
+			in->holepart[in->nhole++] = q;
+		}
+	}
+	box = pcb_alloc((4 * in->nhole + 4) * sizeof *box);
+	for (size_t h = 0; h < in->nhole; h++) {
+		const struct pcb_disk *d = &in->hole[h];
+
+		box[4 * h] = d->x - d->r;
+		box[(4 * h) + 1] = d->y - d->r;
+		box[(4 * h) + 2] = d->x + d->r;
+		box[(4 * h) + 3] = d->y + d->r;
+	}
+	grid_make(&in->hg, box, NULL, in->nhole);
+	free(box);
+}
+
+static void ink_near_free(struct ink_near *in)
+{
+	for (int side = 0; side < 2; side++) {
+		grid_free(&in->og[side]);
+	}
+	free(in->hole);
+	free(in->holepart);
+	grid_free(&in->hg);
+}
+
 // Tells ink within rule silkgap of each mask opening and unplated hole
-// of its side.
-static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
+// of its side (of in).
+static void ink_on_pads(struct check *ck, struct ink_near *in,
+			const struct pcb_stroke *s)
 {
 	const struct pcb *b = &ck->b;
 	const double a[2] = { s->x0, s->y0 };
 	const double c[2] = { s->x1, s->y1 };
+	const double sb[4] = { fmin(s->x0, s->x1), fmin(s->y0, s->y1),
+			       fmax(s->x0, s->x1), fmax(s->y0, s->y1) };
+	struct grid *og = &in->og[s->bottom ? 1 : 0];
+	const struct pcb_item *open = ck->open[s->bottom ? 1 : 0];
 	char n1[NAME_LEN];
 	char n2[NAME_LEN];
 
@@ -1299,23 +1650,21 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 	ink.by = s->y1;
 	ink.r = s->w / 2;
 	pcb_item_box(&ink);
-	for (size_t i = 0; i < ck->cu.nit; i++) {
-		struct pcb_item x = ck->cu.it[i];
-		struct pcb_end e = { x.part, x.pad };
-		double o[4];
+	// The openings whose boxes are not apart from the ink's by more
+	// than the rule, and some more.
+	grid_near(og, ink.box, fmax(b->silkgap, 0) + 1e-3);
+	for (size_t m = 0; m < og->ngot; m++) {
+		size_t i = og->got[m];
+		const struct pcb_item *x = &open[i];
 		double at[2];
 		double g = 0;
 
-		if (x.kind != PCB_PAD || !pcb_opening(b, e, s->bottom, o)) {
+		if (boxes_apart(ink.box, x->box, b->silkgap - SLACK)) {
 			continue;
 		}
-		x = pcb_opening_item(b, &x);
-		if (boxes_apart(ink.box, x.box, b->silkgap - SLACK)) {
-			continue;
-		}
-		g = pcb_gap(&ink, &x, at);
+		g = pcb_gap(&ink, x, at);
 		if (g < b->silkgap - SLACK) {
-			ck->with = x.line;
+			ck->with = x->line;
 			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s comes within rule silkgap %.3f of the mask "
 			      "opening of %s",
@@ -1324,27 +1673,26 @@ static void ink_on_pads(struct check *ck, const struct pcb_stroke *s)
 			ck->with = 0;
 		}
 	}
-	for (size_t q = 0; q < b->npart; q++) {
-		const struct pcb_part *p = &b->part[q];
+	// The holes whose middles lie within the rule and the ink's half
+	// width of the box of its line, and some more.
+	grid_near(&in->hg, sb, fmax(b->silkgap + (s->w / 2), 0) + 1e-3);
+	for (size_t m = 0; m < in->hg.ngot; m++) {
+		const struct pcb_disk *h = &in->hole[in->hg.got[m]];
+		const struct pcb_part *p =
+			&b->part[in->holepart[in->hg.got[m]]];
+		double at[2];
+		double g = 0;
 
-		for (size_t k = 0; p->placed && k < p->fp->nnpth; k++) {
-			struct pcb_disk h;
-			double at[2];
-			double g = 0;
-
-			pcb_npth_at(p, k, &h);
-			g = pcb_seg_dist((const double[2]){ h.x, h.y }, a, c,
-					 at) -
-			    h.r - (s->w / 2);
-			if (g < b->silkgap - SLACK) {
-				ck->with = p->line;
-				fault(ck, "silk", s->line, at[0], at[1],
-				      "%s comes within rule silkgap %.3f of the "
-				      "unplated hole of %s (%s)",
-				      ink_name(ck, s, n1), b->silkgap, p->name,
-				      pcb_ref(p));
-				ck->with = 0;
-			}
+		g = pcb_seg_dist((const double[2]){ h->x, h->y }, a, c, at) -
+		    h->r - (s->w / 2);
+		if (g < b->silkgap - SLACK) {
+			ck->with = p->line;
+			fault(ck, "silk", s->line, at[0], at[1],
+			      "%s comes within rule silkgap %.3f of the "
+			      "unplated hole of %s (%s)",
+			      ink_name(ck, s, n1), b->silkgap, p->name,
+			      pcb_ref(p));
+			ck->with = 0;
 		}
 	}
 }
@@ -1417,7 +1765,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 		}
 		x = pcb_opening_item(b, &x);
 		g = fill_gap(s, NULL, &x, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2,
-			     at);
+			     at, b->silkgap);
 		if (g < b->silkgap - SLACK) {
 			ck->with = x.line;
 			fault(ck, "silk", b->part[q].line, at[0], at[1],
@@ -1441,7 +1789,7 @@ static void fill_on_pads(struct check *ck, size_t q, size_t i,
 			x.ax = x.bx = h.x;
 			x.ay = x.by = h.y;
 			x.r = h.r;
-			if (fill_gap(s, NULL, &x, h.x, h.y, at) <
+			if (fill_gap(s, NULL, &x, h.x, h.y, at, b->silkgap) <
 			    b->silkgap - SLACK) {
 				ck->with = p->line;
 				fault(ck, "silk", b->part[q].line, at[0], at[1],
@@ -1479,7 +1827,8 @@ static void fill_under_text(struct check *ck, size_t q, size_t i,
 		x.bx = t->x1;
 		x.by = t->y1;
 		x.r = fmax((t->w / 2) - INK, 0);
-		if (fill_gap(s, NULL, &x, t->x0, t->y0, at) <= PCB_TOUCH) {
+		if (fill_gap(s, NULL, &x, t->x0, t->y0, at, PCB_TOUCH) <=
+		    PCB_TOUCH) {
 			ck->with = b->part[q].line;
 			fault(ck, "silk", t->line, at[0], at[1],
 			      "%s overlaps %s (line %d)", ink_name(ck, t, n1),
@@ -1623,9 +1972,25 @@ static void silk(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
 	struct pcb_strokes ss = pcb_silk(b);
+	struct ink_near in;
+	struct grid sg;
+	double *box = pcb_alloc((4 * ss.n + 4) * sizeof *box);
+	double wide = 0;
 	char n1[NAME_LEN];
 	char n2[NAME_LEN];
 
+	ink_near_make(ck, &in);
+	for (size_t i = 0; i < ss.n; i++) {
+		const struct pcb_stroke *s = &ss.s[i];
+
+		box[4 * i] = fmin(s->x0, s->x1);
+		box[(4 * i) + 1] = fmin(s->y0, s->y1);
+		box[(4 * i) + 2] = fmax(s->x0, s->x1);
+		box[(4 * i) + 3] = fmax(s->y0, s->y1);
+		wide = fmax(wide, s->w);
+	}
+	grid_make(&sg, box, NULL, ss.n);
+	free(box);
 	for (size_t q = 0; q < b->npart; q++) {
 		const struct pcb_part *p = &b->part[q];
 		double h = p->refsize > 0 ? p->refsize : b->refsize;
@@ -1669,8 +2034,20 @@ static void silk(struct check *ck)
 			fault(ck, "silk", s->line, at[0], at[1],
 			      "%s is off the board", ink_name(ck, s, n1));
 		}
-		ink_on_pads(ck, s);
-		for (size_t j = 0; s->ref && j < ss.n; j++) {
+		ink_on_pads(ck, &in, s);
+		// The strokes whose lines' boxes are not apart from this
+		// one's by more than the widest two inked, and some more.
+		sg.ngot = 0;
+		if (s->ref) {
+			grid_near(&sg,
+				  (const double[4]){ fmin(s->x0, s->x1),
+						     fmin(s->y0, s->y1),
+						     fmax(s->x0, s->x1),
+						     fmax(s->y0, s->y1) },
+				  fmax((s->w + wide) / 2, 0) + 1e-3);
+		}
+		for (size_t m = 0; m < sg.ngot; m++) {
+			size_t j = sg.got[m];
 			const struct pcb_stroke *t = &ss.s[j];
 			const double a0[2] = { s->x0, s->y0 };
 			const double a1[2] = { s->x1, s->y1 };
@@ -1701,6 +2078,8 @@ static void silk(struct check *ck)
 			}
 		}
 	}
+	ink_near_free(&in);
+	grid_free(&sg);
 	fills(ck, &ss);
 	glyphs(ck, &ss);
 	pcb_free_silk(&ss);
@@ -3225,9 +3604,18 @@ static void open_vias(struct check *ck)
 	char n1[NAME_LEN + 8];
 	char n2[NAME_LEN];
 
+	char *use = NULL;
+	double *box = NULL;
+	struct grid gr;
+
 	if (vias_said(b, closing) == 2) {
 		return;
 	}
+	use = pcb_alloc(ck->cu.nit + 1);
+	box = item_boxes(ck, 0, PCB_PAD, 0, -1, use);
+	grid_make(&gr, box, use, ck->cu.nit);
+	free(box);
+	free(use);
 	for (size_t i = 0; i < ck->cu.nit; i++) {
 		const struct pcb_item *y = &ck->cu.it[i];
 		double vx = (y->ax + y->bx) / 2;
@@ -3238,7 +3626,12 @@ static void open_vias(struct check *ck)
 		       pcb_pad_via(&b->part[y->part], y->pad)))) {
 			continue;
 		}
-		for (size_t j = 0; j < ck->cu.nit; j++) {
+		// The pads not apart from the drill by more than a touch,
+		// and some more.
+		grid_near(&gr, (const double[4]){ vx, vy, vx, vy },
+			  fmax(y->drill / 2, 0) + PCB_TOUCH + 1e-3);
+		for (size_t m = 0; m < gr.ngot; m++) {
+			size_t j = gr.got[m];
 			const struct pcb_item *x = &ck->cu.it[j];
 			const struct fp *f;
 
@@ -3268,6 +3661,7 @@ static void open_vias(struct check *ck)
 			break;
 		}
 	}
+	grid_free(&gr);
 }
 
 // Tells each via, a board's or a part's own (pcb_pad_via), whose drill
@@ -3977,6 +4371,7 @@ int main(int argc, char **argv)
 	tracks(&ck);
 	holes_and_edge(&ck);
 	drills(&ck);
+	openings(&ck);
 	mask(&ck);
 	mask_copper(&ck);
 	parts(&ck);
@@ -4014,6 +4409,10 @@ int main(int argc, char **argv)
 	free(ck.scope);
 	free(ck.partin);
 	free(ck.netin);
+	for (int side = 0; side < 2; side++) {
+		free(ck.has[side]);
+		free(ck.open[side]);
+	}
 	free((void *)group);
 	pcb_cu_free(&ck.cu);
 	pcb_free(&ck.b);
