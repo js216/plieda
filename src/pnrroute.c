@@ -2385,6 +2385,14 @@ static float h_of(const struct lat *a, size_t k)
 	return a->dt[((k / a->W / CS) * W) + ((k % a->W) / CS)];
 }
 
+// The heuristic of the cell in column i, row j (h_of).
+static float h_at(const struct lat *a, size_t i, size_t j)
+{
+	size_t W = (a->W / CS) + 1;
+
+	return a->dt[((j / CS) * W) + (i / CS)];
+}
+
 // ---- The search
 
 struct heap {
@@ -3019,12 +3027,24 @@ static int layer_ok(const struct lat *a, size_t m, size_t k, double sx,
 	return hypot(cx(a, k % a->W) - sx, cy(a, k / a->W) - sy) < NEAR_LAYER;
 }
 
-// Whether cell k lies in the corridor of the search (all do without).
-static int in_lane(const struct lat *a, size_t k)
+// Whether layer m may hold a run at the cell in column i, row j
+// (layer_ok).
+static int layer_ok_at(const struct lat *a, size_t m, size_t i, size_t j,
+		       double sx, double sy)
+{
+	if (a->layer < 0 || (int)m == a->layer) {
+		return 1;
+	}
+	return hypot(cx(a, i) - sx, cy(a, j) - sy) < NEAR_LAYER;
+}
+
+// Whether the cell in column i, row j lies in the corridor of the
+// search (all do without).
+static int in_lane_at(const struct lat *a, size_t i, size_t j)
 {
 	size_t W = (a->W / CS) + 1;
 
-	return !a->lane || a->lane[((k / a->W / CS) * W) + ((k % a->W) / CS)];
+	return !a->lane || a->lane[((j / CS) * W) + (i / CS)];
 }
 
 // Of a large window, the corridor the fine search keeps to: a way on a
@@ -3519,7 +3539,10 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		struct node nd = pop(&h);
 		size_t st = nd.s;
 		size_t m = st / LC;
-		size_t k = st % LC;
+		size_t k = st - (m * LC);
+		size_t cj = k / a->W;
+		size_t ci = k - (cj * a->W);
+		float hk = h_at(a, ci, cj);
 		int how = a->how[st];
 		int dir = how < HOW_VIA			      ? how :
 			  (how & HOW_STUB) && how != HOW_NONE ? (how & 7) :
@@ -3527,7 +3550,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		int must_via = how != HOW_NONE && (how & HOW_STUB) &&
 			       (how & 16);
 
-		if (nd.f > a->g[st] + h_of(a, k) + 1e-4f) {
+		if (nd.f > a->g[st] + hk + 1e-4f) {
 			continue;
 		}
 		if (nd.f > a->bound) {
@@ -3587,9 +3610,10 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			way_free(w);
 		}
 		for (int d = 0; d < NDIR && !must_via; d++) {
-			long i = (long)(k % a->W) + DX[d];
-			long j = (long)(k / a->W) + DY[d];
+			long i = (long)ci + DX[d];
+			long j = (long)cj + DY[d];
 			size_t n = 0;
+			size_t nk = 0;
 			int turn = dir < 0 ? 0 : (d - dir + NDIR) % NDIR;
 			float c = 0;
 
@@ -3598,24 +3622,27 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			    j >= (long)a->H) {
 				continue; // No turn back, nor acute.
 			}
-			n = (m * LC) + ((size_t)j * a->W) + (size_t)i;
+			nk = ((size_t)j * a->W) + (size_t)i;
+			n = (m * LC) + nk;
 			// Nor back onto the copper it leaves, nor along a
 			// slot beside copper of its net.
-			if (!in_lane(a, n % LC) || blocked(a, m, n % LC) ||
-			    own_bars(a, st, n) || slot(a, st, n, d) ||
-			    !layer_ok(a, m, n % LC, s.x, s.y)) {
+			if (!in_lane_at(a, (size_t)i, (size_t)j) ||
+			    blocked(a, m, nk) || own_bars(a, st, n) ||
+			    (a->band[n] && slot(a, st, n, d)) ||
+			    !layer_ok_at(a, m, (size_t)i, (size_t)j, s.x,
+					 s.y)) {
 				continue;
 			}
 			c = a->g[st] +
 			    (float)((((d & 1) ? M_SQRT2 : 1) * PITCH * UM *
-				     layer_cost(a, m, n % LC)) +
+				     layer_cost(a, m, nk)) +
 				    (turn == 1 ? BEND45 :
 				     turn == 2 ? BEND90 :
 						 0));
 			if (c < a->g[n]) {
 				a->g[n] = c;
 				a->how[n] = (uint8_t)d;
-				push(&h, c + h_of(a, n % LC), n);
+				push(&h, c + h_at(a, (size_t)i, (size_t)j), n);
 			}
 		}
 		if (how != HOW_NONE && how >= HOW_VIA && how < HOW_STUB) {
@@ -3629,7 +3656,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 
 			if (l == m || !(c < a->g[n]) || blocked(a, l, k) ||
 			    own_bars(a, st, n) ||
-			    !layer_ok(a, l, k, s.x, s.y)) {
+			    !layer_ok_at(a, l, ci, cj, s.x, s.y)) {
 				continue;
 			}
 			if (!via_fits(a, k)) {
@@ -3637,7 +3664,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			}
 			a->g[n] = c;
 			a->how[n] = (uint8_t)(HOW_VIA + m);
-			push(&h, c + h_of(a, k), n);
+			push(&h, c + hk, n);
 		}
 	}
 	free(h.v);
