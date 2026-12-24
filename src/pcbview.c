@@ -279,6 +279,8 @@ struct zone {
 
 struct names {
 	struct vg_file pad[VIEWS][NAMES], track[VIEWS][NAMES]; // seen_as.
+	// The records of those not yet read (names_file), NULL for none.
+	char *pad_src[VIEWS][NAMES], *track_src[VIEWS][NAMES];
 	struct track *tracks;
 	size_t ntracks;
 	struct pad *pads;
@@ -374,6 +376,7 @@ struct pcbv {
 	const double *name_color;
 	size_t ranks;
 	struct vg_file via_names[VIEWS][NAMES];
+	char *via_src[VIEWS][NAMES]; // As the names' pad_src.
 	int solo;
 	unsigned char *lit, *hint;
 	size_t nlit, nhint;
@@ -637,6 +640,40 @@ static void name_ink(struct vg *vg, const struct vg_run *r)
 	vg_color(&pv->vg, pv->name_color, 1);
 }
 
+static void out_of_memory(void);
+static void no_temp(void);
+
+// The file of names f, read from its records *src first if they are
+// not yet: the names of a view are made of their records only once it
+// is seen, as every view's would take far more room than the drawing.
+static const struct vg_file *names_file(struct pcbv *pv, struct vg_file *f,
+					char **src)
+{
+	FILE *in = NULL;
+
+	if (!*src) {
+		return f;
+	}
+	in = fmemopen(*src, strlen(*src), "r");
+	if (!in) {
+		out_of_memory();
+	}
+	vg_load_stream(&pv->vg, f, in, -1);
+	(void)fclose(in);
+	free(*src);
+	*src = NULL;
+	return f;
+}
+
+// Keeps the records written to f, a stream of names, in *src, f closed.
+static void names_keep(FILE *f, char **src)
+{
+	*src = stream_text(f);
+	if (!*src) {
+		no_temp();
+	}
+}
+
 static void draw_names(struct pcbv *pv, const struct vg_file *f)
 {
 	translucent(pv->name_color[3]);
@@ -696,6 +733,9 @@ static const double track_ink[4] = { 1, 1, 1, 0.7 };
 
 static void names_of(struct pcbv *pv, const struct layer *l, double depth)
 {
+	struct names *nm = l->names;
+	int v = seen_as(pv);
+
 	glDepthRange(depth, depth);
 	glDepthMask(GL_FALSE);
 	// The copper left the stencil set where it is dark.
@@ -705,9 +745,11 @@ static void names_of(struct pcbv *pv, const struct layer *l, double depth)
 			continue;
 		}
 		pv->name_color = pad_ink;
-		draw_names(pv, &l->names->pad[seen_as(pv)][b]);
+		draw_names(pv,
+			   names_file(pv, &nm->pad[v][b], &nm->pad_src[v][b]));
 		pv->name_color = track_ink;
-		draw_names(pv, &l->names->track[seen_as(pv)][b]);
+		draw_names(pv, names_file(pv, &nm->track[v][b],
+					  &nm->track_src[v][b]));
 	}
 }
 
@@ -738,7 +780,10 @@ static void via_names_of(struct pcbv *pv)
 	pv->name_color = pad_ink;
 	for (int b = 0; b < NAMES; b++) {
 		if (legible(pv, b)) {
-			draw_names(pv, &pv->via_names[seen_as(pv)][b]);
+			int v = seen_as(pv);
+
+			draw_names(pv, names_file(pv, &pv->via_names[v][b],
+						  &pv->via_src[v][b]));
 		}
 	}
 }
@@ -1023,8 +1068,6 @@ static void draw_selected(struct pcbv *pv)
 		}
 	}
 }
-
-static void out_of_memory(void);
 
 // The sheet (-S): the template round the board as vecps -b prints its
 // page (pcbsheet.h), in board mm.  The window is of the layers of the
@@ -2905,26 +2948,20 @@ static void record(struct reader *rd, char *line)
 	}
 }
 
-// Reads the streams of the names into their files.
-static void load_names(struct pcbv *pv, struct names *nm,
-		       struct sizes out[VIEWS][2])
+// Keeps the records of the names, from their streams, to be read as
+// their view is seen (names_file).
+static void load_names(struct names *nm, struct sizes out[VIEWS][2])
 {
 	for (int fl = 0; fl < VIEWS; fl++) {
 		for (int k = 0; k < 2; k++) {
 			for (int b = 0; b < NAMES; b++) {
 				FILE *f = out[fl][k].out[b];
 
-				if (!f) {
-					continue;
+				if (f) {
+					names_keep(f,
+						   k ? &nm->track_src[fl][b] :
+						       &nm->pad_src[fl][b]);
 				}
-				if (!stream_rewind(f)) {
-					no_temp();
-				}
-				vg_load_stream(&pv->vg,
-					       k ? &nm->track[fl][b] :
-						   &nm->pad[fl][b],
-					       f, -1);
-				(void)fclose(f);
 			}
 		}
 	}
@@ -2933,7 +2970,7 @@ static void load_names(struct pcbv *pv, struct names *nm,
 // Makes the names of a copper layer from its file: its pads (polygons
 // and disks of a part under a net), their numbers (its pin records) and
 // its tracks (the lines of a net out of any part).
-static struct names *make_names(struct pcbv *pv, FILE *in)
+static struct names *make_names(FILE *in)
 {
 	char *line = NULL;
 	size_t cap = 0;
@@ -2954,7 +2991,7 @@ static struct names *make_names(struct pcbv *pv, FILE *in)
 	}
 	rd.nm->pads = rd.pads;
 	rd.nm->npads = rd.npad;
-	load_names(pv, rd.nm, rd.out);
+	load_names(rd.nm, rd.out);
 	free(line);
 	return rd.nm;
 }
@@ -3020,15 +3057,9 @@ static void make_via_names(struct pcbv *pv)
 	free(all);
 	for (int f = 0; f < VIEWS; f++) {
 		for (int b = 0; b < NAMES; b++) {
-			if (!o[f].out[b]) {
-				continue;
+			if (o[f].out[b]) {
+				names_keep(o[f].out[b], &pv->via_src[f][b]);
 			}
-			if (!stream_rewind(o[f].out[b])) {
-				no_temp();
-			}
-			vg_load_stream(&pv->vg, &pv->via_names[f][b],
-				       o[f].out[b], -1);
-			(void)fclose(o[f].out[b]);
 		}
 	}
 }
@@ -4638,7 +4669,7 @@ static void load_layer(struct pcbv *pv, size_t i, FILE *in)
 	if (pv->ls[i].key == 't' || pv->ls[i].key == 'b' ||
 	    (pv->ls[i].key >= '1' && pv->ls[i].key <= '9')) {
 		rewind(in);
-		pv->ls[i].names = make_names(pv, in);
+		pv->ls[i].names = make_names(in);
 		// A net of zones alone is a net to search too.
 		for (size_t z = 0; z < pv->ls[i].names->nzones; z++) {
 			(void)vg_net(&pv->vg, pv->ls[i].names->zones[z].net);
@@ -4804,6 +4835,8 @@ static void reload(struct vg *vg)
 					&nm->pad[b / NAMES][b % NAMES]);
 				vg_free(&pv->vg,
 					&nm->track[b / NAMES][b % NAMES]);
+				free(nm->pad_src[b / NAMES][b % NAMES]);
+				free(nm->track_src[b / NAMES][b % NAMES]);
 			}
 			for (size_t t = 0; t < pv->ls[i].names->ntracks; t++) {
 				free(pv->ls[i].names->tracks[t].xy);
@@ -4828,6 +4861,8 @@ static void reload(struct vg *vg)
 	free((void *)buf);
 	for (int b = 0; b < VIEWS * NAMES; b++) {
 		vg_free(&pv->vg, &pv->via_names[b / NAMES][b % NAMES]);
+		free(pv->via_src[b / NAMES][b % NAMES]);
+		pv->via_src[b / NAMES][b % NAMES] = NULL;
 	}
 	make_via_names(pv);
 	sheet_windows(pv);
