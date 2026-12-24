@@ -2373,8 +2373,117 @@ static int by_place(const void *p, const void *q)
 	return (a->box[0] > b->box[0]) - (a->box[0] < b->box[0]);
 }
 
+// The outlines of a set in a grid of cells over the boxes of its rings,
+// each in every cell its box covers, but one that covers more than
+// GRID_COVER cells, which is in all of them (big).
+#define GRID_COVER 64
+struct box_grid {
+	int64_t x0, y0, wide, tall;
+	size_t side;
+	size_t *at, *id;
+	size_t *big;
+	size_t nbig;
+};
+
+static size_t grid_col(const struct box_grid *g, int64_t v, int64_t lo,
+		       int64_t step)
+{
+	int64_t c = (v - lo) / step;
+
+	return c < 0 ? 0 : (size_t)c >= g->side ? g->side - 1 : (size_t)c;
+}
+
+static struct box_grid outline_grid(const struct pg_set *s)
+{
+	struct box_grid g = { 0, 0, 1, 1, 1, NULL, NULL, NULL, 0 };
+	int64_t x1 = 0;
+	int64_t y1 = 0;
+	size_t nout = 0;
+	size_t *fill = NULL;
+
+	for (size_t i = 0; i < s->n; i++) {
+		const int64_t *b = s->r[i].box;
+
+		g.x0 = i == 0 || b[0] < g.x0 ? b[0] : g.x0;
+		g.y0 = i == 0 || b[1] < g.y0 ? b[1] : g.y0;
+		x1 = i == 0 || b[2] > x1 ? b[2] : x1;
+		y1 = i == 0 || b[3] > y1 ? b[3] : y1;
+		nout += !s->r[i].hole;
+	}
+	while (g.side * g.side < nout && g.side < MAX_COLUMNS) {
+		g.side++;
+	}
+	g.wide = ((x1 - g.x0) / (int64_t)g.side) + 1;
+	g.tall = ((y1 - g.y0) / (int64_t)g.side) + 1;
+	g.at = xcalloc((g.side * g.side) + 1, sizeof *g.at);
+	g.big = xmalloc((nout + 1) * sizeof *g.big);
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = 0; i < s->n; i++) {
+			const int64_t *b = s->r[i].box;
+			size_t c0 = grid_col(&g, b[0], g.x0, g.wide);
+			size_t c1 = grid_col(&g, b[2], g.x0, g.wide);
+			size_t r0 = grid_col(&g, b[1], g.y0, g.tall);
+			size_t r1 = grid_col(&g, b[3], g.y0, g.tall);
+
+			if (s->r[i].hole) {
+				continue;
+			}
+			if ((c1 - c0 + 1) * (r1 - r0 + 1) > GRID_COVER) {
+				if (pass) {
+					g.big[g.nbig++] = i;
+				}
+				continue;
+			}
+			for (size_t cx = c0; cx <= c1; cx++) {
+				for (size_t cy = r0; cy <= r1; cy++) {
+					size_t c = (cx * g.side) + cy;
+
+					if (pass) {
+						g.id[g.at[c] + fill[c]++] = i;
+					} else {
+						g.at[c + 1]++;
+					}
+				}
+			}
+		}
+		if (!pass) {
+			for (size_t c = 0; c < g.side * g.side; c++) {
+				g.at[c + 1] += g.at[c];
+			}
+			g.id = xmalloc((g.at[g.side * g.side] + 1) *
+				       sizeof *g.id);
+			fill = xcalloc((g.side * g.side) + 1, sizeof *fill);
+		}
+	}
+	free(fill);
+	return g;
+}
+
+// Of the clean set s, the least outline (by area) round the point m
+// (in units doubled), of those grid g holds, or s->n for none.
+static size_t owner_of(const struct pg_set *s, const struct box_grid *g,
+		       const long double *area, struct pg_pt m)
+{
+	size_t c = (grid_col(g, half_down(m.x), g->x0, g->wide) * g->side) +
+		   grid_col(g, half_down(m.y), g->y0, g->tall);
+	size_t best = s->n;
+
+	for (size_t k = g->at[c]; k < g->at[c + 1] + g->nbig; k++) {
+		size_t j = k < g->at[c + 1] ? g->id[k] :
+					      g->big[k - g->at[c + 1]];
+
+		if ((best == s->n || area[j] < area[best] ||
+		     (j < best && area[j] == area[best])) &&
+		    ring_holds(&s->r[j], m)) {
+			best = j;
+		}
+	}
+	return best;
+}
+
 // Orders the rings of s as pieces: each outline, from the lowest, and
-// after it the holes it holds, each in the least outline round it.
+// after it the holes it holds, each in the least outline round it.  The
+// outlines round a hole are found in a grid of their boxes.
 static void pieces(struct pg_set *s)
 {
 	size_t n = s->n;
@@ -2382,6 +2491,11 @@ static void pieces(struct pg_set *s)
 	size_t *owner = xmalloc((n + 1) * sizeof *owner);
 	long double *area = xmalloc((n + 1) * sizeof *area);
 	struct pg_ring *r = xmalloc((n + 1) * sizeof *r);
+	// The holes of each outline, in order, from first[o] on by next.
+	size_t *first = xmalloc((n + 1) * sizeof *first);
+	size_t *last = xmalloc((n + 1) * sizeof *last);
+	size_t *next = xmalloc((n + 1) * sizeof *next);
+	struct box_grid g;
 	size_t m = 0;
 
 	for (size_t i = 0; i < n; i++) {
@@ -2389,20 +2503,33 @@ static void pieces(struct pg_set *s)
 		area[i] = ring_area(s->r[i].p, s->r[i].n);
 		s->r[i].hole = area[i] < 0;
 		owner[i] = n;
+		first[i] = last[i] = next[i] = n;
 	}
 	sort_set = s;
 	qsort(order, n, sizeof *order, by_place);
+	g = outline_grid(s);
 	for (size_t i = 0; i < n; i++) {
 		const struct pg_ring *h = &s->r[i];
 		struct pg_pt mid = { h->p[0].x + h->p[1].x,
 				     h->p[0].y + h->p[1].y };
 
-		for (size_t j = 0; h->hole && j < n; j++) {
-			if (!s->r[j].hole && ring_holds(&s->r[j], mid) &&
-			    (owner[i] == n || area[j] < area[owner[i]])) {
-				owner[i] = j;
-			}
+		if (h->hole) {
+			owner[i] = owner_of(s, &g, area, mid);
 		}
+	}
+	for (size_t l = 0; l < n; l++) {
+		size_t h = order[l];
+		size_t o = owner[h];
+
+		if (!s->r[h].hole || o == n) {
+			continue;
+		}
+		if (first[o] == n) {
+			first[o] = h;
+		} else {
+			next[last[o]] = h;
+		}
+		last[o] = h;
 	}
 	s->npiece = 0;
 	for (size_t k = 0; k < n; k++) {
@@ -2413,13 +2540,9 @@ static void pieces(struct pg_set *s)
 		}
 		r[m] = s->r[o];
 		r[m++].piece = s->npiece;
-		for (size_t l = 0; l < n; l++) {
-			size_t h = order[l];
-
-			if (s->r[h].hole && owner[h] == o) {
-				r[m] = s->r[h];
-				r[m++].piece = s->npiece;
-			}
+		for (size_t h = first[o]; h != n; h = next[h]) {
+			r[m] = s->r[h];
+			r[m++].piece = s->npiece;
 		}
 		s->npiece++;
 	}
@@ -2434,6 +2557,12 @@ static void pieces(struct pg_set *s)
 	free(order);
 	free(owner);
 	free(area);
+	free(first);
+	free(last);
+	free(next);
+	free(g.at);
+	free(g.id);
+	free(g.big);
 }
 
 // A copy of the set s, its rings and points, moved by o.
