@@ -7,3 +7,5 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
+near pnr lays a track nearer other track of its own net than clearance without touching it: N3 tracks 0.1150 mm apart, under 0.200 (seed.sh -x 5 1882345381)
+budget pnr uses more memory than its budget: 104 MB of 100 (seed.sh -x 8,13 1882343957; its pnr runs 10 s, too slow for test/seeds)
