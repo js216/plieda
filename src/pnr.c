@@ -3069,11 +3069,35 @@ static void ref_reach(struct pnr *p, size_t q, double r[4])
 	r[3] += far;
 }
 
-// Puts the designator of part q at s, a ref line of pnr written for it.
+// v as a run on the result reads it: written in mm to 0.000001
+// (put_num) and read back.
+static double as_written(double v)
+{
+	char buf[64];
+
+	(void)snprintf(buf, sizeof buf, "%.6f", fabs(v) < 5e-7 ? 0.0 : v);
+	return strtod(buf, NULL);
+}
+
+// Puts each part pnr placed where a run on the result reads it, for
+// its designator to be judged there.
+static void places_written(struct pnr *p)
+{
+	for (size_t i = 0; i < p->nplaced; i++) {
+		struct pcb_part *pt = &p->b.part[p->placed[i]];
+
+		pt->x = as_written(pt->x);
+		pt->y = as_written(pt->y);
+	}
+}
+
+// Puts the designator of part q at s, a ref line of pnr written for it,
+// where a run on the result reads it.
 static void ref_put(struct pnr *p, size_t q, const struct ref_spot *s)
 {
 	struct pcb_part *pt = &p->b.part[q];
 	double *m = NULL;
+	double t[4];
 
 	p->refmoved = pcb_grow(p->refmoved, p->nrefmoved, sizeof *p->refmoved);
 	m = p->refmoved[p->nrefmoved++];
@@ -3085,9 +3109,15 @@ static void ref_put(struct pnr *p, size_t q, const struct ref_spot *s)
 	m[2] = fmax(m[2], s->t[2]);
 	m[3] = fmax(m[3], s->t[3]);
 	pt->refmode = 1;
-	pt->refx = s->x;
-	pt->refy = s->y;
+	pt->refx = as_written(s->x);
+	pt->refy = as_written(s->y);
 	pt->refrot = s->rot;
+	if (ref_box(p, q, t)) {
+		m[0] = fmin(m[0], t[0]);
+		m[1] = fmin(m[1], t[1]);
+		m[2] = fmax(m[2], t[2]);
+		m[3] = fmax(m[3], t[3]);
+	}
 	if (!has_ref(p, q)) {
 		p->refs = pcb_grow(p->refs, p->nrefs, sizeof *p->refs);
 		p->refs[p->nrefs++] = q;
@@ -4302,6 +4332,7 @@ int main(int argc, char **argv)
 	pnr_mend_noted(&p);
 	via_check(&p, joined);
 	free(joined);
+	places_written(&p);
 	refs(&p);
 	nt = p.b.ntrack - p.ntrack0;
 	// Write beside the source, check, and rename.
