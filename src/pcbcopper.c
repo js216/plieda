@@ -1822,25 +1822,24 @@ int pcb_jog_noted(const struct pcb_copper *cu, size_t i, size_t j, double m[2])
 }
 
 // Whether the run from point j - 1 to j of the n points p, of track i
-// cut (its width, pads and net), is one pcbcheck notes: under 0.05 mm,
-// or a jog that a way round fits (pcb_jog_fits), but in a pad or on a via
-// of its net.  A run with no point before or after it in p has none
-// in the track.
-static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
+// cut (its width, pads and net), is short: under 0.05 mm, or between
+// two others and shorter than the track is wide, but in a pad or on a
+// via of its net; not whether a way round fits, which copper laid
+// later can stop, so that a cut refused would come to fit.  A run with
+// no point before or after it in p has none in the track.
+static int run_short(const struct pcb_copper *cu, size_t i, const double *p,
 		     size_t n, size_t j)
 {
 	const struct pcb_track *t = &cu->b->track_[i];
 	const double *a = &p[(2 * j) - 2];
 	double len = hypot(a[2] - a[0], a[3] - a[1]);
-	double m[2];
 
 	if (pcb_in_pad_or_via(cu, t, a[0], a[1]) &&
 	    pcb_in_pad_or_via(cu, t, a[2], a[3])) {
 		return 0;
 	}
 	return len < PCB_SHORT_RUN - SLACK ||
-	       (len < t->w - SLACK && j >= 2 && j + 1 < n &&
-		pcb_jog_fits(cu, i, p, n, j, m) != 0);
+	       (len < t->w - SLACK && j >= 2 && j + 1 < n);
 }
 
 // Whether point at lies in the copper of a run of track i as it would
@@ -1932,9 +1931,9 @@ static int runs_apart(const struct pcb_copper *cu, size_t i, const double *q,
 // Whether the corner at point k of track i, of runs at right angles,
 // can be cut at 45 degrees, legs the track's width: the cut fits
 // (run_fits), keeps the stubs and leaves none of the notes of shape: no
-// run it shortens or makes under 0.05 mm or a jog (run_noted), and,
-// where it takes a leg whole, no acute turn at the leg's far end nor a
-// note of the run beyond.
+// run it shortens or makes under 0.05 mm or short between two others
+// (run_short), and, where it takes a leg whole, no acute turn at the
+// leg's far end nor the run beyond short.
 static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 {
 	const struct pcb_track *t = &cu->b->track_[i];
@@ -1978,7 +1977,7 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 	}
 	ic = ia + 1 + (size_t)keep[0] + (size_t)keep[1];
 	for (size_t j = ia + 1; j <= ic; j++) {
-		if (run_noted(cu, i, q, n, j)) {
+		if (run_short(cu, i, q, n, j)) {
 			return 0;
 		}
 	}
@@ -2011,9 +2010,9 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 		}
 	}
 	return (keep[0] || ia < 1 ||
-		(!turn_acute(cu, i, q, ia) && !run_noted(cu, i, q, n, ia))) &&
+		(!turn_acute(cu, i, q, ia) && !run_short(cu, i, q, n, ia))) &&
 	       (keep[1] || ic + 1 >= n ||
-		(!turn_acute(cu, i, q, ic) && !run_noted(cu, i, q, n, ic + 1)));
+		(!turn_acute(cu, i, q, ic) && !run_short(cu, i, q, n, ic + 1)));
 }
 
 int pcb_cut_noted(const struct pcb_copper *cu, size_t i, size_t k)
