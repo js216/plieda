@@ -97,6 +97,7 @@
 // and the zones before it, not the pads after).
 #define GL_GLEXT_PROTOTYPES
 
+#include "pcblayer.h"
 #include "pcbsheet.h"
 #include "stroke.h"
 #include "util.h"
@@ -425,31 +426,8 @@ static int starts(const char *s, const char *pre)
 // gray.
 static void style(FILE *in, struct layer *l)
 {
-	static const struct {
-		const char *name;
-		int key, r, g, b;
-		double a;
-	} t[] = {
-		{ "F.Courtyard", 'y', 255, 38, 226, 1 },
-		{ "B.Courtyard", 'y', 38, 233, 255, 1 },
-		{ "F.Silkscreen", 's', 242, 237, 161, 1 },
-		{ "B.Silkscreen", 'k', 232, 178, 167, 1 },
-		{ "F.Mask", 'h', 216, 100, 255, 0.4 },
-		{ "B.Mask", 'h', 2, 255, 238, 0.4 },
-		{ "F.Paste", 'p', 180, 160, 154, 0.9 },
-		{ "B.Paste", 'p', 0, 194, 194, 0.9 },
-		{ "F.Cu", 't', 200, 52, 52, 1 },
-		{ "In1.Cu", '1', 127, 200, 127, 1 },
-		{ "In2.Cu", '2', 206, 125, 44, 1 },
-		{ "In3.Cu", '3', 79, 203, 203, 1 },
-		{ "In4.Cu", '4', 219, 98, 139, 1 },
-		{ "B.Cu", 'b', 77, 127, 196, 1 },
-		{ "Edge.Cuts", 'e', 208, 210, 205, 1 },
-		{ "Drill", 'd', 194, 194, 0, 1 },
-		{ "Fab", 'f', 194, 194, 194, 1 },
-	};
+	const struct pcb_layer_look *t = NULL;
 	char name[LAYER_LEN];
-	size_t i = 0;
 
 	vg_layer_stream(in, name, sizeof name);
 	rewind(in);
@@ -458,19 +436,17 @@ static void style(FILE *in, struct layer *l)
 	if (starts(name, "F.") || starts(name, "B.")) {
 		l->side = name[0] == 'F' ? 1 : -1;
 	}
-	while (i < sizeof t / sizeof *t && strcmp(name, t[i].name) != 0) {
-		i++;
-	}
-	if (i == sizeof t / sizeof *t) {
+	t = pcb_layer_look(name);
+	if (!t) {
 		l->rgba[0] = l->rgba[1] = l->rgba[2] = GRAY;
 		l->rgba[3] = 1;
 		return;
 	}
-	l->key = t[i].key;
-	l->rgba[0] = t[i].r / RGB_MAX;
-	l->rgba[1] = t[i].g / RGB_MAX;
-	l->rgba[2] = t[i].b / RGB_MAX;
-	l->rgba[3] = t[i].a;
+	l->key = t->key;
+	l->rgba[0] = t->r / RGB_MAX;
+	l->rgba[1] = t->g / RGB_MAX;
+	l->rgba[2] = t->b / RGB_MAX;
+	l->rgba[3] = t->a;
 	if (l->key == 'f') { // The fabrication drawing: hidden at first.
 		l->shown = 0;
 	}
@@ -3793,29 +3769,35 @@ static void via_select(struct pcbv *pv, const char *s, int add)
 	}
 }
 
+// The command "layer w": as its keys do; a word not taken, or an inner
+// layer of no file, told on stderr.
+static void layer_command(struct pcbv *pv, const char *w)
+{
+	const char *keys = pcb_layer_command(w);
+	int found = keys && (*keys < '1' || *keys > '9');
+
+	for (size_t i = 0; keys && i < pv->nls && !found; i++) {
+		found = pv->ls[i].key == *keys;
+	}
+	if (!found) {
+		(void)fprintf(stderr, "pcbview: layer %s: no such layer\n", w);
+		return;
+	}
+	for (; *keys; keys++) {
+		key(&pv->vg, (KeySym)*keys);
+	}
+}
+
 static int command(struct vg *vg, const char *s)
 {
 	struct pcbv *pv = vg->user;
 
-	// A command and the keys it does as.
-	static const struct {
-		const char *s, *keys;
-	} t[] = {
-		{ "layer top", "t" },	     { "layer bottom", "b" },
-		{ "layer silk", "sk" },	     { "layer topsilk", "s" },
-		{ "layer bottomsilk", "k" }, { "layer mask", "h" },
-		{ "layer paste", "p" },	     { "layer edge", "e" },
-		{ "layer drill", "d" },	     { "layer fab", "f" },
-		{ "courtyard", "y" },	     { "bar", "l" },
-		{ "layer sheet", "w" },	     { "layer all", "a" },
-		{ "layer none", "A" },
-	};
 	if (starts(s, "layer ")) {
-		const char *n = s + strlen("layer ");
-
-		if (n[0] >= '1' && n[0] <= '9' && !n[1]) {
-			key(&pv->vg, (KeySym)n[0]);
-		}
+		layer_command(pv, s + strlen("layer "));
+	} else if (!strcmp(s, "courtyard")) {
+		key(&pv->vg, 'y');
+	} else if (!strcmp(s, "bar")) {
+		key(&pv->vg, 'l');
 	} else if (starts(s, "via ")) {
 		via_select(pv, s + strlen("via "), 0);
 	} else if (starts(s, "add via ")) {
@@ -3830,11 +3812,6 @@ static int command(struct vg *vg, const char *s)
 		   !strcmp(s, "rotate 180") || !strcmp(s, "rotate 270")) {
 		pv->vg.turn = (int)strtol(s + strlen("rotate "), NULL, 10) /
 			      QUARTER_TURN;
-	}
-	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
-		for (const char *k = t[i].keys; !strcmp(s, t[i].s) && *k; k++) {
-			key(&pv->vg, (KeySym)*k);
-		}
 	}
 	return 1;
 }

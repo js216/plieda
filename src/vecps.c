@@ -64,6 +64,7 @@
 // there (both_boxes), else a page each.  An inner layer's page names the nets of its
 // zones beside the board (plane_fields).
 
+#include "pcblayer.h"
 #include "pcbsheet.h"
 #include "stroke.h"
 #include "util.h"
@@ -2273,34 +2274,15 @@ static int whole_window(char **argv, int argc, struct opts *o, double size[2])
 // red, green and blue.  Black for a layer not known.
 static void kicad_color(const char *layer, double rgb[3])
 {
-	static const struct {
-		const char *name;
-		int r, g, b;
-	} t[] = {
-		{ "F.Courtyard", 255, 38, 226 },
-		{ "B.Courtyard", 38, 233, 255 },
-		{ "F.Silkscreen", 242, 237, 161 },
-		{ "B.Silkscreen", 232, 178, 167 },
-		{ "F.Mask", 216, 100, 255 },
-		{ "B.Mask", 2, 255, 238 },
-		{ "F.Paste", 180, 160, 154 },
-		{ "B.Paste", 0, 194, 194 },
-		{ "F.Cu", 200, 52, 52 },
-		{ "In1.Cu", 127, 200, 127 },
-		{ "In2.Cu", 206, 125, 44 },
-		{ "In3.Cu", 79, 203, 203 },
-		{ "In4.Cu", 219, 98, 139 },
-		{ "B.Cu", 77, 127, 196 },
-	};
+	const struct pcb_layer_look *t = pcb_layer_look(layer);
 	double light = 0;
 
 	rgb[0] = rgb[1] = rgb[2] = 0;
-	for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
-		if (!strcmp(layer, t[i].name)) {
-			rgb[0] = t[i].r / RGB_MAX;
-			rgb[1] = t[i].g / RGB_MAX;
-			rgb[2] = t[i].b / RGB_MAX;
-		}
+	// Of copper or of a side: the outline, holes and drawing black.
+	if (t && t->key != 'e' && t->key != 'd' && t->key != 'f') {
+		rgb[0] = t->r / RGB_MAX;
+		rgb[1] = t->g / RGB_MAX;
+		rgb[2] = t->b / RGB_MAX;
 	}
 	light = (0.299 * rgb[0]) + (0.587 * rgb[1]) + (0.114 * rgb[2]);
 	for (int c = 0; c < 3 && light > PAPER_LIGHT; c++) {

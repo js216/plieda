@@ -402,7 +402,11 @@ three places after the point, and the angle in degrees
 counterclockwise from +x, one place.
 .SH COMMANDS
 Each line on stdin that ends in a newline is a command, matched as it
-stands (no blanks trimmed); a line not known is passed over, unsaid.
+stands (no blanks trimmed); a line not known is passed over, unsaid,
+but pcbview's
+.B layer
+with a word it does not take, or an inner layer no file draws, which
+it tells on stderr.
 What a command selects is not printed on stdout (the selection file
 says it).
 The end of stdin ends no viewer.
@@ -458,12 +462,13 @@ turn to the next, the previous, or the page numbered
 .PP
 .BR pcbview :
 .TP
-.BR "layer top" | bottom | topsilk | bottomsilk | silk | mask | paste | edge | drill | \fIN\fP
+.BR "layer top" | bottom | topsilk | bottomsilk | silk | mask | paste | edge | drill | fab | sheet | \fIN\fP
 show or hide the top or bottom copper, a silkscreen, both
-silkscreens, the mask, the paste, the outline, the holes or inner
-layer
+silkscreens, the mask, the paste, the outline, the holes, the
+fabrication drawing, the sheet or inner layer
 .I N
-(1 ... 9), as their keys t, b, s, k, s and k, h, p, e, d, 1 ... 9 do.
+(1 ... 9), as their keys t, b, s, k, s and k, h, p, e, d, f, w, 1 ... 9
+do.
 .TP
 .BR "layer all" ", " "layer none"
 show every layer, or none.

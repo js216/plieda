@@ -1,7 +1,7 @@
 PROGS := schdraw schnet schcheck schgroups netdiff pcbcheck pnr pcbgerber \
 	pcbvec pcbbom pcbcpl gbrvec vecps schview pcbview
 
-LIB := util stroke schsrc pgon pcbsrc pcbsheet pcbshape pcbcopper pcbplot pcbfab vgview vecgl
+LIB := util stroke schsrc pgon pcbsrc pcbsheet pcblayer pcbshape pcbcopper pcbplot pcbfab vgview vecgl
 
 CFLAGS := -std=c99 -D_XOPEN_SOURCE=700 -pedantic-errors -Werror \
 	-Wall -Wextra -Wshadow -Wconversion -Wundef -Wformat=2 -Wcast-qual \
@@ -48,7 +48,7 @@ build/%: build/%.o build/libplieda.a
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 # The programs of the tests in test/, for make test; not installed.
-TESTPROGS := gen near opening pgcmp stub trun vecras
+TESTPROGS := gen inner near opening pgcmp stub trun vecras
 TESTJOBS := 8
 
 build/test/%: test/%.c build/libplieda.a Makefile
