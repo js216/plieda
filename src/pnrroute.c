@@ -5107,10 +5107,43 @@ static size_t pad_near(const struct pnr *p, int n, size_t a, size_t c, size_t x)
 	return got;
 }
 
+// Whether way w, one track of net n on layer l, wd wide, is a bridge
+// (pcb_bridge) or leaves the pads it ends in as it may (pcb_exit):
+// along an axis of each and straight past its edge by its width before
+// it turns.
+static int way_exits(const struct pnr *p, const struct way *w, int n, int l,
+		     double wd)
+{
+	struct pcb_track t;
+
+	memset(&t, 0, sizeof t);
+	t.net = n;
+	t.layer = l;
+	t.w = wd;
+	t.xy = w->xy;
+	t.n = w->n;
+	if (pcb_bridge(&p->cu, &t)) {
+		return 1;
+	}
+	for (int e = 0; e < 2; e++) {
+		size_t pad = 0;
+		size_t cross = 0;
+		double at[2];
+		double d[2];
+
+		if (pcb_exit(&p->cu, &t, e, &pad, &cross, at, d) !=
+		    PCB_EXIT_OK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Joins a decoupling capacitor's pad to its pin by a track from the
 // middle of the one to the middle of the other, no longer than its
 // most: straight, else by a run along x or y and one at 45 degrees,
-// else at a right angle; whether it did.
+// else at a right angle, leaving each pad as it may (way_exits);
+// whether it did.
 static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 {
 	const struct pcb_item *x = &p->it[c->from];
@@ -5176,6 +5209,7 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 			     fits(p, &qy, &t, SLACK, 0, at);
 		}
 		ok = ok && len <= c->most && w.n >= 2 &&
+		     way_exits(p, &w, c->net, l, c->width) &&
 		     way_apart(p, &qy, c->net, &w, (double[2]){ 0, 0 },
 			       (int[1]){ 0 });
 		if (ok) {
