@@ -2864,37 +2864,150 @@ static int ref_give(const struct ref_yield *y, double gap, struct ref_moves *m)
 	return 0;
 }
 
+// What a search for the spot of a part's designator reads: its spots,
+// what they must clear, and of each spot, off the courtyards or not
+// (court), the designators in its way, -1 if it is no spot, -2 not
+// known yet.
+struct ref_memo {
+	struct ref_spot *sp;
+	struct ref_keep *k;
+	struct ref_grid g;
+	size_t ns;
+	signed char *n[2];
+	size_t (*who[2])[REF_GIVE];
+};
+
+// The ink and the memos of the parts searched, kept while no designator
+// moves (ver, of refmoved) and the parts pend stay but as they move.
+struct ref_cache {
+	struct pcb_strokes ss;
+	size_t ver;
+	int have;
+	struct ref_memo **mo; // Of each part, or NULL.
+};
+
+static void memo_free(struct ref_memo *mo)
+{
+	if (!mo) {
+		return;
+	}
+	grid_free(&mo->g);
+	free(mo->k);
+	free(mo->sp);
+	for (int c = 0; c < 2; c++) {
+		free(mo->n[c]);
+		free(mo->who[c]);
+	}
+	free(mo);
+}
+
+static void cache_start(const struct pnr *p, struct ref_cache *c)
+{
+	memset(c, 0, sizeof *c);
+	c->mo = pcb_alloc((p->b.npart + 1) * sizeof *c->mo);
+	memset(c->mo, 0, (p->b.npart + 1) * sizeof *c->mo);
+}
+
+static void cache_drop(const struct pnr *p, struct ref_cache *c)
+{
+	for (size_t q = 0; q < p->b.npart; q++) {
+		memo_free(c->mo[q]);
+		c->mo[q] = NULL;
+	}
+	if (c->have) {
+		pcb_free_silk(&c->ss);
+	}
+	c->have = 0;
+}
+
+static void cache_end(const struct pnr *p, struct ref_cache *c)
+{
+	cache_drop(p, c);
+	free(c->mo);
+}
+
+// The memo of part q in c, made anew where a designator moved since.
+static struct ref_memo *memo_of(struct pnr *p, size_t q, const uint8_t *pend,
+				struct ref_cache *c)
+{
+	struct ref_memo *mo = NULL;
+	size_t nk = 0;
+
+	if (c->have && c->ver != p->nrefmoved) {
+		cache_drop(p, c);
+	}
+	if (!c->have) {
+		c->ss = pcb_silk(&p->b);
+		c->ver = p->nrefmoved;
+		c->have = 1;
+	}
+	if (c->mo[q]) {
+		return c->mo[q];
+	}
+	mo = pcb_alloc(sizeof *mo);
+	memset(mo, 0, sizeof *mo);
+	mo->sp = ref_spots(p, q, NULL, &mo->ns);
+	mo->k = ref_spot_keeps(p, q, &c->ss, pend, mo->sp, mo->ns, &nk);
+	mo->g = ref_grid(mo->k, nk, mo->sp, mo->ns);
+	for (int k = 0; k < 2; k++) {
+		mo->n[k] = pcb_alloc(mo->ns + 1);
+		memset(mo->n[k], -2, mo->ns + 1);
+		mo->who[k] = pcb_alloc((mo->ns + 1) * sizeof *mo->who[k]);
+	}
+	c->mo[q] = mo;
+	return mo;
+}
+
+// What ref_meets_grid tells of spot i of mo, at most most in its way.
+static int memo_meets(const struct pnr *p, struct ref_memo *mo, size_t i,
+		      int court, size_t *who, int most)
+{
+	int n = mo->n[court][i];
+
+	if (n == -2) {
+		n = ref_meets_grid(p, mo->sp[i].t, &mo->g, court,
+				   mo->who[court][i], REF_GIVE);
+		mo->n[court][i] = (signed char)n;
+	}
+	if (n > most) {
+		return -1;
+	}
+	memcpy(who, mo->who[court][i], (size_t)(n > 0 ? n : 0) * sizeof *who);
+	return n;
+}
+
 // The cheapest way, into m, to a spot for the designator of part q
 // beside it, where at most most designators of other parts, of those
 // not still pend, give way, each to a spot beside its own part: with
 // off 1 or more, it off the courtyards, with off 2, they too; whether
-// there is one.
+// there is one.  What it reads is kept in c, if not NULL, for searches
+// after while pend does not change but as designators move.
 static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
-		    struct ref_moves *m)
+		    struct ref_moves *m, struct ref_cache *c)
 {
-	struct pcb_strokes ss = pcb_silk(&p->b);
+	struct ref_cache own;
+	struct ref_cache *use = c;
 	uint8_t was = pend[q];
 	struct ref_yield *y = NULL;
-	struct ref_spot *sp = NULL;
-	struct ref_keep *k = NULL;
-	struct ref_grid g;
+	struct ref_memo *mo = NULL;
 	size_t ny = 0;
-	size_t ns = 0;
-	size_t nk = 0;
 
 	pend[q] = 1;
 	m->n = 0;
-	sp = ref_spots(p, q, NULL, &ns);
-	k = ref_spot_keeps(p, q, &ss, pend, sp, ns, &nk);
-	g = ref_grid(k, nk, sp, ns);
-	for (size_t i = 0; i < ns && (!m->n || sp[i].cost < m->cost); i++) {
+	if (!use) {
+		cache_start(p, &own);
+		use = &own;
+	}
+	mo = memo_of(p, q, pend, use);
+	for (size_t i = 0; i < mo->ns && (!m->n || mo->sp[i].cost < m->cost);
+	     i++) {
 		size_t who[REF_GIVE];
-		int n = ref_meets_grid(p, sp[i].t, &g, off > 0, who, most);
-		struct ref_moves t = { { q }, { sp[i] }, 1, sp[i].cost };
+		int n = memo_meets(p, mo, i, off > 0, who, most);
+		struct ref_moves t = { { q }, { mo->sp[i] }, 1, mo->sp[i].cost };
 		int ok = n >= 0;
 
 		for (int j = 0; j < n && ok; j++) {
-			ok = ref_give(ref_yield_of(p, who[j], &ss, pend,
+			ok = ref_give(ref_yield_of(p, who[j], &use->ss, pend,
 						   off > 1, &y, &ny),
 				      p->b.silkgap, &t);
 		}
@@ -2907,10 +3020,9 @@ static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
 		free(y[i].sp);
 	}
 	free(y);
-	free(sp);
-	grid_free(&g);
-	free(k);
-	pcb_free_silk(&ss);
+	if (!c) {
+		cache_end(p, &own);
+	}
 	return m->n > 0;
 }
 
@@ -3009,7 +3121,7 @@ static void refs(struct pnr *p)
 			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
 			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
 				ref_put(p, q, &at);
-			} else if (ref_find(p, q, pend, 2, 0, &m)) {
+			} else if (ref_find(p, q, pend, 2, 0, &m, NULL)) {
 				ref_put(p, q, &m.to[0]);
 			}
 		}
@@ -3048,7 +3160,7 @@ static int refs_settle(struct pnr *p)
 			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
 				ref_put(p, q, &at);
 				any = 1;
-			} else if (ref_find(p, q, pend, 2, 0, &m)) {
+			} else if (ref_find(p, q, pend, 2, 0, &m, NULL)) {
 				ref_put(p, q, &m.to[0]);
 				any = 1;
 			}
@@ -3126,9 +3238,51 @@ static void ref_left(const struct pnr *p, char **l, size_t n)
 	}
 }
 
+// Whether a designator moved within r, what a search for part q's spot
+// reads (ref_reach), since q's last found no spot with none other
+// pending near (refalone); yes if it never did.
+static int moved_near(const struct pnr *p, size_t q, const double r[4])
+{
+	if (!p->refalone || !p->refalone[q]) {
+		return 1;
+	}
+	for (size_t m = p->refalone[q] - 1; m < p->nrefmoved; m++) {
+		if (box_gap(r, p->refmoved[m]) <= 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether a search for part q's spot finds none, as when it last found
+// none with none other pending near: nothing moved near it since, and
+// none of the parts pend but q is near it now.
+static int ref_futile(struct pnr *p, size_t q, const uint8_t *pend)
+{
+	double r[4];
+
+	if (!p->refalone || !p->refalone[q]) {
+		return 0;
+	}
+	ref_reach(p, q, r);
+	if (moved_near(p, q, r)) {
+		return 0;
+	}
+	for (size_t o = 0; o < p->b.npart; o++) {
+		double t[4];
+
+		if (o != q && pend[o] && ref_box(p, o, t) &&
+		    box_gap(r, t) <= 0) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Moves each designator of the parts pend that it can to a spot beside
 // its part, by the first of the ways that has one (ref_mend), the
-// moved no longer pend; whether any moved.
+// moved no longer pend; whether any moved.  One whose search is futile
+// is not tried.
 static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 {
 	static const int ways[5][2] = { { 2, 0 },
@@ -3137,8 +3291,10 @@ static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 					{ 0, 0 },
 					{ 0, REF_GIVE } };
 	const struct pcb *b = &p->b;
+	struct ref_cache cache;
 	int any = 0;
 
+	cache_start(p, &cache);
 	for (int way = 0; way < 5; way++) {
 		int off = ways[way][0];
 		int most = ways[way][1];
@@ -3147,7 +3303,8 @@ static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 		for (size_t q = 0; q < b->npart; q++) {
 			struct ref_moves m;
 
-			if (!pend[q] || !ref_find(p, q, pend, off, most, &m)) {
+			if (!pend[q] || ref_futile(p, q, pend) ||
+			    !ref_find(p, q, pend, off, most, &m, &cache)) {
 				continue;
 			}
 			if (!most) {
@@ -3166,13 +3323,14 @@ static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 			size_t q = turn[i].part;
 			struct ref_moves m;
 
-			if (ref_find(p, q, pend, off, most, &m)) {
+			if (ref_find(p, q, pend, off, most, &m, &cache)) {
 				pend[q] = 0;
 				any = 1;
 				ref_move(p, &m);
 			}
 		}
 	}
+	cache_end(p, &cache);
 	return any;
 }
 
@@ -3361,20 +3519,11 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		if (!stay[q]) {
 			continue;
 		}
-		if (p->refalone[q]) {
-			double r[4];
-			int moved = 0;
-
-			ref_reach(p, q, r);
-			for (size_t m = p->refalone[q] - 1;
-			     m < p->nrefmoved && !moved; m++) {
-				moved = box_gap(r, p->refmoved[m]) <= 0;
-			}
-			if (!moved) {
-				continue;
-			}
-		}
 		pend[q] = 1;
+		if (ref_futile(p, q, pend)) {
+			pend[q] = 0;
+			continue;
+		}
 		if (ref_ways(p, pend, turn)) {
 			stay[q] = 0;
 			any = 1;
