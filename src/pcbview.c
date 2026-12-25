@@ -432,10 +432,7 @@ static void style(FILE *in, struct layer *l)
 	vg_layer_stream(in, name, sizeof name);
 	rewind(in);
 	(void)snprintf(l->name, sizeof l->name, "%s", name);
-	l->side = 0;
-	if (starts(name, "F.") || starts(name, "B.")) {
-		l->side = name[0] == 'F' ? 1 : -1;
-	}
+	l->side = pcb_layer_side(name);
 	t = pcb_layer_look(name);
 	if (!t) {
 		l->rgba[0] = l->rgba[1] = l->rgba[2] = GRAY;
@@ -1574,9 +1571,9 @@ static void sheet_draw(struct pcbv *pv, const double ink[4], double depth)
 // and the board's body bare, the finish still only in the openings;
 // with the edge hidden, the board uncut; with the holes hidden, none.
 // The layers not of the board as made (courtyards, paste, those not
-// known) show over it in their colors, if shown; the fabrication
-// drawing in black.  What is selected is
-// drawn over all in HILITE.
+// known) of the side seen or of none show over it in their colors, if
+// shown, those of the far side not; the fabrication drawing in black.
+// What is selected is drawn over all in HILITE.
 static const double real_top[3] = { 0.8, 0.8, 0.9 };
 static const double real_bottom[3] = { 0.4, 0.4, 0.5 };
 static const double real_body[3] = { PCB_REAL_BODY };
@@ -1860,9 +1857,9 @@ static void real_selected(struct pcbv *pv)
 	}
 }
 
-// The layers shown not of the board as made, in their colors: the
-// opaque, then the others.
-static void real_others(struct pcbv *pv)
+// The layers shown not of the board as made, of the side seen or of
+// none, in their colors: the opaque, then the others.
+static void real_others(struct pcbv *pv, int seen)
 {
 	glEnable(GL_STENCIL_TEST);
 	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
@@ -1880,6 +1877,7 @@ static void real_others(struct pcbv *pv)
 				z.rgba[3] = 1;
 			}
 			if (z.shown && !physical(&z) &&
+			    pcb_layer_drawn(z.name, 1, seen) &&
 			    (z.rgba[3] >= 1) == opaque) {
 				draw_layer(pv, &z, 1);
 			}
@@ -2219,7 +2217,7 @@ static void real_draw(struct pcbv *pv)
 	glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
 	glDisable(GL_SAMPLE_ALPHA_TO_ONE);
 	glDisable(GL_STENCIL_TEST);
-	real_others(pv);
+	real_others(pv, seen);
 	real_selected(pv);
 	pv->plain = 0;
 	glDepthMask(GL_TRUE);

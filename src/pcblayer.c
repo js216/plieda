@@ -4,6 +4,7 @@
 
 #include "pcblayer.h"
 
+#include <ctype.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -84,4 +85,31 @@ const char *pcb_layer_command(const char *word)
 		}
 	}
 	return NULL;
+}
+
+int pcb_layer_side(const char *name)
+{
+	if (!strncmp(name, "F.", 2)) {
+		return 1;
+	}
+	return !strncmp(name, "B.", 2) ? -1 : 0;
+}
+
+int pcb_layer_inner(const char *name)
+{
+	const char *s = name;
+
+	if (strncmp(s, "In", 2) != 0 || !isdigit((unsigned char)s[2])) {
+		return 0;
+	}
+	for (s += 2; isdigit((unsigned char)*s); s++) {
+	}
+	return !strcmp(s, ".Cu");
+}
+
+int pcb_layer_drawn(const char *name, int real, int seen)
+{
+	int side = pcb_layer_side(name);
+
+	return !real || (!pcb_layer_inner(name) && (!side || side == seen));
 }
