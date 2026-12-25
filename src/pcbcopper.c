@@ -1743,6 +1743,88 @@ static int run_noted(const struct pcb_copper *cu, size_t i, const double *p,
 		pcb_jog_fits(cu, i, p, n, j, m) != 0);
 }
 
+// Whether point at lies in the copper of a run of track i as it would
+// be: of the n points q, in place of its points lo to hi, but run j;
+// else of its own runs out of those points.
+static int runs_fill(const struct pcb_copper *cu, size_t i, const double *q,
+		     size_t n, size_t j, size_t lo, size_t hi,
+		     const double at[2])
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	struct pcb_item z;
+
+	memset(&z, 0, sizeof z);
+	z.kind = PCB_SEG;
+	z.net = t->net;
+	z.layer = t->layer;
+	z.track = i;
+	z.r = t->w / 2;
+	// Runs m - 1 to m of q, then of the track's own points.
+	for (size_t m = 1; m < n + t->n; m++) {
+		const double *a = NULL;
+
+		if (m == j || m == n || (m > n && m - n > lo && m - n <= hi)) {
+			continue;
+		}
+		a = m < n ? &q[(2 * m) - 2] : &t->xy[(2 * (m - n)) - 2];
+		z.ax = a[0];
+		z.ay = a[1];
+		z.bx = a[2];
+		z.by = a[3];
+		if (pcb_disk_gap(&z, at[0], at[1], 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether runs ja to jb of the n points q, which would be points lo to
+// hi of track i, come no nearer other copper of its net, but the
+// track's, than its clearance without touching it, but where more
+// copper of the net, the track as it would be too, fills the gap at the
+// point midway (pnr(1)).
+static int runs_apart(const struct pcb_copper *cu, size_t i, const double *q,
+		      size_t n, size_t ja, size_t jb, size_t lo, size_t hi)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_track *t = &b->track_[i];
+	struct pcb_item c;
+	double at[2];
+
+	if (t->net < 0) {
+		return 1;
+	}
+	memset(&c, 0, sizeof c);
+	c.kind = PCB_SEG;
+	c.net = t->net;
+	c.layer = t->layer;
+	c.track = i;
+	c.r = t->w / 2;
+	for (size_t j = ja; j <= jb && j < n; j++) {
+		c.ax = q[(2 * j) - 2];
+		c.ay = q[(2 * j) - 1];
+		c.bx = q[2 * j];
+		c.by = q[(2 * j) + 1];
+		for (size_t k = 0; k < cu->nit; k++) {
+			const struct pcb_item *o = &cu->it[k];
+			double g = 0;
+
+			if (o->net != t->net || !pcb_same_layer(o, &c) ||
+			    (o->kind == PCB_SEG && o->track == i)) {
+				continue;
+			}
+			g = pcb_gap(o, &c, at);
+			if (g > PCB_TOUCH &&
+			    g < b->net[t->net].clearance - PCB_TOUCH &&
+			    !own_fills(cu, i, o, &c, at) &&
+			    !runs_fill(cu, i, q, n, j, lo, hi, at)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 // Whether the corner at point k of track i, of runs at right angles,
 // can be cut at 45 degrees, legs the track's width: the cut fits
 // (run_fits), keeps the stubs and leaves none of the notes of shape: no
@@ -1795,6 +1877,11 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 		if (run_noted(cu, i, q, n, j)) {
 			return 0;
 		}
+	}
+	// Nor a run left by it, the cut run's neighbours, nearer copper of
+	// the net than clearance, that the corner filled.
+	if (!runs_apart(cu, i, q, n, ia > 0 ? ia : 1, ic + 1, lo, hi)) {
+		return 0;
 	}
 	return (keep[0] || ia < 1 ||
 		(!turn_acute(cu, i, q, ia) && !run_noted(cu, i, q, n, ia))) &&
