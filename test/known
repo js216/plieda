@@ -8,3 +8,5 @@
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
 idempotence pnr moves a designator on a finished board: run again, it puts t.g2.p9's ref at 27.5 34.5 from 27.75 34.5 (seed.sh 1121801759; no part can go; since 8be21c0 at least)
+pnrrule pnr lays a track under its net's width that ends in no pad of its net, with no neck: a GND track 0.250 mm wide under 0.500 (seed.sh -x 2 13961819)
+near pnr lays a track nearer a via of its own net than clearance without touching it: N2 at 0.1715 mm, under 0.200 (seed.sh -x 9,11,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37 13961423)
