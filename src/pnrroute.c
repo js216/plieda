@@ -1699,6 +1699,10 @@ struct lat {
 	} *rows;
 	size_t npours;
 	size_t nseed; // The stubs out of the source, of the last search.
+	// Whether the last search took every step it could, within the
+	// window, and none from a cell on its border (shut in).
+	int shut;
+	long took; // The steps the last search took.
 };
 
 static double cx(const struct lat *a, size_t i)
@@ -3684,6 +3688,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	long my = a->ay;
 	size_t found = SIZE_MAX;
 	long limit = a->N * 4 < 30000000 ? (long)(a->N * 4) + 100000 : 30000000;
+	int all = 1; // Whether it took every step it could.
+	long left = p->jleft;
+	int border = 0; // Whether one from a cell on the border.
 
 	for (size_t k = 0; k < a->N; k++) {
 		a->g[k] = INFINITY;
@@ -3710,15 +3717,20 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			continue;
 		}
 		if (nd.f > a->bound) {
+			all = 0;
 			break; // No way within the bound.
 		}
 		if (++p->steps > p->budget || limit-- < 0 || --p->jleft < 0) {
+			all = 0;
 			break;
 		}
 		// Every goal tried and failed: none is left to find.
 		if (!a->live && !a->npours) {
+			all = 0;
 			break;
 		}
+		border |= ci == 0 || cj == 0 || ci + 1 == a->W ||
+			  cj + 1 == a->H;
 		if (!must_via && a->goal[st] == 2) {
 			if (finish(a, st, SIZE_MAX, 0, src, w)) {
 				found = st;
@@ -3824,6 +3836,8 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		}
 	}
 	free(h.v);
+	a->shut = found == SIZE_MAX && all && !border;
+	a->took = left - p->jleft;
 	if (found == SIZE_MAX && a->lane) {
 		// Not in the corridor: again, in the whole window.
 		free(a->lane);
@@ -4927,6 +4941,9 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		double x1 = fmin(fmax(s.x, t[0]) + gw, b->board[2]);
 		double y1 = fmin(fmax(s.y, t[1]) + gw, b->board[3]);
 		int ok = 0;
+		int shut = 0; // Whether shut in (search) with nothing blocked.
+		long took = 0; // The steps of its last search.
+		int marked = 0; // Whether cells were blocked where ways failed.
 		int whole = x0 <= b->board[0] && y0 <= b->board[1] &&
 			    x1 >= b->board[2] && y1 >= b->board[3];
 
@@ -4981,7 +4998,9 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 
 			seeded |= a.nseed != 0;
 
+			took = a.took;
 			if (r == 0) {
+				shut = a.shut && !marked;
 				way_free(&w);
 				break;
 			}
@@ -5001,6 +5020,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 			}
 			if (!ok) {
 				// Blocked where it failed, and again.
+				marked = 1;
 				for (size_t m = 0; m < a.L; m++) {
 					if (l < 0 || (int)m == l) {
 						long cc[4];
@@ -5044,12 +5064,24 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		if (ok) {
 			return 1;
 		}
-		if (p->jleft < 0) {
-			// Out of steps: tried no further, nor again.
+		if (p->jleft < 0 ||
+		    (!shut && gw < most && !whole && p->jleft < took)) {
+			// Out of steps, or short of those the last search took,
+			// which one in a wider window takes again before it
+			// comes further: tried no further, nor again.
 			capped = 1;
 			key = ck;
 			p->capped = 1;
 			break;
+		}
+		// Every cell the search could come to was in the window: a
+		// wider one holds no more, so the join fails as in the widest.
+		if (shut) {
+			gw = most;
+			whole = fmin(s.x, t[0]) - gw <= b->board[0] &&
+				fmin(s.y, t[1]) - gw <= b->board[1] &&
+				fmax(s.x, t[0]) + gw >= b->board[2] &&
+				fmax(s.y, t[1]) + gw >= b->board[3];
 		}
 		if (gw >= most && !whole) {
 			p->within = fmax(p->within, bound);
