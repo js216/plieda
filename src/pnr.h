@@ -108,6 +108,13 @@ struct pnr {
 	// Of each part, whether pnr has moved its designator off a silk
 	// fault of the check after, or tried to (NULL: none).
 	uint8_t *reftried;
+	// Of each designator moved, in turn, the box of where it was and
+	// where it went; of each part, 1 + how many had moved when its
+	// designator last found no spot with none other pending near it
+	// (0: never).
+	double (*refmoved)[4];
+	size_t nrefmoved;
+	size_t *refalone;
 	long budget; // Search steps left.
 	long steps; // Search steps taken.
 	long jleft; // Search steps left of the join being tried.

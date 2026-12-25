@@ -2124,9 +2124,10 @@ static int has_ref(const struct pnr *p, size_t q)
 
 // Of a silk fault line of pcbcheck that moving a designator mends (not
 // one of the height of its text), the placed part whose designator to
-// move: of those it names, the first pnr gives a ref line or of the
-// groups, else the first; -1 if none.
-static long ref_to_move(const struct pnr *p, const char *line)
+// move: of those it names but the parts skip (NULL none), the first pnr
+// gives a ref line or of the groups, else the first; -1 if none.
+static long ref_to_move_but(const struct pnr *p, const char *line,
+			    const uint8_t *skip)
 {
 	static const char of[] = "the designator of ";
 	const char *s = line;
@@ -2147,7 +2148,8 @@ static long ref_to_move(const struct pnr *p, const char *line)
 		name[n] = 0;
 		q = part_named(&p->b, name);
 		free(name);
-		if (q < 0 || !p->b.part[q].placed || !p->b.part[q].fp) {
+		if (q < 0 || !p->b.part[q].placed || !p->b.part[q].fp ||
+		    (skip && skip[q])) {
 			continue;
 		}
 		if ((p->partin && p->partin[q]) || has_ref(p, (size_t)q)) {
@@ -2156,6 +2158,11 @@ static long ref_to_move(const struct pnr *p, const char *line)
 		first = first < 0 ? q : first;
 	}
 	return first;
+}
+
+static long ref_to_move(const struct pnr *p, const char *line)
+{
+	return ref_to_move_but(p, line, NULL);
 }
 
 // The gap between boxes a and c, 0 where they meet.
@@ -2760,11 +2767,64 @@ static int ref_find(struct pnr *p, size_t q, uint8_t *pend, int off, int most,
 	return m->n > 0;
 }
 
+// The box of the designator of part q where it is, into t; whether it
+// has one.
+static int ref_box(struct pnr *p, size_t q, double t[4])
+{
+	struct pcb_strokes ss = { NULL, 0, NULL, 0 };
+	int ok = 0;
+
+	pcb_part_silk(&p->b, q, &ss);
+	ok = pcb_ref_box(&ss, q, t);
+	pcb_free_silk(&ss);
+	return ok;
+}
+
+// The box of the spots of the designator of part q beside it, grown by
+// how far a designator that gives way to it and what that one must
+// clear may lie off them, into r: what a search for its spot reads.
+static void ref_reach(struct pnr *p, size_t q, double r[4])
+{
+	size_t ns = 0;
+	struct ref_spot *sp = ref_spots(p, q, NULL, &ns);
+	double t[4];
+	double far = p->b.silkgap + 1.0;
+
+	if (ref_box(p, q, t)) {
+		far += 3 * fmax(t[2] - t[0], t[3] - t[1]);
+		memcpy(r, t, sizeof t);
+	} else {
+		r[0] = r[1] = HUGE_VAL;
+		r[2] = r[3] = -HUGE_VAL;
+	}
+	for (size_t i = 0; i < ns; i++) {
+		r[0] = fmin(r[0], sp[i].t[0]);
+		r[1] = fmin(r[1], sp[i].t[1]);
+		r[2] = fmax(r[2], sp[i].t[2]);
+		r[3] = fmax(r[3], sp[i].t[3]);
+	}
+	free(sp);
+	r[0] -= far;
+	r[1] -= far;
+	r[2] += far;
+	r[3] += far;
+}
+
 // Puts the designator of part q at s, a ref line of pnr written for it.
 static void ref_put(struct pnr *p, size_t q, const struct ref_spot *s)
 {
 	struct pcb_part *pt = &p->b.part[q];
+	double *m = NULL;
 
+	p->refmoved = pcb_grow(p->refmoved, p->nrefmoved, sizeof *p->refmoved);
+	m = p->refmoved[p->nrefmoved++];
+	if (!ref_box(p, q, m)) {
+		memcpy(m, s->t, 4 * sizeof *m);
+	}
+	m[0] = fmin(m[0], s->t[0]);
+	m[1] = fmin(m[1], s->t[1]);
+	m[2] = fmax(m[2], s->t[2]);
+	m[3] = fmax(m[3], s->t[3]);
 	pt->refmode = 1;
 	pt->refx = s->x;
 	pt->refy = s->y;
@@ -2919,15 +2979,10 @@ static void ref_left(const struct pnr *p, char **l, size_t n)
 	}
 }
 
-// Moves each designator that a silk fault of the check after, its n
-// lines l, names (ref_to_move) and that pnr has not tried yet, or tried
-// with no spot before others moved, to a spot
-// beside its part, by the first of the ways that has one: off the
-// courtyards before over them, where no other gives way before where
-// some do: without, in the order of the netlist, with, the cheapest
-// first.  Tells each with no such spot, left where it is; whether any
-// moved.
-static int ref_mend(struct pnr *p, char **l, size_t n)
+// Moves each designator of the parts pend that it can to a spot beside
+// its part, by the first of the ways that has one (ref_mend), the
+// moved no longer pend; whether any moved.
+static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 {
 	static const int ways[5][2] = { { 2, 0 },
 					{ 2, REF_GIVE },
@@ -2935,22 +2990,8 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 					{ 0, 0 },
 					{ 0, REF_GIVE } };
 	const struct pcb *b = &p->b;
-	uint8_t *pend = pcb_alloc(b->npart + 1);
-	struct ref_turn *turn = pcb_alloc((b->npart + 1) * sizeof *turn);
 	int any = 0;
 
-	memset(pend, 0, b->npart + 1);
-	if (!p->reftried) {
-		p->reftried = pcb_alloc(b->npart + 1);
-		memset(p->reftried, 0, b->npart + 1);
-	}
-	for (size_t i = 0; i < n; i++) {
-		long q = ref_to_move(p, l[i]);
-
-		if (q >= 0 && p->reftried[q] != 1) {
-			pend[q] = p->reftried[q] = 1;
-		}
-	}
 	for (int way = 0; way < 5; way++) {
 		int off = ways[way][0];
 		int most = ways[way][1];
@@ -2985,17 +3026,189 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 			}
 		}
 	}
+	return any;
+}
+
+// Whether a part but q whose designator box is in box (none: box[0]
+// HUGE_VAL) lies within what a search for q's spot reads (ref_reach).
+static int pend_near(struct pnr *p, size_t q, double (*box)[4])
+{
+	double r[4];
+
+	ref_reach(p, q, r);
+	for (size_t o = 0; o < p->b.npart; o++) {
+		if (o != q && box[o][0] != HUGE_VAL &&
+		    box_gap(r, box[o]) <= 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Moves each designator that a silk fault of the check after, its n
+// lines l, names (ref_to_move) and that pnr has not tried yet, or tried
+// with no spot before others moved, to a spot
+// beside its part, by the first of the ways that has one: off the
+// courtyards before over them, where no other gives way before where
+// some do: without, in the order of the netlist, with, the cheapest
+// first.  A designator that finds no spot stays where it is: of a fault
+// that names it another part the fault names moves instead
+// (ref_to_move_but); one that moved, now nearer a designator that stays
+// than rule silkgap, moves again, clear of it; and each that stays is
+// tried again alone, in the order of the netlist, but where nothing
+// moved near it since it last found no spot so.  Tells each with no
+// such spot, left where it is; whether any moved.
+static int ref_mend(struct pnr *p, char **l, size_t n)
+{
+	const struct pcb *b = &p->b;
+	uint8_t *first = pcb_alloc(b->npart + 1);
+	uint8_t *pend = pcb_alloc(b->npart + 1);
+	uint8_t *stay = pcb_alloc(b->npart + 1);
+	uint8_t *done = pcb_alloc(b->npart + 1);
+	uint8_t *fixed = pcb_alloc(b->npart + 1);
+	struct ref_turn *turn = pcb_alloc((b->npart + 1) * sizeof *turn);
+	struct pcb_part *was = pcb_alloc((b->npart + 1) * sizeof *was);
+	double(*box)[4] = pcb_alloc((b->npart + 1) * sizeof *box);
+	int any = 0;
+	int more = 1;
+
+	memset(first, 0, b->npart + 1);
+	memset(stay, 0, b->npart + 1);
+	memset(done, 0, b->npart + 1);
+	memset(fixed, 0, b->npart + 1);
+	memset(pend, 0, b->npart + 1);
+	if (!p->reftried) {
+		p->reftried = pcb_alloc(b->npart + 1);
+		memset(p->reftried, 0, b->npart + 1);
+		p->refalone = pcb_alloc((b->npart + 1) * sizeof *p->refalone);
+		memset(p->refalone, 0, (b->npart + 1) * sizeof *p->refalone);
+	}
+	for (size_t i = 0; i < n; i++) {
+		long q = ref_to_move(p, l[i]);
+
+		if (q >= 0 && p->reftried[q] != 1) {
+			first[q] = p->reftried[q] = 1;
+		}
+	}
+	memcpy(was, b->part, b->npart * sizeof *was);
+	while (more) {
+		size_t j0 = p->nrefmoved;
+
+		more = 0;
+		// Of a fault whose part stays, another part it names moves.
+		for (size_t i = 0; i < n; i++) {
+			long q = ref_to_move_but(p, l[i], stay);
+
+			if (q >= 0 && !first[q] && p->reftried[q] != 1) {
+				first[q] = p->reftried[q] = 1;
+			}
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			pend[q] = first[q] && !stay[q] && !done[q];
+			done[q] = done[q] || pend[q];
+			if (!(pend[q] && ref_box(p, q, box[q]))) {
+				box[q][0] = HUGE_VAL;
+			}
+		}
+		any |= ref_ways(p, pend, turn);
+		for (size_t q = 0; q < b->npart; q++) {
+			if (pend[q]) {
+				stay[q] = 1;
+				more = 1;
+				// Found none with no other pending near: alone
+				// it finds none either, till one moves near.
+				if (!pend_near(p, q, box)) {
+					p->refalone[q] = j0 + 1;
+				}
+			}
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			pend[q] = 0;
+		}
+	}
+	// Moved while one that stays still pended, and now too near it:
+	// moved again, clear of it, as often as one gives way.
+	for (int r = 0; r <= REF_GIVE; r++) {
+		int near = 0;
+
+		for (size_t q = 0; q < b->npart; q++) {
+			fixed[q] = fixed[q] || pend[q];
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			if (!(stay[q] && ref_box(p, q, box[q]))) {
+				box[q][0] = HUGE_VAL;
+			}
+		}
+		for (size_t q = 0; q < b->npart; q++) {
+			double t[4];
+			const struct pcb_part *a = &b->part[q];
+
+			pend[q] = 0;
+			if (stay[q] || fixed[q] ||
+			    (a->refmode == was[q].refmode &&
+			     a->refx == was[q].refx && a->refy == was[q].refy &&
+			     a->refrot == was[q].refrot) ||
+			    !ref_box(p, q, t)) {
+				continue;
+			}
+			for (size_t o = 0; o < b->npart && !pend[q]; o++) {
+				pend[q] = box[o][0] != HUGE_VAL &&
+					  box_gap(t, box[o]) < b->silkgap;
+			}
+			near |= pend[q];
+		}
+		if (!near) {
+			break;
+		}
+		any |= ref_ways(p, pend, turn);
+	}
+	// Each that stays, tried again alone, may find a spot now that
+	// none other pends; not if nothing moved near it since it last
+	// found none so.
 	for (size_t q = 0; q < b->npart; q++) {
-		if (pend[q] && any) {
+		pend[q] = 0;
+		if (!stay[q]) {
+			continue;
+		}
+		if (p->refalone[q]) {
+			double r[4];
+			int moved = 0;
+
+			ref_reach(p, q, r);
+			for (size_t m = p->refalone[q] - 1;
+			     m < p->nrefmoved && !moved; m++) {
+				moved = box_gap(r, p->refmoved[m]) <= 0;
+			}
+			if (!moved) {
+				continue;
+			}
+		}
+		pend[q] = 1;
+		if (ref_ways(p, pend, turn)) {
+			stay[q] = 0;
+			any = 1;
+		} else {
+			p->refalone[q] = p->nrefmoved + 1;
+		}
+		pend[q] = 0;
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		if (stay[q] && any) {
 			// Others moved: tried again on the board as it is,
 			// if a fault still names it (else told by ref_left).
 			p->reftried[q] = 2;
-		} else if (pend[q]) {
+		} else if (stay[q]) {
 			ref_none(p, q);
 		}
 	}
+	free(box);
+	free(was);
 	free(turn);
+	free(fixed);
+	free(done);
+	free(stay);
 	free(pend);
+	free(first);
 	return any;
 }
 

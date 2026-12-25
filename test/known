@@ -7,4 +7,3 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
-idempotence pnr moves a designator on a finished board: run again, it puts t.g2.p9's ref at 27.5 34.5 from 27.75 34.5 (seed.sh 1121801759; no part can go; since 8be21c0 at least)
