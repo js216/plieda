@@ -4428,7 +4428,7 @@ static void trim_pad(const struct lat *a, struct way *w)
 // Takes off way w the runs from its start that lie on a track of the
 // source's piece, on its layer and as wide: the way starts where it
 // leaves that copper, but where that leaves a run under SHORT.
-static void trim_own(const struct lat *a, struct way *w)
+static void trim_own_runs(const struct lat *a, struct way *w)
 {
 	const struct pnr *p = a->p;
 
@@ -4470,6 +4470,29 @@ static void trim_own(const struct lat *a, struct way *w)
 		}
 		break;
 	}
+}
+
+// trim_own_runs, but where that leaves the way starting in a run
+// narrower than its width, a neck that would no longer start in its
+// pad: then way w is left as it was.
+static void trim_own(const struct lat *a, struct way *w)
+{
+	struct way c = *w;
+
+	c.xy = pcb_alloc((2 * w->n + 1) * sizeof *c.xy);
+	c.layer = pcb_alloc((w->n + 1) * sizeof *c.layer);
+	c.wd = pcb_alloc((w->n + 1) * sizeof *c.wd);
+	memcpy(c.xy, w->xy, 2 * w->n * sizeof *c.xy);
+	memcpy(c.layer, w->layer, w->n * sizeof *c.layer);
+	memcpy(c.wd, w->wd, w->n * sizeof *c.wd);
+	trim_own_runs(a, w);
+	if (w->n >= 2 && w->wd[1] < a->w - 1e-9 &&
+	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1])) {
+		way_free(w);
+		*w = c;
+		return;
+	}
+	way_free(&c);
 }
 
 // Does final pass k to way w (trim_pad, trim_own, cut_jogs,
