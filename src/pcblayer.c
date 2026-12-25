@@ -95,7 +95,8 @@ int pcb_layer_side(const char *name)
 	return !strncmp(name, "B.", 2) ? -1 : 0;
 }
 
-int pcb_layer_inner(const char *name)
+// Whether layer name is an inner layer of copper (In1.Cu, In2.Cu ...).
+static int layer_inner(const char *name)
 {
 	const char *s = name;
 
@@ -111,5 +112,5 @@ int pcb_layer_drawn(const char *name, int real, int seen)
 {
 	int side = pcb_layer_side(name);
 
-	return !real || (!pcb_layer_inner(name) && (!side || side == seen));
+	return !real || (!layer_inner(name) && (!side || side == seen));
 }

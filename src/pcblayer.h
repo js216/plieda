@@ -29,9 +29,6 @@ const char *pcb_layer_command(const char *word);
 // The side of layer name: 1 the top, -1 the bottom, 0 none.
 int pcb_layer_side(const char *name);
 
-// Whether layer name is an inner layer of copper (In1.Cu, In2.Cu ...).
-int pcb_layer_inner(const char *name);
-
 // Whether layer name, shown, draws in pcbview's realistic view (real)
 // or its layers' view seen from side seen (1 above, -1 below): in the
 // layers' view always; in the realistic view the layers of the side
