@@ -3176,6 +3176,47 @@ static int ref_ways(struct pnr *p, uint8_t *pend, struct ref_turn *turn)
 	return any;
 }
 
+// Whether the designator of part a is where that of w is.
+static int ref_same(const struct pcb_part *a, const struct pcb_part *w)
+{
+	return a->refmode == w->refmode && a->refx == w->refx &&
+	       a->refy == w->refy && a->refrot == w->refrot;
+}
+
+// Puts the designator of part q back as was has it, at the start of
+// ref_mend, when pnr gave the first nrefs0 of its ref lines (refs).
+static void ref_back(struct pnr *p, size_t q, const struct pcb_part *was,
+		     size_t nrefs0)
+{
+	struct pcb_part *pt = &p->b.part[q];
+	double t[4];
+	double *m = NULL;
+	int had = ref_box(p, q, t);
+
+	pt->refmode = was->refmode;
+	pt->refx = was->refx;
+	pt->refy = was->refy;
+	pt->refrot = was->refrot;
+	for (size_t i = nrefs0; i < p->nrefs; i++) {
+		if (p->refs[i] == q) {
+			memmove(&p->refs[i], &p->refs[i + 1],
+				(p->nrefs - i - 1) * sizeof *p->refs);
+			p->nrefs--;
+			break;
+		}
+	}
+	p->refmoved = pcb_grow(p->refmoved, p->nrefmoved, sizeof *p->refmoved);
+	m = p->refmoved[p->nrefmoved++];
+	if (!ref_box(p, q, m)) {
+		memcpy(m, t, sizeof t);
+	} else if (had) {
+		m[0] = fmin(m[0], t[0]);
+		m[1] = fmin(m[1], t[1]);
+		m[2] = fmax(m[2], t[2]);
+		m[3] = fmax(m[3], t[3]);
+	}
+}
+
 // Whether a part but q whose designator box is in box (none: box[0]
 // HUGE_VAL) lies within what a search for q's spot reads (ref_reach).
 static int pend_near(struct pnr *p, size_t q, double (*box)[4])
@@ -3201,7 +3242,8 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 // first.  A designator that finds no spot stays where it is: of a fault
 // that names it another part the fault names moves instead
 // (ref_to_move_but); one that moved, now nearer a designator that stays
-// than rule silkgap, moves again, clear of it; and each that stays is
+// than rule silkgap, moves again, clear of it, or with no such spot
+// goes back where it was and stays; and each that stays is
 // tried again alone, in the order of the netlist, but where nothing
 // moved near it since it last found no spot so.  Tells each with no
 // such spot, left where it is; whether any moved.
@@ -3212,17 +3254,16 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	uint8_t *pend = pcb_alloc(b->npart + 1);
 	uint8_t *stay = pcb_alloc(b->npart + 1);
 	uint8_t *done = pcb_alloc(b->npart + 1);
-	uint8_t *fixed = pcb_alloc(b->npart + 1);
 	struct ref_turn *turn = pcb_alloc((b->npart + 1) * sizeof *turn);
 	struct pcb_part *was = pcb_alloc((b->npart + 1) * sizeof *was);
 	double(*box)[4] = pcb_alloc((b->npart + 1) * sizeof *box);
+	size_t nrefs0 = p->nrefs;
 	int any = 0;
 	int more = 1;
 
 	memset(first, 0, b->npart + 1);
 	memset(stay, 0, b->npart + 1);
 	memset(done, 0, b->npart + 1);
-	memset(fixed, 0, b->npart + 1);
 	memset(pend, 0, b->npart + 1);
 	if (!p->reftried) {
 		p->reftried = pcb_alloc(b->npart + 1);
@@ -3279,9 +3320,6 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		int near = 0;
 
 		for (size_t q = 0; q < b->npart; q++) {
-			fixed[q] = fixed[q] || pend[q];
-		}
-		for (size_t q = 0; q < b->npart; q++) {
 			if (!(stay[q] && ref_box(p, q, box[q]))) {
 				box[q][0] = HUGE_VAL;
 			}
@@ -3291,10 +3329,7 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 			const struct pcb_part *a = &b->part[q];
 
 			pend[q] = 0;
-			if (stay[q] || fixed[q] ||
-			    (a->refmode == was[q].refmode &&
-			     a->refx == was[q].refx && a->refy == was[q].refy &&
-			     a->refrot == was[q].refrot) ||
+			if (stay[q] || ref_same(a, &was[q]) ||
 			    !ref_box(p, q, t)) {
 				continue;
 			}
@@ -3308,6 +3343,15 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 			break;
 		}
 		any |= ref_ways(p, pend, turn);
+		// One with no spot clear of them goes back where it was and
+		// stays, as when it was tried with those that stay in its way.
+		for (size_t q = 0; q < b->npart; q++) {
+			if (pend[q]) {
+				ref_back(p, q, &was[q], nrefs0);
+				stay[q] = 1;
+				pend[q] = 0;
+			}
+		}
 	}
 	// Each that stays, tried again alone, may find a spot now that
 	// none other pends; not if nothing moved near it since it last
@@ -3339,6 +3383,11 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		}
 		pend[q] = 0;
 	}
+	// Moved, but not all back where they were.
+	any = 0;
+	for (size_t q = 0; q < b->npart && !any; q++) {
+		any = !ref_same(&b->part[q], &was[q]);
+	}
 	for (size_t q = 0; q < b->npart; q++) {
 		if (stay[q] && any) {
 			// Others moved: tried again on the board as it is,
@@ -3351,7 +3400,6 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	free(box);
 	free(was);
 	free(turn);
-	free(fixed);
 	free(done);
 	free(stay);
 	free(pend);
