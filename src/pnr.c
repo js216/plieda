@@ -1328,6 +1328,151 @@ static int rip_hung(const struct pnr *p, uint8_t *gone)
 	return any;
 }
 
+// Whether point at lies in item z, of the net of item x and on the
+// layers of x and y.
+static int fills_at(const struct pcb_item *z, const struct pcb_item *x,
+		    const struct pcb_item *y, const double at[2])
+{
+	return z->net == x->net && pcb_same_layer(z, x) &&
+	       pcb_same_layer(z, y) &&
+	       pcb_disk_gap(z, at[0], at[1], 0) <= PCB_TOUCH;
+}
+
+// Whether item x lies within d of the box of item z, on a layer of it.
+static int item_by(const struct pcb_item *x, const struct pcb_item *z, double d)
+{
+	return x->net == z->net && pcb_same_layer(x, z) &&
+	       x->box[0] <= z->box[2] + d && x->box[2] >= z->box[0] - d &&
+	       x->box[1] <= z->box[3] + d && x->box[3] >= z->box[1] - d;
+}
+
+// Marks gone each way with copper that, the ways gone taken away, comes
+// nearer other copper of its net than the net's clearance without
+// touching it, where only copper of a way gone filled the gap at the
+// point midway (pnr(1)); whether any.
+static int rip_near(const struct pnr *p, uint8_t *gone)
+{
+	const struct pcb *b = &p->b;
+	const struct pcb_copper *cu = &p->cu;
+	struct pcb_item *it = NULL; // Copper of ways gone, then near them.
+	size_t *way = NULL; // Of each, its way, or SIZE_MAX.
+	size_t ng = 0;
+	size_t n = 0;
+	int any = 0;
+
+	// The copper of the ways gone first, then that of the ways left,
+	// then the board's own.
+	for (int pass = 0; pass < 2; pass++) {
+		for (size_t i = p->ntrack0; i < b->ntrack; i++) {
+			const struct pcb_track *t = &b->track_[i];
+			size_t w = p->tway[i - p->ntrack0];
+
+			if (t->net < 0 || (gone[w] != 0) != (pass == 0)) {
+				continue;
+			}
+			for (size_t k = 1; k < t->n; k++) {
+				it = pcb_grow(it, n, sizeof *it);
+				way = pcb_grow(way, n, sizeof *way);
+				it[n] = pcb_seg_item(b, i, k);
+				pcb_item_box(&it[n]);
+				way[n++] = w;
+			}
+		}
+		for (size_t i = p->nvia0; i < b->nvia; i++) {
+			size_t w = p->vway[i - p->nvia0];
+
+			if (b->via[i].net < 0 ||
+			    (gone[w] != 0) != (pass == 0)) {
+				continue;
+			}
+			it = pcb_grow(it, n, sizeof *it);
+			way = pcb_grow(way, n, sizeof *way);
+			it[n] = pcb_via_item(b, i);
+			pcb_item_box(&it[n]);
+			way[n++] = w;
+		}
+		if (pass == 0) {
+			ng = n;
+		}
+	}
+	if (ng == 0) {
+		free(it);
+		free(way);
+		return 0;
+	}
+	for (size_t i = 0; i < cu->nit; i++) {
+		const struct pcb_item *x = &cu->it[i];
+
+		if (x->net < 0 ||
+		    (x->kind == PCB_SEG && x->track >= p->ntrack0) ||
+		    (x->kind == PCB_VIA && x->via >= p->nvia0)) {
+			continue;
+		}
+		it = pcb_grow(it, n, sizeof *it);
+		way = pcb_grow(way, n, sizeof *way);
+		it[n] = *x;
+		way[n++] = SIZE_MAX;
+	}
+	// Of the copper left, only that by copper gone counts: the point
+	// midway of a pair it fills lies within clearance of both.
+	{
+		size_t m = ng;
+
+		for (size_t i = ng; i < n; i++) {
+			int by = 0;
+
+			for (size_t k = 0; k < ng && !by; k++) {
+				by = item_by(&it[i], &it[k],
+					     b->net[it[k].net].clearance);
+			}
+			if (by) {
+				it[m] = it[i];
+				way[m++] = way[i];
+			}
+		}
+		n = m;
+	}
+	for (size_t i = ng; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			const struct pcb_item *x = &it[i];
+			const struct pcb_item *y = &it[j];
+			double at[2];
+			double g = 0;
+			int gap = 0;
+
+			if ((way[i] == SIZE_MAX && way[j] == SIZE_MAX) ||
+			    x->net != y->net || !pcb_same_layer(x, y)) {
+				continue;
+			}
+			g = pcb_gap(x, y, at);
+			if (g <= PCB_TOUCH ||
+			    g >= b->net[x->net].clearance - PCB_TOUCH) {
+				continue;
+			}
+			for (size_t k = 0; k < ng && !gap; k++) {
+				gap = fills_at(&it[k], x, y, at);
+			}
+			for (size_t k = ng; k < n && gap; k++) {
+				gap = k == i || k == j ||
+				      !fills_at(&it[k], x, y, at);
+			}
+			if (gap) {
+				for (int e = 0; e < 2; e++) {
+					size_t w = way[e ? j : i];
+
+					if (w != SIZE_MAX && !gone[w]) {
+						gone[w] = 1;
+						any = 1;
+					}
+				}
+			}
+		}
+	}
+	free(it);
+	free(way);
+	return any;
+}
+
 // Takes away the tracks and vias of the ways gone; whether any.
 static int drop_ways(struct pnr *p, const uint8_t *gone)
 {
@@ -1360,7 +1505,8 @@ static int drop_ways(struct pnr *p, const uint8_t *gone)
 
 // Takes away the ways pnr laid with a track or via that comes within r
 // of the line from (x, y) to (u, v), each whole, and those that would
-// hang without them; whether any.
+// hang without them (rip_hung) or come near their net's copper
+// (rip_near); whether any.
 static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 {
 	const struct pcb *b = &p->b;
@@ -1392,7 +1538,7 @@ static int rip(struct pnr *p, double x, double y, double u, double v, double r)
 			gone[p->vway[i - p->nvia0]] = 1;
 		}
 	}
-	while (rip_hung(p, gone)) {
+	while (rip_hung(p, gone) || rip_near(p, gone)) {
 	}
 	any = drop_ways(p, gone);
 	free(gone);
@@ -1450,7 +1596,8 @@ static int joined_as_was(const struct pcb_copper *cu,
 
 // Takes away each way pnr laid that its net is joined without, the
 // last laid first: where, it and the ways that would hang without it
-// (rip_hung) gone, the copper as pcbcheck joins it (pcb_connect_pours) joins
+// (rip_hung) or come near their net's copper (rip_near) gone, the
+// copper as pcbcheck joins it (pcb_connect_pours) joins
 // each pad and kept piece of a pour to what it joined before; but no
 // way of a decoupling capacitor's join or shaped by a hint.
 static void prune(struct pnr *p)
@@ -1500,7 +1647,7 @@ static void prune(struct pnr *p)
 		}
 		memcpy(now, gone, p->nway);
 		now[w] = 1;
-		while (rip_hung(p, now)) {
+		while (rip_hung(p, now) || rip_near(p, now)) {
 		}
 		for (size_t k = 0; k < p->nway && ok; k++) {
 			ok = !now[k] || gone[k] ||
