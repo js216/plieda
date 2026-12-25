@@ -128,6 +128,16 @@ struct pnr {
 		int capped;
 	} *tried;
 	size_t ntried;
+	// The joins that failed under the steps (try_join), each by a hash
+	// of the connection alone (key): how often, the hash of its net's
+	// copper near its ends when it last failed (ends), and the bound it
+	// told failing then.
+	struct pnr_fail {
+		uint64_t key, ends;
+		int n;
+		double within;
+	} *fails;
+	size_t nfails;
 	int failed;
 	// The copper as joined at the start of a pass, and what pnr laid
 	// since: items, the piece of each (a node of cu), and a union-find

@@ -31,6 +31,8 @@
 #define TRIES 12 // Proposals of one search, at most.
 #define DETOUR 3.0 // A way costs at most this times the distance of its ends,
 #define DETOUR_ADD 10.0 // and this much more, mm.
+#define FAILS 3 // Fails of a join after which it waits for its ends to change,
+#define NEAR_ENDS 1.0 // as its net's copper this near either end does, mm.
 #define CORRIDOR_MIN 40000 // Windows of more cells search a corridor first.
 #define LANE 2 // The corridor's half width beyond its way, coarse cells.
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
@@ -4785,6 +4787,60 @@ static uint64_t join_key(const struct pnr *p, const struct pnr_conn *c,
 	return hash(h, &sum, sizeof sum);
 }
 
+// Whether box b (x0 y0 x1 y1) meets the square of side 2 * r round
+// point q.
+static int near_point(const double b[4], const double q[2], double r)
+{
+	return b[0] <= q[0] + r && b[2] >= q[0] - r && b[1] <= q[1] + r &&
+	       b[3] >= q[1] - r;
+}
+
+// A hash of points a and e and of the copper of net n near (NEAR_ENDS)
+// either: the tracks and vias of the net that come so near, summed.
+static uint64_t ends_key(const struct pnr *p, int n, const double a[2],
+			 const double e[2])
+{
+	const struct pcb *b = &p->b;
+	const uint64_t h0 = 14695981039346656037u;
+	uint64_t sum = 0;
+
+	for (size_t i = 0; i < b->ntrack; i++) {
+		const struct pcb_track *t = &b->track_[i];
+		double tb[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+
+		if (t->net != n) {
+			continue;
+		}
+		for (size_t k = 0; k < t->n; k++) {
+			tb[0] = fmin(tb[0], t->xy[2 * k] - (t->w / 2));
+			tb[1] = fmin(tb[1], t->xy[(2 * k) + 1] - (t->w / 2));
+			tb[2] = fmax(tb[2], t->xy[2 * k] + (t->w / 2));
+			tb[3] = fmax(tb[3], t->xy[(2 * k) + 1] + (t->w / 2));
+		}
+		if (near_point(tb, a, NEAR_ENDS) ||
+		    near_point(tb, e, NEAR_ENDS)) {
+			uint64_t h = hash(h0, &t->layer, sizeof t->layer);
+
+			h = hash(h, &t->w, sizeof t->w);
+			sum += hash(h, t->xy, 2 * t->n * sizeof *t->xy);
+		}
+	}
+	for (size_t i = 0; i < b->nvia; i++) {
+		const struct pcb_via *v = &b->via[i];
+		const double g[4] = { v->x, v->y, v->dia, v->drill };
+		const double vb[4] = { v->x - (v->dia / 2), v->y - (v->dia / 2),
+				       v->x + (v->dia / 2),
+				       v->y + (v->dia / 2) };
+
+		if (v->net == n && (near_point(vb, a, NEAR_ENDS) ||
+				    near_point(vb, e, NEAR_ENDS))) {
+			sum += hash(h0, g, sizeof g);
+		}
+	}
+	sum = hash(hash(sum, a, 2 * sizeof *a), e, 2 * sizeof *e);
+	return sum;
+}
+
 // Tries to join pad src to the target (a piece's root, or with single a
 // pad item) in windows of growing size; whether it did.  A join tried
 // and failed on the same board is not tried again: it fails as before.
@@ -4803,6 +4859,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	double within = 0;
 	int capped = 0;
 	uint64_t ck = conn_key(p, c, src, target, single, nohints);
+	uint64_t ek = 0;
 
 	key = join_key(p, c, src, target, single, nohints);
 	for (size_t k = 0; k < p->ntried; k++) {
@@ -4817,6 +4874,17 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	}
 	p->jleft = PNR_JOIN_STEPS;
 	nearest(p, target, single, c->net, s.x, s.y, t);
+	ek = ends_key(p, c->net, (const double[2]){ s.x, s.y }, t);
+	// A join that failed FAILS times waits for its net's copper near
+	// its ends to change.
+	for (size_t k = 0; k < p->nfails; k++) {
+		const struct pnr_fail *y = &p->fails[k];
+
+		if (y->key == ck && y->n >= FAILS && y->ends == ek) {
+			p->within = fmax(p->within, y->within);
+			return 0;
+		}
+	}
 	bound = (DETOUR * hypot(s.x - t[0], s.y - t[1])) + DETOUR_ADD;
 	most = ((bound - hypot(s.x - t[0], s.y - t[1])) / 2) + 1;
 	for (size_t gi = 0; gi < sizeof grow / sizeof grow[0]; gi++) {
@@ -4968,6 +5036,21 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		p->tried[p->ntried].key = key;
 		p->tried[p->ntried].capped = capped;
 		p->tried[p->ntried++].within = within;
+	}
+	if (!capped) {
+		size_t k = 0;
+
+		while (k < p->nfails && p->fails[k].key != ck) {
+			k++;
+		}
+		if (k == p->nfails) {
+			p->fails =
+				pcb_grow(p->fails, p->nfails, sizeof *p->fails);
+			p->fails[p->nfails++].key = ck;
+		}
+		p->fails[k].n++;
+		p->fails[k].ends = ek;
+		p->fails[k].within = within;
 	}
 	return 0;
 }

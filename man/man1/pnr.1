@@ -151,6 +151,9 @@ No way is longer than three times the distance between its ends and
 10 mm more.
 The search for the way of one connection takes at most 4000000 steps;
 one that took them all is not searched again in the run.
+A connection that found no way three times is not searched again
+until the copper of its net near either of its ends changes, or its
+ends do.
 .IP \(bu 2
 A pad over a plane of its net, not joined to it, is joined to the
 plane by a via beside it, but where other copper of its net is nearer
