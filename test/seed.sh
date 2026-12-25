@@ -342,10 +342,14 @@ $1 == "track" { n++; line[n] = FNR; net[n] = $2 }
 END { for (i = 1; i <= n; i++) if (!(net[i] in poured)) { print line[i], net[i]; exit } }' t.pcb)
 if [ $# = 2 ]; then
 	# Without the track the copper no longer joins its net (pnr lays no
-	# more copper than joins a net once), and pcbcheck finds it so.
+	# more copper than joins a net once), and pcbcheck finds it so.  A track
+	# is told redundant only where pcbcheck too finds the net joined
+	# without it: the raster, at 0.02 mm, closes a narrower gap.
 	awk -v l="$1" 'NR != l' t.pcb >m.pcb
 	mkdir mv
-	if run status 1 100 0 m.out m.err "$B/pcbvec" -L "$L" -o mv m.pcb &&
+	if run status 1 100 0,1 m.k m.err "$B/pcbcheck" -k -L "$L" m.pcb &&
+		! grep -q -e '^pieces ' -e '^end ' -e '^unjoined ' m.k &&
+		run status 1 100 0 m.out m.err "$B/pcbvec" -L "$L" -o mv m.pcb &&
 		run status 10 1000 0 m.nl vecras.err "$T/vecras" net -r 0.02 t.nl mv &&
 		run status 0.5 100 0,1 m.diff netdiff.err "$B/netdiff" t.nl m.nl; then
 		if [ "$st" = 0 ]; then
