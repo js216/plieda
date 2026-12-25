@@ -1659,6 +1659,69 @@ static int turns_kept(const struct pcb_copper *cu, size_t i, const double *xy,
 	       !(after && turn_acute(cu, i, q, before ? 2 : 1));
 }
 
+// Whether runs ja to jb of the n points q, track i as it would be, come
+// no nearer its other runs than its net's clearance without touching
+// them, but where another of its runs or more copper of the net fills
+// the gap at the point midway (pnr(1)).
+static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
+		      size_t n, size_t ja, size_t jb)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_track *t = &b->track_[i];
+	struct pcb_item c;
+	struct pcb_item o;
+	struct pcb_item z;
+	double at[2];
+
+	if (t->net < 0) {
+		return 1;
+	}
+	memset(&c, 0, sizeof c);
+	c.kind = PCB_SEG;
+	c.net = t->net;
+	c.layer = t->layer;
+	c.track = i;
+	c.r = t->w / 2;
+	o = c;
+	z = c;
+	for (size_t j = ja; j <= jb && j < n; j++) {
+		c.ax = q[(2 * j) - 2];
+		c.ay = q[(2 * j) - 1];
+		c.bx = q[2 * j];
+		c.by = q[(2 * j) + 1];
+		for (size_t k = 1; k < n; k++) {
+			double g = 0;
+			int filled = 0;
+
+			if (k + 1 >= j && k <= j + 1) {
+				continue; // Itself, or touching it at a point.
+			}
+			o.ax = q[(2 * k) - 2];
+			o.ay = q[(2 * k) - 1];
+			o.bx = q[2 * k];
+			o.by = q[(2 * k) + 1];
+			g = pcb_gap(&o, &c, at);
+			if (g <= PCB_TOUCH ||
+			    g >= b->net[t->net].clearance - PCB_TOUCH) {
+				continue;
+			}
+			for (size_t m = 1; m < n && !filled; m++) {
+				z.ax = q[(2 * m) - 2];
+				z.ay = q[(2 * m) - 1];
+				z.bx = q[2 * m];
+				z.by = q[(2 * m) + 1];
+				filled = m != j && m != k &&
+					 pcb_disk_gap(&z, at[0], at[1], 0) <=
+						 PCB_TOUCH;
+			}
+			if (!filled && !own_fills(cu, i, &o, &c, at)) {
+				return 0;
+			}
+		}
+	}
+	return 1;
+}
+
 // fits: the runs either side met at one corner, forward on both, its
 // turns no sharper; else, the runs either side parallel, one straight
 // run along x or y or at 45 degrees from the start of the run before
@@ -1667,8 +1730,9 @@ static int turns_kept(const struct pcb_copper *cu, size_t i, const double *xy,
 // edge from the edge, touching no pad of their net but where they join
 // it (pcb_joins_pad), none of them under PCB_SHORT_RUN but in a pad
 // or on a via of its net, and the one run turning at an acute angle
-// from neither run beyond (turn_acute): 1 the runs met, at m, 2 one
-// run; else 0.  The jog is the run from point j - 1 to j of the n
+// from neither run beyond (turn_acute), and the track as it would be
+// coming no nearer itself than its clearance (self_apart): 1 the runs
+// met, at m, 2 one run; else 0.  The jog is the run from point j - 1 to j of the n
 // points xy, 2 <= j < n - 1.
 static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 			size_t n, size_t j, double m[2])
@@ -1677,6 +1741,7 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 	const double u[2] = { p[2] - p[0], p[3] - p[1] };
 	const double v[2] = { p[6] - p[4], p[7] - p[5] };
 	double den = (u[0] * v[1]) - (u[1] * v[0]);
+	int kind = 0;
 
 	if (fabs(den) > PCB_SQUARE * hypot(u[0], u[1]) * hypot(v[0], v[1])) {
 		// Where the line of the run before meets that of the run after.
@@ -1688,22 +1753,44 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 		m[1] = p[1] + (s * u[1]);
 		// No sharper: at a right angle within PCB_SQUARE, as the
 		// points of a cut (cut_fits) are worked out, not read.
-		return s > 0 && r < 1 &&
-		       (u[0] * v[0]) + (u[1] * v[1]) >=
-			       -PCB_SQUARE * hypot(u[0], u[1]) *
-				       hypot(v[0], v[1]) &&
-		       keeps_stubs(cu, i, m[0], m[1]) &&
-		       run_long(cu, i, p[0], p[1], m[0], m[1]) &&
-		       run_long(cu, i, m[0], m[1], p[6], p[7]) &&
-		       run_fits(cu, i, p[0], p[1], m[0], m[1]) &&
-		       run_fits(cu, i, m[0], m[1], p[6], p[7]);
+		if (s > 0 && r < 1 &&
+		    (u[0] * v[0]) + (u[1] * v[1]) >=
+			    -PCB_SQUARE * hypot(u[0], u[1]) *
+				    hypot(v[0], v[1]) &&
+		    keeps_stubs(cu, i, m[0], m[1]) &&
+		    run_long(cu, i, p[0], p[1], m[0], m[1]) &&
+		    run_long(cu, i, m[0], m[1], p[6], p[7]) &&
+		    run_fits(cu, i, p[0], p[1], m[0], m[1]) &&
+		    run_fits(cu, i, m[0], m[1], p[6], p[7])) {
+			kind = 1;
+		}
+	} else if (pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
+		   run_long(cu, i, p[0], p[1], p[6], p[7]) &&
+		   turns_kept(cu, i, xy, n, j) &&
+		   run_fits(cu, i, p[0], p[1], p[6], p[7])) {
+		kind = 2;
 	}
-	return pcb_square_run(p[6] - p[0], p[7] - p[1]) &&
-			       run_long(cu, i, p[0], p[1], p[6], p[7]) &&
-			       turns_kept(cu, i, xy, n, j) &&
-			       run_fits(cu, i, p[0], p[1], p[6], p[7]) ?
-		       2 :
-		       0;
+	if (kind) {
+		// The track as it would be: the jog's points j - 1 and j
+		// taken out, m in their place where the runs meet.
+		double *q = pcb_alloc(2 * n * sizeof *q);
+		size_t nq = 0;
+
+		for (size_t k = 0; k < n; k++) {
+			if (k == j - 1 && kind == 1) {
+				q[2 * nq] = m[0];
+				q[(2 * nq++) + 1] = m[1];
+			} else if (k != j - 1 && k != j) {
+				q[2 * nq] = xy[2 * k];
+				q[(2 * nq++) + 1] = xy[(2 * k) + 1];
+			}
+		}
+		if (!self_apart(cu, i, q, nq, j - 1, kind == 1 ? j : j - 1)) {
+			kind = 0;
+		}
+		free(q);
+	}
+	return kind;
 }
 
 int pcb_jog_noted(const struct pcb_copper *cu, size_t i, size_t j, double m[2])
@@ -1882,6 +1969,29 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 	// the net than clearance, that the corner filled.
 	if (!runs_apart(cu, i, q, n, ia > 0 ? ia : 1, ic + 1, lo, hi)) {
 		return 0;
+	}
+	// Nor nearer its own other runs, the whole track as it would be.
+	{
+		double *w = pcb_alloc(2 * (t->n + 1) * sizeof *w);
+		size_t nw = 0;
+		int apart = 0;
+
+		for (size_t m = 0; m < lo; m++) {
+			w[2 * nw] = t->xy[2 * m];
+			w[(2 * nw++) + 1] = t->xy[(2 * m) + 1];
+		}
+		memcpy(&w[2 * nw], q, 2 * n * sizeof *w);
+		nw += n;
+		for (size_t m = hi + 1; m < t->n; m++) {
+			w[2 * nw] = t->xy[2 * m];
+			w[(2 * nw++) + 1] = t->xy[(2 * m) + 1];
+		}
+		apart = self_apart(cu, i, w, nw, lo + (ia > 0 ? ia : 1),
+				   lo + ic + 1);
+		free(w);
+		if (!apart) {
+			return 0;
+		}
 	}
 	return (keep[0] || ia < 1 ||
 		(!turn_acute(cu, i, q, ia) && !run_noted(cu, i, q, n, ia))) &&
