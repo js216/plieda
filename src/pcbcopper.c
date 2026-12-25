@@ -219,6 +219,13 @@ double pcb_gap(const struct pcb_item *a, const struct pcb_item *c, double at[2])
 	return fmax(pcb_seg_seg(a0, a1, c0, c1, at) - a->r - c->r, 0);
 }
 
+double pcb_gap_mids(const struct pcb_item *a, const struct pcb_item *c,
+		    double at[2][2])
+{
+	(void)pcb_gap(c, a, at[1]);
+	return pcb_gap(a, c, at[0]);
+}
+
 double pcb_wall_gap(const struct pcb_item *h, const struct pcb_item *c)
 {
 	struct pcb_item d = *h;
@@ -1563,7 +1570,8 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			continue;
 		}
 		if (o->net == t->net) {
-			double g = pcb_gap(o, &c, at);
+			double mid[2][2];
+			double g = pcb_gap_mids(o, &c, mid);
 
 			if (o->kind == PCB_PAD && t->net >= 0 &&
 			    g <= PCB_TOUCH && !pcb_joins_pad(*o, c)) {
@@ -1573,7 +1581,8 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			    !(o->kind == PCB_SEG && o->track == i) &&
 			    g > PCB_TOUCH &&
 			    g < b->net[t->net].clearance - PCB_TOUCH &&
-			    !own_fills(cu, i, o, &c, at)) {
+			    (!own_fills(cu, i, o, &c, mid[0]) ||
+			     !own_fills(cu, i, o, &c, mid[1]))) {
 				return 0; // A slot.
 			}
 			continue;
@@ -1671,7 +1680,7 @@ static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
 	struct pcb_item c;
 	struct pcb_item o;
 	struct pcb_item z;
-	double at[2];
+	double at[2][2];
 
 	if (t->net < 0) {
 		return 1;
@@ -1691,7 +1700,6 @@ static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
 		c.by = q[(2 * j) + 1];
 		for (size_t k = 1; k < n; k++) {
 			double g = 0;
-			int filled = 0;
 
 			if (k + 1 >= j && k <= j + 1) {
 				continue; // Itself, or touching it at a point.
@@ -1700,22 +1708,27 @@ static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
 			o.ay = q[(2 * k) - 1];
 			o.bx = q[2 * k];
 			o.by = q[(2 * k) + 1];
-			g = pcb_gap(&o, &c, at);
+			g = pcb_gap_mids(&o, &c, at);
 			if (g <= PCB_TOUCH ||
 			    g >= b->net[t->net].clearance - PCB_TOUCH) {
 				continue;
 			}
-			for (size_t m = 1; m < n && !filled; m++) {
-				z.ax = q[(2 * m) - 2];
-				z.ay = q[(2 * m) - 1];
-				z.bx = q[2 * m];
-				z.by = q[(2 * m) + 1];
-				filled = m != j && m != k &&
-					 pcb_disk_gap(&z, at[0], at[1], 0) <=
-						 PCB_TOUCH;
-			}
-			if (!filled && !own_fills(cu, i, &o, &c, at)) {
-				return 0;
+			for (int e = 0; e < 2; e++) {
+				const double *pt = at[e];
+				int filled = 0;
+
+				for (size_t m = 1; m < n && !filled; m++) {
+					z.ax = q[(2 * m) - 2];
+					z.ay = q[(2 * m) - 1];
+					z.bx = q[2 * m];
+					z.by = q[(2 * m) + 1];
+					filled = m != j && m != k &&
+						 pcb_disk_gap(&z, pt[0], pt[1],
+							      0) <= PCB_TOUCH;
+				}
+				if (!filled && !own_fills(cu, i, &o, &c, pt)) {
+					return 0;
+				}
 			}
 		}
 	}
@@ -1876,7 +1889,7 @@ static int runs_apart(const struct pcb_copper *cu, size_t i, const double *q,
 	const struct pcb *b = cu->b;
 	const struct pcb_track *t = &b->track_[i];
 	struct pcb_item c;
-	double at[2];
+	double at[2][2];
 
 	if (t->net < 0) {
 		return 1;
@@ -1900,12 +1913,16 @@ static int runs_apart(const struct pcb_copper *cu, size_t i, const double *q,
 			    (o->kind == PCB_SEG && o->track == i)) {
 				continue;
 			}
-			g = pcb_gap(o, &c, at);
-			if (g > PCB_TOUCH &&
-			    g < b->net[t->net].clearance - PCB_TOUCH &&
-			    !own_fills(cu, i, o, &c, at) &&
-			    !runs_fill(cu, i, q, n, j, lo, hi, at)) {
-				return 0;
+			g = pcb_gap_mids(o, &c, at);
+			if (g <= PCB_TOUCH ||
+			    g >= b->net[t->net].clearance - PCB_TOUCH) {
+				continue;
+			}
+			for (int e = 0; e < 2; e++) {
+				if (!own_fills(cu, i, o, &c, at[e]) &&
+				    !runs_fill(cu, i, q, n, j, lo, hi, at[e])) {
+					return 0;
+				}
 			}
 		}
 	}

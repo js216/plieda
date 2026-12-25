@@ -86,6 +86,12 @@ double pcb_clearance(const struct pcb *b, const struct pcb_item *x,
 		     const struct pcb_item *y);
 double pcb_gap(const struct pcb_item *a, const struct pcb_item *c,
 	       double at[2]);
+// The gap between items a and c, as pcb_gap, and the points midway
+// that pcb_gap gives of the pair taken either way into at[0] and
+// at[1]: where they run side by side, nearest along a stretch, those
+// of its two ends.
+double pcb_gap_mids(const struct pcb_item *a, const struct pcb_item *c,
+		    double at[2][2]);
 // The gap between the courtyards of parts q and o, 0 where they meet;
 // a point between into at.
 double pcb_courts_gap(const struct pcb_part *q, const struct pcb_part *o,

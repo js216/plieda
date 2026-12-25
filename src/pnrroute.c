@@ -2808,7 +2808,7 @@ static int way_apart(const struct pnr *p, struct query *qy, int net,
 				      x->box[2] + cl, x->box[3] + cl };
 		size_t nq = query(p, qy, c);
 		double g = 0;
-		double mid[2];
+		double mid[2][2];
 
 		got = pcb_grow(got, nq, sizeof *got);
 		memcpy(got, qy->got, nq * sizeof *got);
@@ -2820,14 +2820,23 @@ static int way_apart(const struct pnr *p, struct query *qy, int net,
 			    !pcb_same_layer(x, y)) {
 				continue;
 			}
-			g = pcb_gap(x, y, mid);
-			if (g > PCB_TOUCH && g < cl - PCB_TOUCH &&
-			    !own_covers(p, qy, x, y, k < nq ? got[k] : SIZE_MAX,
-					wi, n, mid)) {
-				ok = 0;
-				at[0] = mid[0];
-				at[1] = mid[1];
-				*l = x->layer;
+			g = pcb_gap_mids(x, y, mid);
+			if (g <= PCB_TOUCH || g >= cl - PCB_TOUCH) {
+				continue;
+			}
+			// Filled at both ends of a stretch they run side by
+			// side along (pcb_gap_mids).
+			for (int e = 0; e < 2 && ok; e++) {
+				const double *q = mid[e];
+
+				if (!own_covers(p, qy, x, y,
+						k < nq ? got[k] : SIZE_MAX, wi,
+						n, q)) {
+					ok = 0;
+					at[0] = q[0];
+					at[1] = q[1];
+					*l = x->layer;
+				}
 			}
 		}
 	}

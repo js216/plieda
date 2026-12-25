@@ -1436,7 +1436,7 @@ static int rip_near(const struct pnr *p, uint8_t *gone)
 		for (size_t j = i + 1; j < n; j++) {
 			const struct pcb_item *x = &it[i];
 			const struct pcb_item *y = &it[j];
-			double at[2];
+			double at[2][2];
 			double g = 0;
 			int gap = 0;
 
@@ -1444,17 +1444,21 @@ static int rip_near(const struct pnr *p, uint8_t *gone)
 			    x->net != y->net || !pcb_same_layer(x, y)) {
 				continue;
 			}
-			g = pcb_gap(x, y, at);
+			g = pcb_gap_mids(x, y, at);
 			if (g <= PCB_TOUCH ||
 			    g >= b->net[x->net].clearance - PCB_TOUCH) {
 				continue;
 			}
-			for (size_t k = 0; k < ng && !gap; k++) {
-				gap = fills_at(&it[k], x, y, at);
-			}
-			for (size_t k = ng; k < n && gap; k++) {
-				gap = k == i || k == j ||
-				      !fills_at(&it[k], x, y, at);
+			// Filled at either end of a stretch they run side by
+			// side along (pcb_gap_mids).
+			for (int e = 0; e < 2 && !gap; e++) {
+				for (size_t k = 0; k < ng && !gap; k++) {
+					gap = fills_at(&it[k], x, y, at[e]);
+				}
+				for (size_t k = ng; k < n && gap; k++) {
+					gap = k == i || k == j ||
+					      !fills_at(&it[k], x, y, at[e]);
+				}
 			}
 			if (gap) {
 				for (int e = 0; e < 2; e++) {
