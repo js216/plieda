@@ -2348,10 +2348,12 @@ static int ref_meets_of(const struct pnr *p, const double t[4],
 		if (k[i].court && !court) {
 			continue;
 		}
-		if (k[i].box ?
-			    box_gap(t, k[i].s) >= k[i].r &&
-				    (!k[i].court || box_gap(t, k[i].s) > 0) :
-			    pcb_seg_box(k[i].s, k[i].s + 2, t, at) >= k[i].r) {
+		// A segment no nearer than its box.
+		if (k[i].box ? box_gap(t, k[i].s) >= k[i].r &&
+				       (!k[i].court || box_gap(t, k[i].s) > 0) :
+			       box_gap(t, k[i].bb) >= k[i].r ||
+				       pcb_seg_box(k[i].s, k[i].s + 2, t, at) >=
+					       k[i].r) {
 			continue;
 		}
 		while (j < n && who[j] != k[i].ref) {
