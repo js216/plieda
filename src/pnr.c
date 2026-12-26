@@ -3131,84 +3131,6 @@ static void ref_put(struct pnr *p, size_t q, const struct ref_spot *s)
 	}
 }
 
-// Gives each part that gets a ref line its designator's spot, in the
-// order of the netlist: by rule if that is clear, else beside it, off
-// the courtyards; one with neither is left to ref_mend.
-static void refs(struct pnr *p)
-{
-	const struct pcb *b = &p->b;
-	uint8_t *pend = pcb_alloc(b->npart + 1);
-
-	for (size_t q = 0; q < b->npart; q++) {
-		pend[q] = (uint8_t)gets_ref(p, q);
-	}
-	for (size_t q = 0; q < b->npart; q++) {
-		struct pcb_strokes ss = { NULL, 0, NULL, 0 };
-		struct ref_keep *k = NULL;
-		struct ref_spot at;
-		struct ref_moves m;
-		size_t nk = 0;
-
-		if (!pend[q]) {
-			continue;
-		}
-		pend[q] = 0;
-		ss = pcb_silk(b);
-		if (ref_now(p, q, &ss, &at)) {
-			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
-			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
-				ref_put(p, q, &at);
-			} else if (ref_find(p, q, pend, 2, 0, &m, NULL)) {
-				ref_put(p, q, &m.to[0]);
-			}
-		}
-		free(k);
-		pcb_free_silk(&ss);
-	}
-	free(pend);
-}
-
-// Gives each part that gets a ref line but has none yet, its designator
-// where it is clear of all else, else beside it off the courtyards
-// (as refs), a ref line there: one in the way of others when refs ran,
-// which then moved off it (ref_mend), or with no spot beside it then
-// and no silk fault after, so that a run on the result writes none.
-// Whether any.
-static int refs_settle(struct pnr *p)
-{
-	const struct pcb *b = &p->b;
-	uint8_t *pend = pcb_alloc(b->npart + 1);
-	int any = 0;
-
-	memset(pend, 0, b->npart + 1);
-	for (size_t q = 0; q < b->npart; q++) {
-		struct pcb_strokes ss = { NULL, 0, NULL, 0 };
-		struct ref_keep *k = NULL;
-		struct ref_spot at;
-		struct ref_moves m;
-		size_t nk = 0;
-
-		if (!gets_ref(p, q) || has_ref(p, q)) {
-			continue;
-		}
-		ss = pcb_silk(b);
-		if (ref_now(p, q, &ss, &at)) {
-			k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
-			if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
-				ref_put(p, q, &at);
-				any = 1;
-			} else if (ref_find(p, q, pend, 2, 0, &m, NULL)) {
-				ref_put(p, q, &m.to[0]);
-				any = 1;
-			}
-		}
-		free(k);
-		pcb_free_silk(&ss);
-	}
-	free(pend);
-	return any;
-}
-
 // Makes the moves m; tells each out of the groups.
 static void ref_move(struct pnr *p, const struct ref_moves *m)
 {
@@ -3233,6 +3155,97 @@ static void ref_move(struct pnr *p, const struct ref_moves *m)
 				a->name, pcb_ref(a));
 		}
 	}
+}
+
+// Whether pnr placed part q.
+static int placed_now(const struct pnr *p, size_t q)
+{
+	for (size_t i = 0; i < p->nplaced; i++) {
+		if (p->placed[i] == q) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Gives part q, placed, its designator's spot: where it is if that is
+// clear of all else but the designators of the parts pend, else beside
+// it, off the courtyards (ref_move, told out of the groups); whether
+// it found one.
+static int ref_give_spot(struct pnr *p, size_t q, uint8_t *pend)
+{
+	struct pcb_strokes ss = pcb_silk(&p->b);
+	struct ref_keep *k = NULL;
+	struct ref_spot at;
+	struct ref_moves m;
+	size_t nk = 0;
+	int ok = 0;
+
+	if (ref_now(p, q, &ss, &at)) {
+		k = ref_spot_keeps(p, q, &ss, pend, &at, 1, &nk);
+		if (ref_meets(p, at.t, k, nk, 0, NULL, 0) == 0) {
+			ref_put(p, q, &at);
+			ok = 1;
+		} else if (ref_find(p, q, pend, 2, 0, &m, NULL)) {
+			ref_move(p, &m);
+			ok = 1;
+		}
+	}
+	free(k);
+	pcb_free_silk(&ss);
+	return ok;
+}
+
+// Gives each part that gets a ref line its designator's spot, in the
+// order of the netlist (ref_give_spot), clear of all but the
+// designators of the parts pnr placed that are yet to come: those are
+// yet to find theirs, while the board's own are where they are.  One
+// with no spot is left to ref_mend.
+static void refs(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	uint8_t *pend = pcb_alloc(b->npart + 1);
+
+	for (size_t q = 0; q < b->npart; q++) {
+		pend[q] = (uint8_t)(gets_ref(p, q) && placed_now(p, q));
+	}
+	for (size_t q = 0; q < b->npart; q++) {
+		if (!gets_ref(p, q)) {
+			continue;
+		}
+		pend[q] = 0;
+		(void)ref_give_spot(p, q, pend);
+	}
+	free(pend);
+}
+
+// Gives each placed part with no ref statement, its own or of pnr, in
+// or out of the groups, its designator's spot where it is clear of all
+// else, else beside it off the courtyards (ref_give_spot), a ref line
+// there, in the order of the netlist, again as long as any found one:
+// so that a run on the result, whose refs finds none on the board as
+// it is, writes none.  Whether any.
+static int refs_settle(struct pnr *p)
+{
+	const struct pcb *b = &p->b;
+	uint8_t *pend = pcb_alloc(b->npart + 1);
+	int any = 0;
+	int more = 1;
+
+	memset(pend, 0, b->npart + 1);
+	while (more) {
+		more = 0;
+		for (size_t q = 0; q < b->npart; q++) {
+			const struct pcb_part *pt = &b->part[q];
+
+			if (pt->placed && pt->fp && !pt->refline &&
+			    !has_ref(p, q) && ref_give_spot(p, q, pend)) {
+				more = any = 1;
+			}
+		}
+	}
+	free(pend);
+	return any;
 }
 
 // A designator to move, and the cost of its way.
