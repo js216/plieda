@@ -264,11 +264,7 @@ static void same_net(struct check *ck, size_t a, size_t c, double g,
 		x = y;
 		y = t;
 	}
-	if (x->kind == PCB_VIA && y->kind == PCB_PAD &&
-	    pcb_soldered(&ck->b.part[y->part], y->pad) &&
-	    !pcb_in_hot_pin(&ck->b, y, (x->ax + x->bx) / 2,
-			    (x->ay + x->by) / 2) &&
-	    g < ck->b.viagap - SLACK) {
+	if (pcb_via_near_soldered(&ck->b, x, y, g, -SLACK)) {
 		ck->with = y->line;
 		fault(ck, "viagap", x->line, at[0], at[1],
 		      "%s is %.3f mm from the soldered %s (line %d), under "

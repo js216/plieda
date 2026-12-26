@@ -7,4 +7,3 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
-stub pnr turns a track short of a stub: a GND track turns 0.0245 mm past the edge of Y30.4, under its width 0.250 (seed.sh -x 4,13,17,18,20,22,26,27,30 4188898511)

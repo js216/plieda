@@ -933,10 +933,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 					     !pcb_joins_pad(*o, *x))) {
 				return 0;
 			}
-			if (via && o->kind == PCB_PAD &&
-			    pcb_soldered(&b->part[o->part], o->pad) &&
-			    !pcb_in_hot_pin(b, o, x->ax, x->ay) &&
-			    g < b->viagap + m) {
+			if (pcb_via_near_soldered(b, x, o, g, m)) {
 				return 0;
 			}
 			continue;
@@ -5982,6 +5979,39 @@ static int pad_near_own(const struct pnr *p, const struct query *qy, size_t n,
 	return 0;
 }
 
+// Whether pad item x, of a part as placed, keeps track segment or via o
+// of its net as pcbcheck would: o, a via, keeps rule viagap from it
+// (pcb_via_near_soldered); each end of o's track that lies in x leaves
+// it as it may (pcb_exit_from).
+static int pad_keeps_own(const struct pnr *p, const struct pcb_item *x,
+			 const struct pcb_item *o)
+{
+	const struct pcb *b = &p->b;
+	double at[2];
+	double g = pcb_gap(o, x, at);
+	const struct pcb_track *t = NULL;
+
+	if (o->kind == PCB_VIA) {
+		return !pcb_via_near_soldered(b, o, x, g, 0);
+	}
+	if (o->kind != PCB_SEG || g > PCB_TOUCH || o->track >= b->ntrack) {
+		return 1;
+	}
+	t = &b->track_[o->track];
+	for (int e = 0; e < 2; e++) {
+		const double *end = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+		size_t cross = 0;
+		double d[2];
+
+		if (pcb_pad_holds(x, t->net, t->layer, end[0], end[1]) &&
+		    pcb_exit_from(&p->cu, t, e, x, &cross, at, d) !=
+			    PCB_EXIT_OK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 int pnr_part_fits(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
@@ -6097,7 +6127,8 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			}
 			if (pcb_same_layer(o, &x) && o->kind != PCB_PAD &&
 			    o->net == x.net && x.net >= 0 &&
-			    pad_near_own(p, &qy, n, q, k, &x, o)) {
+			    (pad_near_own(p, &qy, n, q, k, &x, o) ||
+			     !pad_keeps_own(p, &x, o))) {
 				ok = 0;
 			}
 			if (pcb_same_layer(o, &x) &&

@@ -401,6 +401,14 @@ int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
 	return 0;
 }
 
+int pcb_via_near_soldered(const struct pcb *b, const struct pcb_item *x,
+			  const struct pcb_item *y, double g, double m)
+{
+	return x->kind == PCB_VIA && y->kind == PCB_PAD &&
+	       pcb_soldered(&b->part[y->part], y->pad) && g < b->viagap + m &&
+	       !pcb_in_hot_pin(b, y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2);
+}
+
 struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j)
 {
 	const struct pcb_track *t = &b->track_[i];
@@ -910,16 +918,21 @@ int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 		size_t i = listed ? cu->netpad[k] : k;
 		const struct pcb_item *o = &cu->it[i];
 
-		if (o->kind == PCB_PAD && o->net == n && n >= 0 &&
-		    (o->layer < 0 || o->layer == l) &&
-		    x >= o->box[0] - PCB_TOUCH && x <= o->box[2] + PCB_TOUCH &&
-		    y >= o->box[1] - PCB_TOUCH && y <= o->box[3] + PCB_TOUCH &&
-		    pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
+		if (pcb_pad_holds(o, n, l, x, y)) {
 			*at = i;
 			return 1;
 		}
 	}
 	return 0;
+}
+
+int pcb_pad_holds(const struct pcb_item *o, int n, int l, double x, double y)
+{
+	return o->kind == PCB_PAD && o->net == n && n >= 0 &&
+	       (o->layer < 0 || o->layer == l) && x >= o->box[0] - PCB_TOUCH &&
+	       x <= o->box[2] + PCB_TOUCH && y >= o->box[1] - PCB_TOUCH &&
+	       y <= o->box[3] + PCB_TOUCH &&
+	       pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH;
 }
 
 // Whether a via of net n stands with its copper over (x, y).
@@ -1413,6 +1426,19 @@ int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t)
 int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	     size_t *pad, size_t *cross, double at[2], double d[2])
 {
+	const double *in = e ? &t->xy[(2 * t->n) - 2] : t->xy;
+
+	*cross = 0;
+	if (!pcb_pad_at(cu, t->net, t->layer, in[0], in[1], pad)) {
+		return PCB_EXIT_OK;
+	}
+	return pcb_exit_from(cu, t, e, &cu->it[*pad], cross, at, d);
+}
+
+int pcb_exit_from(const struct pcb_copper *cu, const struct pcb_track *t, int e,
+		  const struct pcb_item *x, size_t *cross, double at[2],
+		  double d[2])
+{
 	size_t n = t->n;
 	const double *far = e ? t->xy : &t->xy[(2 * n) - 2];
 	const double *in = e ? &t->xy[(2 * n) - 2] : t->xy;
@@ -1426,15 +1452,12 @@ int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	double ey = 0;
 
 	*cross = 0;
-	if (!pcb_pad_at(cu, t->net, t->layer, in[0], in[1], pad)) {
-		return PCB_EXIT_OK;
-	}
-	s = pcb_spot_of(cu, *pad);
+	pcb_spot(cu->b, &cu->b->part[x->part], x->pad, &s);
 	for (size_t k = 1; k < n && !out; k++) {
 		size_t m = e ? n - 1 - k : k;
 		const double *q = &t->xy[2 * m];
 
-		past = pcb_disk_gap(&cu->it[*pad], q[0], q[1], 0);
+		past = pcb_disk_gap(x, q[0], q[1], 0);
 		if (past > PCB_SQUARE) {
 			out = q;
 			*cross = e ? m + 1 : m;

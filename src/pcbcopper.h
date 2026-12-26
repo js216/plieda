@@ -129,6 +129,11 @@ struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k);
 // c itself or another pad of that pin, as a paste window's big pad.
 int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
 		   double y);
+// Whether via x, g mm from pad item y of its net, breaks rule viagap
+// by more than m (m below 0 a slack): y soldered, x nearer it than the
+// rule and m more, x's middle in no hot pad of y's pin.
+int pcb_via_near_soldered(const struct pcb *b, const struct pcb_item *x,
+			  const struct pcb_item *y, double g, double m);
 // The item of segment j (from point j - 1 to j) of track i.
 struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j);
 // The item of via i.
@@ -193,6 +198,9 @@ int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
 // holds the point (x, y), into *at; whether there is one.
 int pcb_pad_at(const struct pcb_copper *cu, int n, int l, double x, double y,
 	       size_t *at);
+// Whether pad item o, of net n on layer l (a hole on every layer),
+// holds the point (x, y), as pcb_pad_at finds it.
+int pcb_pad_holds(const struct pcb_item *o, int n, int l, double x, double y);
 
 // ---- Keepout areas and mask
 
@@ -255,6 +263,11 @@ int pcb_bridge(const struct pcb_copper *cu, const struct pcb_track *t);
 enum { PCB_EXIT_OK, PCB_EXIT_AXIS, PCB_EXIT_SHORT };
 int pcb_exit(const struct pcb_copper *cu, const struct pcb_track *t, int e,
 	     size_t *pad, size_t *cross, double at[2], double d[2]);
+// The same of pad item x, of a placed part of cu's board, in cu or not,
+// that end e of track t lies in (pcb_pad_holds).
+int pcb_exit_from(const struct pcb_copper *cu, const struct pcb_track *t, int e,
+		  const struct pcb_item *x, size_t *cross, double at[2],
+		  double d[2]);
 
 #define PCB_SHORT_RUN 0.05 // A run shorter than this is short, in mm.
 
