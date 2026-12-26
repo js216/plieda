@@ -2275,8 +2275,10 @@ static int has_ref(const struct pnr *p, size_t q)
 
 // Of a silk fault line of pcbcheck that moving a designator mends (not
 // one of the height of its text), the placed part whose designator to
-// move: of those it names but the parts skip (NULL none), the first pnr
-// gives a ref line or of the groups, else the first; -1 if none.
+// move: of those it names but the parts skip (NULL none), the first
+// with no ref statement of its own or that pnr gives a ref line, else
+// the first; -1 if none.  Not by the groups of -g: a run on the result,
+// without, must choose as this one did.
 static long ref_to_move_but(const struct pnr *p, const char *line,
 			    const uint8_t *skip)
 {
@@ -2303,7 +2305,7 @@ static long ref_to_move_but(const struct pnr *p, const char *line,
 		    (skip && skip[q])) {
 			continue;
 		}
-		if ((p->partin && p->partin[q]) || has_ref(p, (size_t)q)) {
+		if (!p->b.part[q].refline || has_ref(p, (size_t)q)) {
 			return q;
 		}
 		first = first < 0 ? q : first;
