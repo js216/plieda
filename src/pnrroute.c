@@ -4518,15 +4518,61 @@ static void trim_own(const struct lat *a, struct way *w)
 	way_free(&c);
 }
 
+// Whether each track that way w of net n lays (lay), split where its
+// layer or width changes, is a bridge (pcb_bridge) or leaves the pads
+// it ends in as it may (pcb_exit): along an axis of each and straight
+// past its edge by its width before it turns; where one does not, the
+// point told into at and its layer into *l.
+static int way_exits(const struct pnr *p, const struct way *w, int n,
+		     double at[2], int *l)
+{
+	size_t i = 0;
+
+	while (i + 1 < w->n) {
+		size_t j = i;
+		struct pcb_track t;
+
+		if (w->layer[i] != w->layer[i + 1]) {
+			i++;
+			continue;
+		}
+		while (j + 1 < w->n && w->layer[j + 1] == w->layer[i] &&
+		       (j == i || w->wd[j + 1] == w->wd[i + 1])) {
+			j++;
+		}
+		memset(&t, 0, sizeof t);
+		t.net = n;
+		t.layer = w->layer[i];
+		t.w = w->wd[i + 1];
+		t.xy = &w->xy[2 * i];
+		t.n = j - i + 1;
+		for (int e = 0; e < 2 && !pcb_bridge(&p->cu, &t); e++) {
+			size_t pad = 0;
+			size_t cross = 0;
+			double d[2];
+
+			if (pcb_exit(&p->cu, &t, e, &pad, &cross, at, d) !=
+			    PCB_EXIT_OK) {
+				*l = t.layer;
+				return 0;
+			}
+		}
+		i = j;
+	}
+	return 1;
+}
+
 // Does final pass k to way w (trim_pad, trim_own, cut_jogs,
 // cut_corners), but where the way kept its copper apart from its net's
-// (way_apart) and the pass would not.
+// (way_apart), or left its pads as it may (way_exits), and the pass
+// would not.
 static void polish(struct lat *a, struct way *w, int k)
 {
 	struct way c = *w;
 	double at[2];
 	int l = 0;
 	int apart = way_apart(a->p, &a->qy, a->net, w, at, &l);
+	int exits = way_exits(a->p, w, a->net, at, &l);
 
 	c.xy = pcb_alloc((2 * w->n + 1) * sizeof *c.xy);
 	c.layer = pcb_alloc((w->n + 1) * sizeof *c.layer);
@@ -4543,7 +4589,8 @@ static void polish(struct lat *a, struct way *w, int k)
 	} else {
 		cut_corners(a, w);
 	}
-	if (apart && !way_apart(a->p, &a->qy, a->net, w, at, &l)) {
+	if ((apart && !way_apart(a->p, &a->qy, a->net, w, at, &l)) ||
+	    (exits && !way_exits(a->p, w, a->net, at, &l))) {
 		way_free(w);
 		*w = c;
 		return;
@@ -5013,7 +5060,8 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 					polish(&a, &w, pass);
 				}
 				ok = !back_over(&a, &w, at, &l) &&
-				     way_apart(p, &a.qy, c->net, &w, at, &l);
+				     way_apart(p, &a.qy, c->net, &w, at, &l) &&
+				     way_exits(p, &w, c->net, at, &l);
 				if (ok) {
 					lay(p, &w, c->net, piece);
 				}
@@ -5148,38 +5196,6 @@ static size_t pad_near(const struct pnr *p, int n, size_t a, size_t c, size_t x)
 	return got;
 }
 
-// Whether way w, one track of net n on layer l, wd wide, is a bridge
-// (pcb_bridge) or leaves the pads it ends in as it may (pcb_exit):
-// along an axis of each and straight past its edge by its width before
-// it turns.
-static int way_exits(const struct pnr *p, const struct way *w, int n, int l,
-		     double wd)
-{
-	struct pcb_track t;
-
-	memset(&t, 0, sizeof t);
-	t.net = n;
-	t.layer = l;
-	t.w = wd;
-	t.xy = w->xy;
-	t.n = w->n;
-	if (pcb_bridge(&p->cu, &t)) {
-		return 1;
-	}
-	for (int e = 0; e < 2; e++) {
-		size_t pad = 0;
-		size_t cross = 0;
-		double at[2];
-		double d[2];
-
-		if (pcb_exit(&p->cu, &t, e, &pad, &cross, at, d) !=
-		    PCB_EXIT_OK) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
 // Joins a decoupling capacitor's pad to its pin by a track from the
 // middle of the one to the middle of the other, no longer than its
 // most: straight, else by a run along x or y and one at 45 degrees,
@@ -5250,7 +5266,8 @@ static int decap_join(struct pnr *p, const struct pnr_conn *c, size_t piece)
 			     fits(p, &qy, &t, SLACK, 0, at);
 		}
 		ok = ok && len <= c->most && w.n >= 2 &&
-		     way_exits(p, &w, c->net, l, c->width) &&
+		     way_exits(p, &w, c->net, (double[2]){ 0, 0 },
+			       (int[1]){ 0 }) &&
 		     way_apart(p, &qy, c->net, &w, (double[2]){ 0, 0 },
 			       (int[1]){ 0 });
 		if (ok) {
