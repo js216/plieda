@@ -3435,8 +3435,8 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 // that names it another part the fault names moves instead
 // (ref_to_move_but); one that moved, now nearer a designator that stays
 // than rule silkgap, moves again, clear of it, or with no such spot
-// goes back where it was and stays; and each that stays is
-// tried again alone, in the order of the netlist, but where nothing
+// goes back where it was and stays; and each that stays, but one that
+// only gave way, is tried again alone, in the order of the netlist, but where nothing
 // moved near it since it last found no spot so.  Tells each with no
 // such spot, left where it is; whether any moved.
 static int ref_mend(struct pnr *p, char **l, size_t n)
@@ -3536,11 +3536,13 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		}
 		any |= ref_ways(p, pend, turn);
 		// One with no spot clear of them goes back where it was and
-		// stays, as when it was tried with those that stay in its way.
+		// stays, as when it was tried with those that stay in its way;
+		// one no fault named, that only gave way, is then off all
+		// faults (2: kept clear of, but not tried again or told).
 		for (size_t q = 0; q < b->npart; q++) {
 			if (pend[q]) {
 				ref_back(p, q, &was[q], nrefs0);
-				stay[q] = 1;
+				stay[q] = first[q] ? 1 : 2;
 				pend[q] = 0;
 			}
 		}
@@ -3550,7 +3552,7 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	// found none so.
 	for (size_t q = 0; q < b->npart; q++) {
 		pend[q] = 0;
-		if (!stay[q]) {
+		if (stay[q] != 1) {
 			continue;
 		}
 		pend[q] = 1;
@@ -3572,11 +3574,11 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		any = !ref_same(&b->part[q], &was[q]);
 	}
 	for (size_t q = 0; q < b->npart; q++) {
-		if (stay[q] && any) {
+		if (stay[q] == 1 && any) {
 			// Others moved: tried again on the board as it is,
 			// if a fault still names it (else told by ref_left).
 			p->reftried[q] = 2;
-		} else if (stay[q]) {
+		} else if (stay[q] == 1) {
 			ref_none(p, q);
 		}
 	}
