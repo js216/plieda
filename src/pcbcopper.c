@@ -1874,6 +1874,30 @@ static int fills_kept(const struct pcb_copper *cu, size_t i, const double *w,
 	return kept;
 }
 
+// Whether track i as it would be, the n points w, leaves each pad it
+// ends in as it may (pcb_exit) where the track does.
+static int exits_kept(const struct pcb_copper *cu, size_t i, double *w,
+		      size_t n)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	struct pcb_track u = *t;
+
+	u.xy = w;
+	u.n = n;
+	for (int e = 0; e < 2; e++) {
+		size_t pad = 0;
+		size_t cross = 0;
+		double at[2];
+		double d[2];
+
+		if (pcb_exit(cu, &u, e, &pad, &cross, at, d) != PCB_EXIT_OK &&
+		    pcb_exit(cu, t, e, &pad, &cross, at, d) == PCB_EXIT_OK) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // fits: the runs either side met at one corner, forward on both, its
 // turns no sharper; else, the runs either side parallel, one straight
 // run along x or y or at 45 degrees from the start of the run before
@@ -1883,8 +1907,9 @@ static int fills_kept(const struct pcb_copper *cu, size_t i, const double *w,
 // it (pcb_joins_pad), none of them under PCB_SHORT_RUN but in a pad
 // or on a via of its net, and the one run turning at an acute angle
 // from neither run beyond (turn_acute), and the track as it would be
-// coming no nearer itself than its clearance (self_apart) and taking
-// away no copper that filled a gap (fills_kept): 1 the runs met, at m,
+// coming no nearer itself than its clearance (self_apart), taking
+// away no copper that filled a gap (fills_kept) and leaving the pads
+// it ends in as it may where it did (exits_kept): 1 the runs met, at m,
 // 2 one run; else 0.  The jog is the run from point j - 1 to j of the
 // n points xy, 2 <= j < n - 1.
 static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
@@ -1939,7 +1964,7 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 			}
 		}
 		if (!self_apart(cu, i, q, nq, j - 1, kind == 1 ? j : j - 1) ||
-		    !fills_kept(cu, i, q, nq)) {
+		    !fills_kept(cu, i, q, nq) || !exits_kept(cu, i, q, nq)) {
 			kind = 0;
 		}
 		free(q);
