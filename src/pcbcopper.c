@@ -1735,6 +1735,145 @@ static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
 	return 1;
 }
 
+// Whether the run from a to b is one of the n points w, either way.
+static int run_among(const double *w, size_t n, const double a[2],
+		     const double c[2])
+{
+	for (size_t k = 1; k < n; k++) {
+		const double *p = &w[(2 * k) - 2];
+
+		if ((fabs(p[0] - a[0]) <= PCB_TOUCH &&
+		     fabs(p[1] - a[1]) <= PCB_TOUCH &&
+		     fabs(p[2] - c[0]) <= PCB_TOUCH &&
+		     fabs(p[3] - c[1]) <= PCB_TOUCH) ||
+		    (fabs(p[0] - c[0]) <= PCB_TOUCH &&
+		     fabs(p[1] - c[1]) <= PCB_TOUCH &&
+		     fabs(p[2] - a[0]) <= PCB_TOUCH &&
+		     fabs(p[3] - a[1]) <= PCB_TOUCH)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether pieces x and y of the ns pieces s, nearer each other than
+// cl without touching, have a point midway that lies in one of the ng
+// runs gone and in none of s but x and y; never two pads.
+static int gap_opened(const struct pcb_item *s, size_t ns, size_t x, size_t y,
+		      const struct pcb_item *gone, size_t ng, double cl)
+{
+	double mid[2][2];
+	double g = 0;
+
+	if ((s[x].kind == PCB_PAD && s[y].kind == PCB_PAD) ||
+	    !pcb_same_layer(&s[x], &s[y])) {
+		return 0;
+	}
+	g = pcb_gap_mids(&s[x], &s[y], mid);
+	if (g <= PCB_TOUCH || g >= cl - PCB_TOUCH) {
+		return 0;
+	}
+	for (int e = 0; e < 2; e++) {
+		const double *pt = mid[e];
+		int was = 0;
+		int filled = 0;
+
+		for (size_t m = 0; m < ng && !was; m++) {
+			was = pcb_disk_gap(&gone[m], pt[0], pt[1], 0) <=
+			      PCB_TOUCH;
+		}
+		for (size_t m = 0; was && m < ns && !filled; m++) {
+			filled = m != x && m != y &&
+				 pcb_disk_gap(&s[m], pt[0], pt[1], 0) <=
+					 PCB_TOUCH;
+		}
+		if (was && !filled) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track i as it would be, the n points w, leaves open no gap
+// that copper it takes away filled: no two pieces of copper of its
+// net on its layer, runs of w or items of cu but the track's, not two
+// pads, nearer each other than its clearance without touching, a
+// point midway between which lay in a run of the track taken away and
+// lies in none of that copper but theirs (pnr(1)).
+static int fills_kept(const struct pcb_copper *cu, size_t i, const double *w,
+		      size_t n)
+{
+	const struct pcb *b = cu->b;
+	const struct pcb_track *t = &b->track_[i];
+	struct pcb_item *s = NULL; // The runs of w, then the items near.
+	struct pcb_item *gone = NULL; // The runs taken away.
+	size_t ns = 0;
+	size_t ng = 0;
+	double box[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+	double cl = 0;
+	int kept = 1;
+
+	if (t->net < 0) {
+		return 1;
+	}
+	cl = b->net[t->net].clearance;
+	for (int pass = 0; pass < 2; pass++) {
+		size_t m = pass ? t->n : n;
+		const double *xy = pass ? t->xy : w;
+
+		for (size_t k = 1; k < m; k++) {
+			const double *a = &xy[(2 * k) - 2];
+			struct pcb_item z;
+
+			if (pass && run_among(w, n, a, &a[2])) {
+				continue;
+			}
+			memset(&z, 0, sizeof z);
+			z.kind = PCB_SEG;
+			z.net = t->net;
+			z.layer = t->layer;
+			z.track = i;
+			z.r = t->w / 2;
+			z.ax = a[0];
+			z.ay = a[1];
+			z.bx = a[2];
+			z.by = a[3];
+			pcb_item_box(&z);
+			if (pass) {
+				gone = pcb_grow(gone, ng, sizeof *gone);
+				gone[ng++] = z;
+				box[0] = fmin(box[0], z.box[0]);
+				box[1] = fmin(box[1], z.box[1]);
+				box[2] = fmax(box[2], z.box[2]);
+				box[3] = fmax(box[3], z.box[3]);
+			} else {
+				s = pcb_grow(s, ns, sizeof *s);
+				s[ns++] = z;
+			}
+		}
+	}
+	for (size_t k = 0; ng && k < cu->nit; k++) {
+		const struct pcb_item *o = &cu->it[k];
+
+		if (o->net == t->net &&
+		    !(o->kind == PCB_SEG && o->track == i) &&
+		    pcb_same_layer(o, &gone[0]) && o->box[0] < box[2] + cl &&
+		    o->box[2] > box[0] - cl && o->box[1] < box[3] + cl &&
+		    o->box[3] > box[1] - cl) {
+			s = pcb_grow(s, ns, sizeof *s);
+			s[ns++] = *o;
+		}
+	}
+	for (size_t x = 0; ng && x < ns && kept; x++) {
+		for (size_t y = x + 1; y < ns && kept; y++) {
+			kept = !gap_opened(s, ns, x, y, gone, ng, cl);
+		}
+	}
+	free(s);
+	free(gone);
+	return kept;
+}
+
 // fits: the runs either side met at one corner, forward on both, its
 // turns no sharper; else, the runs either side parallel, one straight
 // run along x or y or at 45 degrees from the start of the run before
@@ -1744,9 +1883,10 @@ static int self_apart(const struct pcb_copper *cu, size_t i, const double *q,
 // it (pcb_joins_pad), none of them under PCB_SHORT_RUN but in a pad
 // or on a via of its net, and the one run turning at an acute angle
 // from neither run beyond (turn_acute), and the track as it would be
-// coming no nearer itself than its clearance (self_apart): 1 the runs
-// met, at m, 2 one run; else 0.  The jog is the run from point j - 1 to j of the n
-// points xy, 2 <= j < n - 1.
+// coming no nearer itself than its clearance (self_apart) and taking
+// away no copper that filled a gap (fills_kept): 1 the runs met, at m,
+// 2 one run; else 0.  The jog is the run from point j - 1 to j of the
+// n points xy, 2 <= j < n - 1.
 static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 			size_t n, size_t j, double m[2])
 {
@@ -1798,7 +1938,8 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 				q[(2 * nq++) + 1] = xy[(2 * k) + 1];
 			}
 		}
-		if (!self_apart(cu, i, q, nq, j - 1, kind == 1 ? j : j - 1)) {
+		if (!self_apart(cu, i, q, nq, j - 1, kind == 1 ? j : j - 1) ||
+		    !fills_kept(cu, i, q, nq)) {
 			kind = 0;
 		}
 		free(q);
@@ -1986,7 +2127,8 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 	if (!runs_apart(cu, i, q, n, ia > 0 ? ia : 1, ic + 1, lo, hi)) {
 		return 0;
 	}
-	// Nor nearer its own other runs, the whole track as it would be.
+	// Nor nearer its own other runs, the whole track as it would be,
+	// nor taking away copper that filled a gap (fills_kept).
 	{
 		double *w = pcb_alloc(2 * (t->n + 1) * sizeof *w);
 		size_t nw = 0;
@@ -2003,7 +2145,8 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 			w[(2 * nw++) + 1] = t->xy[(2 * m) + 1];
 		}
 		apart = self_apart(cu, i, w, nw, lo + (ia > 0 ? ia : 1),
-				   lo + ic + 1);
+				   lo + ic + 1) &&
+			fills_kept(cu, i, w, nw);
 		free(w);
 		if (!apart) {
 			return 0;
