@@ -5916,6 +5916,55 @@ static double lane(const struct pcb *b, int n, int m)
 	return clear_of(b, n, -1, 1) + b->track + clear_of(b, m, -1, 1);
 }
 
+// Whether pad k of part q, as placed, x, lies nearer track segment or
+// via o of its net, on a layer of it, than the net's clearance without
+// touching it, with no other copper of the net (among the n items of
+// query qy, or another pad of q) filling the gap at either end of a
+// stretch they run side by side along (pcb_gap_mids).
+static int pad_near_own(const struct pnr *p, const struct query *qy, size_t n,
+			size_t q, size_t k, const struct pcb_item *x,
+			const struct pcb_item *o)
+{
+	const struct pcb *b = &p->b;
+	double cl = b->net[x->net].clearance;
+	double at[2][2];
+	double g = pcb_gap_mids(x, o, at);
+
+	if (g <= PCB_TOUCH || g >= cl - PCB_TOUCH) {
+		return 0;
+	}
+	for (int e = 0; e < 2; e++) {
+		int filled = 0;
+
+		for (size_t i = 0; i < n && !filled; i++) {
+			const struct pcb_item *z = &p->it[qy->got[i]];
+
+			filled = z != o &&
+				 !(z->kind == PCB_PAD && z->part == q) &&
+				 z->net == x->net && pcb_same_layer(z, x) &&
+				 pcb_same_layer(z, o) &&
+				 pcb_disk_gap(z, at[e][0], at[e][1], 0) <=
+					 PCB_TOUCH;
+		}
+		for (size_t m = 0; m < b->part[q].fp->npad && !filled; m++) {
+			struct pcb_item z;
+
+			if (m == k) {
+				continue;
+			}
+			z = pcb_pad_item(b, q, m);
+			filled = z.net == x->net && pcb_same_layer(&z, x) &&
+				 pcb_same_layer(&z, o) &&
+				 pcb_disk_gap(&z, at[e][0], at[e][1], 0) <=
+					 PCB_TOUCH;
+		}
+		if (!filled) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int pnr_part_fits(struct pnr *p, size_t q)
 {
 	const struct pcb *b = &p->b;
@@ -6028,6 +6077,11 @@ int pnr_part_fits(struct pnr *p, size_t q)
 
 			if (o->kind == PCB_PAD && o->part == q) {
 				continue;
+			}
+			if (pcb_same_layer(o, &x) && o->kind != PCB_PAD &&
+			    o->net == x.net && x.net >= 0 &&
+			    pad_near_own(p, &qy, n, q, k, &x, o)) {
+				ok = 0;
 			}
 			if (pcb_same_layer(o, &x) &&
 			    !(o->net == x.net && x.net >= 0) &&
