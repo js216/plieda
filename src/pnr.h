@@ -105,9 +105,9 @@ struct pnr {
 	// fail the run.
 	const char **stand;
 	size_t nstand;
-	// Of each part, whether pnr has moved its designator off a silk
-	// fault of the check after, or tried to (NULL: none).
-	uint8_t *reftried;
+	// Of each part, whether its designator found no spot when the
+	// silk faults of the check after were last mended (NULL: none).
+	uint8_t *refnone;
 	// Of each designator moved, in turn, the box of where it was and
 	// where it went; of each part, 1 + how many had moved when its
 	// designator last found no spot with none other pending near it

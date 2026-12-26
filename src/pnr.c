@@ -2276,9 +2276,10 @@ static int has_ref(const struct pnr *p, size_t q)
 // Of a silk fault line of pcbcheck that moving a designator mends (not
 // one of the height of its text), the placed part whose designator to
 // move: of those it names but the parts skip (NULL none), the first
-// with no ref statement of its own or that pnr gives a ref line, else
-// the first; -1 if none.  Not by the groups of -g: a run on the result,
-// without, must choose as this one did.
+// with no ref statement in the result (none of its own, and none of
+// pnr), else the first; -1 if none.  By the board as written only: a
+// run on the result, without -g and with the ref lines of this one as
+// its own, must choose as this one did.
 static long ref_to_move_but(const struct pnr *p, const char *line,
 			    const uint8_t *skip)
 {
@@ -2305,7 +2306,7 @@ static long ref_to_move_but(const struct pnr *p, const char *line,
 		    (skip && skip[q])) {
 			continue;
 		}
-		if (!p->b.part[q].refline || has_ref(p, (size_t)q)) {
+		if (!p->b.part[q].refline && !has_ref(p, (size_t)q)) {
 			return q;
 		}
 		first = first < 0 ? q : first;
@@ -3259,19 +3260,30 @@ static void ref_none(const struct pnr *p, size_t q)
 		p->b.part[q].name, pcb_ref(&p->b.part[q]));
 }
 
-// Tells each designator that found no spot while others moved, for
-// another try that the rounds ran out before, and that a silk fault of
-// the check after, its n lines l, still names.
+// Tells each designator that found no spot when the faults were last
+// mended (ref_mend) and that a silk fault of the check after, its n
+// lines l, still names; each once.
 static void ref_left(const struct pnr *p, char **l, size_t n)
 {
-	for (size_t i = 0; p->reftried && i < n; i++) {
-		long q = ref_to_move(p, l[i]);
+	uint8_t *seen = NULL;
 
-		if (q >= 0 && p->reftried[q] == 2) {
-			p->reftried[q] = 1;
-			ref_none(p, (size_t)q);
+	if (!p->refnone) {
+		return;
+	}
+	seen = pcb_alloc(p->b.npart + 1);
+	for (size_t i = 0; i < n; i++) {
+		long q = 0;
+
+		memset(seen, 0, p->b.npart + 1);
+		while ((q = ref_to_move_but(p, l[i], seen)) >= 0) {
+			seen[q] = 1;
+			if (p->refnone[q]) {
+				p->refnone[q] = 0;
+				ref_none(p, (size_t)q);
+			}
 		}
 	}
+	free(seen);
 }
 
 // Whether a designator moved within r, what a search for part q's spot
@@ -3428,19 +3440,21 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 }
 
 // Moves each designator that a silk fault of the check after, its n
-// lines l, names (ref_to_move) and that pnr has not tried yet, or tried
-// with no spot before others moved, to a spot
-// beside its part, by the first of the ways that has one: off the
-// courtyards before over them, where no other gives way before where
-// some do: without, in the order of the netlist, with, the cheapest
-// first.  A designator that finds no spot stays where it is: of a fault
-// that names it another part the fault names moves instead
-// (ref_to_move_but); one that moved, now nearer a designator that stays
-// than rule silkgap, moves again, clear of it, or with no such spot
-// goes back where it was and stays; and each that stays, but one that
-// only gave way, is tried again alone, in the order of the netlist, but where nothing
-// moved near it since it last found no spot so.  Tells each with no
-// such spot, left where it is; whether any moved.
+// lines l, names (ref_to_move) to a spot beside its part, by the first
+// of the ways that has one: off the courtyards before over them, where
+// no other gives way before where some do: without, in the order of the
+// netlist, with, the cheapest first.  A designator that finds no spot
+// stays where it is: of a fault that names it another part the fault
+// names moves instead (ref_to_move_but); one that moved, now nearer a
+// designator that stays than rule silkgap, moves again, clear of it, or
+// with no such spot goes back where it was and stays; and each that
+// stays, but one that only gave way, is tried again alone, in the order
+// of the netlist, but where nothing moved near it since it last found
+// no spot so.  Marks each with no such spot, left where it is, for
+// ref_left; whether any moved.  What it moves depends on the board and
+// l alone, not on earlier calls (refalone only spares searches that
+// would find nothing), so that a run on the result, which l leaves
+// unchanged, moves none.
 static int ref_mend(struct pnr *p, char **l, size_t n)
 {
 	const struct pcb *b = &p->b;
@@ -3459,17 +3473,16 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	memset(stay, 0, b->npart + 1);
 	memset(done, 0, b->npart + 1);
 	memset(pend, 0, b->npart + 1);
-	if (!p->reftried) {
-		p->reftried = pcb_alloc(b->npart + 1);
-		memset(p->reftried, 0, b->npart + 1);
+	if (!p->refnone) {
+		p->refnone = pcb_alloc(b->npart + 1);
 		p->refalone = pcb_alloc((b->npart + 1) * sizeof *p->refalone);
 		memset(p->refalone, 0, (b->npart + 1) * sizeof *p->refalone);
 	}
 	for (size_t i = 0; i < n; i++) {
 		long q = ref_to_move(p, l[i]);
 
-		if (q >= 0 && p->reftried[q] != 1) {
-			first[q] = p->reftried[q] = 1;
+		if (q >= 0) {
+			first[q] = 1;
 		}
 	}
 	memcpy(was, b->part, b->npart * sizeof *was);
@@ -3481,8 +3494,8 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		for (size_t i = 0; i < n; i++) {
 			long q = ref_to_move_but(p, l[i], stay);
 
-			if (q >= 0 && !first[q] && p->reftried[q] != 1) {
-				first[q] = p->reftried[q] = 1;
+			if (q >= 0 && !first[q]) {
+				first[q] = 1;
 			}
 		}
 		for (size_t q = 0; q < b->npart; q++) {
@@ -3575,14 +3588,9 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 	for (size_t q = 0; q < b->npart && !any; q++) {
 		any = !ref_same(&b->part[q], &was[q]);
 	}
+	// Told by ref_left if a fault of the check after still names it.
 	for (size_t q = 0; q < b->npart; q++) {
-		if (stay[q] == 1 && any) {
-			// Others moved: tried again on the board as it is,
-			// if a fault still names it (else told by ref_left).
-			p->reftried[q] = 2;
-		} else if (stay[q] == 1) {
-			ref_none(p, q);
-		}
+		p->refnone[q] = stay[q] == 1;
 	}
 	free(box);
 	free(was);
