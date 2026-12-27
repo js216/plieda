@@ -380,8 +380,10 @@ struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k)
 	return t;
 }
 
-int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
-		   double y)
+// Whether (x, y) lies in a hot pad (pcbfp(5)) of the pin of pad item c:
+// c itself or another pad of that pin, as a paste window's big pad.
+static int in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
+		      double y)
 {
 	const struct fp *f = b->part[c->part].fp;
 
@@ -406,7 +408,7 @@ int pcb_via_near_soldered(const struct pcb *b, const struct pcb_item *x,
 {
 	return x->kind == PCB_VIA && y->kind == PCB_PAD &&
 	       pcb_soldered(&b->part[y->part], y->pad) && g < b->viagap + m &&
-	       !pcb_in_hot_pin(b, y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2);
+	       !in_hot_pin(b, y, (x->ax + x->bx) / 2, (x->ay + x->by) / 2);
 }
 
 struct pcb_item pcb_seg_item(const struct pcb *b, size_t i, size_t j)

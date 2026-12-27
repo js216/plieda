@@ -125,10 +125,6 @@ int pcb_on_pour(const struct pcb *b, const struct pcb_pour *r, size_t q,
 void pcb_item_box(struct pcb_item *t);
 // The item of pad k of part q.
 struct pcb_item pcb_pad_item(const struct pcb *b, size_t q, size_t k);
-// Whether (x, y) lies in a hot pad (pcbfp(5)) of the pin of pad item c:
-// c itself or another pad of that pin, as a paste window's big pad.
-int pcb_in_hot_pin(const struct pcb *b, const struct pcb_item *c, double x,
-		   double y);
 // Whether via x, g mm from pad item y of its net, breaks rule viagap
 // by more than m (m below 0 a slack): y soldered, x nearer it than the
 // rule and m more, x's middle in no hot pad of y's pin.
