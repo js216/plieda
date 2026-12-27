@@ -595,6 +595,23 @@ int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
 	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
 }
 
+// Whether of items x and y, touching, one is a pad and the other a
+// segment of a track or a via that only grazes it (pcb_joins_pad).
+static int grazes(const struct pcb_item *x, const struct pcb_item *y)
+{
+	return (x->kind == PCB_PAD) != (y->kind == PCB_PAD) &&
+	       !(x->kind == PCB_PAD ? pcb_joins_pad(*x, *y) :
+				      pcb_joins_pad(*y, *x));
+}
+
+int pcb_joins(const struct pcb_item *x, const struct pcb_item *y)
+{
+	double at[2];
+
+	return x->net == y->net && x->net >= 0 && pcb_same_layer(x, y) &&
+	       pcb_gap(x, y, at) <= PCB_TOUCH && !grazes(x, y);
+}
+
 int pcb_pair(struct pcb_copper *cu, size_t a, size_t c, double *g, double at[2])
 {
 	const struct pcb_item *x = &cu->it[a];
@@ -619,10 +636,7 @@ int pcb_pair(struct pcb_copper *cu, size_t a, size_t c, double *g, double at[2])
 		return PCB_APART;
 	}
 	if (x->net == y->net && x->net >= 0) {
-		if (*g <= PCB_TOUCH &&
-		    (x->kind == PCB_PAD) != (y->kind == PCB_PAD) &&
-		    !(x->kind == PCB_PAD ? pcb_joins_pad(*x, *y) :
-					   pcb_joins_pad(*y, *x))) {
+		if (*g <= PCB_TOUCH && grazes(x, y)) {
 			cu->graze = pcb_grow((void *)cu->graze, cu->ngraze,
 					     sizeof *cu->graze);
 			cu->graze[cu->ngraze][0] = x->kind == PCB_PAD ? a : c;

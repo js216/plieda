@@ -150,6 +150,9 @@ enum { PCB_APART, PCB_SAME, PCB_OTHER };
 // overlap holds a disk half as wide as the narrower of the two (the
 // pad's narrow side, the track's width, the via's diameter).
 int pcb_joins_pad(struct pcb_item a, struct pcb_item c);
+// Whether items x and y of one net join, as pcb_pair joins them: on a
+// layer they share, touching, and not one grazing the other.
+int pcb_joins(const struct pcb_item *x, const struct pcb_item *y);
 // Joins items a < c as they join: segments of one track, pads of one
 // pin of a part where they touch, and two items of one net where they
 // touch, but a pad and a track or via that only graze it, kept in

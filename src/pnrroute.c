@@ -4492,10 +4492,55 @@ static void trim_own_runs(const struct lat *a, struct way *w)
 	}
 }
 
-// trim_own_runs, but where that leaves the way starting in a run
-// narrower than its width, a neck that would no longer start in its
-// pad: then way w is left as it was.
-static void trim_own(const struct lat *a, struct way *w)
+// Takes off way w what lies before its last via that joins copper of
+// the source's piece (pcb_joins), a via of the piece, say, that its own
+// overlaps: the way starts at that via, the net joined there without
+// what lay before it.
+static void trim_own_via(struct lat *a, struct way *w)
+{
+	struct pnr *p = a->p;
+
+	for (size_t i = w->n - 1; i-- > 0;) {
+		struct pcb_item v;
+
+		if (w->layer[i] == w->layer[i + 1]) {
+			continue;
+		}
+		memset(&v, 0, sizeof v);
+		v.kind = PCB_VIA;
+		v.net = a->net;
+		v.layer = -1;
+		v.ax = v.bx = w->xy[2 * i];
+		v.ay = v.by = w->xy[(2 * i) + 1];
+		v.r = p->b.via_dia / 2;
+		v.drill = p->b.via_drill;
+		pcb_item_box(&v);
+		size_t nq = query(p, &a->qy, v.box);
+
+		for (size_t k = 0; k < nq; k++) {
+			size_t o = a->qy.got[k];
+
+			if (o != a->src &&
+			    pnr_find(p, p->piece[o]) == a->srcroot &&
+			    pcb_joins(&v, &p->it[o])) {
+				memmove(w->xy, w->xy + (2 * i),
+					2 * (w->n - i) * sizeof *w->xy);
+				memmove(w->layer, w->layer + i,
+					(w->n - i) * sizeof *w->layer);
+				memmove(w->wd, w->wd + i,
+					(w->n - i) * sizeof *w->wd);
+				w->n -= i;
+				w->wd[0] = 0;
+				return;
+			}
+		}
+	}
+}
+
+// trim_own_via, then trim_own_runs, but where that leaves the way
+// starting in a run narrower than its width, a neck that would no
+// longer start in its pad: then way w is left as it was.
+static void trim_own(struct lat *a, struct way *w)
 {
 	struct way c = *w;
 
@@ -4505,6 +4550,7 @@ static void trim_own(const struct lat *a, struct way *w)
 	memcpy(c.xy, w->xy, 2 * w->n * sizeof *c.xy);
 	memcpy(c.layer, w->layer, w->n * sizeof *c.layer);
 	memcpy(c.wd, w->wd, w->n * sizeof *c.wd);
+	trim_own_via(a, w);
 	trim_own_runs(a, w);
 	if (w->n >= 2 && w->wd[1] < a->w - 1e-9 &&
 	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1])) {
@@ -5532,13 +5578,11 @@ static void join_touched(struct pnr *p, int n, size_t i0)
 
 		for (size_t k = 0; k < nq; k++) {
 			size_t o = qy.got[k];
-			double at[2];
 			size_t ri = pnr_find(p, p->piece[i]);
 			size_t ro = pnr_find(p, p->piece[o]);
 
 			if (p->it[o].net == n && ri != ro &&
-			    pcb_same_layer(t, &p->it[o]) &&
-			    pcb_gap(t, &p->it[o], at) <= PCB_TOUCH) {
+			    pcb_joins(t, &p->it[o])) {
 				p->up[ro] = ri;
 			}
 		}
