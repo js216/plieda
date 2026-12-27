@@ -894,19 +894,23 @@ void pcb_cu_free(struct pcb_copper *cu)
 	memset(cu, 0, sizeof *cu);
 }
 
+int pcb_end_on(const struct pcb_item *o, const struct pcb_item *s, double x,
+	       double y)
+{
+	return pcb_same_layer(o, s) && x >= o->box[0] - PCB_TOUCH &&
+	       x <= o->box[2] + PCB_TOUCH && y >= o->box[1] - PCB_TOUCH &&
+	       y <= o->box[3] + PCB_TOUCH &&
+	       pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH;
+}
+
 int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
 		  double x, double y)
 {
 	for (size_t i = 0; i < cu->nit; i++) {
 		const struct pcb_item *o = &cu->it[i];
 
-		if ((o->kind == PCB_SEG && o->track == s->track) ||
-		    !pcb_same_layer(o, s) || x < o->box[0] - PCB_TOUCH ||
-		    x > o->box[2] + PCB_TOUCH || y < o->box[1] - PCB_TOUCH ||
-		    y > o->box[3] + PCB_TOUCH) {
-			continue;
-		}
-		if (pcb_disk_gap(o, x, y, 0) <= PCB_TOUCH) {
+		if (!(o->kind == PCB_SEG && o->track == s->track) &&
+		    pcb_end_on(o, s, x, y)) {
 			return 1;
 		}
 	}

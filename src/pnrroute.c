@@ -4492,54 +4492,82 @@ static void trim_own_runs(const struct lat *a, struct way *w)
 	}
 }
 
-// Takes off way w what lies before its last via that joins copper of
-// the source's piece (pcb_joins), a via of the piece, say, that its own
-// overlaps: the way starts at that via, the net joined there without
-// what lay before it.
-static void trim_own_via(struct lat *a, struct way *w)
+// Whether the track or via that way w starts at point i, as lay lays
+// it, joins copper of the source's piece (pcb_joins): a via where the
+// way changes layer there, joining the piece but the source pad; else
+// a track that starts on that copper (pcb_end_on, as pcbcheck tells an
+// end on no copper) and joins it there.
+static int track_joins(struct lat *a, const struct way *w, size_t i)
 {
 	struct pnr *p = a->p;
+	int via = w->layer[i] != w->layer[i + 1];
+	struct pcb_item t;
 
-	for (size_t i = w->n - 1; i-- > 0;) {
-		struct pcb_item v;
+	memset(&t, 0, sizeof t);
+	t.net = a->net;
+	t.ax = w->xy[2 * i];
+	t.ay = w->xy[(2 * i) + 1];
+	t.track = SIZE_MAX;
+	if (via) {
+		t.kind = PCB_VIA;
+		t.layer = -1;
+		t.bx = t.ax;
+		t.by = t.ay;
+		t.r = p->b.via_dia / 2;
+		t.drill = p->b.via_drill;
+	} else {
+		t.kind = PCB_SEG;
+		t.layer = w->layer[i];
+		t.bx = w->xy[(2 * i) + 2];
+		t.by = w->xy[(2 * i) + 3];
+		t.r = w->wd[i + 1] / 2;
+	}
+	pcb_item_box(&t);
+	size_t nq = query(p, &a->qy, t.box);
 
-		if (w->layer[i] == w->layer[i + 1]) {
-			continue;
+	for (size_t k = 0; k < nq; k++) {
+		size_t o = a->qy.got[k];
+		const struct pcb_item *x = &p->it[o];
+
+		if ((via ? o != a->src : pcb_end_on(x, &t, t.ax, t.ay)) &&
+		    pnr_find(p, p->piece[o]) == a->srcroot &&
+		    pcb_joins(&t, x)) {
+			return 1;
 		}
-		memset(&v, 0, sizeof v);
-		v.kind = PCB_VIA;
-		v.net = a->net;
-		v.layer = -1;
-		v.ax = v.bx = w->xy[2 * i];
-		v.ay = v.by = w->xy[(2 * i) + 1];
-		v.r = p->b.via_dia / 2;
-		v.drill = p->b.via_drill;
-		pcb_item_box(&v);
-		size_t nq = query(p, &a->qy, v.box);
+	}
+	return 0;
+}
 
-		for (size_t k = 0; k < nq; k++) {
-			size_t o = a->qy.got[k];
+// Takes off way w what lies before its last track or via that joins
+// copper of the source's piece (track_joins), a via of the piece, say,
+// that its own overlaps, or the source pad that a track of another
+// width than the one before it starts on: the way starts there, the
+// net joined there without what lay before it.
+static void trim_own_start(struct lat *a, struct way *w)
+{
+	for (size_t i = w->n - 1; i-- > 0;) {
+		int via = w->layer[i] != w->layer[i + 1];
 
-			if (o != a->src &&
-			    pnr_find(p, p->piece[o]) == a->srcroot &&
-			    pcb_joins(&v, &p->it[o])) {
-				memmove(w->xy, w->xy + (2 * i),
-					2 * (w->n - i) * sizeof *w->xy);
-				memmove(w->layer, w->layer + i,
-					(w->n - i) * sizeof *w->layer);
-				memmove(w->wd, w->wd + i,
-					(w->n - i) * sizeof *w->wd);
-				w->n -= i;
-				w->wd[0] = 0;
-				return;
-			}
+		// A track starts past the way's start where its width changes.
+		if ((via || (i > 0 && w->layer[i - 1] == w->layer[i] &&
+			     w->wd[i] != w->wd[i + 1])) &&
+		    track_joins(a, w, i)) {
+			memmove(w->xy, w->xy + (2 * i),
+				2 * (w->n - i) * sizeof *w->xy);
+			memmove(w->layer, w->layer + i,
+				(w->n - i) * sizeof *w->layer);
+			memmove(w->wd, w->wd + i, (w->n - i) * sizeof *w->wd);
+			w->n -= i;
+			w->wd[0] = 0;
+			return;
 		}
 	}
 }
 
-// trim_own_via, then trim_own_runs, but where that leaves the way
+// trim_own_start, then trim_own_runs, but where that leaves the way
 // starting in a run narrower than its width, a neck that would no
-// longer start in its pad: then way w is left as it was.
+// longer start in its pad (pcb_pad_holds, as pcbcheck finds a neck's
+// pad): then way w is left as it was.
 static void trim_own(struct lat *a, struct way *w)
 {
 	struct way c = *w;
@@ -4550,10 +4578,12 @@ static void trim_own(struct lat *a, struct way *w)
 	memcpy(c.xy, w->xy, 2 * w->n * sizeof *c.xy);
 	memcpy(c.layer, w->layer, w->n * sizeof *c.layer);
 	memcpy(c.wd, w->wd, w->n * sizeof *c.wd);
-	trim_own_via(a, w);
+	trim_own_start(a, w);
 	trim_own_runs(a, w);
 	if (w->n >= 2 && w->wd[1] < a->w - 1e-9 &&
-	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1])) {
+	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1]) &&
+	    !pcb_pad_holds(&a->p->it[a->src], a->net, w->layer[0], w->xy[0],
+			   w->xy[1])) {
 		way_free(w);
 		*w = c;
 		return;

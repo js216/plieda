@@ -188,9 +188,13 @@ void pcb_connect_pours(struct pcb_copper *cu, const struct pcb *b,
 		       struct pcb_joinlog *log, struct pcb_area *pours);
 void pcb_cu_free(struct pcb_copper *cu);
 
+// Whether the point (x, y), an end of segment item s, lies on item o:
+// on a layer they share, touching it, as pcb_end_meets finds it.
+int pcb_end_on(const struct pcb_item *o, const struct pcb_item *s, double x,
+	       double y);
 // Whether the point (x, y), an end of segment item s, touches copper
-// other than its own track: another item on its layer, or a pour's
-// kept piece.
+// other than its own track: another item on its layer (pcb_end_on), or
+// a pour's kept piece.
 int pcb_end_meets(const struct pcb_copper *cu, const struct pcb_item *s,
 		  double x, double y);
 // The pad item of net n on layer l (a hole on every layer) whose copper
