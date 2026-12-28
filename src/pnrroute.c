@@ -4538,29 +4538,39 @@ static int track_joins(struct lat *a, const struct way *w, size_t i)
 	return 0;
 }
 
-// Takes off way w what lies before its last track or via that joins
-// copper of the source's piece (track_joins), a via of the piece, say,
-// that its own overlaps, or the source pad that a track of another
-// width than the one before it starts on: the way starts there, the
-// net joined there without what lay before it.
-static void trim_own_start(struct lat *a, struct way *w)
+// The last point i past the start of way w where a track or via of it
+// starts that joins copper of the source's piece (track_joins): a via,
+// or a track of another width than the one before it; else 0.
+static size_t own_start(struct lat *a, const struct way *w)
 {
-	for (size_t i = w->n - 1; i-- > 0;) {
+	for (size_t i = w->n ? w->n - 1 : 0; i-- > 0;) {
 		int via = w->layer[i] != w->layer[i + 1];
 
 		// A track starts past the way's start where its width changes.
 		if ((via || (i > 0 && w->layer[i - 1] == w->layer[i] &&
 			     w->wd[i] != w->wd[i + 1])) &&
 		    track_joins(a, w, i)) {
-			memmove(w->xy, w->xy + (2 * i),
-				2 * (w->n - i) * sizeof *w->xy);
-			memmove(w->layer, w->layer + i,
-				(w->n - i) * sizeof *w->layer);
-			memmove(w->wd, w->wd + i, (w->n - i) * sizeof *w->wd);
-			w->n -= i;
-			w->wd[0] = 0;
-			return;
+			return i;
 		}
+	}
+	return 0;
+}
+
+// Takes off way w what lies before its last track or via that joins
+// copper of the source's piece (own_start), a via of the piece, say,
+// that its own overlaps, or the source pad that a track of another
+// width than the one before it starts on: the way starts there, the
+// net joined there without what lay before it.
+static void trim_own_start(struct lat *a, struct way *w)
+{
+	size_t i = own_start(a, w);
+
+	if (i > 0) {
+		memmove(w->xy, w->xy + (2 * i), 2 * (w->n - i) * sizeof *w->xy);
+		memmove(w->layer, w->layer + i, (w->n - i) * sizeof *w->layer);
+		memmove(w->wd, w->wd + i, (w->n - i) * sizeof *w->wd);
+		w->n -= i;
+		w->wd[0] = 0;
 	}
 }
 
@@ -4696,6 +4706,24 @@ static int back_over(const struct lat *a, const struct way *w, double at[2],
 		}
 	}
 	return 0;
+}
+
+// Whether way w still has a track or via past its start that joins
+// copper of the source's piece (own_start), which trim_own could not
+// start it at, the way so trimmed breaking a rule: what lies before it
+// adds nothing to the net.  Its point into at, its layer into *l (-1
+// for a via).
+static int own_after(struct lat *a, const struct way *w, double at[2], int *l)
+{
+	size_t i = own_start(a, w);
+
+	if (i == 0) {
+		return 0;
+	}
+	at[0] = w->xy[2 * i];
+	at[1] = w->xy[(2 * i) + 1];
+	*l = w->layer[i] != w->layer[i + 1] ? -1 : w->layer[i];
+	return 1;
 }
 
 // Lays way w of net n: its tracks and vias into the board and
@@ -5133,6 +5161,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 					polish(&a, &w, pass);
 				}
 				ok = !back_over(&a, &w, at, &l) &&
+				     !own_after(&a, &w, at, &l) &&
 				     way_apart(p, &a.qy, c->net, &w, at, &l) &&
 				     way_exits(p, &w, c->net, at, &l);
 				if (ok) {
