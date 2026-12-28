@@ -1620,9 +1620,10 @@ static int own_fills(const struct pcb_copper *cu, size_t i,
 // the clearance and rule holegap from copper of other nets and rule
 // edge from the edge, touches no copper of its net, but the track's,
 // but where it joins it (pcb_sound) or, other than a pad, more copper
-// of the net fills the point between, and comes no nearer other copper
-// of its net, but the track's, than its clearance without touching it,
-// but where more copper of the net fills the gap at the point midway
+// of the net fills the points between (at both ends of a stretch they
+// run side by side along), and comes no nearer other copper of its
+// net, but the track's, than its clearance without touching it, but
+// where more copper of the net fills the gap at the point midway
 // (pnr(1)).
 static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 		    double bx, double by)
@@ -1661,7 +1662,8 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			    !(o->kind == PCB_SEG && o->track == i) &&
 			    !pcb_sound(*o, c) &&
 			    (o->kind == PCB_PAD ||
-			     !own_fills(cu, SIZE_MAX, o, &c, mid[0]))) {
+			     !own_fills(cu, SIZE_MAX, o, &c, mid[0]) ||
+			     !own_fills(cu, SIZE_MAX, o, &c, mid[1]))) {
 				return 0; // A graze.
 			}
 			if (t->net >= 0 &&

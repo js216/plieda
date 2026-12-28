@@ -889,15 +889,26 @@ static int own_fills(struct pnr *p, const struct pcb_item *x, size_t o,
 	return found;
 }
 
-// Whether point at lies in copper of the net of new copper x on its
-// layer and that of item o: an item but o, the runs of x's track too.
+// Whether the points between new copper x and item o (pcb_gap_mids),
+// at both ends of a stretch they run side by side along, lie in copper
+// of the net of x on its layer and that of o: an item but o, the runs
+// of x's track too.  The first that does not into at.
 static int covered(struct pnr *p, const struct pcb_item *x, size_t o,
-		   const double at[2])
+		   double at[2])
 {
 	struct pcb_item c = *x;
+	double mid[2][2];
 
 	c.track = SIZE_MAX;
-	return own_fills(p, &c, o, at);
+	(void)pcb_gap_mids(&p->it[o], x, mid);
+	for (int e = 0; e < 2; e++) {
+		if (!own_fills(p, &c, o, mid[e])) {
+			at[0] = mid[e][0];
+			at[1] = mid[e][1];
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // Whether new copper x, a segment of a track or a via of net x->net,
@@ -907,7 +918,7 @@ static int covered(struct pnr *p, const struct pcb_item *x, size_t o,
 // gap finer than the lattice, which copper as made would close, parts
 // it from the pad); and, a run of a track laid, touches no track or via
 // of its net, but its track, but where it joins it (pcb_sound) or more
-// copper of the net covers the point between (a way's copper is so
+// copper of the net covers the points between (a way's copper is so
 // judged whole, way_apart); nohints, but the keepout hints.  Where it
 // does not into at.
 static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
@@ -2814,8 +2825,9 @@ static int own_covers(const struct pnr *p, struct query *qy,
 // net, on the board or of the way, than the net's rule clearance
 // without touching it (pnr(1)), nor touches a track or via of it but
 // soundly (pcb_sound), but where more copper of the net fills the gap
-// at the point midway (the point between, of a touch); where it does
-// into at, its layer into *l.
+// at the points midway (the points between, of a touch), at both ends
+// of a stretch they run side by side along; where it does into at, its
+// layer into *l.
 static int way_apart(const struct pnr *p, struct query *qy, int net,
 		     const struct way *w, double at[2], int *l)
 {
@@ -2844,20 +2856,15 @@ static int way_apart(const struct pnr *p, struct query *qy, int net,
 				continue;
 			}
 			g = pcb_gap_mids(x, y, mid);
-			if (g <= PCB_TOUCH && y->kind != PCB_PAD &&
-			    !pcb_sound(*x, *y) &&
-			    !own_covers(p, qy, x, y, k < nq ? got[k] : SIZE_MAX,
-					wi, n, mid[0])) {
-				ok = 0; // A graze.
-				at[0] = mid[0][0];
-				at[1] = mid[0][1];
-				*l = x->layer;
-			}
-			if (g <= PCB_TOUCH || g >= cl - PCB_TOUCH) {
+			if (g <= PCB_TOUCH &&
+			    (y->kind == PCB_PAD || pcb_sound(*x, *y))) {
 				continue;
 			}
-			// Filled at both ends of a stretch they run side by
-			// side along (pcb_gap_mids).
+			if (g > PCB_TOUCH && g >= cl - PCB_TOUCH) {
+				continue;
+			}
+			// A graze or a slot: filled at both ends of a stretch
+			// they run side by side along (pcb_gap_mids).
 			for (int e = 0; e < 2 && ok; e++) {
 				const double *q = mid[e];
 
