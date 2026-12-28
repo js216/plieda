@@ -33,6 +33,11 @@ narrow side, a track's width, a via's diameter): a graze, a touch at
 one point, or a nicked corner, joins nothing; and a pour or plane, as
 filled, joins what its copper touches (pours and planes of one net on
 a layer join where they overlap).
+A pour or plane is filled clear of the pads, tracks and vias of other
+nets by its gap
+.RI ( pcb (5)):
+the clearance, or rule pourgap or its gap D where larger; so no copper
+of it comes nearer them.
 It is the only judge of the board.
 .SS Faults
 Each fault is a line on stdout,

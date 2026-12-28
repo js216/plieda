@@ -230,13 +230,15 @@ struct pcb_via {
 // polygon (n corners, x and y by turns; of a whole plane the board's
 // corners) and box; solid, its pads join it solid, not by thermal
 // reliefs; plane, PCB_POUR for a pour, else PCB_PLANE, or PCB_WHOLE for
-// a plane of the whole layer.
+// a plane of the whole layer; gap, the least it keeps from copper of
+// other nets (gap D, 0 none).
 enum { PCB_POUR, PCB_PLANE, PCB_WHOLE };
 struct pcb_pour {
 	int net, layer, solid, line, plane;
 	double *xy;
 	size_t n;
 	double box[4];
+	double gap;
 };
 
 // An allowance (overlap PART PART): the courtyards of the two parts may
@@ -302,6 +304,7 @@ struct pcb {
 	double ringnote, holenote, viaringnote; // The notes' rules.
 	double holetol, holepos, aspect; // The fab's hole tolerances.
 	double zonegap, fillwidth, thermalgap, spokewidth;
+	double pourgap; // A pour or plane to copper of other nets, at least.
 	int spokes;
 	double refsize, silkwidth, silktext, silkgap;
 	double neck, decap, probe;
@@ -512,8 +515,8 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // The copper of each pour as filled (pcb_pours): cut, its pieces, each
 // an outline and its holes; kept[p] whether piece p is copper.  A pour
 // is its polygon, rule edge in from the outline and the cutouts, less
-// the clearance round the pads, holes, tracks and vias of other nets on
-// its layer (rules holegap and viaholegap round the drills), less the
+// its gap (pcb_pour_gap) round the pads, holes, tracks and vias of
+// other nets on its layer (rules holegap and viaholegap round the drills), less the
 // thermal relief of each pad of its net it joins by spokes
 // (pcb_spoked), less rule zonegap
 // round each pour before it of another net there, less the rule areas
@@ -566,7 +569,7 @@ int pcb_spokes_joined(const struct pcb *b, const struct pcb_area *a, size_t q,
 struct pg_set pcb_relief(const struct pcb *b, const struct pcb_area *a,
 			 size_t q, size_t k);
 // The clearance between copper of pour r and of net n (-1 none): the
-// larger of their nets'.
+// larger of their nets', rule pourgap and r's gap.
 double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n);
 // Marks in on[] each piece of cut that pad e's copper on layer meets.
 void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,

@@ -29,8 +29,8 @@ ref PART X Y [size H] [rot R] [top|bottom]
 ref PART off
 track NET LAYER X Y X Y... [width W]
 via NET X Y [size DIA DRILL]
-pour NET LAYER X Y X Y X Y... [solid]
-plane NET LAYER [X Y X Y X Y...]
+pour NET LAYER X Y X Y X Y... [solid] [gap D]
+plane NET LAYER [X Y X Y X Y...] [gap D]
 keepout [tracks] [vias] [pours] [LAYER...] rect X0 Y0 X1 Y1
 keepout [tracks] [vias] [pours] [LAYER...] poly X Y X Y X Y...
 keepout pours [LAYER...] net NET D
@@ -98,6 +98,9 @@ masktrack 0.09  a mask opening to a track, pour or plane of
                 another net on the copper layer of its side
 zonegap 0.5     between a pour and a pour or plane of
                 another net on its layer
+pourgap 0       a pour or plane to the pads, tracks and vias
+                of other nets, where larger than the
+                clearance
 fillwidth 0.25  the narrowest copper of a pour or plane
 thermalgap 0.5  the gap round a pad a pour joins by spokes
 spokewidth 0.5  the width of a spoke
@@ -326,12 +329,15 @@ crossing, with copper of NET on LAYER, as
 .IR pcbgerber (1)
 draws it:
 the polygon, rule edge in from the outline and the cutouts, less the
-net's clearance round the pads, tracks and vias of other nets on the
+pour's gap round the pads, tracks and vias of other nets on the
 layer (round the pads rule padgap at least; rule holegap round the drills of parts' holes, rule viaholegap
 round vias' drills and unplated holes, and on the top and bottom the keep-out of a screw hole), less rule zonegap
 round each pour or plane before it of another net there (the one said
 first wins), less the keepout areas forbidding pours, then
 opened so none of it is narrower than rule fillwidth.
+The gap of a pour or plane from a pad, track or via of another net is
+the larger of the two nets' clearances, and rule pourgap and its gap D
+(D 0 or more; 0 if it says none) where larger.
 It joins each pad of its net it covers on its layer (and each hole)
 by a thermal relief: a gap of rule thermalgap round the pad, crossed
 by 4 spokes of rule spokewidth (no wider than the pad) from its middle
@@ -352,7 +358,7 @@ corners.
 .PP
 plane fills LAYER with copper of NET: the whole layer, or the polygon
 given (three corners or more, its edges not crossing), rule edge in
-from the outline and the cutouts, less the net's clearance round the
+from the outline and the cutouts, less its gap round the
 pads, tracks and vias of other nets on the layer (round the pads rule
 padgap at least; rule holegap round
 the drills of parts' holes, rule viaholegap round vias' drills and

@@ -249,7 +249,7 @@ static int boxes_meet(const double c[4], double g, const double d[4])
 
 double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n)
 {
-	double g = b->net[r->net].clearance;
+	double g = fmax(b->net[r->net].clearance, fmax(b->pourgap, r->gap));
 
 	return n >= 0 ? fmax(g, b->net[n].clearance) : g;
 }
@@ -1041,7 +1041,10 @@ static double change_reach(const struct pcb *b)
 	for (size_t n = 0; n < b->nnet; n++) {
 		g = fmax(g, b->net[n].clearance);
 	}
-	g = fmax(g, fmax(b->viaholegap, b->holegap));
+	for (size_t i = 0; i < b->npour; i++) {
+		g = fmax(g, b->pour[i].gap);
+	}
+	g = fmax(g, fmax(b->pourgap, fmax(b->viaholegap, b->holegap)));
 	g = fmax(g, fmax(2 * b->zonegap, b->thermalgap + b->spokewidth));
 	return g + b->fillwidth + 1;
 }

@@ -1538,6 +1538,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		"viaholegap",  "unplatedring", "ringnote",   "holenote",
 		"viaringnote", "holetol",      "holepos",    "aspect",
 		"tentdrill",   "padgap",       "maskmargin", "masktrack",
+		"pourgap",
 	};
 	double *const at[] = {
 		&b->clearance,	 &b->track,	 &b->trackmin,
@@ -1553,7 +1554,7 @@ static void st_rule(struct pcb *b, const struct stmt *st)
 		&b->ringnote,	 &b->holenote,	 &b->viaringnote,
 		&b->holetol,	 &b->holepos,	 &b->aspect,
 		&b->tentdrill,	 &b->padgap,	 &b->maskmargin,
-		&b->masktrack,
+		&b->masktrack,	 &b->pourgap,
 	};
 	double v[2];
 
@@ -1889,15 +1890,38 @@ static void st_via(struct pcb *b, const struct stmt *st)
 	}
 }
 
+// Reads the options of pour or plane r from words st->w[*i] on: solid
+// (of a pour), gap D.
+static void pour_options(struct pcb *b, const struct stmt *st, int *i,
+			 struct pcb_pour *r)
+{
+	double v = 0;
+
+	for (;;) {
+		if (!r->plane && option(b, st, i, "solid", 0, &v)) {
+			r->solid = 1;
+		} else if (option(b, st, i, "gap", 1, &v)) {
+			if (!(v >= 0)) {
+				pcb_fault(b, NULL, st->line,
+					  "%s: gap D, D 0 or more", st->w[0]);
+			}
+			r->gap = fmax(v, 0);
+		} else {
+			return;
+		}
+	}
+}
+
 static void st_pour(struct pcb *b, const struct stmt *st)
 {
-	struct pcb_pour r = { -1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 } };
+	struct pcb_pour r = {
+		-1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 }, 0
+	};
 	int i = 3;
 	long m = 0;
-	double none = 0;
 
 	if (st->n < POUR_WORDS) {
-		bad(b, st, "pour NET LAYER X Y X Y X Y... [solid]");
+		bad(b, st, "pour NET LAYER X Y X Y X Y... [solid] [gap D]");
 		return;
 	}
 	r.net = net_word(b, st, st->w[1]);
@@ -1911,7 +1935,7 @@ static void st_pour(struct pcb *b, const struct stmt *st)
 		return;
 	}
 	r.n = (size_t)m;
-	r.solid = option(b, st, &i, "solid", 0, &none);
+	pour_options(b, st, &i, &r);
 	rest(b, st, i);
 	if (r.net < 0 || r.layer < 0) {
 		free(r.xy);
@@ -1927,18 +1951,20 @@ static void st_pour(struct pcb *b, const struct stmt *st)
 
 static void st_plane(struct pcb *b, const struct stmt *st)
 {
-	struct pcb_pour r = { -1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 } };
+	struct pcb_pour r = {
+		-1, -1, 0, st->line, 0, NULL, 0, { 1, 0, 0, 0 }, 0
+	};
 	int i = 3;
 	long m = 0;
 
 	if (st->n < 3) {
-		bad(b, st, "plane NET LAYER [X Y X Y X Y...]");
+		bad(b, st, "plane NET LAYER [X Y X Y X Y...] [gap D]");
 		return;
 	}
 	r.plane = PCB_PLANE;
 	r.net = net_word(b, st, st->w[1]);
 	r.layer = layer_word(b, st, st->w[2]);
-	if (st->n == 3) {
+	if (st->n == 3 || !strcmp(st->w[3], "gap")) {
 		const double *c = b->board;
 		const double xy[8] = { c[0], c[1], c[2], c[1],
 				       c[2], c[3], c[0], c[3] };
@@ -1956,8 +1982,9 @@ static void st_plane(struct pcb *b, const struct stmt *st)
 			free(r.xy);
 			return;
 		}
-		rest(b, st, i);
 	}
+	pour_options(b, st, &i, &r);
+	rest(b, st, i);
 	r.n = (size_t)m;
 	if (r.net < 0 || r.layer < 0) {
 		free(r.xy);
@@ -2361,6 +2388,7 @@ static void defaults(struct pcb *b)
 	b->drillmin = 0.3;
 	b->unplated = 0.5;
 	b->zonegap = 0.5;
+	b->pourgap = 0;
 	b->fillwidth = 0.25;
 	b->thermalgap = 0.5;
 	b->spokewidth = 0.5;
