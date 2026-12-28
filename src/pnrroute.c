@@ -5958,6 +5958,17 @@ static void reach_box(const struct pcb *b, const struct pcb_part *q,
 			c[2] = fmax(c[2], d.x + d.r);
 			c[3] = fmax(c[3], d.y + d.r);
 		}
+		if (m < q->fp->npad && q->fp->pad[m].far) {
+			struct pcb_spot s;
+			double t[4];
+
+			pcb_spot(b, q, m, &s);
+			pcb_spot_box(&s, t);
+			c[0] = fmin(c[0], t[0]);
+			c[1] = fmin(c[1], t[1]);
+			c[2] = fmax(c[2], t[2]);
+			c[3] = fmax(c[3], t[3]);
+		}
 	}
 }
 
@@ -6223,9 +6234,11 @@ int pnr_part_fits(struct pnr *p, size_t q)
 			for (size_t m = 0; m < h->fp->npad; m++) {
 				struct pcb_disk d;
 
-				if (pcb_keepout(b, h, m, &d) &&
-				    !x->fp->nocourt &&
-				    pcb_court_dist(x, d.x, d.y) < d.r) {
+				if ((pcb_keepout(b, h, m, &d) &&
+				     !x->fp->nocourt &&
+				     pcb_court_dist(x, d.x, d.y) < d.r) ||
+				    (h->fp->pad[m].far &&
+				     pcb_far_meets(b, h, m, x, 1e-6))) {
 					return 0;
 				}
 			}

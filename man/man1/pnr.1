@@ -202,7 +202,10 @@ pad, via or track that a pour joined no longer joined.
 A part is placed with the footprint the netlist names for it (a part to
 place whose footprint is not known is a fault); it is placed on the
 top unless a hint says bottom, turned 0, 90,
-180 or 270, its courtyard clear of every other on its side, rule
+180 or 270, its courtyard clear of every other on its side and of the
+pads there of parts on the other side (bottom,
+.IR pcbfp (5)),
+and those pads of its own clear of the courtyards there, rule
 conngap clear of each it must keep that from
 .RI ( pcb (5):
 a part on the surface and a through-hole connector), clear of

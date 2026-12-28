@@ -388,13 +388,17 @@ static int hole_rest(char **w, int n, struct fp_pad *p)
 }
 
 // Reads the words of a pad record past its box (w[0] on, n of them:
-// [nopaste] [mask M|none]) into pad p; returns 0 if they are bad, if
-// the opening would be no wider or higher than nothing, or if a pad of
-// mask none takes paste.
+// [bottom] [nopaste] [mask M|none]) into pad p; returns 0 if they are
+// bad, if the opening would be no wider or higher than nothing, or if
+// a pad of mask none takes paste.
 static int pad_rest(char **w, int n, struct fp_pad *p)
 {
 	int i = 0;
 
+	if (i < n && !strcmp(w[i], "bottom")) {
+		p->far = 1;
+		i++;
+	}
 	if (i < n && !strcmp(w[i], "nopaste")) {
 		p->nopaste = 1;
 		i++;
@@ -410,7 +414,7 @@ static int pad_rest(char **w, int n, struct fp_pad *p)
 	return i == n;
 }
 
-// Reads a record of a pad (pad NAME SHAPE X Y W H [nopaste]
+// Reads a record of a pad (pad NAME SHAPE X Y W H [bottom] [nopaste]
 // [mask M|none]) or a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]]
 // [keep K]) of the n words w into p, its mask mask unless it says one;
 // returns 0 if it is neither.
@@ -854,6 +858,27 @@ static void fp_record(struct pcb *b, struct fp *f, char **w, int n, int at,
 	}
 }
 
+// Joins the pads of each pin of f with pads on both sides, one of
+// them on the far side (bottom): the part's body joins them.
+static void both_sides(struct fp *f)
+{
+	for (size_t k = 0; k < f->npad; k++) {
+		for (size_t m = 0; f->pad[k].far && m < f->npad; m++) {
+			if (!f->pad[m].far &&
+			    !strcmp(f->pad[k].name, f->pad[m].name)) {
+				f->pad[k].joined = f->pad[m].joined = 1;
+			}
+		}
+	}
+	for (size_t k = 0; k < f->npad; k++) {
+		for (size_t m = 0; f->pad[k].joined && m < f->npad; m++) {
+			if (!strcmp(f->pad[k].name, f->pad[m].name)) {
+				f->pad[m].joined = 1;
+			}
+		}
+	}
+}
+
 // Reads the footprint f from in.
 static void read_fp(struct pcb *b, FILE *in, struct fp *f)
 {
@@ -879,6 +904,7 @@ static void read_fp(struct pcb *b, FILE *in, struct fp *f)
 		free((void *)w);
 	}
 	free(buf);
+	both_sides(f);
 	if (f->nocourt && f->ncourt) {
 		pcb_fault(b, f->path, 0, "court none and a court record");
 	}
@@ -2776,7 +2802,7 @@ void pcb_spot(const struct pcb *b, const struct pcb_part *q, size_t k,
 	s->drill = p->drill;
 	s->shape = p->shape;
 	s->diag = pcb_diag(q);
-	s->layer = q->bottom ? (int)b->nlayer - 1 : 0;
+	s->layer = (q->bottom != 0) != p->far ? (int)b->nlayer - 1 : 0;
 	if (p->hole) {
 		s->layer = -1;
 	}
@@ -3107,6 +3133,32 @@ int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
 			if (pieces_meet(&a, &e, eps)) {
 				return 1;
 			}
+		}
+	}
+	return 0;
+}
+
+int pcb_far_meets(const struct pcb *b, const struct pcb_part *q, size_t k,
+		  const struct pcb_part *o, double eps)
+{
+	struct pcb_spot s;
+	struct fp_court a = { 0, { 0, 0, 0, 0 }, 0 };
+
+	if (!q->fp->pad[k].far || (q->bottom != 0) == (o->bottom != 0) ||
+	    o->fp->nocourt) {
+		return 0;
+	}
+	pcb_spot(b, q, k, &s);
+	a.v[0] = s.x - (s.w / 2);
+	a.v[1] = s.y - (s.h / 2);
+	a.v[2] = s.x + (s.w / 2);
+	a.v[3] = s.y + (s.h / 2);
+	a.diag = s.diag;
+	for (size_t i = 0; i < pcb_ncourt(o); i++) {
+		struct fp_court e = pcb_court_piece(o, i);
+
+		if (pieces_meet(&a, &e, eps)) {
+			return 1;
 		}
 	}
 	return 0;

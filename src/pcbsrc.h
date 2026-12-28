@@ -55,10 +55,12 @@ extern const char *const pcb_fab_key[FAB_KEYS];
 // heat into the board (hot NAME...).  Lead is the widest section of
 // the lead its hole takes, of the lead record naming its pin (across
 // the corners of a square or rectangular lead; 0 for none), leadline
-// that record's line.
+// that record's line.  Far, the pad is on the other side of the
+// board than its part (bottom): its copper, mask opening and paste
+// there.
 struct fp_pad {
 	char *name;
-	int shape, hole, nopaste, joined, tie, hot, tent;
+	int shape, hole, nopaste, joined, tie, hot, tent, far;
 	double x, y, w, h, drill, keep, mask;
 	double lead;
 	int leadline;
@@ -479,6 +481,10 @@ struct fp_court pcb_court_piece(const struct pcb_part *q, size_t i);
 int pcb_courts_meet(const struct pcb_part *q, const struct pcb_part *o,
 		    double eps);
 double pcb_court_dist(const struct pcb_part *q, double x, double y);
+// Whether pad k of part q, on the far side (fp_pad), meets the
+// courtyard of part o, of that side, by more than eps.
+int pcb_far_meets(const struct pcb *b, const struct pcb_part *q, size_t k,
+		  const struct pcb_part *o, double eps);
 // The distance of a box (box 1, s x0 y0 x1 y1; box 2, s that box diag,
 // pcb_box_corners) or a segment (box 0, s x0 y0 x1 y1) grown by r to
 // the edge, the outline and the cutouts,

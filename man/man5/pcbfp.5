@@ -15,7 +15,7 @@ Turning and mirroring are as in
 .RS
 .nf
 status tested|untested
-pad NAME rect|rrect|circle X Y W H [nopaste] [mask M|none]
+pad NAME rect|rrect|circle X Y W H [bottom] [nopaste] [mask M|none]
 hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]
 drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
@@ -38,6 +38,9 @@ pin1 none
 .RE
 .PP
 A pad is soldered copper; nopaste makes a contact pad.
+It is on the part's side; bottom puts it on the other side, its
+copper on the other outer layer, its mask opening and its paste on
+that side, turned and mirrored with the part as the other pads.
 The solder mask opens over a pad in its shape, M wider than it on
 each side (KiCad's pad solder mask margin; negative, narrower), the
 opening wider and higher than nothing; without mask M, the board's
@@ -63,6 +66,8 @@ land whose ring is at least rule unplatedring
 no silkscreen on it; keep K is as for a hole, of every net.
 Pads of one name are one pin; PART.PIN/N names its Nth pad
 .RI ( pcb (5)).
+The pads of a pin with pads on both sides, one of them bottom, are
+joined inside the part, as if a joined record named it.
 A joined record, after the pads, names the pins whose pads are joined
 inside the part; a name of no pin of two pads or more is a fault.
 No track joins the pads of one pin;

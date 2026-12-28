@@ -1481,8 +1481,37 @@ static int overlap_allowed(const struct pcb *b, size_t q, size_t o)
 	return 0;
 }
 
+// Tells each pad of part q on its far side (fp_pad) under the
+// courtyard of a part of that side.
+static void far_under(struct check *ck, size_t q)
+{
+	const struct pcb *b = &ck->b;
+	const struct pcb_part *p = &b->part[q];
+
+	for (size_t k = 0; k < p->fp->npad; k++) {
+		for (size_t o = 0; p->fp->pad[k].far && o < b->npart; o++) {
+			const struct pcb_part *r = &b->part[o];
+			struct pcb_spot s;
+
+			if (!r->placed || !pcb_far_meets(b, p, k, r, SLACK)) {
+				continue;
+			}
+			pcb_spot(b, p, k, &s);
+			ck->with = r->line;
+			fault(ck, "court", p->line, s.x, s.y,
+			      "pad %s of %s (%s), on the %s, is under the "
+			      "courtyard of %s (%s, line %d)",
+			      p->fp->pad[k].name, p->name, pcb_ref(p),
+			      r->bottom ? "bottom" : "top", r->name, pcb_ref(r),
+			      r->line);
+			ck->with = 0;
+		}
+	}
+}
+
 // Tells overlapping courtyards of one side, courtyards past the edge,
-// and what is in the keep-out of a screw hole.
+// pads on the far side under courtyards, and what is in the keep-out of
+// a screw hole.
 static void parts(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
@@ -1508,6 +1537,7 @@ static void parts(struct check *ck)
 				ck->with = 0;
 			}
 		}
+		far_under(ck, q);
 		for (size_t i = 0; !p->overedge && i < pcb_ncourt(p); i++) {
 			struct fp_court c = pcb_court_piece(p, i);
 			double at[2];
