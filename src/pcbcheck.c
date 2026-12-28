@@ -6,10 +6,10 @@
 //
 // Reads the source (pcb(5)), its netlist and footprints, and checks the
 // whole board from what it draws, as pcbgerber draws it.  Pads, track
-// segments and vias join where they touch on a layer (a via or a plated
-// hole on every layer), but a track or via joins a pad only where their
-// overlap holds a disk half as wide as the narrower of the two
-// (pcb_joins_pad); a pour or plane, as filled, joins what its pieces touch.
+// segments and vias join where they overlap on a layer (a via or a
+// plated hole on every layer), only where their overlap holds a disk
+// half as wide as the narrower of the two (pcb_sound); a pour or
+// plane, as filled, joins what its pieces touch.
 // Each fault is a line FILE:LINE: WORDS at X Y on stdout, the line of
 // the statement that made the thing at fault (a part's pads, its
 // silkscreen and courtyard, a track, a via, a pour, a ref, text or silk
@@ -424,31 +424,52 @@ static size_t end_item(const struct check *ck, const struct pcb_net *t,
 					    ck->cu.nit;
 }
 
-// Of the first graze (pcb_joins_pad) from the piece of root r to another
-// piece: adds "; a track (via) only grazes pad PART.PIN (REF)" to msg,
-// of size n, and puts its place in at, the point of the copper nearest
-// the pad's middle.
+// Item i as a graze names it: a pad by its part, pin and ref, a track
+// or via by its line.
+static const char *graze_name(const struct check *ck, size_t i, char *buf)
+{
+	const struct pcb_item *t = &ck->cu.it[i];
+
+	if (t->kind == PCB_PAD) {
+		const struct pcb_part *p = &ck->b.part[t->part];
+
+		(void)snprintf(buf, NAME_LEN, "pad %s.%s (%s)", p->name,
+			       p->fp->pad[t->pad].name, pcb_ref(p));
+	} else {
+		(void)snprintf(buf, NAME_LEN, "%s (line %d)",
+			       t->kind == PCB_SEG ? "a track" : "a via",
+			       t->line);
+	}
+	return buf;
+}
+
+// Of the first graze (pcb_sound) from the piece of root r to another
+// piece: adds "; ITEM only grazes ITEM" to msg, of size n, a pad by
+// its part, pin and ref, a track or via by its line, and puts its
+// place in at, the point between the two.
 static void graze_said(const struct check *ck, size_t r, char *msg, size_t n,
 		       double at[2])
 {
 	for (size_t g = 0; g < ck->cu.ngraze; g++) {
-		const struct pcb_item *a = &ck->cu.it[ck->cu.graze[g][0]];
-		const struct pcb_item *c = &ck->cu.it[ck->cu.graze[g][1]];
-		const struct pcb_part *p = &ck->b.part[a->part];
-		const double mid[2] = { (a->ax + a->bx) / 2,
-					(a->ay + a->by) / 2 };
+		size_t a = ck->cu.graze[g][0];
+		size_t c = ck->cu.graze[g][1];
+		char n1[NAME_LEN];
+		char n2[NAME_LEN];
 		size_t m = strlen(msg);
 
-		if ((pcb_find(&ck->cu, ck->cu.graze[g][0]) == r) ==
-		    (pcb_find(&ck->cu, ck->cu.graze[g][1]) == r)) {
+		if ((pcb_find(&ck->cu, a) == r) ==
+		    (pcb_find(&ck->cu, c) == r)) {
 			continue;
 		}
-		(void)pcb_seg_dist(mid, (const double[2]){ c->ax, c->ay },
-				   (const double[2]){ c->bx, c->by }, at);
-		(void)snprintf(msg + m, n - m,
-			       "; %s only grazes pad %s.%s (%s)",
-			       c->kind == PCB_VIA ? "a via" : "a track",
-			       p->name, p->fp->pad[a->pad].name, pcb_ref(p));
+		if (ck->cu.it[a].kind == PCB_PAD) {
+			size_t t = a;
+
+			a = c;
+			c = t;
+		}
+		(void)pcb_gap(&ck->cu.it[a], &ck->cu.it[c], at);
+		(void)snprintf(msg + m, n - m, "; %s only grazes %s",
+			       graze_name(ck, a, n1), graze_name(ck, c, n2));
 		return;
 	}
 }

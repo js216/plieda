@@ -930,7 +930,7 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		if (o->net == x->net && x->net >= 0) {
 			if (o->kind == PCB_PAD && g < NEAR_OWN + m &&
 			    (g > PCB_TOUCH ? !own_fills(p, x, qy->got[k], at) :
-					     !pcb_joins_pad(*o, *x))) {
+					     !pcb_sound(*o, *x))) {
 				return 0;
 			}
 			if (pcb_via_near_soldered(b, x, o, g, m)) {

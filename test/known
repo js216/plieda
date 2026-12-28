@@ -7,4 +7,3 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), its searches that fail each exhausting the board within their bound
-copper GND joined only by a tangent via-track touch (t.pcb via 28.75 27.22, track at x=28.2), which pcbcheck counts as joined (seed.sh 1681305926)

@@ -5,10 +5,10 @@
 // The copper model pcbcheck judges a board by and pnr routes on: each
 // pad, track segment and via as a piece (struct pcb_item), the
 // distances between pieces, and which pieces join (pcb(5), Copper):
-// pieces touching on a layer, a via or plated hole on every layer, a
-// pour or plane as filled, a footprint's joined record; but a track or
-// via joins a pad only where their overlap holds a disk half as wide
-// as the narrower of the two (pcb_joins_pad).  Lengths in mm.
+// pieces overlapping on a layer, a via or plated hole on every layer,
+// a pour or plane as filled, a footprint's joined record; two pieces
+// join only where their overlap holds a disk half as wide as the
+// narrower of the two (pcb_sound).  Lengths in mm.
 
 #ifndef PCBCOPPER_H
 #define PCBCOPPER_H
@@ -44,9 +44,8 @@ struct pcb_joinlog {
 // The copper of board b: its pieces and the first of each part's pads
 // among them; the nodes of what touches, the items, then the pieces of
 // each pour from pbase (up, the union-find of them); the pairs of
-// items, a pad and a track or via of its net, that only graze
-// (pcb_joins_pad); the pours as filled; and reach, the farthest a rule
-// between two pieces looks.  The pads of net n are items netpad[k]
+// items of one net that only graze (pcb_sound); the pours as filled;
+// and reach, the farthest a rule between two pieces looks.  The pads of net n are items netpad[k]
 // for k from netpadat[n] to netpadat[n + 1], in order; its vias
 // b->via[netvia[k]] alike.
 struct pcb_copper {
@@ -145,18 +144,18 @@ int pcb_tied(const struct pcb *b, const struct pcb_item *a,
 
 // What two items near each other are to each other (pcb_pair).
 enum { PCB_APART, PCB_SAME, PCB_OTHER };
-// Whether copper c, a segment of a track or a via, joins pad a: they
-// overlap, and soundly, not by a graze or a nick of a corner: their
-// overlap holds a disk half as wide as the narrower of the two (the
-// pad's narrow side, the track's width, the via's diameter).
-int pcb_joins_pad(struct pcb_item a, struct pcb_item c);
+// Whether items a and c, touching, overlap soundly, not by a graze, a
+// tangent touch or a nick of a corner: their overlap holds a disk half
+// as wide as the narrower of the two (a pad's narrow side, a track's
+// width, a via's diameter).
+int pcb_sound(struct pcb_item a, struct pcb_item c);
 // Whether items x and y of one net join, as pcb_pair joins them: on a
-// layer they share, touching, and not one grazing the other.
+// layer they share, touching, and soundly (pcb_sound).
 int pcb_joins(const struct pcb_item *x, const struct pcb_item *y);
 // Joins items a < c as they join: segments of one track, pads of one
 // pin of a part where they touch, and two items of one net where they
-// touch, but a pad and a track or via that only graze it, kept in
-// graze.  Returns PCB_APART for items on two layers, of one track, a
+// touch soundly (pcb_sound), but two that only graze, kept in graze.
+// Returns PCB_APART for items on two layers, of one track, a
 // footprint's own pads of one net or tie, or tied; else PCB_SAME for
 // one net, PCB_OTHER for two; their gap into *g and a point between
 // into at.

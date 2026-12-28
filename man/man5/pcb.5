@@ -310,12 +310,13 @@ Every track says its net; copper it touches of another net is a short,
 and so caught.
 Each end of a track must lie on other copper: a pad, a via, another
 track, or a pour of its net (a pad's center is a sure place).
-A track or via joins a pad of its net only where their overlap holds
-a disk half as wide as the narrower of the two
+Pads, tracks and vias of a net join only where their overlap holds a
+disk half as wide as the narrower of the two
 .RI ( pcbcheck (1));
-one that only grazes the pad, or nicks a corner of it, joins nothing.
-A track joins what it touches on its layer: tracks cross on one layer
-only where they join.
+copper that only grazes other copper, touches it at one point, or
+nicks a corner of it, joins nothing.
+A track joins what it overlaps so on its layer: tracks cross on one
+layer only where they join.
 via drills a plated hole through every layer at X Y, of NET,
 DIA across and DRILL drilled (rule via by default); it joins the
 copper of every layer it touches.

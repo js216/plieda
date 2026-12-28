@@ -26,13 +26,13 @@ checks the whole board of the source
 .RI ( pcb (5))
 against its netlist and rules, from what it draws, as
 .IR pcbgerber (1)
-draws it: pads, track segments and vias join where they touch on a
-layer (a via and a plated hole on every layer), and a pour or plane,
-as filled, joins what its copper touches (pours and planes of one net
-on a layer join where they overlap); but a track or via joins a pad only
-where their overlap holds a disk half as wide as the narrower of the
-two (the pad's narrow side, the track's width, the via's diameter): a
-graze, or a nicked corner, joins nothing.
+draws it: pads, track segments and vias join where they overlap on a
+layer (a via and a plated hole on every layer), but only where their
+overlap holds a disk half as wide as the narrower of the two (a pad's
+narrow side, a track's width, a via's diameter): a graze, a touch at
+one point, or a nicked corner, joins nothing; and a pour or plane, as
+filled, joins what its copper touches (pours and planes of one net on
+a layer join where they overlap).
 It is the only judge of the board.
 .SS Faults
 Each fault is a line on stdout,

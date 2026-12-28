@@ -579,29 +579,34 @@ int pcb_tied(const struct pcb *b, const struct pcb_item *a,
 	       f->pad[a->pad].tie && f->pad[a->pad].tie == f->pad[c->pad].tie;
 }
 
-int pcb_joins_pad(struct pcb_item a, struct pcb_item c)
+// The width of item a: a pad's narrow side, a track's width, a via's
+// diameter.
+static double item_width(const struct pcb_item *a)
 {
-	double side = (a.rect ? fmin(a.bx - a.ax, a.by - a.ay) : 0) + (2 * a.r);
-	double in = fmin(side, 2 * c.r) / 4;
-	double k = a.rect ? fmax(in - a.r, 0) : 0;
-	double at[2];
-
-	a.ax += k;
-	a.ay += k;
-	a.bx -= k;
-	a.by -= k;
-	a.r = fmax(a.r - in, 0);
-	c.r -= in;
-	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
+	return (a->rect ? fmin(a->bx - a->ax, a->by - a->ay) : 0) + (2 * a->r);
 }
 
-// Whether of items x and y, touching, one is a pad and the other a
-// segment of a track or a via that only grazes it (pcb_joins_pad).
-static int grazes(const struct pcb_item *x, const struct pcb_item *y)
+// Item a taken in by d all round: a box first by what its round corners
+// do not take.
+static void take_in(struct pcb_item *a, double d)
 {
-	return (x->kind == PCB_PAD) != (y->kind == PCB_PAD) &&
-	       !(x->kind == PCB_PAD ? pcb_joins_pad(*x, *y) :
-				      pcb_joins_pad(*y, *x));
+	double k = a->rect ? fmax(d - a->r, 0) : 0;
+
+	a->ax += k;
+	a->ay += k;
+	a->bx -= k;
+	a->by -= k;
+	a->r = fmax(a->r - d, 0);
+}
+
+int pcb_sound(struct pcb_item a, struct pcb_item c)
+{
+	double in = fmin(item_width(&a), item_width(&c)) / 4;
+	double at[2];
+
+	take_in(&a, in);
+	take_in(&c, in);
+	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
 }
 
 int pcb_joins(const struct pcb_item *x, const struct pcb_item *y)
@@ -609,7 +614,7 @@ int pcb_joins(const struct pcb_item *x, const struct pcb_item *y)
 	double at[2];
 
 	return x->net == y->net && x->net >= 0 && pcb_same_layer(x, y) &&
-	       pcb_gap(x, y, at) <= PCB_TOUCH && !grazes(x, y);
+	       pcb_gap(x, y, at) <= PCB_TOUCH && pcb_sound(*x, *y);
 }
 
 int pcb_pair(struct pcb_copper *cu, size_t a, size_t c, double *g, double at[2])
@@ -636,11 +641,11 @@ int pcb_pair(struct pcb_copper *cu, size_t a, size_t c, double *g, double at[2])
 		return PCB_APART;
 	}
 	if (x->net == y->net && x->net >= 0) {
-		if (*g <= PCB_TOUCH && grazes(x, y)) {
+		if (*g <= PCB_TOUCH && !pcb_sound(*x, *y)) {
 			cu->graze = pcb_grow((void *)cu->graze, cu->ngraze,
 					     sizeof *cu->graze);
-			cu->graze[cu->ngraze][0] = x->kind == PCB_PAD ? a : c;
-			cu->graze[cu->ngraze++][1] = x->kind == PCB_PAD ? c : a;
+			cu->graze[cu->ngraze][0] = a;
+			cu->graze[cu->ngraze++][1] = c;
 		} else if (*g <= PCB_TOUCH) {
 			pcb_join(cu, a, c);
 		}
@@ -1580,7 +1585,7 @@ static int own_fills(const struct pcb_copper *cu, size_t i,
 // Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
 // the clearance and rule holegap from copper of other nets and rule
 // edge from the edge, touches no pad of its net but where it joins it
-// (pcb_joins_pad), and comes no nearer other copper of its net, but
+// (pcb_sound), and comes no nearer other copper of its net, but
 // the track's, than its clearance without touching it, but where more
 // copper of the net fills the gap at the point midway (pnr(1)).
 static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
@@ -1617,7 +1622,7 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			double g = pcb_gap_mids(o, &c, mid);
 
 			if (o->kind == PCB_PAD && t->net >= 0 &&
-			    g <= PCB_TOUCH && !pcb_joins_pad(*o, c)) {
+			    g <= PCB_TOUCH && !pcb_sound(*o, c)) {
 				return 0; // A graze.
 			}
 			if (t->net >= 0 &&
@@ -1947,7 +1952,7 @@ static int exits_kept(const struct pcb_copper *cu, size_t i, double *w,
 // to the end of the run after; keeping the stubs, the new runs keeping
 // the clearance and rule holegap from copper of other nets and rule
 // edge from the edge, touching no pad of their net but where they join
-// it (pcb_joins_pad), none of them under PCB_SHORT_RUN but in a pad
+// it (pcb_sound), none of them under PCB_SHORT_RUN but in a pad
 // or on a via of its net, and the one run turning at an acute angle
 // from neither run beyond (turn_acute), and the track as it would be
 // coming no nearer itself than its clearance (self_apart), taking
