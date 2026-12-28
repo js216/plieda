@@ -25,8 +25,8 @@
 //   a part, but one marked dnp yes or bom no, without an mpn, or
 //   without a field the require record names, or with it empty;
 //   a part of other mpns than the first part alike to it in the bill
-//   of materials (of one value, footprint and fields, both dnp yes or
-//   neither, whatever their types; a part of bom no alike to none).
+//   of materials (of one value, footprint and fields, whatever their
+//   types; a part of dnp yes or bom no, in no bill, alike to none).
 // The exit status is 1 on a fault, 2 if the file cannot be read.
 
 #include "util.h"
@@ -84,9 +84,9 @@ struct part {
 	// key name (NULL for none).
 	char *value, *rating, *dielectric, *name;
 	// Its footprint and its mpns, their words as written (NULL for
-	// none), and whether it is dnp yes, bom no.
+	// none), and whether it is dnp yes.
 	char *footprint, *mpns;
-	int dnp, nobom;
+	int dnp;
 };
 
 // A text of the netlist: what it is (text, note GROUP, layout GROUP),
@@ -232,7 +232,7 @@ static void read_part(struct check *ck, char **w, size_t n)
 		} else if ((!strcmp(k, "dnp") && !strcmp(v, "yes")) ||
 			   (!strcmp(k, "bom") && !strcmp(v, "no"))) {
 			q->listed = 0;
-			*(k[0] == 'd' ? &q->dnp : &q->nobom) = 1;
+			q->dnp |= k[0] == 'd';
 		} else if (!strcmp(k, "footprint")) {
 			free(q->footprint);
 			q->footprint = xstrdup(v);
@@ -656,11 +656,11 @@ static int fields_in(const struct part *p, const struct part *q)
 }
 
 // Whether the parts p and q are alike for the bill of materials: of
-// one value, footprint and fields but their notes, both dnp yes or
-// neither, whatever their types.
+// one value, footprint and fields but their notes, whatever their
+// types.
 static int same_line(const struct part *p, const struct part *q)
 {
-	return p->dnp == q->dnp && same_text(p->value, q->value) &&
+	return same_text(p->value, q->value) &&
 	       same_text(p->footprint, q->footprint) && fields_in(p, q) &&
 	       fields_in(q, p);
 }
@@ -674,10 +674,10 @@ static void check_lines(struct check *ck)
 		size_t j = 0;
 
 		while (j < i &&
-		       (ck->parts[j].nobom || !same_line(&ck->parts[j], q))) {
+		       (!ck->parts[j].listed || !same_line(&ck->parts[j], q))) {
 			j++;
 		}
-		if (q->nobom || j == i ||
+		if (!q->listed || j == i ||
 		    same_text(ck->parts[j].mpns, q->mpns)) {
 			continue;
 		}

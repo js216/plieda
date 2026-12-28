@@ -8,7 +8,8 @@
 // the bill of materials as CSV (RFC 4180): a row for each set of parts
 // bought alike, of one value, footprint, fields (but note) and mpns
 // whatever their symbols, the parts of the bill of materials alone (board no) among
-// them, but none the schematic leaves off it (bom no).
+// them, but none the schematic leaves off it (bom no) nor any not
+// fitted (dnp).
 // The columns are Designator (the designators of the set, comma
 // separated), Comment (the value as shown_value has it by the
 // designator: 10U of a capacitor as 10, mu, F), Footprint, Quantity,
@@ -17,8 +18,7 @@
 // any part but note, headed by the name, in the order the netlist
 // first gives them, a part without the field leaving it empty, and six for each
 // mpn, by rank: its name and subfields.  The rows are in the order of
-// their first parts in the netlist, and the designators of a row too;
-// the rows of the parts not fitted (dnp) come last, their Quantity DNP.
+// their first parts in the netlist, and the designators of a row too.
 // No field is interpreted but note, which is left off.
 // The last column, Status, is tested, or untested and what of the
 // row's parts is (their symbols, pin tables, footprints).
@@ -88,11 +88,11 @@ static int same_mpns(const struct mpn *m, size_t n, const struct mpn *l,
 }
 
 // Whether p and q go in one row, bought alike: of one value, footprint,
-// fields and mpns, both fitted or neither, whatever their symbols.
+// fields and mpns, whatever their symbols.
 static int same_row(const struct bom *m, const struct pcb_part *p,
 		    const struct pcb_part *q)
 {
-	if (p->dnp != q->dnp || strcmp(value_of(p), value_of(q)) != 0 ||
+	if (strcmp(value_of(p), value_of(q)) != 0 ||
 	    strcmp(footprint_of(p), footprint_of(q)) != 0 ||
 	    !same_mpns(p->mpn, p->nmpn, q->mpn, q->nmpn)) {
 		return 0;
@@ -117,7 +117,8 @@ static int by_seq(const void *lhs, const void *rhs)
 }
 
 // Gathers the parts of b, on the board and off it, but those left off
-// the bill of materials (bom no, of the part or its footprint), or only
+// the bill of materials (bom no, of the part or its footprint) and
+// those not fitted (dnp), or only
 // those of them the supplier assembles if assembled, in the order of
 // the netlist, and the names of their fields in the order of first
 // sight.
@@ -130,8 +131,9 @@ static void gather(const struct pcb *b, struct bom *m, int assembled)
 		const struct pcb_part *q = i < b->npart ? &b->part[i] :
 							  &b->off[i - b->npart];
 
-		if (assembled ? i < b->npart && pcb_assembled(q) :
-				!q->nobom && !(q->fp && q->fp->nobom)) {
+		if (assembled ?
+			    i < b->npart && pcb_assembled(q) :
+			    !q->dnp && !q->nobom && !(q->fp && q->fp->nobom)) {
 			m->part[m->npart++] = q;
 		}
 	}
@@ -246,11 +248,7 @@ static void write_row(const struct bom *m, size_t r)
 	free(comment);
 	(void)putchar(',');
 	csv_put(stdout, footprint_of(q));
-	if (q->dnp) {
-		printf(",DNP");
-	} else {
-		printf(",%zu", n);
-	}
+	printf(",%zu", n);
 	(void)putchar(',');
 	if (q->nmpn) {
 		const struct mpn *c = &q->mpn[mpn_chosen(q->mpn, q->nmpn)];
@@ -300,12 +298,9 @@ static void write_bom(const struct bom *m)
 	}
 	(void)fputs(",Status", stdout);
 	end_line();
-	// The fitted rows, then those not fitted.
-	for (int dnp = 0; dnp < 2; dnp++) {
-		for (size_t r = 0; r < m->npart; r++) {
-			if (m->row[r] == r && !m->part[r]->dnp == !dnp) {
-				write_row(m, r);
-			}
+	for (size_t r = 0; r < m->npart; r++) {
+		if (m->row[r] == r) {
+			write_row(m, r);
 		}
 	}
 }

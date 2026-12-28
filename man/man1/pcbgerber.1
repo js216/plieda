@@ -150,7 +150,8 @@ in a comment after M48.
 .SS pcbbom
 .I Pcbbom
 writes the bill of materials of every part of the netlist, those of
-board no too, but not those of bom no or of a footprint of bom no, as
+board no too, but not those not fitted (dnp), of bom no or of a
+footprint of bom no, as
 CSV
 (RFC 4180, CRLF line ends, in ASCII: a micro sign or \(*m written u,
 an ohm sign or \(*W Ohm, \(+- +/- and a degree sign deg).
@@ -190,8 +191,7 @@ footprint:NAME, a comma between;
 .IR schsym (5)).
 A row holds the parts bought alike: of one value, footprint, fields
 (but note) and mpns (each with its subfields), whatever their symbols and pin tables;
-rows are in netlist order; parts not fitted (dnp) are in rows of their own, last,
-with Quantity DNP.
+rows are in netlist order.
 No field is interpreted but note, which is drawn on the schematic and
 left off the bill of materials.
 With
