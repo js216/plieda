@@ -149,6 +149,10 @@ enum { PCB_APART, PCB_SAME, PCB_OTHER };
 // as wide as the narrower of the two (a pad's narrow side, a track's
 // width, a via's diameter).
 int pcb_sound(struct pcb_item a, struct pcb_item c);
+// Whether the point between items a and c of cu, of one net, that
+// pcb_gap gives lies in other copper of their net on a layer of both:
+// an item but a and c, or a kept piece of a pour.
+int pcb_covered(const struct pcb_copper *cu, size_t a, size_t c);
 // Whether items x and y of one net join, as pcb_pair joins them: on a
 // layer they share, touching, and soundly (pcb_sound).
 int pcb_joins(const struct pcb_item *x, const struct pcb_item *y);

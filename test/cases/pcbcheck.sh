@@ -6,7 +6,9 @@
 # sh test/cases/pcbcheck.sh dir, from the directory of PliEDA: two
 # resistors joined pad to pad by two tracks, a clean board; then a
 # track of the one net across the other's, and a track ending off its
-# pad: pcbcheck finds each, of its kind, at its line and place.
+# pad: pcbcheck finds each, of its kind, at its line and place.  Then
+# a via of net A that a track of A joins, tangent to the other track of
+# A: pcbcheck warns of the graze, and not once a third track covers it.
 
 top=$(pwd)
 cd "$1" || exit 2
@@ -54,4 +56,21 @@ st=$?
 grep -v '^note ' got | sed 's/^\([a-z]* [^ ]*\) .* \(at [-0-9.]* [-0-9.]*\)$/\1 \2/' |
 	sort >found
 cmp -s want found || { echo "case pcbcheck: found otherwise: $(diff want found | grep -m1 '^[<>]')"; exit 1; }
+{
+	cat c.pcb
+	echo "fab Vias tented, not filled or plugged"
+	echo "rule viagap 0"
+	echo "via A 1.75 3"
+	echo "track A top 2.175 2 1.75 2.425 1.75 3"
+} >g.pcb
+$t g.pcb >got 2>err
+grep -q '^warning g.pcb:8: warning: a track (line 8) only grazes a via (line 19) of A, .* at 1.962 3.000$' got ||
+	{ echo "case pcbcheck: no graze told: $(grep -v -m1 '^note ' got)"; exit 1; }
+{
+	cat g.pcb
+	echo "track A top 1.75 3 2.175 3"
+} >h.pcb
+$t h.pcb >got 2>err
+! grep -q 'grazes' got ||
+	{ echo "case pcbcheck: a covered graze told: $(grep -m1 grazes got)"; exit 1; }
 exit 0

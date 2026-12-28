@@ -88,7 +88,8 @@
 // a character the stroke font draws as ? (glyphs), a mark of pin 1 or
 // of the way round in the silkscreen of a part overedge off the board
 // (overedge_marks), a dimension of a fab statement with no unit
-// (fab_units), and a footprint
+// (fab_units), a graze between copper its net joins otherwise
+// (grazes), and a footprint
 // with a hole of no lead, of a pin 1 its copper does not mark, or of a
 // pin 1 its pads' shape tells and no silkscreen dot marks (leads).
 // With -k each line of a fault begins with a word for its kind, of a
@@ -522,6 +523,41 @@ static void net_pieces(struct check *ck, const struct pcb_net *t)
 		size[r] = 0; // Told.
 	}
 	free(size);
+}
+
+// Warns of each graze (pcb_sound) between two pieces of copper its net
+// joins some other way, but where other copper of the net covers the
+// point between (pcb_covered): one that joins nothing net_pieces tells.
+static void grazes(struct check *ck)
+{
+	for (size_t g = 0; g < ck->cu.ngraze; g++) {
+		size_t a = ck->cu.graze[g][0];
+		size_t c = ck->cu.graze[g][1];
+		char n1[NAME_LEN];
+		char n2[NAME_LEN];
+		double at[2];
+
+		if (pcb_find(&ck->cu, a) != pcb_find(&ck->cu, c) ||
+		    pcb_covered(&ck->cu, a, c)) {
+			continue;
+		}
+		if (ck->cu.it[a].kind == PCB_PAD) {
+			size_t t = a;
+
+			a = c;
+			c = t;
+		}
+		(void)pcb_gap(&ck->cu.it[a], &ck->cu.it[c], at);
+		ck->net = ck->cu.it[a].net;
+		ck->with = ck->cu.it[c].line;
+		warn_at(ck, ck->cu.it[a].line, at[0], at[1],
+			"%s only grazes %s of %s, which its copper joins "
+			"elsewhere",
+			graze_name(ck, a, n1), graze_name(ck, c, n2),
+			net_name(ck, ck->cu.it[a].net));
+		ck->with = 0;
+		ck->net = -1;
+	}
 }
 
 // Tells each net whose pads are not all joined, and each track, via
@@ -4385,6 +4421,7 @@ int main(int argc, char **argv)
 	pcb_pairs(&ck.cu, pair, &ck);
 	pcb_joined_pins(&ck.cu);
 	nets(&ck);
+	grazes(&ck);
 	tracks(&ck);
 	holes_and_edge(&ck);
 	drills(&ck);

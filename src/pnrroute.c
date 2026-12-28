@@ -889,13 +889,27 @@ static int own_fills(struct pnr *p, const struct pcb_item *x, size_t o,
 	return found;
 }
 
+// Whether point at lies in copper of the net of new copper x on its
+// layer and that of item o: an item but o, the runs of x's track too.
+static int covered(struct pnr *p, const struct pcb_item *x, size_t o,
+		   const double at[2])
+{
+	struct pcb_item c = *x;
+
+	c.track = SIZE_MAX;
+	return own_fills(p, &c, o, at);
+}
+
 // Whether new copper x, a segment of a track or a via of net x->net,
 // keeps every rule, each m beyond it, and comes within NEAR_OWN of no
 // pad of its net but where it joins it or more copper of the net fills
 // the gap at the point midway, as pcbcheck's way round a jog (else a
 // gap finer than the lattice, which copper as made would close, parts
-// it from the pad); nohints, but the keepout hints.  Where it does not
-// into at.
+// it from the pad); and, a run of a track laid, touches no track or via
+// of its net, but its track, but where it joins it (pcb_sound) or more
+// copper of the net covers the point between (a way's copper is so
+// judged whole, way_apart); nohints, but the keepout hints.  Where it
+// does not into at.
 static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 		double m, int nohints, double at[2])
 {
@@ -932,6 +946,13 @@ static int fits(struct pnr *p, struct query *qy, const struct pcb_item *x,
 			    (g > PCB_TOUCH ? !own_fills(p, x, qy->got[k], at) :
 					     !pcb_sound(*o, *x))) {
 				return 0;
+			}
+			if (o->kind != PCB_PAD && x->kind == PCB_SEG &&
+			    x->track != SIZE_MAX && g <= PCB_TOUCH &&
+			    !(o->kind == PCB_SEG && o->track == x->track) &&
+			    !pcb_sound(*o, *x) &&
+			    !covered(p, x, qy->got[k], at)) {
+				return 0; // A graze.
 			}
 			if (pcb_via_near_soldered(b, x, o, g, m)) {
 				return 0;
@@ -2791,9 +2812,10 @@ static int own_covers(const struct pnr *p, struct query *qy,
 
 // Whether no copper way w of net lays comes nearer other copper of the
 // net, on the board or of the way, than the net's rule clearance
-// without touching it (pnr(1)), but where more copper of the net fills
-// the gap at the point midway; where it does into at, its layer into
-// *l.
+// without touching it (pnr(1)), nor touches a track or via of it but
+// soundly (pcb_sound), but where more copper of the net fills the gap
+// at the point midway (the point between, of a touch); where it does
+// into at, its layer into *l.
 static int way_apart(const struct pnr *p, struct query *qy, int net,
 		     const struct way *w, double at[2], int *l)
 {
@@ -2822,6 +2844,15 @@ static int way_apart(const struct pnr *p, struct query *qy, int net,
 				continue;
 			}
 			g = pcb_gap_mids(x, y, mid);
+			if (g <= PCB_TOUCH && y->kind != PCB_PAD &&
+			    !pcb_sound(*x, *y) &&
+			    !own_covers(p, qy, x, y, k < nq ? got[k] : SIZE_MAX,
+					wi, n, mid[0])) {
+				ok = 0; // A graze.
+				at[0] = mid[0][0];
+				at[1] = mid[0][1];
+				*l = x->layer;
+			}
 			if (g <= PCB_TOUCH || g >= cl - PCB_TOUCH) {
 				continue;
 			}

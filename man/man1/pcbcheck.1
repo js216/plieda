@@ -255,6 +255,13 @@ underscore or point.
 At the line of the statement the number is in:
 FILE:LINE: warning: fab KEY: NUMBER has no unit at X0 Y0 of the
 board statement.
+A graze between two pieces of copper of a net that its copper joins
+some other way, unless more copper of the net, a pad, track or via or
+a pour as filled, covers the point between them; at the line of the
+track or via (of a pad and a via or track, the via's or track's):
+FILE:LINE: warning: ITEM only grazes ITEM of NET, which its copper
+joins elsewhere at X Y, a track or via named by its line, a pad by
+its part, pin and ref.
 .SS Options
 .TP
 .BI \-g " group"

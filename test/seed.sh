@@ -193,6 +193,9 @@ if run pcbcheck 1 100 0,1 check.k check.err "$B/pcbcheck" -k -L "$L" t.pcb; then
 	grep -v -e '^note ' -e '^warning ' -e '^silk ' check.k >faults
 	[ -s faults ] && fail pcbcheck "pnr's board has faults: $(head -1 faults | cut -c1-200)"
 	[ -s check.err ] && fail pcbcheck "$(head -1 check.err | cut -c1-200)"
+	# Copper of a net touching but soundly (pnr(1)).
+	grep '^warning .* only grazes ' check.k >grazes
+	[ -s grazes ] && fail graze "pnr's board has a graze: $(head -1 grazes | cut -c1-200)"
 fi
 # Nothing more for pnr to do: a second run writes no line.
 cp t.pcb t.done.pcb

@@ -609,6 +609,40 @@ int pcb_sound(struct pcb_item a, struct pcb_item c)
 	return pcb_gap(&a, &c, at) <= PCB_TOUCH;
 }
 
+int pcb_covered(const struct pcb_copper *cu, size_t a, size_t c)
+{
+	const struct pcb_item *x = &cu->it[a];
+	const struct pcb_item *y = &cu->it[c];
+	double at[2];
+
+	(void)pcb_gap(x, y, at);
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *z = &cu->it[k];
+
+		if (k != a && k != c && z->net == x->net &&
+		    pcb_same_layer(z, x) && pcb_same_layer(z, y) &&
+		    pcb_disk_gap(z, at[0], at[1], 0) <= PCB_TOUCH) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < cu->b->npour; k++) {
+		const struct pcb_pour *o = &cu->b->pour[k];
+		struct pcb_item l;
+		long p = -1;
+
+		memset(&l, 0, sizeof l);
+		l.layer = o->layer;
+		if (o->net == x->net && pcb_same_layer(&l, x) &&
+		    pcb_same_layer(&l, y)) {
+			p = pg_piece_at(&cu->pours[k].cut, at[0], at[1]);
+		}
+		if (p >= 0 && cu->pours[k].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int pcb_joins(const struct pcb_item *x, const struct pcb_item *y)
 {
 	double at[2];
@@ -1584,10 +1618,12 @@ static int own_fills(const struct pcb_copper *cu, size_t i,
 
 // Whether a run of track i from (ax, ay) to (bx, by), as wide, keeps
 // the clearance and rule holegap from copper of other nets and rule
-// edge from the edge, touches no pad of its net but where it joins it
-// (pcb_sound), and comes no nearer other copper of its net, but
-// the track's, than its clearance without touching it, but where more
-// copper of the net fills the gap at the point midway (pnr(1)).
+// edge from the edge, touches no copper of its net, but the track's,
+// but where it joins it (pcb_sound) or, other than a pad, more copper
+// of the net fills the point between, and comes no nearer other copper
+// of its net, but the track's, than its clearance without touching it,
+// but where more copper of the net fills the gap at the point midway
+// (pnr(1)).
 static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 		    double bx, double by)
 {
@@ -1621,8 +1657,11 @@ static int run_fits(const struct pcb_copper *cu, size_t i, double ax, double ay,
 			double mid[2][2];
 			double g = pcb_gap_mids(o, &c, mid);
 
-			if (o->kind == PCB_PAD && t->net >= 0 &&
-			    g <= PCB_TOUCH && !pcb_sound(*o, c)) {
+			if (t->net >= 0 && g <= PCB_TOUCH &&
+			    !(o->kind == PCB_SEG && o->track == i) &&
+			    !pcb_sound(*o, c) &&
+			    (o->kind == PCB_PAD ||
+			     !own_fills(cu, SIZE_MAX, o, &c, mid[0]))) {
 				return 0; // A graze.
 			}
 			if (t->net >= 0 &&
