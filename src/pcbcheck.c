@@ -3294,7 +3294,8 @@ static void even_joins(const struct check *ck)
 static double pad_area(const struct fp_pad *a)
 {
 	struct pcb_spot s = { 0, 0, a->w, a->h, 0, 0, a->shape, 0 };
-	double r = pcb_spot_corner(&s);
+	double r = a->shape == PAD_OVAL ? fmin(a->w, a->h) / 2 :
+					  pcb_spot_corner(&s);
 
 	return a->shape == PAD_CIRCLE ? M_PI * a->w * a->h / 4 :
 					(a->w * a->h) - ((4 - M_PI) * r * r);

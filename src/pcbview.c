@@ -238,6 +238,7 @@ enum {
 #define UPRIGHT_MOST 90.001
 #define UPRIGHT_LEAST (-89.999)
 #define PAD_SLACK 1e-6 // Of the box of a pad, a point in it.
+#define OVAL_NUMS 5 // Of a line of an oval pad: its width, its ends.
 #define JOIN_TOL 1e-4 // Ends this near meet.
 #define PIN_TOL 1e-3 // A pin this near the middle of a pad is its.
 #define MM_PER_MIL 0.0254
@@ -2778,6 +2779,16 @@ static void pad_record(struct reader *rd, const double *v, int n)
 	}
 }
 
+// A line of a part, its width and two ends v: an oval pad, its box.
+static void oval_record(struct reader *rd, const double *v)
+{
+	const double r = v[0] / 2;
+	const double box[4] = { fmin(v[1], v[3]) - r, fmin(v[2], v[4]) - r,
+				fmax(v[1], v[3]) + r, fmax(v[2], v[4]) + r };
+
+	pad_record(rd, box, 4);
+}
+
 // A dark disk of a net out of any part and any zone, its numbers v: a
 // via.
 static void via_record(struct reader *rd, const double *v)
@@ -2923,6 +2934,8 @@ static void record(struct reader *rd, char *line)
 	}
 	if (line[0] == 'l' && !rd->in_part && *rd->net) {
 		track_record(rd, v, n);
+	} else if (rd->in_part && line[0] == 'l' && n == OVAL_NUMS) {
+		oval_record(rd, v);
 	} else if (rd->in_part && (line[0] == 'p' || n == 3) && n >= 3) {
 		pad_record(rd, v, n);
 	} else if (line[0] == 'd' && n == 3 && !rd->in_part && !rd->in_zone &&
@@ -2950,9 +2963,9 @@ static void load_names(struct names *nm, struct sizes out[VIEWS][2])
 	}
 }
 
-// Makes the names of a copper layer from its file: its pads (polygons
-// and disks of a part under a net), their numbers (its pin records) and
-// its tracks (the lines of a net out of any part).
+// Makes the names of a copper layer from its file: its pads (polygons,
+// disks and lines of a part under a net), their numbers (its pin
+// records) and its tracks (the lines of a net out of any part).
 static struct names *make_names(FILE *in)
 {
 	char *line = NULL;

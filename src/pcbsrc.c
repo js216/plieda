@@ -415,8 +415,8 @@ static int pad_rest(char **w, int n, struct fp_pad *p)
 	return i == n;
 }
 
-// Reads a record of a pad (pad NAME SHAPE X Y W H [bottom] [nopaste]
-// [mask M|none]) or a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]]
+// Reads a record of a pad (pad NAME rect|rrect|circle|oval X Y W H
+// [bottom] [nopaste] [mask M|none]) or a hole (hole NAME X Y D DRILL [rect|rrect|oval [H]]
 // [keep K]) of the n words w into p, its mask mask unless it says one;
 // returns 0 if it is neither.
 static int pad_record(char **w, int n, struct fp_pad *p, double mask)
@@ -425,6 +425,8 @@ static int pad_record(char **w, int n, struct fp_pad *p, double mask)
 
 	p->mask = mask;
 	if (!strcmp(w[0], "pad") && n >= PAD_REC_WORDS &&
+	    (!strcmp(w[2], "rect") || !strcmp(w[2], "rrect") ||
+	     !strcmp(w[2], "circle") || !strcmp(w[2], "oval")) &&
 	    numbers(w + 3, 4, v)) {
 		p->w = v[2];
 		p->h = v[3];

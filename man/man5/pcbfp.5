@@ -15,7 +15,7 @@ Turning and mirroring are as in
 .RS
 .nf
 status tested|untested
-pad NAME rect|rrect|circle X Y W H [bottom] [nopaste] [mask M|none]
+pad NAME rect|rrect|circle|oval X Y W H [bottom] [nopaste] [mask M|none]
 hole NAME X Y D DRILL [rect|rrect|oval [H]] [keep K]
 drill X Y DRILL [keep K]
 court X0 Y0 X1 Y1
@@ -38,6 +38,9 @@ pin1 none
 .RE
 .PP
 A pad is soldered copper; nopaste makes a contact pad.
+Its copper, mask opening and paste are of its shape, about X Y: rect
+(W wide along x, H along y), rrect (its corners rounded), circle (W
+across) or oval (a stadium W by H, its short sides round).
 It is on the part's side; bottom puts it on the other side, its
 copper on the other outer layer, its mask opening and its paste on
 that side, turned and mirrored with the part as the other pads.
