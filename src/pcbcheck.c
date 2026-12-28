@@ -3310,76 +3310,6 @@ static void fiducials(struct check *ck)
 	}
 }
 
-// Whether word w (lower case) is of filling, plugging or capping:
-// fill, plug or cap, then nothing or an ending (filled, capping).
-static int closing(const char *w)
-{
-	static const char *const stem[] = { "fill", "plug", "cap" };
-	static const char *const end[] = { "",	  "s",	  "ed",	 "ing",
-					   "ped", "ping", "ged", "ging" };
-
-	for (size_t i = 0; i < sizeof stem / sizeof stem[0]; i++) {
-		size_t n = strlen(stem[i]);
-
-		for (size_t k = 0;
-		     !strncmp(w, stem[i], n) && k < sizeof end / sizeof end[0];
-		     k++) {
-			if (!strcmp(w + n, end[k])) {
-				return 1;
-			}
-		}
-	}
-	return 0;
-}
-
-// Whether word w (lower case) is of tenting: tent, then nothing or an
-// ending (tented).
-static int tenting(const char *w)
-{
-	return !strcmp(w, "tent") || !strcmp(w, "tents") ||
-	       !strcmp(w, "tented") || !strcmp(w, "tenting");
-}
-
-// What the board's fab Vias says the vias are (pcb(5)), by the words
-// that word tells: 2 that they are, a word of it with no not or no
-// before it in its clause (up to a comma, semicolon or period); 1 that
-// they are not, a word of it only after a not or no, or with un before
-// it (unfilled); 0 nothing, no word of it.
-static int vias_said(const struct pcb *b, int (*word)(const char *))
-{
-	const char *t = b->fab[FAB_VIAS];
-	int neg = 0; // A not or no before, in the clause.
-	int said = 0;
-
-	while (t && *t) {
-		char w[NAME_LEN];
-		size_t n = 0;
-
-		if (strchr(",;.", *t)) {
-			neg = 0;
-		}
-		if (!isalpha((unsigned char)*t)) {
-			t++;
-			continue;
-		}
-		while (isalpha((unsigned char)*t)) {
-			if (n + 1 < sizeof w) {
-				w[n++] = (char)tolower((unsigned char)*t);
-			}
-			t++;
-		}
-		w[n] = 0;
-		if (!strcmp(w, "not") || !strcmp(w, "no")) {
-			neg = 1;
-		} else if (word(w) && !neg) {
-			return 2;
-		} else if (word(w) || (!strncmp(w, "un", 2) && word(w + 2))) {
-			said = 1;
-		}
-	}
-	return said;
-}
-
 // Whether hole k of part p takes a lead: a plated hole, but a via of
 // its footprint (pcb_pad_via), a screw's (keep K), a test point's
 // (probes) and one of a footprint off the bill of materials (nothing
@@ -3691,7 +3621,7 @@ static void open_vias(struct check *ck)
 	double *box = NULL;
 	struct grid gr;
 
-	if (vias_said(b, closing) == 2) {
+	if (pcb_vias_closed(b) == 2) {
 		return;
 	}
 	use = pcb_alloc(ck->cu.nit + 1);
@@ -3756,7 +3686,7 @@ static void tented_vias(struct check *ck)
 	const struct pcb *b = &ck->b;
 	char nm[NAME_LEN];
 
-	if (vias_said(b, tenting) != 2 || vias_said(b, closing) == 2) {
+	if (pcb_vias_tented(b) != 2 || pcb_vias_closed(b) == 2) {
 		return;
 	}
 	for (size_t i = 0; i < ck->cu.nit; i++) {
@@ -3779,7 +3709,7 @@ static void tented_vias(struct check *ck)
 // Faults each key of the fabrication notes only the designer knows
 // that no fab statement says (pcb(5)), Stackup above two layers and
 // Vias on a board of vias, and a Vias that says nothing of whether
-// they are filled, plugged or capped (vias_said).
+// they are filled, plugged or capped (pcb_vias_closed).
 static void fab_notes(struct check *ck)
 {
 	static const int need[] = { FAB_STACKUP, FAB_MATERIAL,	FAB_THICKNESS,
@@ -3798,7 +3728,7 @@ static void fab_notes(struct check *ck)
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "no fab %s for the fabrication notes (pcb(5))",
 			      pcb_fab_key[need[i]]);
-		} else if (need[i] == FAB_VIAS && !vias_said(b, closing)) {
+		} else if (need[i] == FAB_VIAS && !pcb_vias_closed(b)) {
 			fault(ck, "fab", b->netline, b->board[0], b->board[1],
 			      "fab Vias says not whether the vias are filled, "
 			      "plugged or capped (pcb(5))");

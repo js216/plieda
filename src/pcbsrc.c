@@ -33,7 +33,8 @@ enum {
 	ASM_ROT = 4, // its word rot.
 	BOX_WORDS = 5, // The words of board X0 Y0 X1 Y1.
 	TRACK_WORDS = 7, // The least words of a track,
-	POUR_WORDS = 9 // and of a pour.
+	POUR_WORDS = 9, // and of a pour.
+	WORD_LEN = 600 // Room for a word of a fab statement.
 };
 #define EPS 1e-9 // Lengths closer than this are one, in mm.
 #define RRECT_CORNER 0.25 // An rrect's corner radius, to its shorter side,
@@ -2894,6 +2895,86 @@ int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d)
 int pcb_soldered(const struct pcb_part *q, size_t k)
 {
 	return q->fp->pad[k].hole || !q->fp->pad[k].nopaste;
+}
+
+// Whether word w (lower case) is of filling, plugging or capping:
+// fill, plug or cap, then nothing or an ending (filled, capping).
+static int closing(const char *w)
+{
+	static const char *const stem[] = { "fill", "plug", "cap" };
+	static const char *const end[] = { "",	  "s",	  "ed",	 "ing",
+					   "ped", "ping", "ged", "ging" };
+
+	for (size_t i = 0; i < sizeof stem / sizeof stem[0]; i++) {
+		size_t n = strlen(stem[i]);
+
+		for (size_t k = 0;
+		     !strncmp(w, stem[i], n) && k < sizeof end / sizeof end[0];
+		     k++) {
+			if (!strcmp(w + n, end[k])) {
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+// Whether word w (lower case) is of tenting: tent, then nothing or an
+// ending (tented).
+static int tenting(const char *w)
+{
+	return !strcmp(w, "tent") || !strcmp(w, "tents") ||
+	       !strcmp(w, "tented") || !strcmp(w, "tenting");
+}
+
+// What the board's fab Vias says the vias are (pcb(5)), by the words
+// that word tells: 2 that they are, a word of it with no not or no
+// before it in its clause (up to a comma, semicolon or period); 1 that
+// they are not, a word of it only after a not or no, or with un before
+// it (unfilled); 0 nothing, no word of it.
+static int vias_said(const struct pcb *b, int (*word)(const char *))
+{
+	const char *t = b->fab[FAB_VIAS];
+	int neg = 0; // A not or no before, in the clause.
+	int said = 0;
+
+	while (t && *t) {
+		char w[WORD_LEN];
+		size_t n = 0;
+
+		if (strchr(",;.", *t)) {
+			neg = 0;
+		}
+		if (!isalpha((unsigned char)*t)) {
+			t++;
+			continue;
+		}
+		while (isalpha((unsigned char)*t)) {
+			if (n + 1 < sizeof w) {
+				w[n++] = (char)tolower((unsigned char)*t);
+			}
+			t++;
+		}
+		w[n] = 0;
+		if (!strcmp(w, "not") || !strcmp(w, "no")) {
+			neg = 1;
+		} else if (word(w) && !neg) {
+			return 2;
+		} else if (word(w) || (!strncmp(w, "un", 2) && word(w + 2))) {
+			said = 1;
+		}
+	}
+	return said;
+}
+
+int pcb_vias_closed(const struct pcb *b)
+{
+	return vias_said(b, closing);
+}
+
+int pcb_vias_tented(const struct pcb *b)
+{
+	return vias_said(b, tenting);
 }
 
 int pcb_pad_via(const struct pcb_part *q, size_t k)

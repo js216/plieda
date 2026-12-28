@@ -451,6 +451,11 @@ int pcb_keepout(const struct pcb *b, const struct pcb_part *q, size_t k,
 void pcb_npth_at(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_npth_keepout(const struct pcb_part *q, size_t k, struct pcb_disk *d);
 int pcb_soldered(const struct pcb_part *q, size_t k);
+// What the board's fab Vias says of the vias (pcb(5)): that they are
+// filled, plugged or capped (pcb_vias_closed) or tented
+// (pcb_vias_tented), 2; that they are not, 1; nothing, 0.
+int pcb_vias_closed(const struct pcb *b);
+int pcb_vias_tented(const struct pcb *b);
 // Whether pad k of q is a via of its footprint: a hole whose middle
 // lies in a surface pad of its pin and has no keep-out (an exposed
 // pad's thermal via; a hole with a keep-out takes a screw),

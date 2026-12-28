@@ -1565,7 +1565,8 @@ static void sheet_draw(struct pcbv *pv, const double ink[4], double depth)
 // over it at 83% (so copper under the mask shows lighter), the copper
 // in the openings of the mask in the finish (KiCad's default, gold, as
 // of ENIG; the files say none), the silkscreen white but in openings;
-// the board cut to its outline and its holes, the ground through them.
+// the board cut to its outline and its holes, the ground through them,
+// but holes covered on the board as made (a via filled or tented).
 // Each layer shows as it is shown or hidden by its key: with the mask
 // hidden, the copper under it bare (KiCad's color of copper, as OSP)
 // and the board's body bare, the finish still only in the openings;
@@ -1610,6 +1611,13 @@ static void real_quad(struct pcbv *pv, const double top[3],
 	glPopMatrix();
 }
 
+// Of the holes, those open on the board as made: not covered (vec(5)).
+static int open_hole(const struct vg *vg, const struct vg_run *r)
+{
+	(void)vg;
+	return r->dark && !r->covered;
+}
+
 static int any_run(const struct vg *vg, const struct vg_run *r)
 {
 	(void)vg;
@@ -1641,9 +1649,10 @@ static int physical(const struct layer *l)
 
 // The board into the stencil: inside its outline shown (by parity: a
 // triangle from one point to each segment of the outline inverts it),
-// its holes shown out; anywhere with none.  The openings of the mask of
-// the side seen, shown or not; anywhere with no mask.  Returns whether
-// a mask of the side seen is shown.
+// its holes shown out, but those covered (open_hole); anywhere with
+// none.  The openings of the mask of the side seen, shown or not;
+// anywhere with no mask.  Returns whether a mask of the side seen is
+// shown.
 static int real_stencil(struct pcbv *pv, int seen)
 {
 	int edge = 0;
@@ -1679,7 +1688,7 @@ static int real_stencil(struct pcbv *pv, int seen)
 	glStencilFunc(GL_ALWAYS, 0, 0);
 	for (size_t i = 0; i < pv->nls; i++) {
 		if (pv->ls[i].key == 'd' && pv->ls[i].shown) {
-			vg_draw(&pv->vg, &pv->ls[i].f, dark, white);
+			vg_draw(&pv->vg, &pv->ls[i].f, open_hole, white);
 		}
 	}
 	glStencilMask(REAL_OPEN);

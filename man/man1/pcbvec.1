@@ -24,6 +24,14 @@ file for each layer
 writes, of the same name (top.vec, in1.vec, ..., topsilk.vec,
 fab.vec), and drill.vec, from the same description, each copper layer
 even if empty.
+drill.vec has the holes covered on the board as made between covered
+and open records
+.RI ( vec (5)):
+the vias, the board's and those of a footprint in a pad of their pin,
+where the board's fab Vias says they are filled, plugged or capped,
+and the board's vias, which no opening of the mask bares, where it
+says they are tented and their drill is at most rule tentdrill
+.RI ( pcb (5)).
 fab.vec, the fabrication drawing, of layer Fab, has each run of
 its lines' text between two blanks or more as a text record, and the
 symbols of its holes and drill table as lines; its notes wrapped at

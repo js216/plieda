@@ -300,6 +300,7 @@ static void run(struct vg *vg)
 	    vg->state.text == vg->cur.text &&
 	    vg->state.frame == vg->cur.frame &&
 	    vg->state.gray == vg->cur.gray &&
+	    vg->state.covered == vg->cur.covered &&
 	    vg->state.piece == vg->cur.piece &&
 	    vg->state.fault == vg->cur.fault) {
 		return;
@@ -841,6 +842,8 @@ static void state_record(struct vg *vg, char *line)
 		vg->state.dark = kind == 'd';
 	} else if (!strcmp(line, "gray") || !strcmp(line, "ink")) {
 		vg->state.gray = kind == 'g';
+	} else if (!strcmp(line, "covered") || !strcmp(line, "open")) {
+		vg->state.covered = kind == 'c';
 	} else if (starts(line, "zone ") || !strcmp(line, "end")) {
 		vg->state.zone = kind == 'z';
 	} else if (starts(line, "part")) {
@@ -1043,7 +1046,7 @@ static void unknown(struct vg *vg, const char *line)
 		"end",	  "part",    "field",	 "net",	   "pin",   "flag",
 		"wire",	  "path",    "note",	 "layout", "about", "fault",
 		"source", "warning", "untested", "paper",  "place", "words",
-		"ref",	  "label"
+		"ref",	  "label",   "covered",	 "open"
 	};
 	size_t n = strcspn(line, " ");
 	size_t i = 0;

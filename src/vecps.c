@@ -390,6 +390,7 @@ struct pen {
 	int on_paper; // and whether one is open,
 	int open; // or one of what is drawn at the sheet's size, or of
 	double widths; // lines of widths at it: their scale (else 0).
+	int covered; // The holes that follow are covered (vec(5)).
 };
 
 // The page a span of a port's list links to, other than k: its number,
@@ -460,6 +461,7 @@ struct look {
 	const struct pcb_fit *fit;
 	// The shapes it is drawn in, their union (NULL: all the page).
 	const struct clip *in;
+	int open; // Of its holes, only those not covered (vec(5)).
 };
 
 // Keeps the texts before a flag of a port as its spans, and writes the
@@ -894,6 +896,10 @@ static void record(char *buf, const struct look *lk, struct pen *pn)
 		if (!lk->outline) {
 			printf("1 setgray\n");
 		}
+	} else if (starts(buf, "covered") || starts(buf, "open")) {
+		pn->covered = buf[0] == 'c';
+	} else if (starts(buf, "disk") && lk->open && pn->covered) {
+		return; // A hole covered on the board as made.
 	} else if (starts(buf, "disk")) {
 		double v[3] = { 0, 0, 0 };
 
@@ -2458,8 +2464,9 @@ static int copper(const char *layer)
 static void draw_set(const struct sheet_file *fs, size_t n, int paper)
 {
 	for (size_t i = 0; i < n; i++) {
-		struct look lk = { fs[i].rgb,	fs[i].outline, 0, 0,	0,
-				   paper && !i, NULL,	       1, NULL, NULL };
+		struct look lk = { fs[i].rgb, fs[i].outline, 0,	   0,
+				   0,	      paper && !i,   NULL, 1,
+				   NULL,      NULL,	     0 };
 
 		draw(fs[i].path, &lk);
 	}
@@ -2474,8 +2481,8 @@ static void put_drawing(const struct board_page *bp,
 	double board[4] = { NONE_YET, NONE_YET, -NONE_YET, -NONE_YET };
 	double(*at)[2] = NULL;
 	FILE *f = fopen(sf->path, "r");
-	struct look lk = { sf->rgb, sf->outline, 0, 0,	      0,
-			   1,	    NULL,	 1, &bp->fit, NULL };
+	struct look lk = { sf->rgb, sf->outline, 0,	   0,	 0, 1,
+			   NULL,    1,		 &bp->fit, NULL, 0 };
 
 	if (!f) {
 		fail(sf->path, "cannot read");
@@ -2759,7 +2766,7 @@ static void real_file(int side, const char *f, const double c[3],
 		      const struct clip *in)
 {
 	char path[PATH_LEN];
-	struct look lk = { c, 0, 0, 0, 0, 0, NULL, 1, NULL, in };
+	struct look lk = { c, 0, 0, 0, 0, 0, NULL, 1, NULL, in, 0 };
 
 	(void)snprintf(path, sizeof path, "%s%s", side > 0 ? "top" : "bottom",
 		       f);
@@ -2775,7 +2782,7 @@ static void real_file(int side, const char *f, const double c[3],
 // so, with one clip to the openings: the copper under the mask and the
 // silkscreen, the openings over them, the copper in the finish in
 // them (each run of it in the openings it may meet), the holes white,
-// as the paper.
+// as the paper, but those covered on the board as made.
 static void real_side(const struct board_page *bp, int side)
 {
 	static const double body[3] = { PCB_REAL_BODY };
@@ -2829,7 +2836,15 @@ static void real_side(const struct board_page *bp, int side)
 		free(ls.line[i]);
 	}
 	free((void *)ls.line);
-	draw_set(bp->drill, bp->ndrill, 0);
+	for (size_t i = 0; i < bp->ndrill; i++) {
+		// Only the holes open on the board as made.
+		struct look lk = { .rgb = bp->drill[i].rgb,
+				   .outline = bp->drill[i].outline,
+				   .grow = 1,
+				   .open = 1 };
+
+		draw(bp->drill[i].path, &lk);
+	}
 }
 
 // The boxes (points) of the sides of the board on a realistic page of
@@ -3199,8 +3214,8 @@ int main(int argc, char **argv)
 		double pw = NAN;
 		double ph = NAN;
 		double scale;
-		struct look lk = { NULL, 0,    0, page ? pg : 0, 0,
-				   0,	 NULL, 1, NULL,		 NULL };
+		struct look lk = { NULL, 0, 0,	  page ? pg : 0, 0, 0,
+				   NULL, 1, NULL, NULL,		 0 };
 		struct region rg = { o.win, 0 };
 
 		if (page) {

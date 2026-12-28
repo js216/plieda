@@ -63,12 +63,15 @@ struct vg_source {
 // zone's fill, the outline of a zone, a via's hole, the part (-1 none),
 // the net (-1 none, vg_net), of a text record, of a sheet's frame
 // (the records from a page record to its first part or net), gray
-// (a mark over the drawing, from a gray record to an ink one), and of a
-// fault or warning record (its ring and text: VG_FAULT, VG_WARNING).
+// (a mark over the drawing, from a gray record to an ink one), of a
+// fault or warning record (its ring and text: VG_FAULT, VG_WARNING),
+// and covered (holes covered on the board as made, from a covered
+// record to an open one).
 enum { VG_FAULT = 1, VG_WARNING = 2 };
 struct vg_run {
 	int first, count, sfirst, scount;
 	int dark, zone, edge, via, part, net, text, frame, gray, fault;
+	int covered;
 	// The place of its part (index into place), or on a board its
 	// statement or designator (index into source); -1 none.
 	int piece;

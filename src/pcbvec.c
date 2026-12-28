@@ -37,6 +37,7 @@ enum {
 #define HALF_PI 1.57079632679489661923 // A quarter turn, in radians.
 #define ROOT_HALF 0.70710678118654752440 // The cosine of 45 degrees.
 #define FAR 1e300 // Beyond any box, for a box of nothing yet.
+#define SLACK 1e-6 // What a rule lets go of rounding, in mm (pcbcheck).
 
 // The vectors under way: of the board b, into the directory dir, the file
 // out; its polarity, whether a zone is open, the part and the net set
@@ -53,6 +54,7 @@ struct vec_out {
 	int part_open;
 	int net_open;
 	double (*box)[4];
+	int covered; // The holes written are covered (holes).
 };
 
 // Whether s starts with prefix.
@@ -534,11 +536,26 @@ static const struct pcb_plot vec = { v_begin,  v_end,	v_part,	  v_net, v_dark,
 				     v_flash,  v_line,	v_region, v_pin, v_text,
 				     v_source, v_paper, v_widths };
 
+// The holes that follow covered on the board as made, or not (vec(5)).
+static void v_covered(struct vec_out *v, int on)
+{
+	if (on != v->covered) {
+		(void)fprintf(v->out, on ? "covered\n" : "open\n");
+		v->covered = on;
+	}
+}
+
 // The holes: the vias', the parts' plated holes and their unplated
-// holes, as disks.
+// holes, as disks.  Those covered on the board as made, as the board's
+// fab Vias says (pcb(5)), are written covered: a via filled, plugged or
+// capped, of the board or of a footprint (pcb_pad_via), and a via of
+// the board, which no opening of the mask bares, tented with a drill
+// of at most rule tentdrill.
 static void holes(struct vec_out *v)
 {
 	const struct pcb *b = v->b;
+	int closed = pcb_vias_closed(b) == 2;
+	int tented = pcb_vias_tented(b) == 2;
 
 	v_begin(v, (struct plot_file){ "drill", "Plated,1,2,PTH" });
 	for (size_t q = 0; q < b->npart; q++) {
@@ -549,12 +566,14 @@ static void holes(struct vec_out *v)
 
 			pcb_spot(b, p, k, &s);
 			if (s.layer < 0) {
+				v_covered(v, closed && pcb_pad_via(p, k));
 				v_part(v, p->name);
 				v_flash(v, (struct plot_flash){ 0, s.x, s.y,
 								s.drill, 0, 0,
 								0 });
 			}
 		}
+		v_covered(v, 0);
 		for (size_t k = 0; p->placed && p->fp && k < p->fp->nnpth;
 		     k++) {
 			struct pcb_disk d;
@@ -567,9 +586,13 @@ static void holes(struct vec_out *v)
 	}
 	v_part(v, NULL);
 	for (size_t i = 0; i < b->nvia; i++) {
+		v_covered(v,
+			  closed || (tented &&
+				     b->via[i].drill <= b->tentdrill + SLACK));
 		v_flash(v, (struct plot_flash){ 0, b->via[i].x, b->via[i].y,
 						b->via[i].drill, 0, 0, 0 });
 	}
+	v_covered(v, 0);
 	v_end(v);
 }
 
@@ -578,7 +601,7 @@ int main(int argc, char **argv)
 	static const char usage[] =
 		"usage: pcbvec [-L LIB]... -o DIR board.pcb";
 	struct pcb b;
-	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL };
+	struct vec_out v = { &b, NULL, NULL, 1, 0, NULL, NULL, 0, 0, NULL, 0 };
 	int i = 1;
 
 	memset(&b, 0, sizeof b);
