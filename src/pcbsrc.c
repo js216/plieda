@@ -2668,20 +2668,27 @@ static int pcb_diag(const struct pcb_part *q)
 	return ((q->rot % TURN) + TURN) % TURN % QUARTER != 0;
 }
 
+// The corner (x, y) of a box of middle (mx, my), turned 45 degrees
+// about it if diag, into k.
+static void box_corner(double x, double y, double mx, double my, int diag,
+		       double k[2])
+{
+	double dx = x - mx;
+	double dy = y - my;
+
+	k[0] = diag ? mx + (ROOT_HALF * (dx - dy)) : x;
+	k[1] = diag ? my + (ROOT_HALF * (dx + dy)) : y;
+}
+
 void pcb_box_corners(const double c[4], int diag, double k[8])
 {
-	const double v[8] = { c[0], c[1], c[2], c[1], c[2], c[3], c[0], c[3] };
 	double mx = (c[0] + c[2]) / 2;
 	double my = (c[1] + c[3]) / 2;
 
-	for (int i = 0; i < 4; i++) {
-		double dx = v[2 * i] - mx;
-		double dy = v[(2 * i) + 1] - my;
-
-		k[2 * i] = diag ? mx + (ROOT_HALF * (dx - dy)) : v[2 * i];
-		k[(2 * i) + 1] = diag ? my + (ROOT_HALF * (dx + dy)) :
-					v[(2 * i) + 1];
-	}
+	box_corner(c[0], c[1], mx, my, diag, &k[0]);
+	box_corner(c[2], c[1], mx, my, diag, &k[2]);
+	box_corner(c[2], c[3], mx, my, diag, &k[4]);
+	box_corner(c[0], c[3], mx, my, diag, &k[6]);
 }
 
 void pcb_box_bounds(const double c[4], int diag, double out[4])
