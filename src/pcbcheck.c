@@ -24,6 +24,8 @@
 //   unplated hole, but a land of its part's on it, whose ring under
 //   rule unplatedring is a fault; copper within rule edge of
 //   the outline or a cutout, or past it (pads of a part overedge too);
+//   the copper of two pours or planes of two nets on a layer touching
+//   or nearer than rule zonegap (zones);
 //   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
 //   (pads of one pin are one only where the footprint's joined record
@@ -113,6 +115,9 @@
 #include <string.h>
 
 #define SLACK 1e-6 // What a rule lets go of rounding, in mm.
+// What rule zonegap lets go between pours as filled: their rounding, a
+// corner of a pour's cut to the unit grid and pg_straighten's unit.
+#define ZONE_SLACK (2 * PG_UNIT)
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define NECK_STEP 0.005 // The step along a neck that measures it.
 #define PIN1_DOT_NEAR 3.0 // A pin 1 dot this near a pad of pin 1, mm.
@@ -1396,6 +1401,183 @@ static void mask_copper(struct check *ck)
 		grid_free(&gr);
 	}
 	free(use);
+	free((void *)pbox);
+}
+
+// The edges of the kept rings of the copper a of a pour that come
+// within d of box c, ax ay bx by mm each, into *e, their boxes into
+// *box; how many.
+static size_t kept_edges(const struct pcb_area *a, const double c[4], double d,
+			 double **e, double **box)
+{
+	size_t n = 0;
+
+	*e = NULL;
+	*box = NULL;
+	for (int pass = 0; pass < 2; pass++) {
+		if (pass) {
+			*e = pcb_alloc((4 * n + 1) * sizeof **e);
+			*box = pcb_alloc((4 * n + 1) * sizeof **box);
+			n = 0;
+		}
+		for (size_t r = 0; r < a->cut.n; r++) {
+			const struct pg_ring *g = &a->cut.r[r];
+			const int64_t *o = g->box;
+			const double rb[4] = { (double)o[0] * PG_UNIT,
+					       (double)o[1] * PG_UNIT,
+					       (double)o[2] * PG_UNIT,
+					       (double)o[3] * PG_UNIT };
+
+			if (!a->kept[g->piece] || boxes_apart(rb, c, d)) {
+				continue;
+			}
+			for (size_t k = 0; k < g->n; k++) {
+				const struct pg_pt *u = &g->p[k];
+				const struct pg_pt *v = &g->p[(k + 1) % g->n];
+				const double xy[4] = { (double)u->x * PG_UNIT,
+						       (double)u->y * PG_UNIT,
+						       (double)v->x * PG_UNIT,
+						       (double)v->y * PG_UNIT };
+				const double eb[4] = { fmin(xy[0], xy[2]),
+						       fmin(xy[1], xy[3]),
+						       fmax(xy[0], xy[2]),
+						       fmax(xy[1], xy[3]) };
+
+				if (boxes_apart(eb, c, d)) {
+					continue;
+				}
+				if (pass) {
+					memcpy(&(*e)[4 * n], xy, sizeof xy);
+					memcpy(&(*box)[4 * n], eb, sizeof eb);
+				}
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+// Whether a corner of a kept piece of the copper a of a pour lies in a
+// kept piece of the copper o of another, one point of it into at.
+static int kept_corner_in(const struct pcb_area *a, const struct pcb_area *o,
+			  double at[2])
+{
+	for (size_t r = 0; r < a->cut.n; r++) {
+		const struct pg_ring *g = &a->cut.r[r];
+		double x = (double)g->p[0].x * PG_UNIT;
+		double y = (double)g->p[0].y * PG_UNIT;
+		long p = 0;
+
+		if (g->hole || !a->kept[g->piece]) {
+			continue;
+		}
+		p = pg_piece_at(&o->cut, x, y);
+		if (p >= 0 && o->kept[p]) {
+			at[0] = x;
+			at[1] = y;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// The gap between the kept copper of pours i and j, as filled, 0 where
+// they meet, a point between into at; a gap of d or more is not
+// sought: then some gap of d or more.  Edge to edge, by a grid of j's
+// edges near i, and 0 with a piece of one inside the other.
+static double pours_gap(const struct check *ck, size_t i, size_t j,
+			const double bi[4], const double bj[4], double d,
+			double at[2])
+{
+	const struct pcb_area *u = &ck->cu.pours[i];
+	const struct pcb_area *v = &ck->cu.pours[j];
+	double *ei = NULL;
+	double *bxi = NULL;
+	double *ej = NULL;
+	double *bxj = NULL;
+	size_t ni = kept_edges(u, bj, d, &ei, &bxi);
+	size_t nj = kept_edges(v, bi, d, &ej, &bxj);
+	double best = HUGE_VAL;
+	struct grid gr;
+
+	grid_make(&gr, bxj, NULL, nj);
+	for (size_t a = 0; a < ni && best > 0; a++) {
+		grid_near(&gr, &bxi[4 * a], d);
+		for (size_t m = 0; m < gr.ngot && best > 0; m++) {
+			const double *p = &ei[4 * a];
+			const double *q = &ej[4 * gr.got[m]];
+			double w[2];
+			double g = 0;
+
+			if (boxes_apart(&bxi[4 * a], &bxj[4 * gr.got[m]], d)) {
+				continue;
+			}
+			g = pcb_seg_seg(p, &p[2], q, &q[2], w);
+			if (g < best) {
+				best = g;
+				at[0] = w[0];
+				at[1] = w[1];
+			}
+		}
+	}
+	grid_free(&gr);
+	free(ei);
+	free(bxi);
+	free(ej);
+	free(bxj);
+	if (best > 0 &&
+	    (kept_corner_in(u, v, at) || kept_corner_in(v, u, at))) {
+		best = 0;
+	}
+	return best;
+}
+
+// Tells the copper of two pours or planes of two nets on a layer, as
+// filled, touching (a short), or nearer than rule zonegap: of two
+// planes, or a pour said before a plane, which nothing cuts apart.
+static void zones(struct check *ck)
+{
+	const struct pcb *b = &ck->b;
+	double(*pbox)[4] = pcb_alloc((b->npour + 1) * sizeof *pbox);
+	double d = fmax(b->zonegap, 0);
+
+	for (size_t k = 0; k < b->npour; k++) {
+		kept_box(&ck->cu.pours[k], pbox[k]);
+	}
+	for (size_t j = 0; j < b->npour; j++) {
+		const struct pcb_pour *s = &b->pour[j];
+
+		for (size_t i = 0; i < j; i++) {
+			const struct pcb_pour *r = &b->pour[i];
+			double at[2] = { 0, 0 };
+			double g = 0;
+
+			if (r->layer != s->layer || r->net == s->net ||
+			    !grid_box_ok(pbox[i]) || !grid_box_ok(pbox[j]) ||
+			    boxes_apart(pbox[i], pbox[j], d + ZONE_SLACK)) {
+				continue;
+			}
+			g = pours_gap(ck, i, j, pbox[i], pbox[j],
+				      d + ZONE_SLACK, at);
+			ck->with = r->line;
+			if (g <= PCB_TOUCH) {
+				fault(ck, "short", s->line, at[0], at[1],
+				      "the %s of %s touches the %s of %s "
+				      "(line %d)",
+				      kind_word(s), net_name(ck, s->net),
+				      kind_word(r), net_name(ck, r->net),
+				      r->line);
+			} else if (g < d - ZONE_SLACK) {
+				fault(ck, "clearance", s->line, at[0], at[1],
+				      "the %s of %s is %.3f mm from the %s of "
+				      "%s (line %d), under rule zonegap %.3f",
+				      kind_word(s), net_name(ck, s->net), g,
+				      kind_word(r), net_name(ck, r->net),
+				      r->line, b->zonegap);
+			}
+			ck->with = 0;
+		}
+	}
 	free((void *)pbox);
 }
 
@@ -4388,6 +4570,7 @@ int main(int argc, char **argv)
 	openings(&ck);
 	mask(&ck);
 	mask_copper(&ck);
+	zones(&ck);
 	parts(&ck);
 	keepouts(&ck);
 	shapes(&ck);

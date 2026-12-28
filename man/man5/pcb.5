@@ -372,7 +372,10 @@ whole).
 A piece of it that touches no pad, via or track of its net is dropped,
 as of a pour; no zonegap is cut from it.
 Planes of one net on a layer are one copper where they overlap; planes
-of two nets are kept apart by their polygons alone.
+of two nets are kept apart by their polygons alone, and nothing cuts
+a pour said before a plane of another net round it: their copper
+touching, or nearer than rule zonegap, is a fault
+.RI ( pcbcheck (1)).
 A plane joins its net's pads, vias and tracks as a pour does.
 .PP
 keepout is a keepout area of the board, as a footprint's keepout
