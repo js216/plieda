@@ -645,6 +645,143 @@ void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 	pg_free(&core);
 }
 
+// The distance from point p to the segment a-b.
+static double pt_seg(const double p[2], const double a[2], const double b[2])
+{
+	double dx = b[0] - a[0];
+	double dy = b[1] - a[1];
+	double l = (dx * dx) + (dy * dy);
+	double t = l > 0 ? (((p[0] - a[0]) * dx) + ((p[1] - a[1]) * dy)) / l :
+			   0;
+
+	t = fmax(0, fmin(1, t));
+	return hypot(p[0] - (a[0] + (t * dx)), p[1] - (a[1] + (t * dy)));
+}
+
+// Twice the signed area of a, b, p: above 0 with p left of a-b.
+static double turn(const double a[2], const double b[2], const double p[2])
+{
+	return ((b[0] - a[0]) * (p[1] - a[1])) -
+	       ((b[1] - a[1]) * (p[0] - a[0]));
+}
+
+// The distance between the segments a-b and c-d, 0 where they cross.
+static double seg_seg(const double a[2], const double b[2], const double c[2],
+		      const double d[2])
+{
+	if (turn(a, b, c) * turn(a, b, d) < 0 &&
+	    turn(c, d, a) * turn(c, d, b) < 0) {
+		return 0;
+	}
+	return fmin(fmin(pt_seg(a, c, d), pt_seg(b, c, d)),
+		    fmin(pt_seg(c, a, b), pt_seg(d, a, b)));
+}
+
+// Whether the copper of the segment s (x0 y0 x1 y1) grown by r overlaps
+// soundly the piece of the clean set cut of rings i to e, its outline
+// and its holes: where their overlap holds a disk half as wide as the
+// narrower of the copper, 2 r, and the fill, which rule fillwidth makes
+// at least as wide.  So where the middle line of s meets the piece:
+// there the fill holds a disk of rule fillwidth, which with the copper
+// holds the smaller disk.  Else where the core of the copper, taken in
+// by the smaller disk's radius, has a point in the piece that far from
+// its edges; edges and rings no nearer s than r change nothing.
+static int round_sound(const struct pcb *b, const struct pg_set *cut, size_t i,
+		       size_t e, const double s[4], double r)
+{
+	const double a[2] = { s[0], s[1] };
+	const double z[2] = { s[2], s[3] };
+	double w = 2 * r;
+	double q = (b->fillwidth > 0 ? fmin(w, b->fillwidth) : w) / 4;
+	struct pg_set near = { NULL, 0, 0 };
+	struct pg_set band = { NULL, 0, 0 };
+	int outline = 0; // Whether the outline is near.
+	int in = 1; // Whether a lies in the piece.
+	int out = 0; // Whether a far ring puts all the copper off it.
+	int sound = 0;
+
+	near.r = pcb_alloc((e - i + 1) * sizeof *near.r);
+	for (size_t g = i; !sound && g < e; g++) {
+		const struct pg_ring *o = &cut->r[g];
+		const double rb[4] = { (double)o->box[0] * PG_UNIT,
+				       (double)o->box[1] * PG_UNIT,
+				       (double)o->box[2] * PG_UNIT,
+				       (double)o->box[3] * PG_UNIT };
+		const double sb[4] = { fmin(a[0], z[0]), fmin(a[1], z[1]),
+				       fmax(a[0], z[0]), fmax(a[1], z[1]) };
+		int close = 0;
+		int holds = 0;
+
+		for (size_t j = 0; boxes_meet(rb, r, sb) && j < o->n; j++) {
+			const struct pg_pt *u = &o->p[j];
+			const struct pg_pt *v = &o->p[(j + 1) % o->n];
+			const double xy[4] = { (double)u->x * PG_UNIT,
+					       (double)u->y * PG_UNIT,
+					       (double)v->x * PG_UNIT,
+					       (double)v->y * PG_UNIT };
+			double d = seg_seg(a, z, xy, &xy[2]);
+
+			// The middle line on an edge: the piece lies on one
+			// side of each, so the line meets it.
+			sound = d <= EPS;
+			if (sound) {
+				break;
+			}
+			if (d < r) {
+				close = 1;
+				pg_stadium(&band, xy, q);
+			}
+		}
+		holds = pg_in_ring(o, a[0], a[1]);
+		in = in && holds == (g == i);
+		if (close) {
+			near.r[near.n++] = *o;
+			outline = outline || g == i;
+		} else if (holds != (g == i)) {
+			out = 1;
+		}
+	}
+	if (!sound && !in && !out && near.n) {
+		struct pg_set core = { NULL, 0, 0 };
+		struct pg_set on;
+		struct pg_set rest;
+
+		pg_stadium(&core, s, r - q);
+		on = pg_op(&core, &near, outline ? PG_COMMON : PG_DIFF);
+		rest = pg_op(&on, &band, PG_DIFF);
+		sound = rest.n > 0;
+		pg_free(&rest);
+		pg_free(&on);
+		pg_free(&core);
+	}
+	pg_free(&band);
+	free(near.r);
+	return sound || in;
+}
+
+void pcb_round_pieces(const struct pcb *b, const struct pg_set *cut,
+		      const double s[4], double r, const char *kept, char *on)
+{
+	const double c[4] = { fmin(s[0], s[2]) - r, fmin(s[1], s[3]) - r,
+			      fmax(s[0], s[2]) + r, fmax(s[1], s[3]) + r };
+	size_t e = 0;
+
+	for (size_t i = 0; i < cut->n; i = e) {
+		const int64_t *o = cut->r[i].box;
+		const double rb[4] = { (double)o[0] * PG_UNIT,
+				       (double)o[1] * PG_UNIT,
+				       (double)o[2] * PG_UNIT,
+				       (double)o[3] * PG_UNIT };
+		size_t p = cut->r[i].piece;
+
+		for (e = i + 1; e < cut->n && cut->r[e].hole; e++) {
+		}
+		if (!on[p] && (!kept || kept[p]) && boxes_meet(rb, 0, c)) {
+			on[p] = (char)round_sound(b, cut, i, e, s, r);
+		}
+	}
+}
+
 // Takes into less the rule areas forbidding pours on the layer of r.
 static void pour_kept_out(const struct pcb *b, const struct pcb_pour *r,
 			  struct pg_set *less)
@@ -661,8 +798,9 @@ static void pour_kept_out(const struct pcb *b, const struct pcb_pour *r,
 	pcb_free_ruleareas(a, n);
 }
 
-// Marks kept each piece of a that holds a pad, a via, or a point of a
-// track of the net of r.
+// Marks kept each piece of a that a pad, a via, or a segment of a
+// track of the net of r on its layer joins (pcb_pad_pieces,
+// pcb_round_pieces).
 static void keep_joined(const struct pcb *b, const struct pcb_pour *r,
 			struct pcb_area *a)
 {
@@ -672,27 +810,26 @@ static void keep_joined(const struct pcb *b, const struct pcb_pour *r,
 		pcb_pad_pieces(b, &a->cut, r->layer, t->end[j], a->kept);
 	}
 	for (size_t i = 0; i < b->nvia; i++) {
-		long p =
-			b->via[i].net == r->net ?
-				pg_piece_at(&a->cut, b->via[i].x, b->via[i].y) :
-				-1;
+		const struct pcb_via *v = &b->via[i];
+		const double s[4] = { v->x, v->y, v->x, v->y };
 
-		if (p >= 0) {
-			a->kept[p] = 1;
+		if (v->net == r->net) {
+			pcb_round_pieces(b, &a->cut, s, v->dia / 2, NULL,
+					 a->kept);
 		}
 	}
 	for (size_t i = 0; i < b->ntrack; i++) {
 		const struct pcb_track *k = &b->track_[i];
 
-		for (size_t j = 0;
+		for (size_t j = k->n > 1 ? 1 : 0;
 		     k->net == r->net && k->layer == r->layer && j < k->n;
 		     j++) {
-			long p = pg_piece_at(&a->cut, k->xy[2 * j],
-					     k->xy[(2 * j) + 1]);
+			const double *u = &k->xy[2 * (j ? j - 1 : 0)];
+			const double s[4] = { u[0], u[1], k->xy[2 * j],
+					      k->xy[(2 * j) + 1] };
 
-			if (p >= 0) {
-				a->kept[p] = 1;
-			}
+			pcb_round_pieces(b, &a->cut, s, k->w / 2, NULL,
+					 a->kept);
 		}
 	}
 }

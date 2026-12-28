@@ -351,9 +351,11 @@ wider, is kept whole where the fill holds it before it is opened.
 A pad whose middle lies outside the polygon, or in a keepout area
 forbidding pours on the pour's layer, is not on the pour: the pour
 joins it by no spokes and needs none there.
-A piece of the fill that touches no pad, via or track of its net is
-dropped.
-A pour joins its net's vias and tracks it touches.
+A pour joins its net's vias and tracks where its copper and theirs
+overlap by a disk half as wide as the narrower of the via or track and
+rule fillwidth.
+A piece of the fill that touches no pad of its net, and joins no via
+or track of it, is dropped.
 Draw pours over the whole board and let them be cut: a ground pour on
 a layer is pour GND bottom X0 Y0 X1 Y0 X1 Y1 X0 Y1, the board's
 corners.
@@ -369,8 +371,8 @@ forbidding pours, then opened so none of it is narrower than rule
 fillwidth, as a pour.
 Its pads join it by thermal reliefs as a pour's (with a part's solid,
 whole).
-A piece of it that touches no pad, via or track of its net is dropped,
-as of a pour; no zonegap is cut from it.
+A piece of it that touches no pad of its net, and joins no via or
+track of it, is dropped, as of a pour; no zonegap is cut from it.
 Planes of one net on a layer are one copper where they overlap; planes
 of two nets are kept apart by their polygons alone, and nothing cuts
 a pour said before a plane of another net round it: their copper

@@ -31,8 +31,10 @@ layer (a via and a plated hole on every layer), but only where their
 overlap holds a disk half as wide as the narrower of the two (a pad's
 narrow side, a track's width, a via's diameter): a graze, a touch at
 one point, or a nicked corner, joins nothing; and a pour or plane, as
-filled, joins what its copper touches (pours and planes of one net on
-a layer join where they overlap).
+filled, joins the pads its copper touches, and the tracks and vias
+where its copper and theirs overlap by a disk half as wide as the
+narrower of the track or via and rule fillwidth (pours and planes of
+one net on a layer join where they overlap).
 A pour or plane is filled clear of the pads, tracks and vias of other
 nets by its gap
 .RI ( pcb (5)):

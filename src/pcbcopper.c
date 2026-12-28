@@ -7,7 +7,6 @@
 #include <math.h>
 #include <string.h>
 
-#define STEP 0.05 // The step along a track that finds the pours it is on.
 #define OUTSIDE 1e-3 // Past a box of a set's rings by this, outside them.
 #define CAPACITOR "capacitor" // The symbol of a capacitor.
 #define LOAD_PINS 3 // A part of this many pads or more is a load.
@@ -855,9 +854,8 @@ void pcb_join_pour(const struct pcb_copper *cu, size_t i)
 			}
 		}
 	}
-	free(on);
-	// The box of the rings of the pour, mm, a little more: a point
-	// outside it is in no piece.
+	// The box of the rings of the pour, mm, a little more: copper
+	// outside it meets no piece.
 	for (size_t g = 0; g < a->cut.n; g++) {
 		const int64_t *o = a->cut.r[g].box;
 
@@ -868,29 +866,23 @@ void pcb_join_pour(const struct pcb_copper *cu, size_t i)
 	}
 	for (size_t k = 0; k < cu->nit; k++) {
 		const struct pcb_item *x = &cu->it[k];
-		double len = hypot(x->bx - x->ax, x->by - x->ay);
-		size_t steps = x->kind == PCB_SEG ? (size_t)(len / STEP) + 1 :
-						    0;
+		const double s[4] = { x->ax, x->ay, x->bx, x->by };
 
 		if (x->net != r->net || x->kind == PCB_PAD ||
 		    (x->kind == PCB_SEG && x->layer != r->layer) ||
-		    fmax(x->ax, x->bx) < box[0] ||
-		    fmin(x->ax, x->bx) > box[2] ||
-		    fmax(x->ay, x->by) < box[1] ||
-		    fmin(x->ay, x->by) > box[3]) {
+		    x->box[2] < box[0] || x->box[0] > box[2] ||
+		    x->box[3] < box[1] || x->box[1] > box[3]) {
 			continue;
 		}
-		for (size_t s = 0; s <= steps; s++) {
-			double f = steps ? (double)s / (double)steps : 0;
-			long p = pg_piece_at(&a->cut,
-					     x->ax + (f * (x->bx - x->ax)),
-					     x->ay + (f * (x->by - x->ay)));
-
-			if (p >= 0 && a->kept[p]) {
-				pcb_join(cu, k, cu->pbase[i] + (size_t)p);
+		memset(on, 0, a->cut.npiece + 1);
+		pcb_round_pieces(b, &a->cut, s, x->r, a->kept, on);
+		for (size_t p = 0; p < a->cut.npiece; p++) {
+			if (on[p]) {
+				pcb_join(cu, k, cu->pbase[i] + p);
 			}
 		}
 	}
+	free(on);
 }
 
 static void join_only(struct pcb_copper *cu, size_t a, size_t c, void *ctx)

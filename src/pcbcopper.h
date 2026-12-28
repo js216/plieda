@@ -179,7 +179,8 @@ size_t pcb_piece_end(const struct pg_set *s, size_t i);
 // kept pieces of pours of one net and layer that overlap.
 void pcb_cu_pours(struct pcb_copper *cu);
 // Joins the kept pieces of pour i to what of its net they touch: its
-// pads (pcb_pad_pieces), vias, and the tracks of its layer.
+// pads (pcb_pad_pieces), vias, and the tracks of its layer they overlap
+// soundly (pcb_round_pieces).
 void pcb_join_pour(const struct pcb_copper *cu, size_t i);
 // All of the above: the copper of b gathered and joined, with the
 // pours as filled given (pcb_pours of b, NULL to fill them), which cu

@@ -531,12 +531,13 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // thermal relief of each pad of its net it joins by spokes
 // (pcb_spoked), less rule zonegap
 // round each pour before it of another net there, less the rule areas
-// forbidding pours, then opened by rule fillwidth; a piece holding no
-// pad or via of its net is dropped.  A plane is its polygon (whole, the
-// board), rule edge in from the outline and the cutouts, less the
-// same clearances and reliefs and the rule areas, then opened by rule
-// fillwidth; a piece of it holding no pad, via or track of its net is
-// dropped, as of a pour, and no zonegap cut from it; a pour is cut
+// forbidding pours, then opened by rule fillwidth; a piece no pad, via
+// or track of its net joins (pcb_pad_pieces, pcb_round_pieces) is
+// dropped.  A plane is its polygon (whole, the board), rule edge in
+// from the outline and the cutouts, less the same clearances and
+// reliefs and the rule areas, then opened by rule fillwidth; a piece of
+// it that none joins is dropped, as of a pour, and no zonegap cut from
+// it; a pour is cut
 // round a plane before it too.
 // mask[q][k], where mask and mask[q] are not NULL, the spokes pad k of
 // part q has, bit i spoke i (pcb(5), part spokes); else all.  off, of a
@@ -585,6 +586,12 @@ double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n);
 // Marks in on[] each piece of cut that pad e's copper on layer meets.
 void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    struct pcb_end e, char *on);
+// Marks in on[] each piece of cut, of those kept[] marks (all where it
+// is NULL), that the copper of the segment s (x0 y0 x1 y1, a point for
+// a via) grown by r overlaps soundly: their overlap holds a disk half
+// as wide as the narrower of the copper, 2 r, and rule fillwidth.
+void pcb_round_pieces(const struct pcb *b, const struct pg_set *cut,
+		      const double s[4], double r, const char *kept, char *on);
 
 // Filled polygon i of the silkscreen of placed part q as it stands on
 // the board, turned and mirrored as its pads are (pcb_spot): its
