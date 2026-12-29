@@ -22,6 +22,7 @@
 #define MARGIN 0.004 // Kept beyond each rule on the lattice, mm.
 #define SLACK (-1e-7) // Kept beyond each rule in the exact test, mm.
 #define RAY 2.0 // How far out a pad is entered from, at most, mm.
+#define CUT_IN 3 // Corners of a way's end a cut in to a pad may give up.
 #define VIA_COST 1.5 // A via's cost, as mm of track.
 #define BEND45 0.1 // A turn of 45 degrees, as mm of track.
 #define BEND90 0.4 // A turn of 90 degrees.
@@ -1691,6 +1692,9 @@ struct lat {
 	long ax, ay, i0, j0;
 	size_t W, H, L, N;
 	uint8_t *blk, *goal, *pour, *via, *how;
+	// Of each goal cell of a ray, whether no way can end there
+	// (ray_runs): still a goal to the heuristic, never tried.
+	uint8_t *nofin;
 	// Of each cell, whether a track of the search there touches the
 	// source pad (OWN_PAD), a track of its piece (OWN_TRACK), other
 	// copper of its piece (OWN_PIECE) or a pad of its net off its piece
@@ -2209,6 +2213,38 @@ static int on_target(struct lat *a, size_t i, long x, long y, size_t m)
 	return 0;
 }
 
+static int run_fits(struct lat *a, int l, double ax, double ay, double bx,
+		    double by, double wd, double at[2]);
+
+// Whether a way may end in to the pad s of ray r at all: every way
+// that ends on the ray runs in along the pad's axis to its middle, at
+// a width it may enter at (the net's, else a neck no narrower than
+// the net's neck; into a pad heating a small part, its neck), from
+// past the pad's edge by that width at least; so it may not unless
+// such a run, the shortest, keeps the rules.
+static int ray_runs(struct lat *a, const struct ray *r,
+		    const struct pcb_spot *s)
+{
+	int along_x = r->dir == 0 || r->dir == 4;
+	double sg = r->dir == 0 || r->dir == 2 ? 1 : -1; // Out of the pad.
+	double half = (along_x ? s->w : s->h) / 2;
+	int heat = r->hw < a->w - 1e-9;
+	double nk = fmax(a->w / (1 << (NECKS - 1)), a->neck);
+	const double wd[2] = { heat ? r->hw : a->w, heat ? r->hw : nk };
+
+	for (int k = 0; k < 2; k++) {
+		double d = sg * (half + wd[k]);
+		double at[2];
+
+		if (run_fits(a, r->layer, along_x ? s->x + d : s->x,
+			     along_x ? s->y : s->y + d, s->x, s->y, wd[k],
+			     at)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // Marks the goals of the search: the rays into each target pad, the
 // cells inside its tracks and vias, and the pours of the target.
 static void goals(struct lat *a)
@@ -2278,6 +2314,8 @@ static void goals(struct lat *a)
 								    my - a->ay;
 					long sg = d == 0 || d == 2 ? 1 : -1;
 					size_t prev = SIZE_MAX;
+					// Whether no way ends on it.
+					int dead = !ray_runs(a, &r, &s);
 					// The first lattice point at st or
 					// beyond, along the ray.
 					long f = sg > 0 ? o + st : o - st;
@@ -2338,6 +2376,7 @@ static void goals(struct lat *a)
 						}
 						prev = k;
 						a->goal[k] = free ? 1 : 0;
+						a->nofin[k] = (uint8_t)dead;
 					}
 				}
 			}
@@ -3171,7 +3210,7 @@ static int twin_jog(struct lat *a, struct way *w, const struct pcb_spot *s,
 // middle at width wd: the way's line moved onto the pad's axis
 // (align_end), else, where that leaves a run too short, two jogs
 // (twin_jog).  Whether it may so end and the runs moved fit.
-static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
+static int ray_line(struct lat *a, size_t r, double wd, struct way *w)
 {
 	const struct ray *y = &a->ray[r];
 	struct pcb_spot s = pcb_spot_of(&a->p->cu, y->item);
@@ -3206,6 +3245,92 @@ static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 		return 0; // A neck no longer than rule neck.
 	}
 	return way_fits(a, w, (size_t)from, at, &l);
+}
+
+// The first n points of way w, a way of its own.
+static struct way way_head(const struct way *w, size_t n)
+{
+	struct way t = { NULL, NULL, NULL, 0, 0 };
+
+	t.xy = pcb_alloc((2 * n + 1) * sizeof *t.xy);
+	t.layer = pcb_alloc((n + 1) * sizeof *t.layer);
+	t.wd = pcb_alloc((n + 1) * sizeof *t.wd);
+	memcpy(t.xy, w->xy, 2 * n * sizeof *t.xy);
+	memcpy(t.layer, w->layer, n * sizeof *t.layer);
+	memcpy(t.wd, w->wd, n * sizeof *t.wd);
+	t.n = n;
+	t.via_end = w->via_end;
+	return t;
+}
+
+// Ends way w, which ends at a lattice point on ray r, in to the pad's
+// middle at width wd, off the lattice: from one of its last corners
+// on the ray's layer, the nearest first, a run at 45 degrees onto the
+// pad's axis toward the pad, if it is off it, and a run along the axis
+// in.  For a way that comes onto the ray heading away from the pad, or
+// beside the axis by too little for two jogs.  Whether the runs fit.
+static int cut_in(struct lat *a, size_t r, double wd, struct way *w)
+{
+	const struct ray *y = &a->ray[r];
+	struct pcb_spot s = pcb_spot_of(&a->p->cu, y->item);
+	int along_x = y->dir == 0 || y->dir == 4;
+	double half = (along_x ? s.w : s.h) / 2;
+	double sr = y->dir == 0 || y->dir == 2 ? 1 : -1; // Out of the pad.
+	double ta = along_x ? s.x : s.y;
+	double tc = along_x ? s.y : s.x;
+	size_t n = w->n;
+	int l = w->layer[n - 1];
+	double ww = w->wd[n - 1];
+
+	for (size_t k = n - 1; k-- > 1 && k + CUT_IN >= n - 1;) {
+		double pa = along_x ? w->xy[2 * k] : w->xy[(2 * k) + 1];
+		double pc = along_x ? w->xy[(2 * k) + 1] : w->xy[2 * k];
+		double c = fabs(pc - tc);
+		int jog = c > (UM / 2) + 1e-9;
+		double qa = jog ? pa - (sr * c) : pa;
+		double in = sr * (qa - ta) - half; // Past the pad's edge.
+		double at[2];
+		int m = l;
+		struct way t = { NULL, NULL, NULL, 0, 0 };
+
+		if (w->layer[k + 1] != l || w->layer[k] != l) {
+			break;
+		}
+		if ((jog && c * M_SQRT2 < SHORT - 1e-9) || in < wd - 1e-9 ||
+		    (wd < a->w - 1e-9 && in > a->p->b.neck)) {
+			continue;
+		}
+		// The points past corner k given up.
+		t = way_head(w, k + 1);
+		if (jog) {
+			way_add(&t, along_x ? qa : tc, along_x ? tc : qa, l,
+				ww);
+		}
+		way_add(&t, s.x, s.y, l, wd);
+		if (t.n == k + 2 + (size_t)jog && way_shape_ok(&t) &&
+		    way_fits(a, &t, k, at, &m)) {
+			way_free(w);
+			*w = t;
+			return 1;
+		}
+		way_free(&t);
+	}
+	return 0;
+}
+
+// Ends way w in to the pad of ray r (ray_line), else off the lattice
+// (cut_in).
+static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
+{
+	struct way o = way_head(w, w->n);
+
+	if (ray_line(a, r, wd, w)) {
+		way_free(&o);
+		return 1;
+	}
+	way_free(w);
+	*w = o;
+	return cut_in(a, r, wd, w);
 }
 
 // The cell of point (x, y) um of the lattice, or SIZE_MAX.
@@ -3634,6 +3759,9 @@ static size_t goals_live(struct lat *a, const struct pcb_spot *s, int via_out)
 		size_t ngot = 0;
 		int ok = 0;
 
+		if (a->nofin[z]) {
+			continue; // A goal no way ends at.
+		}
 		if (!a->goal[z] || in[z] == LIVE || in[z] == DEAD) {
 			live += a->goal[z] && in[z] == LIVE;
 			continue;
@@ -3788,6 +3916,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			way_free(w);
 			a->goal[st] = 0;
 			a->live--;
+		}
+		if (!must_via && a->goal[st] == 1 && a->nofin[st]) {
+			a->goal[st] = 0; // Not live (goals_live).
 		}
 		if (!must_via && a->goal[st] == 1) {
 			size_t r = ray_at(a, k, (int)m);
@@ -4897,6 +5028,7 @@ static void lat_free(struct lat *a)
 	free(a->pour);
 	free(a->via);
 	free(a->how);
+	free(a->nofin);
 	free(a->dt);
 	free(a->g);
 	free(a->ray);
@@ -5176,6 +5308,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		a.goal = pcb_alloc(a.N + 1);
 		a.pour = pcb_alloc((a.W * a.H) + 1);
 		a.how = pcb_alloc(a.N + 1);
+		a.nofin = pcb_alloc(a.N + 1);
 		a.via = pcb_alloc((a.W * a.H) + 1);
 		a.dt = pcb_alloc((((a.W / CS) + 2) * ((a.H / CS) + 2)) *
 				 sizeof *a.dt);
