@@ -23,6 +23,7 @@
 #define SLACK (-1e-7) // Kept beyond each rule in the exact test, mm.
 #define RAY 2.0 // How far out a pad is entered from, at most, mm.
 #define CUT_IN 3 // Corners of a way's end a cut in to a pad may give up.
+#define CUT_COST 1.0 // A way's end cut in to a pad (cut_in), as mm of track.
 #define VIA_COST 1.5 // A via's cost, as mm of track.
 #define BEND45 0.1 // A turn of 45 degrees, as mm of track.
 #define BEND90 0.4 // A turn of 90 degrees.
@@ -1695,6 +1696,7 @@ struct lat {
 	// Of each goal cell of a ray, whether no way can end there
 	// (ray_runs): still a goal to the heuristic, never tried.
 	uint8_t *nofin;
+	int cut; // Whether the last way ended cut in to a pad (cut_in).
 	// Of each cell, whether a track of the search there touches the
 	// source pad (OWN_PAD), a track of its piece (OWN_TRACK), other
 	// copper of its piece (OWN_PIECE) or a pad of its net off its piece
@@ -3330,7 +3332,8 @@ static int ray_end(struct lat *a, size_t r, double wd, struct way *w)
 	}
 	way_free(w);
 	*w = o;
-	return cut_in(a, r, wd, w);
+	a->cut = cut_in(a, r, wd, w);
+	return a->cut;
 }
 
 // The cell of point (x, y) um of the lattice, or SIZE_MAX.
@@ -3868,6 +3871,11 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	int all = 1; // Whether it took every step it could.
 	long left = p->jleft;
 	int border = 0; // Whether one from a cell on the border.
+	// The first way found cut in to a pad (cut_in), its cell and cost:
+	// taken where none ends otherwise sooner.
+	struct way cw = { NULL, NULL, NULL, 0, 0 };
+	size_t cst = SIZE_MAX;
+	float cf = INFINITY;
 
 	for (size_t k = 0; k < a->N; k++) {
 		a->g[k] = INFINITY;
@@ -3892,6 +3900,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 
 		if (nd.f > a->g[st] + hk + 1e-4f) {
 			continue;
+		}
+		if (nd.f >= cf) {
+			break;
 		}
 		if (nd.f > a->bound) {
 			all = 0;
@@ -3936,7 +3947,17 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 					       a->w;
 
 				way_free(w);
+				a->cut = 0;
 				ok = finish(a, st, r, fwd, src, w);
+				if (ok && a->cut) {
+					ok = 0;
+					if (cst == SIZE_MAX) {
+						cw = *w;
+						cst = st;
+						cf = a->g[st] + (float)CUT_COST;
+						memset(w, 0, sizeof *w);
+					}
+				}
 				if (heat || (t && fwd <= a->neck)) {
 					break;
 				}
@@ -4016,6 +4037,13 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		}
 	}
 	free(h.v);
+	if (found == SIZE_MAX && cst != SIZE_MAX) {
+		way_free(w);
+		*w = cw;
+		found = cst;
+	} else {
+		way_free(&cw);
+	}
 	a->shut = found == SIZE_MAX && all && !border;
 	a->took = left - p->jleft;
 	if (found == SIZE_MAX && a->lane) {
