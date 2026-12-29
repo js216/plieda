@@ -7,3 +7,4 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), 66 s for one part of 33 (seed 4244537785, group t.g6, 4 ways not found), its searches that fail each exhausting the board within their bound
+pnrrule pnr lays an N3 track that ends beside a diagonal N3 track of the same layer, only grazing it, on no copper of its own (seed.sh 1230614728, pnr -g t.g9)
