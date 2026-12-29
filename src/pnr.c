@@ -693,24 +693,52 @@ static void free_lines(char **l, size_t n)
 	free((void *)l);
 }
 
-// Whether net n has a pad of a part not placed.
-static int net_open(const struct pnr *p, int n)
+// With -g, notes which piece of copper each placed pad outside the
+// groups is in before the run (p->was).
+static void was_joined(struct pnr *p)
 {
-	const struct pcb_net *t = &p->b.net[n];
+	const struct pcb *b = &p->b;
 
-	for (size_t j = 0; j < t->nend; j++) {
-		if (!p->b.part[t->end[j].part].placed) {
-			return 1;
+	pnr_begin(p);
+	p->was = pcb_alloc((b->nnet + 1) * sizeof *p->was);
+	for (size_t n = 0; n < b->nnet; n++) {
+		const struct pcb_net *t = &b->net[n];
+
+		p->was[n] = pcb_alloc((t->nend + 1) * sizeof **p->was);
+		for (size_t j = 0; j < t->nend; j++) {
+			const struct pcb_end *e = &t->end[j];
+			size_t i = p->cu.padbase[e->part] + e->pad;
+
+			p->was[n][j] = SIZE_MAX;
+			if (b->part[e->part].placed && !p->partin[e->part]) {
+				p->was[n][j] = pnr_find(p, p->piece[i]);
+			}
 		}
 	}
-	return 0;
+}
+
+// With -g, marks each net with a connection of the run left unmade
+// (p->left).
+static void left_conns(struct pnr *p)
+{
+	size_t nc = 0;
+	struct pnr_conn *cs = NULL;
+
+	p->left = pcb_alloc(p->b.nnet + 1);
+	memset(p->left, 0, p->b.nnet + 1);
+	pnr_begin(p);
+	cs = pnr_conns(p, &nc);
+	for (size_t i = 0; i < nc; i++) {
+		p->left[cs[i].net] = 1;
+	}
+	free(cs);
 }
 
 // Whether fault line of file is the run's to answer for: not one of
 // the silkscreen; with -g, not a part not placed outside the groups,
 // nor a net in pieces or a decoupling capacitor too far whose pad named
-// first is of a net with no pin in them, nor a net in pieces with a pad
-// of a part not placed; else every fault.
+// first is of a net with no pin in them, nor a net in pieces with no
+// connection of the run left unmade (pnr_conns); else every fault.
 static int is_ours(const struct pnr *p, const char *line, const char *file)
 {
 	int unplaced = !strncmp(line, "unplaced ", 9);
@@ -744,7 +772,7 @@ static int is_ours(const struct pnr *p, const char *line, const char *file)
 
 		ours = !pin_named(&p->b, name, &k) || k.net < 0 ||
 		       (p->netin[k.net] && (strncmp(line, "pieces ", 7) != 0 ||
-					    !net_open(p, k.net)));
+					    !p->left || p->left[k.net]));
 	}
 	free(name);
 	return ours;
@@ -4351,6 +4379,9 @@ int main(int argc, char **argv)
 	p.ntrack0 = p.b.ntrack;
 	p.nvia0 = p.b.nvia;
 	last = p.lines;
+	if (p.partin) {
+		was_joined(&p);
+	}
 	place(&p);
 	joined = pcb_alloc(p.nh + 1);
 	via_start(&p, joined);
@@ -4363,6 +4394,9 @@ int main(int argc, char **argv)
 	free(joined);
 	places_written(&p);
 	refs(&p);
+	if (p.partin) {
+		left_conns(&p);
+	}
 	nt = p.b.ntrack - p.ntrack0;
 	// Write beside the source, check, and rename.
 	{
@@ -4458,6 +4492,11 @@ int main(int argc, char **argv)
 	free(p.whint);
 	free(p.wdecap);
 	free(p.tline);
+	free(p.left);
+	for (size_t n = 0; p.was && n < p.b.nnet; n++) {
+		free(p.was[n]);
+	}
+	free((void *)p.was);
 	free(tmp);
 	free(fail);
 	free(dir);

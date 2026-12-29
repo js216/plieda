@@ -100,6 +100,14 @@ struct pnr {
 	char **group;
 	size_t ngroup;
 	uint8_t *partin, *netin;
+	// With -g, of each end of each net of a part outside the groups,
+	// placed, which piece of copper it was in before the run
+	// (SIZE_MAX for the rest): pieces apart then are not the run's to
+	// join.
+	size_t **was;
+	// With -g, of each net, whether a connection of the run is left
+	// unmade in the result (pnr_conns; NULL till that is known).
+	uint8_t *left;
 	// With -g, the faults of the check before that no check of the
 	// groups tells, of kinds pnr cannot mend: they neither stop nor
 	// fail the run.

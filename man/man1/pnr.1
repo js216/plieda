@@ -273,13 +273,11 @@ too, after the source's own, and passes the same to
 .IR pcbcheck (1).
 .TP
 .BI \-g " group"
-places only the parts to place in the groups so given, and joins only
-the nets with a pin of a part in them (all of their pieces); but of
-such a net with a pad of a part not placed, it makes only the
-connections its hints name, joins its decoupling capacitors
-.RI ( pcb (5))
-to their pins and its pieces to a plane of the net, and leaves the
-rest in pieces till that part is placed; a part is
+places only the parts to place in the groups so given, and makes only
+their connections: it joins each piece of a net's copper that holds
+pads of parts in them and no other pad to the rest of the net, and
+joins pieces holding pads of parts outside them to each other only
+where one piece held them before the run; a part is
 in group G, a dotted prefix of names as
 .IR sch (5)
 groups them, if its name is G or begins with G and a dot; so a part's
@@ -289,7 +287,7 @@ Faults of the result that lie outside the groups are not the run's:
 a part not placed (unplaced) outside them, and a net in pieces
 (pieces) or a decoupling capacitor too far (decap) where the pad the
 fault names first is of a net with no pin in them, and a net in pieces
-with a pad of a part not placed.
+with none of those connections left to make.
 Placement in the groups is the same whatever lies outside them.
 .SH EXAMPLES
 .nf

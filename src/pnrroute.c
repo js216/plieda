@@ -1310,9 +1310,10 @@ static size_t plane_ix(const struct pnr *p, size_t i, const size_t *pc,
 // decoupling capacitors to their pins, then the least over the distance
 // between them, a pad over a plane a via's width from it.  A via hint's
 // pad not yet with its via goes to the plane under it, else the nearest
-// piece.  With -g, of a net with a pad of a part not placed, the least
-// tree joins only pieces to a piece holding a plane of the net: the
-// rest waits for those parts.
+// piece.  With -g, only pieces of pads of the groups' parts alone are
+// joined: the pieces holding pads of parts outside them that one piece
+// held before the run count as joined already (a connection between
+// two such is not the run's).
 static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 {
 	const struct pcb *b = &p->b;
@@ -1321,8 +1322,10 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 	size_t np = 0;
 	size_t *its = NULL;
 	size_t nits = 0;
-	int open = 0; // With -g, whether a pad's part is not placed.
 	uint8_t *plane = NULL; // Of each piece, whether it holds a plane.
+	// With -g, of each piece, the piece before the run of a pad of a
+	// part outside the groups it holds (SIZE_MAX: none).
+	size_t *old = NULL;
 
 	for (size_t j = 0; j < t->nend; j++) {
 		const struct pcb_end *e = &t->end[j];
@@ -1331,7 +1334,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		size_t k = 0;
 
 		if (!b->part[e->part].placed) {
-			open |= p->partin != NULL;
 			continue;
 		}
 		i = p->cu.padbase[e->part] + e->pad;
@@ -1373,6 +1375,24 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		free(pc);
 		free(plane);
 		return;
+	}
+	old = pcb_alloc((np + 1) * sizeof *old);
+	for (size_t k = 0; k < np; k++) {
+		old[k] = SIZE_MAX;
+	}
+	for (size_t j = 0; p->was && j < t->nend; j++) {
+		const struct pcb_end *e = &t->end[j];
+		size_t k = 0;
+		size_t r = 0;
+
+		if (p->was[n][j] == SIZE_MAX) {
+			continue;
+		}
+		r = pnr_find(p, p->piece[p->cu.padbase[e->part] + e->pad]);
+		while (k < np && pc[k] != r) {
+			k++;
+		}
+		old[k] = p->was[n][j];
 	}
 	for (size_t i = 0; i < p->nit; i++) {
 		if (p->it[i].net == n) {
@@ -1478,6 +1498,53 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		free(bi);
 		free(bj);
 	}
+	// The order of the least: by distance.
+	size_t *ord = pcb_alloc((ne + 1) * sizeof *ord);
+
+	for (size_t k = 0; k < ne; k++) {
+		ord[k] = k;
+	}
+	sort_len = el;
+	qsort(ord, ne, sizeof *ord, by_len);
+	// With -g, first the pieces of pads outside the groups that one
+	// piece held before the run joined again, by the least; then all
+	// such pieces as one.
+	for (size_t oi = 0; p->was && oi < ne; oi++) {
+		size_t ia = 0;
+		size_t ic = e[ord[oi]][1];
+
+		while (ia < np && pc[ia] != PIECE_OF(e[ord[oi]][0])) {
+			ia++;
+		}
+		if (old[ia] == SIZE_MAX || old[ia] != old[ic]) {
+			continue;
+		}
+		while (u[ia] != ia) {
+			ia = u[ia];
+		}
+		while (u[ic] != ic) {
+			ic = u[ic];
+		}
+		if (ia == ic) {
+			continue;
+		}
+		u[ia] = ic;
+		add_conn(p, cs, nc, n, PIECE_OF(e[ord[oi]][0]),
+			 pc[e[ord[oi]][1]], e[ord[oi]][0], SIZE_MAX, 2,
+			 el[ord[oi]]);
+	}
+	for (size_t k = 0, f = np; p->was && k < np; k++) {
+		size_t r = k;
+
+		while (u[r] != r) {
+			r = u[r];
+		}
+		if (old[k] != SIZE_MAX && f == np) {
+			f = r;
+		} else if (old[k] != SIZE_MAX && r != f) {
+			u[r] = f;
+		}
+	}
 	// Via hints' pads first: each without its via yet to the plane
 	// under it, else to the nearest other piece.
 	for (size_t i = 0; i < p->nh; i++) {
@@ -1533,7 +1600,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 			continue;
 		}
 		u[ra] = rc;
-		plane[rc] |= plane[ra];
 		add_conn(p, cs, nc, n, pc[ia], pc[ic], a, SIZE_MAX, 0,
 			 (double)h->line);
 	}
@@ -1570,7 +1636,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 				continue;
 			}
 			u[ia] = ic;
-			plane[ic] |= plane[ia];
 			add_conn(p, cs, nc, n, PIECE_OF(a), PIECE_OF(c), a, c,
 				 h->kind == H_FIRST ? 0 : 2,
 				 h->kind == H_FIRST ?
@@ -1601,7 +1666,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 			continue;
 		}
 		u[ia] = ic;
-		plane[ic] |= plane[ia];
 		add_conn(p, cs, nc, n, PIECE_OF(dj[k].cap), PIECE_OF(dj[k].pin),
 			 dj[k].cap, dj[k].pin, 1,
 			 item_dist(&p->it[dj[k].cap], &p->it[dj[k].pin]));
@@ -1609,13 +1673,6 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		(*cs)[*nc - 1].most = dj[k].most;
 	}
 	// Kruskal over the rest.
-	size_t *ord = pcb_alloc((ne + 1) * sizeof *ord);
-
-	for (size_t k = 0; k < ne; k++) {
-		ord[k] = k;
-	}
-	sort_len = el;
-	qsort(ord, ne, sizeof *ord, by_len);
 	for (size_t oi = 0; oi < ne; oi++) {
 		size_t best = ord[oi];
 
@@ -1632,16 +1689,16 @@ static void net_conns(struct pnr *p, int n, struct pnr_conn **cs, size_t *nc)
 		while (u[ic] != ic) {
 			ic = u[ic];
 		}
-		if (ia == ic || (open && !plane[ia] && !plane[ic])) {
+		if (ia == ic) {
 			continue;
 		}
 		u[ia] = ic;
-		plane[ic] |= plane[ia];
 		add_conn(p, cs, nc, n, PIECE_OF(e[best][0]), pc[e[best][1]],
 			 e[best][0], SIZE_MAX, 2, el[best]);
 	}
 	free(ord);
 	free(plane);
+	free(old);
 #undef PIECE_OF
 	free(u);
 	free(pc);

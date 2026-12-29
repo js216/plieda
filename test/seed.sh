@@ -122,8 +122,10 @@ for g in $(grep -v '^board$' groups); do
 		[ -s untrue ] && fail pnr "pnr -g $g tells a fault pcbcheck does not find: $(head -1 untrue | cut -c1-200)"
 		# What pcbcheck finds and pnr does not tell: but the silkscreen,
 		# only nets in pieces and decoupling capacitors too far of a net
-		# (that of the first pad named) with no pin in the group or with
-		# a pad of a part not placed, which are not the run's (pnr(1)).
+		# (that of the first pad named) with no pin in the group, and
+		# the latter with a pad of a part not placed too, which are not
+		# the run's (pnr(1)); each run before made its connections, so
+		# a net in pieces is this one's.
 		comm -13 told found >untold
 		awk -v g="$g." '
 		FILENAME == "t.nl" && $1 == "part" {
@@ -158,7 +160,7 @@ for g in $(grep -v '^board$' groups); do
 					if (index(part ".", g) == 1) ingroup = 1
 					if (!(part in placed)) open = 1
 				}
-				if (!ingroup || open) next
+				if (!ingroup || (open && $1 == "decap")) next
 			}
 			print line
 			next
