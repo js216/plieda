@@ -350,9 +350,37 @@ static int in_plane(const double t[4], const double c[4], double g)
 	       c[3] + g > t[1];
 }
 
-// Clears each ring of the clean set s, as a region.
-static void clear_set(const struct plotter *pl, const struct pg_set *s)
+// Clears the clean set s, of net: each piece under its net, its
+// outline clear and its holes dark again (pieces), so that no hole
+// clears what a ring round it keeps.  Leaves the polarity clear, under
+// net.
+static void clear_pieces(const struct plotter *pl, const struct pg_set *s,
+			 const char *net)
 {
+	struct pour_piece *pc = pcb_alloc((s->npiece + 1) * sizeof *pc);
+	size_t npc = 0;
+
+	for (size_t i = 0; i < s->n; i++) {
+		if (!s->r[i].hole) {
+			pc[npc++] = (struct pour_piece){ net, s, i, 0 };
+		}
+	}
+	pieces(pl, pc, npc, 0);
+	free(pc);
+	pl->p->net(pl->ctx, net);
+}
+
+// Clears the clean set s of a plane of net, drawing under it: of no
+// hole each ring as a region, else as clear_pieces.
+static void clear_set(const struct plotter *pl, const struct pg_set *s,
+		      const char *net)
+{
+	for (size_t i = 0; i < s->n; i++) {
+		if (s->r[i].hole) {
+			clear_pieces(pl, s, net);
+			return;
+		}
+	}
 	for (size_t i = 0; i < s->n; i++) {
 		ring(pl, &s->r[i]);
 	}
@@ -382,7 +410,7 @@ static void plane_pads(const struct plotter *pl, const struct pcb_pour *r,
 				struct pg_set rl = pcb_relief(
 					b, &pl->pour[r - b->pour], q, k);
 
-				clear_set(pl, &rl);
+				clear_set(pl, &rl, b->net[r->net].name);
 				pg_free(&rl);
 				continue;
 			}
@@ -467,7 +495,7 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 	}
 }
 
-// Clears the whole plane r, dark till now, where opening it by rule
+// Clears the whole plane r where opening it by rule
 // fillwidth took its copper off and where it drops pieces (pcb_pours),
 // and as far as a chord stands off its arc round that, so that none is
 // left between the arcs drawn and the chords it was cut by, but not
@@ -475,11 +503,9 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 {
 	const struct pcb_area *a = &pl->pour[r - pl->b->pour];
-	struct pour_piece *pc = NULL;
 	struct pg_set keep = { NULL, 0, 0 };
 	struct pg_set grown;
 	struct pg_set clear;
-	size_t npc = 0;
 
 	if (!a->off.n) {
 		return;
@@ -494,16 +520,7 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 	grown = pg_grow(&a->off, PG_CHORD);
 	clear = pg_op(&grown, &keep, PG_DIFF);
 	pg_free(&keep);
-	pc = pcb_alloc((clear.npiece + 1) * sizeof *pc);
-	for (size_t i = 0; i < clear.n; i++) {
-		if (!clear.r[i].hole) {
-			pc[npc++] =
-				(struct pour_piece){ pl->b->net[r->net].name,
-						     &clear, i, 0 };
-		}
-	}
-	pieces(pl, pc, npc, 0);
-	free(pc);
+	clear_pieces(pl, &clear, pl->b->net[r->net].name);
 	pg_free(&clear);
 	pg_free(&grown);
 }
@@ -511,8 +528,10 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 // The whole plane r, of its net: the board rule edge in, dark,
 // then cleared round the cutouts by as much and by the rule areas
 // forbidding pours on its layer, within the plane (a cutout off the
-// edge clears nothing past it), and round what is not of its net
-// (pcb_pours).
+// edge clears nothing past it), each piece of that its outline clear
+// and its holes dark again, so that what a ring of them closes round
+// stays; then where it drops pieces or opening it took copper off
+// (plane_off) and round what is not of its net (pcb_pours).
 static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 {
 	const struct pcb *b = pl->b;
@@ -534,8 +553,6 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	box_outline(t, xy);
 	p->region(pl->ctx, xy, RECT_PTS);
 	p->dark(pl->ctx, 0);
-	plane_off(pl, r);
-	p->net(pl->ctx, b->net[r->net].name);
 	for (size_t k = 0; k < b->ncut; k++) {
 		const double *u = b->cut[k];
 		double cr = b->cutr[k];
@@ -554,8 +571,9 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	pcb_free_ruleareas(a, na);
 	pg_box(&plane, t, 0);
 	clear = pg_op(&less, &plane, PG_COMMON);
-	clear_set(pl, &clear);
+	clear_set(pl, &clear, b->net[r->net].name);
 	pg_free(&clear);
+	plane_off(pl, r);
 	pg_free(&plane);
 	pg_free(&less);
 	plane_pads(pl, r, t);
