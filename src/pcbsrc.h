@@ -529,14 +529,14 @@ struct pcb_drill *pcb_drills(const struct pcb *b, size_t *n);
 // its gap (pcb_pour_gap) round the pads, holes, tracks and vias of
 // other nets on its layer (rules holegap and viaholegap round the drills), less the
 // thermal relief of each pad of its net it joins by spokes
-// (pcb_spoked), less rule zonegap
+// (pcb_spoked), less their gap (pcb_zone_gap)
 // round each pour before it of another net there, less the rule areas
 // forbidding pours, then opened by rule fillwidth; a piece no pad, via
 // or track of its net joins (pcb_pad_pieces, pcb_round_pieces) is
 // dropped.  A plane is its polygon (whole, the board), rule edge in
 // from the outline and the cutouts, less the same clearances and
 // reliefs and the rule areas, then opened by rule fillwidth; a piece of
-// it that none joins is dropped, as of a pour, and no zonegap cut from
+// it that none joins is dropped, as of a pour, and no zone gap cut from
 // it; a pour is cut
 // round a plane before it too.
 // mask[q][k], where mask and mask[q] are not NULL, the spokes pad k of
@@ -583,6 +583,10 @@ struct pg_set pcb_relief(const struct pcb *b, const struct pcb_area *a,
 // The clearance between copper of pour r and of net n (-1 none): the
 // larger of their nets', rule pourgap and r's gap.
 double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n);
+// The gap between the copper of pours or planes r and o of two nets:
+// the largest of rule zonegap, rule pourgap and their gaps.
+double pcb_zone_gap(const struct pcb *b, const struct pcb_pour *r,
+		    const struct pcb_pour *o);
 // Marks in on[] each piece of cut that pad e's copper on layer meets.
 void pcb_pad_pieces(const struct pcb *b, const struct pg_set *cut, int layer,
 		    struct pcb_end e, char *on);

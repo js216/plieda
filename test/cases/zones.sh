@@ -9,7 +9,13 @@
 # under rule zonegap 0.5, at the line of the second; and a pour of A
 # said before a plane of B over it as a short, and one that ends 0.3
 # mm from it as under the rule.  It faults neither planes 1 mm apart
-# nor a pour said after the plane, which is cut round it.
+# nor a pour said after the plane, which is cut round it.  The gap of
+# two zones is the largest of rule zonegap, rule pourgap and their
+# gaps: pcbvec cuts a pour of gap 0.6 from one of gap 0.3, either said
+# first, under rule zonegap 0.2, as under rule zonegap 0.6, and so
+# under rule pourgap 0.6; not as under rule zonegap 0.7.  pcbcheck
+# faults a plane 0.3 mm from a pour of gap 0.6 as under their gap, and
+# not the pours cut apart.
 
 top=$(pwd)
 cd "$1" || exit 2
@@ -79,4 +85,45 @@ check pournear clearance 'the plane of B is 0\.300 mm from the pour of A \(line 
 check pourafter "" "" \
 	"plane B bottom 5.5 0 10 0 10 6 5.5 6" \
 	"pour A bottom 0 0 10 0 10 6 0 6"
+check gapnear clearance 'the plane of B is 0\.300 mm from the pour of A \(line [0-9]+\), under their gap 0\.600' \
+	"pour A bottom 0 0 5.2 0 5.2 6 0 6 gap 0.6
+rule zonegap 0.2" \
+	"plane B bottom 5.5 0 10 0 10 6 5.5 6"
+# vec NAME RULES S1 S2: pcbvec of the board of rule clearance 0.6,
+# RULES and pours S1 and S2 last, into NAME.d.
+vec() {
+	printf 'rule clearance 0.6\n%s\n%s\n%s\n' "$2" "$3" "$4" | board >"$1.pcb"
+	mkdir "$1.d" &&
+		"$top/build/pcbvec" -L "$top/lib" -o "$1.d" "$1.pcb" >/dev/null 2>err ||
+		{ echo "case zones: pcbvec of $1 fails: $(head -1 err)"; exit 1; }
+}
+a3="pour A bottom 0 0 5.5 0 5.5 6 0 6 gap 0.3"
+b6="pour B bottom 4.5 0 10 0 10 6 4.5 6 gap 0.6"
+a6="pour A bottom 0 0 5.5 0 5.5 6 0 6 gap 0.6"
+b3="pour B bottom 4.5 0 10 0 10 6 4.5 6 gap 0.3"
+vec gaps "rule zonegap 0.2" "$a3" "$b6"
+vec gapsr "rule zonegap 0.2" "$a6" "$b3"
+vec rule "rule zonegap 0.6" "$a3" "$b6"
+vec ruler "rule zonegap 0.6" "$a6" "$b3"
+vec wide "rule zonegap 0.7" "$a3" "$b6"
+vec pg "rule zonegap 0.2
+rule pourgap 0.6" "pour A bottom 0 0 5.5 0 5.5 6 0 6" \
+	"pour B bottom 4.5 0 10 0 10 6 4.5 6"
+vec pgrule "rule zonegap 0.6" "pour A bottom 0 0 5.5 0 5.5 6 0 6" \
+	"pour B bottom 4.5 0 10 0 10 6 4.5 6"
+cmp -s gaps.d/bottom.vec rule.d/bottom.vec ||
+	{ echo "case zones: pours of gaps 0.3 and 0.6 not 0.6 apart"; exit 1; }
+cmp -s gapsr.d/bottom.vec ruler.d/bottom.vec ||
+	{ echo "case zones: pours of gaps 0.6 and 0.3 not 0.6 apart"; exit 1; }
+cmp -s gaps.d/bottom.vec wide.d/bottom.vec &&
+	{ echo "case zones: pours of gaps 0.3 and 0.6 0.7 apart"; exit 1; }
+cmp -s pg.d/bottom.vec pgrule.d/bottom.vec ||
+	{ echo "case zones: pours under rule pourgap 0.6 not 0.6 apart"; exit 1; }
+for k in gaps gapsr pg; do
+	"$top/build/pcbcheck" -k -L "$top/lib" $k.pcb >got 2>err
+	if grep -E '^(short|clearance) .*(pour|plane) of' got >/dev/null; then
+		echo "case zones: $k: $(grep -m 1 -E '^(short|clearance) ' got)"
+		exit 1
+	fi
+done
 exit 0

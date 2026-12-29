@@ -40,7 +40,10 @@ nets by its gap
 .RI ( pcb (5)):
 the clearance, or rule pourgap or its gap D where larger; so no copper
 of it comes nearer them.
-A pour is filled rule zonegap clear of the pours and planes of other
+A pour is filled the gap of two zones
+.RI ( pcb (5):
+the largest of rule zonegap, rule pourgap and their gaps D)
+clear of the pours and planes of other
 nets said before it on its layer; two planes, or a pour and a plane
 said after it, are not.
 It is the only judge of the board.
@@ -72,7 +75,7 @@ copper within rule edge of the outline or a cutout, and copper past
 the outline or in a cutout, told as past the edge (pads of a part
 overedge too);
 the copper of two pours or planes of two nets on a layer, as filled,
-touching (a short) or nearer than rule zonegap (clearance).
+touching (a short) or nearer than the gap of two zones (clearance).
 Pads of one part on two nets are checked against each other as any
 copper (but the pads of a net tie's tie record); a pin of a net tie's
 tie record must be on a net, and not on another tied pin's.
@@ -313,7 +316,7 @@ copper of two nets touching
 .TP
 .B clearance
 copper of two nets nearer than their clearance (of two pours or
-planes, rule zonegap)
+planes, the gap of two zones)
 .TP
 .B holegap
 copper too near the wall of a hole

@@ -25,7 +25,7 @@
 //   rule unplatedring is a fault; copper within rule edge of
 //   the outline or a cutout, or past it (pads of a part overedge too);
 //   the copper of two pours or planes of two nets on a layer touching
-//   or nearer than rule zonegap (zones);
+//   or nearer than their gap (zones);
 //   pads of one part are checked against each other as any copper;
 //   a net in pieces: pads of a net no copper joins to the rest of it
 //   (pads of one pin are one only where the footprint's joined record
@@ -1533,13 +1533,13 @@ static double pours_gap(const struct check *ck, size_t i, size_t j,
 }
 
 // Tells the copper of two pours or planes of two nets on a layer, as
-// filled, touching (a short), or nearer than rule zonegap: of two
-// planes, or a pour said before a plane, which nothing cuts apart.
+// filled, touching (a short), or nearer than their gap (pcb_zone_gap):
+// of two planes, or a pour said before a plane, which nothing cuts
+// apart.
 static void zones(struct check *ck)
 {
 	const struct pcb *b = &ck->b;
 	double(*pbox)[4] = pcb_alloc((b->npour + 1) * sizeof *pbox);
-	double d = fmax(b->zonegap, 0);
 
 	for (size_t k = 0; k < b->npour; k++) {
 		kept_box(&ck->cu.pours[k], pbox[k]);
@@ -1550,6 +1550,7 @@ static void zones(struct check *ck)
 		for (size_t i = 0; i < j; i++) {
 			const struct pcb_pour *r = &b->pour[i];
 			double at[2] = { 0, 0 };
+			double d = fmax(pcb_zone_gap(b, r, s), 0);
 			double g = 0;
 
 			if (r->layer != s->layer || r->net == s->net ||
@@ -1570,10 +1571,13 @@ static void zones(struct check *ck)
 			} else if (g < d - ZONE_SLACK) {
 				fault(ck, "clearance", s->line, at[0], at[1],
 				      "the %s of %s is %.3f mm from the %s of "
-				      "%s (line %d), under rule zonegap %.3f",
+				      "%s (line %d), under %s %.3f",
 				      kind_word(s), net_name(ck, s->net), g,
 				      kind_word(r), net_name(ck, r->net),
-				      r->line, b->zonegap);
+				      r->line,
+				      d > b->zonegap ? "their gap" :
+						       "rule zonegap",
+				      d);
 			}
 			ck->with = 0;
 		}

@@ -254,6 +254,12 @@ double pcb_pour_gap(const struct pcb *b, const struct pcb_pour *r, int n)
 	return n >= 0 ? fmax(g, b->net[n].clearance) : g;
 }
 
+double pcb_zone_gap(const struct pcb *b, const struct pcb_pour *r,
+		    const struct pcb_pour *o)
+{
+	return fmax(fmax(b->zonegap, b->pourgap), fmax(r->gap, o->gap));
+}
+
 // Takes into s pad sp grown by g (shrunk, g negative): a disk, a
 // stadium or a box, of an rrect its corners round.
 static void pad_grown(struct pg_set *s, const struct pcb_spot *sp, double g)
@@ -981,9 +987,11 @@ static struct pcb_area pour(const struct pcb *b, const struct pcb_pour *r,
 	for (const struct pcb_pour *o = b->pour; !r->plane && o < r; o++) {
 		const struct pcb_area *d = &done[o - b->pour];
 
+		double g = pcb_zone_gap(b, r, o);
+
 		if (o->layer == r->layer && o->net != r->net && d->cut.n &&
-		    boxes_meet(o->box, 2 * b->zonegap, c)) {
-			kept_grown(d, b->zonegap, c, &less);
+		    boxes_meet(o->box, 2 * g, c)) {
+			kept_grown(d, g, c, &less);
 		}
 	}
 	pour_kept_out(b, r, &less);
@@ -1174,15 +1182,16 @@ struct pcb_area *pcb_pours(const struct pcb *b)
 static double change_reach(const struct pcb *b)
 {
 	double g = fmax(b->clearance, b->padgap);
+	double z = fmax(b->zonegap, b->pourgap); // Of two pours, at most.
 
 	for (size_t n = 0; n < b->nnet; n++) {
 		g = fmax(g, b->net[n].clearance);
 	}
 	for (size_t i = 0; i < b->npour; i++) {
-		g = fmax(g, b->pour[i].gap);
+		z = fmax(z, b->pour[i].gap);
 	}
-	g = fmax(g, fmax(b->pourgap, fmax(b->viaholegap, b->holegap)));
-	g = fmax(g, fmax(2 * b->zonegap, b->thermalgap + b->spokewidth));
+	g = fmax(g, fmax(z, fmax(b->viaholegap, b->holegap)));
+	g = fmax(g, fmax(2 * z, b->thermalgap + b->spokewidth));
 	return g + b->fillwidth + 1;
 }
 
