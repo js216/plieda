@@ -136,7 +136,7 @@ struct pnr {
 	} *tried;
 	size_t ntried;
 	// The joins that failed under the steps (try_join), each by a hash
-	// of the connection alone (key): how often, the hash of its net's
+	// of the connection and its target (key): how often, the hash of its net's
 	// copper near its ends when it last failed (ends), and the bound it
 	// told failing then.
 	struct pnr_fail {

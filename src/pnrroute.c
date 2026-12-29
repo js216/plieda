@@ -5237,6 +5237,8 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	double within = 0;
 	int capped = 0;
 	uint64_t ck = conn_key(p, c, src, target, single, nohints);
+	// The connection to this target, for the fails.
+	uint64_t fk = hash(ck, &target, sizeof target);
 	uint64_t ek = 0;
 
 	key = join_key(p, c, src, target, single, nohints);
@@ -5258,7 +5260,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	for (size_t k = 0; k < p->nfails; k++) {
 		const struct pnr_fail *y = &p->fails[k];
 
-		if (y->key == ck && y->n >= FAILS && y->ends == ek) {
+		if (y->key == fk && y->n >= FAILS && y->ends == ek) {
 			p->within = fmax(p->within, y->within);
 			return 0;
 		}
@@ -5439,13 +5441,13 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 	if (!capped) {
 		size_t k = 0;
 
-		while (k < p->nfails && p->fails[k].key != ck) {
+		while (k < p->nfails && p->fails[k].key != fk) {
 			k++;
 		}
 		if (k == p->nfails) {
 			p->fails =
 				pcb_grow(p->fails, p->nfails, sizeof *p->fails);
-			p->fails[p->nfails++].key = ck;
+			p->fails[p->nfails++].key = fk;
 		}
 		p->fails[k].n++;
 		p->fails[k].ends = ek;
