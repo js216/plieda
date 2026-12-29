@@ -4234,10 +4234,10 @@ static int hit_on(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 	       size_t *b, long *seg, size_t *rank)
 {
-	int kind = -1;
-
 	for (*rank = raised_below(pv, pv->ranks + 1); *rank;
 	     *rank = raised_below(pv, *rank)) {
+		int kind = 0;
+
 		pv->only = *rank;
 		kind = hit_on(pv, w, tol, l, b, seg);
 		pv->only = 0;
@@ -4533,7 +4533,6 @@ static int under(struct vg *vg, int x, int y)
 	size_t r = 0;
 	const struct names *nm = NULL;
 	const struct pad *p = NULL;
-	int part = -1;
 	int kind = -1;
 
 	if (bar_at(pv, x, y)) {
@@ -4551,7 +4550,12 @@ static int under(struct vg *vg, int x, int y)
 		report_track(pv, l, &nm->tracks[b], seg);
 	} else if (kind == ITEM_ZONE) {
 		vg_report_net(vg, nm->zones[b].net);
-	} else if (kind == ITEM_PART && (part = pick(vg, w.x, w.y, tol)) >= 0) {
+	} else if (kind == ITEM_PART) {
+		int part = pick(vg, w.x, w.y, tol);
+
+		if (part < 0) {
+			return 1;
+		}
 		vg_say(vg, "select %s\n", vg_part_name(vg, part));
 		pv->only = r;
 		p = pin_pad_at(pv, w.x, w.y, &l);
