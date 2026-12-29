@@ -18,6 +18,7 @@
 
 set -u
 LC_ALL=C
+unset DISPLAY # no test may reach the user's screen
 export LC_ALL
 j=8
 if [ $# -eq 2 ] && [ "$1" = -j ]; then

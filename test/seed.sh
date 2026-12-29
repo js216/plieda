@@ -19,6 +19,7 @@
 set -u
 LC_ALL=C
 export LC_ALL
+unset DISPLAY # no test may reach the user's screen
 x=
 pnrcpu=20
 while [ $# -gt 2 ]; do
