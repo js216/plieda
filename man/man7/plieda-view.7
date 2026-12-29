@@ -26,6 +26,10 @@ commands on stdin
 .RB [ \-n
 .IR file ]
 .RI [ file.vec ]
+.br
+.BR schview | pcbview
+.B \-w
+.I notes
 .SH DESCRIPTION
 This page gives what a program reading or driving
 .IR schview (1)
@@ -86,6 +90,20 @@ names the file of the notes.
 A file of the notes that is not there lists nothing.
 Exit status 0, 2 if stdout fails.
 .RE
+.TP
+.BI "\-w " notes
+waits, with no window and no display, until no viewer has a note's
+box open on the file of the notes
+.IR notes ,
+then ends, at once if none has; exit status 0, 2 if the directory of
+.I notes
+cannot be read.
+While a box is open, its viewer keeps the file
+.IB notes .typing. PID
+(its process ID, holding
+.I PID
+and a newline), removed when the box closes and when the viewer ends,
+but by SIGKILL; a marker of a process gone counts as none.
 .PP
 A usage line on stderr and exit status 2 when no file is given (or
 the first starts with \-).
@@ -445,7 +463,8 @@ center the selection, or zoom in.
 fit the drawing to the window.
 .TP
 .B reload
-read the files again, as F5.
+read the files again, as F5; while a note's box is open, once it
+closes, once for all the reloads asked meanwhile.
 .TP
 .BI shot " FILE"
 write the window, as drawn after every command before it, to

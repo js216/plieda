@@ -22,6 +22,10 @@ schview \- show the pages of a schematic
 .RB [ \-n
 .IR file ]
 .RI [ sheet.vec ]
+.br
+.B schview
+.B \-w
+.I notes
 .SH DESCRIPTION
 .I Schview
 shows the pages of a schematic, as
@@ -244,6 +248,12 @@ Enter or the box's OK button keeps the note, Esc closes the box, its
 Delete button deletes the note.
 While the box is open, the keys go to it, and the left button to it
 alone.
+A reload asked for while the box is open
+.RB ( reload
+on stdin, or a change to files that could not be read) is held: the
+box, its text and its cursor stay as they are, and once the box
+closes (OK, Enter, Esc, Delete) the files are read anew, once for all
+the reloads held.
 A note shows as a marker, its number in a box over a tail down to its
 point, on its page alone.
 The pointer over a marker shows the note's text, wrapped as in its
@@ -354,6 +364,17 @@ text), and end, with no window; the
 drawing's file may be left out when
 .B \-n
 names the file of the notes.
+.TP
+.BI "\-w " notes
+wait, with no window and no display, until no viewer has a note's box
+open on the file of the notes
+.I notes
+(none has a marker
+.IB notes .typing. PID
+of a process alive, below), then end; at once if none has.
+Exit status 0, 2 if the directory of
+.I notes
+cannot be read.
 .SH FILES
 .TP
 .IB sheet.vec .sel
@@ -503,6 +524,17 @@ The notes stay after the viewer ends.
 A file that cannot be written is told once on stderr; the notes are
 kept in the window alone.
 .TP
+.IB notes .typing. PID
+while a note's box is open, beside the file of the notes (none with
+.BR "\-n \-" ),
+the marker of the viewer of process ID
+.IR PID ,
+holding
+.I PID
+and a newline; removed when the box closes and when the viewer ends,
+but by SIGKILL.
+A marker of a process gone counts as none.
+.TP
 .IB notes .view
 the state of the view, beside the file of the notes (its
 .B .notes
@@ -546,6 +578,10 @@ the selection file could not be written, told once; the viewer goes on.
 the file of the notes could not be written, told once; the viewer
 goes on.
 .TP
+.IB schview ": cannot write " FILE " (" REASON "); \-w does not see the box"
+the marker of a note's box open could not be written, told once; the
+viewer goes on.
+.TP
 .IB FILE : LINE ": not a note record, passed over"
 a line of the file of the notes that is no record (blank lines
 aside), told once.
@@ -563,6 +599,12 @@ ends it as that signal does.
 .SH EXAMPLES
 .nf
 schdraw ch1.sch > ch1.vec && schview ch1.vec
+.fi
+.PP
+Before a viewer is started again, wait for the note being typed in it:
+.PP
+.nf
+schview \-w ch1.vec.notes
 .fi
 .SH SEE ALSO
 plieda-view(7), pcbview(1), schdraw(1), vec(5)

@@ -22,6 +22,7 @@
 #include <X11/extensions/Xinerama.h>
 #include <X11/keysym.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -1413,7 +1414,10 @@ enum {
 	NOTE_ROWS = (VG_NOTE_LEN / NOTE_LEAST) + 1, // and its lines.
 	DEL = 0x7F, // The character of no print past the printable ones.
 	CHAR_BITS = 8, // The format of a property of characters.
-	NOTE_MODE = 0644 // The mode of the file of the notes, made.
+	NOTE_MODE = 0644, // The mode of the file of the notes, made.
+	TYPING_PID_LEN = 32, // Room for ".typing." and a PID.
+	WAIT_MS = 200, // How often -w looks at the markers,
+	DECIMAL_BASE = 10 // and the base of a marker's PID.
 };
 
 // The color of a marker, and of one under the pointer, as shown (the
@@ -1976,6 +1980,58 @@ int vg_note_names(struct vg *vg, int part, int net)
 	return 0;
 }
 
+// The marker of a box open: NOTES.typing.PID beside the file of the
+// notes, holding the viewer's PID, while the box is open (for -w);
+// its path, and whether it is there, for every way the viewer ends.
+static char typing_path[VG_SHOT_LEN + TYPING_PID_LEN];
+static volatile sig_atomic_t typing_made;
+
+static void typing_drop(void)
+{
+	if (typing_made) {
+		typing_made = 0;
+		(void)unlink(typing_path);
+	}
+}
+
+// The marker made, as a box opens; one that cannot be made told once.
+static void typing_make(const struct vg *vg)
+{
+	static int warned;
+	char pid[TYPING_PID_LEN];
+	int n = snprintf(pid, sizeof pid, "%ld\n", (long)getpid());
+	int r = snprintf(typing_path, sizeof typing_path, "%s.typing.%ld",
+			 vg->note_path, (long)getpid());
+	int fd = -1;
+	const char *why = "too long a path";
+
+	if (!*vg->note_path || typing_made) {
+		return;
+	}
+	if (r > 0 && (size_t)r < sizeof typing_path) {
+		fd = open(typing_path, O_WRONLY | O_CREAT | O_TRUNC, NOTE_MODE);
+		why = NULL;
+	}
+	if (fd >= 0) {
+		typing_made = 1;
+		if (write(fd, pid, (size_t)n) != n) {
+			why = strerror(errno);
+		}
+		if (close(fd) != 0 && !why) {
+			why = strerror(errno);
+		}
+	} else if (!why) {
+		why = strerror(errno);
+	}
+	if (why && !warned) {
+		(void)fprintf(stderr,
+			      "%s: cannot write %s (%s); -w does not see the "
+			      "box\n",
+			      vg->viewer->name, typing_path, why);
+		warned = 1;
+	}
+}
+
 // The box asked at the pixel of want: of the note whose marker is
 // there, else a new note at the point there; what it says of the
 // selection as the selection is now.
@@ -1988,6 +2044,7 @@ static void note_open(struct vg *vg)
 
 	vg->note_want = 0;
 	vg->noting = 1;
+	typing_make(vg);
 	vg->note_edit = i >= 0 ? vg->notes[i].id : 0;
 	if (i >= 0) {
 		const struct vg_note *nt = &vg->notes[i];
@@ -2015,6 +2072,7 @@ static void note_open(struct vg *vg)
 
 static void note_close(struct vg *vg)
 {
+	typing_drop();
 	vg->noting = 0;
 	vg->note_drag = 0;
 	free(vg->note_sel);
@@ -4304,6 +4362,7 @@ static void ended(int sig)
 	};
 	size_t i = 0;
 
+	typing_drop(); // A box's marker goes with the viewer.
 	while (i < sizeof t / sizeof *t - 1 && t[i].sig != sig) {
 		i++;
 	}
@@ -4392,6 +4451,69 @@ static int beside(char *p, size_t n, const char *given, const char *path,
 	return r >= 0 && (size_t)r < n;
 }
 
+// -w NOTES: returns once no viewer has a note's box open on the file
+// of the notes NOTES, a marker (NOTES.typing.PID) of a process gone
+// counted as none; looks each WAIT_MS.  Ends the program, 0, or 2 if
+// the directory cannot be read.
+static void typing_wait(const char *notes)
+{
+	const char *slash = strrchr(notes, '/');
+	const char *base = slash ? slash + 1 : notes;
+	char dir[VG_SHOT_LEN];
+	char pre[VG_SHOT_LEN];
+	size_t npre = 0;
+
+	if (!slash) {
+		(void)snprintf(dir, sizeof dir, ".");
+	} else if ((size_t)(slash - notes) >= sizeof dir ||
+		   strlen(base) + strlen(".typing.") >= sizeof pre) {
+		(void)fprintf(stderr, "%s: too long a path\n", who);
+		exit(2);
+	} else {
+		(void)snprintf(dir, sizeof dir, "%.*s",
+			       slash == notes ? 1 : (int)(slash - notes),
+			       notes);
+	}
+	(void)snprintf(pre, sizeof pre, "%s.typing.", base);
+	npre = strlen(pre);
+	for (;;) {
+		DIR *d = opendir(dir);
+		const struct dirent *e = NULL;
+		int busy = 0;
+		const struct timespec pause = { 0, WAIT_MS * 1000000L };
+
+		if (!d && errno == ENOENT) {
+			exit(0); // No directory, no box.
+		}
+		if (!d) {
+			(void)fprintf(stderr, "%s: %s: %s\n", who, dir,
+				      strerror(errno));
+			exit(2);
+		}
+		while (!busy && (e = readdir(d)) != NULL) {
+			const char *n = e->d_name;
+			char *end = NULL;
+			long pid = 0;
+
+			if (strncmp(n, pre, npre) != 0 ||
+			    !isdigit((unsigned char)n[npre])) {
+				continue;
+			}
+			errno = 0;
+			pid = strtol(n + npre, &end, DECIMAL_BASE);
+			if (errno || *end || pid <= 0 || (pid_t)pid != pid) {
+				continue;
+			}
+			busy = kill((pid_t)pid, 0) == 0 || errno != ESRCH;
+		}
+		(void)closedir(d);
+		if (!busy) {
+			exit(0);
+		}
+		(void)nanosleep(&pause, NULL);
+	}
+}
+
 int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 {
 	// Four samples and linear light, or none; then without linear light.
@@ -4437,7 +4559,11 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 
 	vg->viewer = v;
 	who = v->name;
+	if (argc == 3 && !strcmp(argv[1], "-w")) {
+		typing_wait(argv[2]);
+	}
 	catch_signals();
+	(void)atexit(typing_drop);
 	(void)XSetErrorHandler(x_error);
 	(void)XSetIOErrorHandler(x_lost);
 	// The options before the files: -s FILE, -n FILE, -name NAME, -l.
@@ -4463,8 +4589,9 @@ int vg_start(struct vg *vg, int argc, char **argv, const struct vg_viewer *v)
 	if (!first || *first == '-') {
 		(void)fprintf(stderr,
 			      "usage: %s [-s FILE] [-n FILE] [-name NAME] [-l] "
-			      "FILE.vec...\n",
-			      v->name);
+			      "FILE.vec...\n"
+			      "       %s -w NOTES\n",
+			      v->name, v->name);
 		exit(2);
 	}
 	// The files of the selection and of the notes: as given, - for
@@ -5607,9 +5734,15 @@ static void center(struct vg *vg, int in)
 }
 
 // Reads the files anew (F5, reload); once one that could not be read
-// is read, says so.
+// is read, says so.  While a note's box is open, held till it closes
+// (vg_loop).
 static void reload(struct vg *vg)
 {
+	if (vg->noting) {
+		vg->reload_held = 1;
+		return;
+	}
+	vg->reload_held = 0;
 	int was = *vg->trouble != 0;
 
 	carry_end(vg);
@@ -6100,6 +6233,11 @@ void vg_loop(struct vg *vg, const double box[4])
 			event(vg, &e);
 		}
 		sel_keep(vg);
+		if (vg->reload_held && !vg->noting) {
+			reload(vg);
+			vg->scene_ok = 0;
+			vg->redraw = 1;
+		}
 		if (vg->note_want) {
 			note_open(vg);
 			vg->redraw = 1;

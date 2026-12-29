@@ -346,6 +346,9 @@ struct vg {
 	// start), and, while a read fails, the state of the files (as stat
 	// tells) at the failure and as last looked at, and when (ms).
 	int waiting;
+	// A reload asked for while a note's box is open, done once it
+	// closes.
+	int reload_held;
 	unsigned long long stale, seen;
 	long long watched;
 	// The records of the files read not known (vec(5)), and the word
