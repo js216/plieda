@@ -6383,7 +6383,8 @@ static int pad_near_own(const struct pnr *p, const struct query *qy, size_t n,
 }
 
 // Whether pad item x, of a part as placed, keeps track segment or via o
-// of its net as pcbcheck would: o, a via, keeps rule viagap from it
+// of its net as pcbcheck would: o touches it soundly, not by a graze
+// (pcb_sound), if at all; o, a via, keeps rule viagap from it
 // (pcb_via_near_soldered); each end of o's track that lies in x leaves
 // it as it may (pcb_exit_from).
 static int pad_keeps_own(const struct pnr *p, const struct pcb_item *x,
@@ -6394,6 +6395,9 @@ static int pad_keeps_own(const struct pnr *p, const struct pcb_item *x,
 	double g = pcb_gap(o, x, at);
 	const struct pcb_track *t = NULL;
 
+	if (g <= PCB_TOUCH && !pcb_sound(*o, *x)) {
+		return 0;
+	}
 	if (o->kind == PCB_VIA) {
 		return !pcb_via_near_soldered(b, o, x, g, 0);
 	}
