@@ -1979,6 +1979,150 @@ static int exits_kept(const struct pcb_copper *cu, size_t i, double *w,
 	return 1;
 }
 
+// Run k, from point k - 1 to k, of the points xy of track i, into *z.
+static void run_item(const struct pcb_copper *cu, size_t i, const double *xy,
+		     size_t k, struct pcb_item *z)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+
+	memset(z, 0, sizeof *z);
+	z->kind = PCB_SEG;
+	z->net = t->net;
+	z->layer = t->layer;
+	z->track = i;
+	z->r = t->w / 2;
+	z->ax = xy[(2 * k) - 2];
+	z->ay = xy[(2 * k) - 1];
+	z->bx = xy[2 * k];
+	z->by = xy[(2 * k) + 1];
+	pcb_item_box(z);
+}
+
+// Whether point (x, y) lies in a run of the n points q of track i but
+// run j (0 for none): on it as pcb_end_on finds an end of segment s on
+// it.
+static int runs_hold(const struct pcb_copper *cu, size_t i, const double *q,
+		     size_t n, size_t j, const struct pcb_item *s, double x,
+		     double y)
+{
+	for (size_t k = 1; k < n; k++) {
+		struct pcb_item z;
+
+		run_item(cu, i, q, k, &z);
+		if (k != j && pcb_end_on(&z, s, x, y)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether end (x, y) of segment item o, which lay on a run of track i,
+// lies on copper as the track would be, the n points q: a run of q, or
+// copper but track i's that pcb_end_meets finds.
+static int end_kept(const struct pcb_copper *cu, size_t i, const double *q,
+		    size_t n, const struct pcb_item *o, double x, double y)
+{
+	if (runs_hold(cu, i, q, n, 0, o, x, y)) {
+		return 1;
+	}
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *z = &cu->it[k];
+
+		if (!(z->kind == PCB_SEG &&
+		      (z->track == i || z->track == o->track)) &&
+		    pcb_end_on(z, o, x, y)) {
+			return 1;
+		}
+	}
+	for (size_t k = 0; k < cu->b->npour; k++) {
+		long p = cu->b->pour[k].layer == o->layer ?
+				 pg_piece_at(&cu->pours[k].cut, x, y) :
+				 -1;
+
+		if (p >= 0 && cu->pours[k].kept[p]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// Whether track i as it would be, the n points q, keeps the copper of
+// its net that met its runs as pcbcheck judges it: each item that
+// joined a run (pcb_joins) joins one of q, each end of another track
+// that lay on a run (pcb_end_on) lies on copper still (pcb_end_meets),
+// and a run of q touches no item of the net but a pad but soundly
+// (pcb_sound) or where more copper of the net, not the runs taken away,
+// fills the points between (at both ends of a stretch they run side by
+// side along).
+static int meets_kept(const struct pcb_copper *cu, size_t i, const double *q,
+		      size_t n)
+{
+	const struct pcb_track *t = &cu->b->track_[i];
+	double box[4] = { HUGE_VAL, HUGE_VAL, -HUGE_VAL, -HUGE_VAL };
+
+	if (t->net < 0 || n < 2) {
+		return 1;
+	}
+	for (size_t k = 0; k < t->n + n; k++) {
+		const double *a = k < t->n ? &t->xy[2 * k] : &q[2 * (k - t->n)];
+
+		box[0] = fmin(box[0], a[0] - t->w);
+		box[1] = fmin(box[1], a[1] - t->w);
+		box[2] = fmax(box[2], a[0] + t->w);
+		box[3] = fmax(box[3], a[1] + t->w);
+	}
+	for (size_t k = 0; k < cu->nit; k++) {
+		const struct pcb_item *o = &cu->it[k];
+		struct pcb_item z;
+		int was = 0;
+		int is = 0;
+
+		run_item(cu, i, q, 1, &z);
+		if (o->net != t->net || !pcb_same_layer(o, &z) ||
+		    (o->kind == PCB_SEG && o->track == i) ||
+		    o->box[0] > box[2] || o->box[2] < box[0] ||
+		    o->box[1] > box[3] || o->box[3] < box[1]) {
+			continue;
+		}
+		for (size_t m = 1; m < t->n; m++) {
+			run_item(cu, i, t->xy, m, &z);
+			was |= pcb_joins(o, &z) ? 1 : 0;
+			if (o->kind == PCB_SEG) {
+				was |= pcb_end_on(&z, o, o->ax, o->ay) ? 2 : 0;
+				was |= pcb_end_on(&z, o, o->bx, o->by) ? 4 : 0;
+			}
+		}
+		for (size_t m = 1; m < n; m++) {
+			double mid[2][2];
+
+			run_item(cu, i, q, m, &z);
+			is |= pcb_joins(o, &z) ? 1 : 0;
+			if (o->kind == PCB_PAD ||
+			    pcb_gap_mids(o, &z, mid) > PCB_TOUCH ||
+			    pcb_sound(*o, z)) {
+				continue;
+			}
+			for (int e = 0; e < 2; e++) {
+				if (!own_fills(cu, i, o, &z, mid[e]) &&
+				    !runs_hold(cu, i, q, n, m, &z, mid[e][0],
+					       mid[e][1])) {
+					return 0; // A graze.
+				}
+			}
+		}
+		if ((was & 2) && end_kept(cu, i, q, n, o, o->ax, o->ay)) {
+			is |= 2;
+		}
+		if ((was & 4) && end_kept(cu, i, q, n, o, o->bx, o->by)) {
+			is |= 4;
+		}
+		if (was & ~is) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // fits: the runs either side met at one corner, forward on both, its
 // turns no sharper; else, the runs either side parallel, one straight
 // run along x or y or at 45 degrees from the start of the run before
@@ -1989,8 +2133,9 @@ static int exits_kept(const struct pcb_copper *cu, size_t i, double *w,
 // or on a via of its net, and the one run turning at an acute angle
 // from neither run beyond (turn_acute), and the track as it would be
 // coming no nearer itself than its clearance (self_apart), taking
-// away no copper that filled a gap (fills_kept) and leaving the pads
-// it ends in as it may where it did (exits_kept): 1 the runs met, at m,
+// away no copper that filled a gap (fills_kept) nor that copper of its
+// net met (meets_kept) and leaving the pads it ends in as it may where
+// it did (exits_kept): 1 the runs met, at m,
 // 2 one run; else 0.  The jog is the run from point j - 1 to j of the
 // n points xy, 2 <= j < n - 1.
 static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
@@ -2045,7 +2190,8 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 			}
 		}
 		if (!self_apart(cu, i, q, nq, j - 1, kind == 1 ? j : j - 1) ||
-		    !fills_kept(cu, i, q, nq) || !exits_kept(cu, i, q, nq)) {
+		    !fills_kept(cu, i, q, nq) || !meets_kept(cu, i, q, nq) ||
+		    !exits_kept(cu, i, q, nq)) {
 			kind = 0;
 		}
 		free(q);
@@ -2234,7 +2380,8 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 		return 0;
 	}
 	// Nor nearer its own other runs, the whole track as it would be,
-	// nor taking away copper that filled a gap (fills_kept).
+	// nor taking away copper that filled a gap (fills_kept) or that
+	// copper of its net met (meets_kept).
 	{
 		double *w = pcb_alloc(2 * (t->n + 1) * sizeof *w);
 		size_t nw = 0;
@@ -2252,7 +2399,7 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 		}
 		apart = self_apart(cu, i, w, nw, lo + (ia > 0 ? ia : 1),
 				   lo + ic + 1) &&
-			fills_kept(cu, i, w, nw);
+			fills_kept(cu, i, w, nw) && meets_kept(cu, i, w, nw);
 		free(w);
 		if (!apart) {
 			return 0;
