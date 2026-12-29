@@ -7,3 +7,4 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design: 66 s a run for one of 7 parts (seed 3326437280), 66 s for one part of 33 (seed 4244537785, group t.g6, 4 ways not found), its searches that fail each exhausting the board within their bound
+pnrrule pnr lays a GND track whose 45-degree run is off by a rounding, 23.9 25.9625 to 23.55297 26.313, at 134.7 degrees, which pcbcheck finds askew (seed.sh 97636464, pnr -g t.g1)
