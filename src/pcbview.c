@@ -43,7 +43,10 @@
 // of both sides of the board are, a click or a box takes the side's seen, or
 // the other's if a layer of it (F.* the top, B.* the bottom) was raised
 // by a layer key with Shift above any raised of the side seen; of the
-// other side only if none is there.  PageDown shows the board from below, PageUp from
+// other side only if none is there.  A click (with Shift or Ctrl
+// too) takes first what the layers raised by a layer key with Shift
+// hold, the last raised first, by the order above on those alone, and
+// only where none holds anything by that order on all.  PageDown shows the board from below, PageUp from
 // above (at first): from below mirrored left for right about the middle
 // of the view, the layers of a side or of copper in the reverse of the
 // files' order among their places (the holes and the edge in theirs),
@@ -388,6 +391,9 @@ struct pcbv {
 	// stencil past the first a layer is drawn where all are as in sref
 	// (smask 0: anywhere).
 	int real, plain;
+	// The rank of the raised layers a click looks on alone (live), 0
+	// for all those shown.
+	size_t only;
 	unsigned sref, smask;
 	// Whether the other view shows the layer on top alone (solo), and
 	// its zones as outlines (outline).
@@ -3060,6 +3066,29 @@ static void make_via_names(struct pcbv *pv)
 	}
 }
 
+// Whether layer i is one a click looks on: shown, and with only set
+// (a rank of the raised) of that rank.
+static int live(const struct pcbv *pv, size_t i)
+{
+	return pv->ls[i].shown && (!pv->only || pv->ls[i].rank == pv->only);
+}
+
+// The rank of the raised layers shown (by a layer key with Shift) next
+// below rank r, as they are drawn, the higher on top; 0 for none.
+static size_t raised_below(const struct pcbv *pv, size_t r)
+{
+	size_t best = 0;
+
+	for (size_t i = 0; i < pv->nls; i++) {
+		size_t k = pv->ls[i].rank;
+
+		if (pv->ls[i].shown && k >= pv->nls && k < r && k > best) {
+			best = k;
+		}
+	}
+	return best;
+}
+
 // The side of the board whose parts a click or a box takes first: that
 // of a layer raised on top (a layer key with Shift) above any raised
 // layer of the other, else the side seen, the top (1) or the bottom (-1).
@@ -3096,14 +3125,13 @@ static int first(struct vg *vg, const struct vg_file *f)
 	return 0;
 }
 
-// The part under (x, y), on the layers shown, or within its courtyard
-// with the courtyards hidden if it draws on a layer shown: of those of
-// the side up first, of all if none is there.  The same in either view,
-// each by the layers it shows.
-static int pick(const struct vg *vg, double x, double y, double tol)
+// The part under (x, y), on the layers a click looks on (live), or
+// with all shown within its courtyard with the courtyards hidden if it
+// draws on a layer shown: of those of the side up first, of all if
+// none is there.
+static int pick_on(const struct pcbv *pv, double x, double y, double tol)
 {
-	const struct pcbv *pv = vg->user;
-
+	const struct vg *vg = &pv->vg;
 	int best = -1;
 	double area = NONE_YET;
 	int up = side_up(pv);
@@ -3120,9 +3148,9 @@ static int pick(const struct vg *vg, double x, double y, double tol)
 	for (int all = 0; best < 0 && all < 2; all++) {
 		for (size_t i = 0; i < pv->nls; i++) {
 			const struct layer *l = &pv->ls[i];
-			int court = !l->shown && l->key == 'y';
+			int court = !pv->only && !l->shown && l->key == 'y';
 
-			if ((l->shown || court) && (all || l->side == up)) {
+			if ((live(pv, i) || court) && (all || l->side == up)) {
 				vg_pick(&l->f, x, y, tol, court ? seen : NULL,
 					&best, &area);
 			}
@@ -3130,6 +3158,26 @@ static int pick(const struct vg *vg, double x, double y, double tol)
 	}
 	free(seen);
 	return best;
+}
+
+// The part under (x, y) (pick_on): on the raised layers first, the
+// highest raised first, then on all shown; with only set, on its
+// layers alone.  The same in either view, each by the layers it shows.
+static int pick(const struct vg *vg, double x, double y, double tol)
+{
+	struct pcbv *pv = vg->user;
+	int best = -1;
+
+	if (pv->only) {
+		return pick_on(pv, x, y, tol);
+	}
+	for (size_t r = raised_below(pv, pv->ranks + 1); best < 0 && r;
+	     r = raised_below(pv, r)) {
+		pv->only = r;
+		best = pick_on(pv, x, y, tol);
+		pv->only = 0;
+	}
+	return best < 0 ? pick_on(pv, x, y, tol) : best;
 }
 
 // Shows or hides the layers of a key, or all (a) or none (A), or draws
@@ -3228,8 +3276,7 @@ static const struct track *track_at(struct pcbv *pv, double x, double y,
 		size_t i = pv->order[o];
 		const struct names *nm = pv->ls[i].names;
 
-		for (size_t k = 0; nm && pv->ls[i].shown && k < nm->ntracks;
-		     k++) {
+		for (size_t k = 0; nm && live(pv, i) && k < nm->ntracks; k++) {
 			const struct track *r = &nm->tracks[k];
 
 			for (int j = 1; j < r->n; j++) {
@@ -3331,7 +3378,7 @@ static int zone_under(struct pcbv *pv, double x, double y, size_t *layer)
 		for (size_t i = 0; i < pv->nls; i++) {
 			size_t p = (rank_of(pv, i) * pv->nls) + i;
 
-			if (pv->ls[i].shown && pv->ls[i].names && p < above &&
+			if (live(pv, i) && pv->ls[i].names && p < above &&
 			    (top < 0 || p > at)) {
 				top = (long)i;
 				at = p;
@@ -3747,7 +3794,7 @@ static const struct via *via_at(struct pcbv *pv, double x, double y, double tol,
 		const struct names *nm = pv->ls[pv->order[o]].names;
 
 		for (size_t k = 0;
-		     nm && pv->ls[pv->order[o]].shown && k < nm->nvias; k++) {
+		     nm && live(pv, pv->order[o]) && k < nm->nvias; k++) {
 			const struct via *v = &nm->vias[k];
 
 			if (hypot(x - v->x, y - v->y) <= v->d / 2 + tol) {
@@ -3846,8 +3893,8 @@ static const struct pad *pin_pad_at(struct pcbv *pv, double x, double y,
 	for (size_t o = pv->nls; o-- > 0;) {
 		size_t i = pv->order[o];
 		const struct names *nm = pv->ls[i].names;
-		const struct pad *p = nm && pv->ls[i].shown ? pad_at(nm, x, y) :
-							      NULL;
+		const struct pad *p = nm && live(pv, i) ? pad_at(nm, x, y) :
+							  NULL;
 
 		if (p && *p->pin) {
 			*layer = i;
@@ -3964,8 +4011,7 @@ static const struct silk_item *silk_at(struct pcbv *pv, double x, double y,
 		if (refs && pv->ls[i].side != up) {
 			continue;
 		}
-		for (size_t k = 0; pv->ls[i].shown && k < pv->ls[i].nitems;
-		     k++) {
+		for (size_t k = 0; live(pv, i) && k < pv->ls[i].nitems; k++) {
 			const struct silk_item *it = &pv->ls[i].items[k];
 			const struct vg_turn *on = item_turn(&pv->ls[i], it);
 			double p[2] = { x, y };
@@ -4005,8 +4051,7 @@ static const struct silk_item *ref_box_at(struct pcbv *pv, double x, double y,
 	for (size_t o = pv->nls; o-- > 0;) {
 		size_t i = pv->order[o];
 
-		for (size_t k = 0; pv->ls[i].shown && k < pv->ls[i].nitems;
-		     k++) {
+		for (size_t k = 0; live(pv, i) && k < pv->ls[i].nitems; k++) {
 			const struct silk_item *it = &pv->ls[i].items[k];
 			const struct vg_turn *on = item_turn(&pv->ls[i], it);
 			double p[2] = { x, y };
@@ -4132,14 +4177,15 @@ static void select_item(struct pcbv *pv, int kind, size_t l, size_t b, long seg)
 	}
 }
 
-// What a click at (x, y) of the board hits, as click takes it: a
+// What a click at (x, y) of the board hits on the layers it looks on
+// (live), as click takes it: a
 // designator by its strokes, a via, a track, out of the pads of the
 // pins an item of a silkscreen by its strokes, or a designator by its
 // box, on its part or not, a part (returning ITEM_PART), a zone; its
 // kind, its layer and its index into *l and *b, and of a track the
 // segment nearest the click into *seg (-1 else); -1 for none.
-static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
-	       size_t *b, long *seg)
+static int hit_on(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
+		  size_t *b, long *seg)
 {
 	const struct silk_item *s = silk_at(pv, w.x, w.y, tol, l, 1);
 	const struct via *v = s ? NULL : via_at(pv, w.x, w.y, tol, l);
@@ -4182,6 +4228,26 @@ static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
 	return -1;
 }
 
+// What a click at (x, y) hits (hit_on): on the raised layers first, as
+// they are drawn, the highest raised first, then on all shown; the
+// rank of the raised layers it is on into *rank (0 none).
+static int hit(struct pcbv *pv, struct vg_point w, double tol, size_t *l,
+	       size_t *b, long *seg, size_t *rank)
+{
+	int kind = -1;
+
+	for (*rank = raised_below(pv, pv->ranks + 1); *rank;
+	     *rank = raised_below(pv, *rank)) {
+		pv->only = *rank;
+		kind = hit_on(pv, w, tol, l, b, seg);
+		pv->only = 0;
+		if (kind >= 0) {
+			return kind;
+		}
+	}
+	return hit_on(pv, w, tol, l, b, seg);
+}
+
 // A click: on a key of the bar, as the key; on a stroke of a
 // designator, the designator alone selected; on a via, the via alone;
 // on a track, out of the pads, the track alone; else out of the pads of
@@ -4201,13 +4267,14 @@ static int click(struct vg *vg, int x, int y)
 	size_t l = 0;
 	size_t b = 0;
 	long seg = -1;
+	size_t r = 0;
 	const struct pad *p = NULL;
 	int kind = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
 	}
-	kind = hit(pv, w, tol, &l, &b, &seg);
+	kind = hit(pv, w, tol, &l, &b, &seg, &r);
 	if (kind >= 0 && kind != ITEM_PART) {
 		select_item(pv, kind, l, b, seg);
 		return 1;
@@ -4215,7 +4282,9 @@ static int click(struct vg *vg, int x, int y)
 	vg_select(vg, kind == ITEM_PART ? pick(vg, w.x, w.y, tol) : -1);
 	if (vg->sel >= 0) {
 		vg_report_part(vg);
+		pv->only = r;
 		p = pin_pad_at(pv, w.x, w.y, &l);
+		pv->only = 0;
 		if (p) {
 			report_pad(pv, l, p);
 		}
@@ -4369,12 +4438,13 @@ static int add_click(struct vg *vg, int x, int y)
 	size_t l = 0;
 	size_t b = 0;
 	long seg = -1;
+	size_t r = 0;
 	int kind = -1;
 
 	if (k) {
 		return key(&pv->vg, (KeySym)k);
 	}
-	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b, &seg);
+	kind = hit(pv, vg_point_at(vg, x, y), 3 / vg->zoom, &l, &b, &seg, &r);
 	if (kind == ITEM_PART) {
 		return 0;
 	}
@@ -4386,8 +4456,9 @@ static int add_click(struct vg *vg, int x, int y)
 
 // A click with Ctrl: on the copper of a via, a track, a pad of a pin
 // (of a net) or a zone, as a click there selects (parts before zones),
-// its net selected whole alone, said as the click says it; with Shift
-// too, the net added to the selection; elsewhere as with Shift alone.
+// on the layers a click there takes (hit, raised first), its net
+// selected whole alone, said as the click says it; with Shift too, the
+// net added to the selection; elsewhere as with Shift alone.
 static int toggle(struct vg *vg, int x, int y)
 {
 	struct pcbv *pv = vg->user;
@@ -4395,27 +4466,36 @@ static int toggle(struct vg *vg, int x, int y)
 	struct vg_point w = vg_point_at(vg, x, y);
 	double tol = 3 / vg->zoom;
 	size_t l = 0;
+	size_t b = 0;
+	long seg = -1;
+	size_t r = 0;
 	const struct track *t = NULL;
 	const struct via *v = NULL;
 	const struct pad *p = NULL;
 	const char *n = NULL;
-	int z;
+	int part = -1;
+	int z = -1;
 
 	if (bar_at(pv, x, y)) {
 		return add_click(vg, x, y);
 	}
+	(void)hit(pv, w, tol, &l, &b, &seg, &r);
+	pv->only = r;
 	v = via_at(pv, w.x, w.y, tol, &l);
 	t = v ? NULL : track_at(pv, w.x, w.y, tol, &l);
 	p = v || t ? NULL : pin_pad_at(pv, w.x, w.y, &l);
+	part = v || t || (p && *p->net) ? -1 : pick(vg, w.x, w.y, tol);
+	z = v || t || (p && *p->net) || part >= 0 ?
+		    -1 :
+		    zone_under(pv, w.x, w.y, &l);
+	pv->only = 0;
 	if (v) {
 		n = v->net;
 	} else if (t) {
 		n = t->net;
 	} else if (p && *p->net) {
 		n = p->net;
-	} else if (pick(vg, w.x, w.y, tol) >= 0) {
-		return add_click(vg, x, y);
-	} else if ((z = zone_under(pv, w.x, w.y, &l)) >= 0) {
+	} else if (z >= 0) {
 		n = pv->ls[l].names->zones[z].net;
 	} else {
 		return add_click(vg, x, y);
@@ -4437,9 +4517,9 @@ static int toggle(struct vg *vg, int x, int y)
 	return 2;
 }
 
-// What a click at pixel (x, y) would select, said as click says it (a
-// note's), nothing selected: a via's or a track's net and it, an item
-// of the silkscreen, a part and its pad, a zone's net; on the bar,
+// What a click at pixel (x, y) would select (hit), said as click says
+// it (a note's), nothing selected: a via's or a track's net and it, an
+// item of the silkscreen, a part and its pad, a zone's net; on the bar,
 // nothing.
 static int under(struct vg *vg, int x, int y)
 {
@@ -4448,42 +4528,37 @@ static int under(struct vg *vg, int x, int y)
 	struct vg_point w = vg_point_at(vg, x, y);
 	double tol = 3 / vg->zoom;
 	size_t l = 0;
-	const struct track *t = NULL;
-	const struct via *v = NULL;
+	size_t b = 0;
+	long seg = -1;
+	size_t r = 0;
+	const struct names *nm = NULL;
 	const struct pad *p = NULL;
-	const struct silk_item *s = NULL;
 	int part = -1;
-	int z;
+	int kind = -1;
 
 	if (bar_at(pv, x, y)) {
 		return 1;
 	}
-	s = silk_at(pv, w.x, w.y, tol, &l, 1);
-	v = s ? NULL : via_at(pv, w.x, w.y, tol, &l);
-	t = s || v ? NULL : track_at(pv, w.x, w.y, tol, &l);
-	s = s || v || t || pin_pad_at(pv, w.x, w.y, &l) ?
-		    s :
-		    silk_at(pv, w.x, w.y, tol, &l, 0);
-	s = s || v || t || pin_pad_at(pv, w.x, w.y, &l) ?
-		    s :
-		    ref_box_at(pv, w.x, w.y, &l);
-	part = v || t || s ? -1 : pick(vg, w.x, w.y, tol);
-	if (s) {
-		report_silk(pv, l, s);
-	} else if (v) {
-		vg_report_net(vg, v->net);
-		report_via(pv, v);
-	} else if (t) {
-		vg_report_net(vg, t->net);
-		report_track(pv, l, t, track_seg(t, w.x, w.y));
-	} else if (part >= 0) {
+	kind = hit(pv, w, tol, &l, &b, &seg, &r);
+	nm = kind >= 0 ? pv->ls[l].names : NULL;
+	if (kind == ITEM_SILK) {
+		report_silk(pv, l, &pv->ls[l].items[b]);
+	} else if (kind == ITEM_VIA) {
+		vg_report_net(vg, nm->vias[b].net);
+		report_via(pv, &nm->vias[b]);
+	} else if (kind == ITEM_TRACK) {
+		vg_report_net(vg, nm->tracks[b].net);
+		report_track(pv, l, &nm->tracks[b], seg);
+	} else if (kind == ITEM_ZONE) {
+		vg_report_net(vg, nm->zones[b].net);
+	} else if (kind == ITEM_PART && (part = pick(vg, w.x, w.y, tol)) >= 0) {
 		vg_say(vg, "select %s\n", vg_part_name(vg, part));
+		pv->only = r;
 		p = pin_pad_at(pv, w.x, w.y, &l);
+		pv->only = 0;
 		if (p) {
 			report_pad(pv, l, p);
 		}
-	} else if ((z = zone_under(pv, w.x, w.y, &l)) >= 0) {
-		vg_report_net(vg, pv->ls[l].names->zones[z].net);
 	}
 	return 1;
 }

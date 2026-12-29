@@ -124,6 +124,12 @@ does; with Ctrl and Shift, it adds the net to the selection, as
 does; elsewhere a click with Ctrl is one with Shift.
 Clicks and boxes take the side seen first, the other side's when a
 layer of it is raised with Shift.
+A click, with Shift or Ctrl or not, takes first what the layers raised
+with Shift hold under the pointer, those raised last first, each by
+the order above on those layers alone; only where none holds anything
+does it take by that order on all the layers shown.
+A click with Ctrl where a raised layer holds no via, track, pad of a
+pin or zone (as a silkscreen) is one with Shift.
 Clicks, boxes and the selection are the same in the realistic view
 (below) as in the layers' view, each by the layers it shows, and the
 selection stays when r changes the view.
