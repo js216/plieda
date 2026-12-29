@@ -2646,6 +2646,17 @@ static double snap(double v)
 	return (double)llround(v * 1e6) / 1e6;
 }
 
+// Whether the run from (ax, ay) to (bx, by), points as pnr writes them
+// (snap), goes exactly along x or y or at 45 degrees: as far along x
+// as along y to the 0.000001 mm written.
+static int exactly_square(double ax, double ay, double bx, double by)
+{
+	long long dx = llabs(llround((bx - ax) * 1e6));
+	long long dy = llabs(llround((by - ay) * 1e6));
+
+	return dx == 0 || dy == 0 || dx == dy;
+}
+
 // The points of way w rounded (snap).
 static void way_snap(struct way *w)
 {
@@ -2910,18 +2921,21 @@ static long align_end(struct way *w, int last, double x, double y, int along_x)
 	if (fabs(v - line) < 1e-9) {
 		return last ? (long)n - 2 : 0;
 	}
-	if (fabs(v - line) <= (UM / 2) + 1e-9) {
-		// Off by the rounding of the end to the um of the lattice: the
-		// line moved onto it, its runs still along x or y or at 45
-		// degrees.
-		while (j < n && w->xy[(2 * IX(j)) + (size_t)c] == line) {
-			w->xy[(2 * IX(j)) + (size_t)c] = v;
-			j++;
-		}
-		return last && j < n ? (long)IX(j) : 0;
-	}
 	while (j + 1 < n && w->xy[(2 * IX(j + 1)) + (size_t)c] == line) {
 		j++;
+	}
+	if (fabs(v - line) <= (UM / 2) + 1e-9 &&
+	    (j + 1 >= n || w->xy[(2 * IX(j)) + (size_t)(1 - c)] ==
+				   w->xy[(2 * IX(j + 1)) + (size_t)(1 - c)])) {
+		// Off by the rounding of the end to the um of the lattice, the
+		// way straight on to its other end or turning square off the
+		// line: the line moved onto it, the run off it still across
+		// the line.  A run off it at 45 degrees is not moved so but
+		// its corner slid along it, as below, to stay at 45 degrees.
+		for (size_t i = 1; i <= j; i++) {
+			w->xy[(2 * IX(i)) + (size_t)c] = v;
+		}
+		return last && j + 1 < n ? (long)IX(j + 1) : 0;
 	}
 	if (j + 1 >= n) {
 		return -1; // Straight to the other end, off its line.
@@ -5714,19 +5728,28 @@ static int cut_noted(struct pnr *p, struct query *qy, size_t i, size_t k)
 	const double *a = &t->xy[(2 * k) - 2];
 	double la = hypot(a[2] - a[0], a[3] - a[1]);
 	double lc = hypot(a[4] - a[2], a[5] - a[3]);
+	int keep[2] = { la - t->w >= PCB_SQUARE, lc - t->w >= PCB_SQUARE };
 	struct pcb_item s;
 	double at[2];
+	double c[4];
 	double *xy = NULL;
 	size_t n = 0;
 
+	pcb_cut_ends(a, t->w, c);
 	memset(&s, 0, sizeof s);
 	s.kind = PCB_SEG;
 	s.net = t->net;
 	s.layer = t->layer;
-	s.ax = snap(a[2] - (t->w * (a[2] - a[0]) / la));
-	s.ay = snap(a[3] - (t->w * (a[3] - a[1]) / la));
-	s.bx = snap(a[2] + (t->w * (a[4] - a[2]) / lc));
-	s.by = snap(a[3] + (t->w * (a[5] - a[3]) / lc));
+	s.ax = snap(c[0]);
+	s.ay = snap(c[1]);
+	s.bx = snap(c[2]);
+	s.by = snap(c[3]);
+	// The run laid in place of the corner, from the point before where
+	// the cut takes a leg whole, goes at 45 degrees as written.
+	if (!exactly_square(keep[0] ? s.ax : a[0], keep[0] ? s.ay : a[1],
+			    keep[1] ? s.bx : a[4], keep[1] ? s.by : a[5])) {
+		return 0;
+	}
 	s.r = t->w / 2;
 	s.track = SIZE_MAX;
 	pcb_item_box(&s);
@@ -5741,11 +5764,11 @@ static int cut_noted(struct pnr *p, struct query *qy, size_t i, size_t k)
 			continue;
 		}
 		// A leg the whole run: the cut starts (ends) where it does.
-		if (la - t->w >= PCB_SQUARE) {
+		if (keep[0]) {
 			xy[2 * n] = s.ax;
 			xy[(2 * n++) + 1] = s.ay;
 		}
-		if (lc - t->w >= PCB_SQUARE) {
+		if (keep[1]) {
 			xy[2 * n] = s.bx;
 			xy[(2 * n++) + 1] = s.by;
 		}
@@ -5849,6 +5872,14 @@ static int round_noted(struct pnr *p, struct query *qy, size_t i, size_t j,
 	size_t n = 0;
 	int again = 1;
 
+	// The runs laid in place of the jog go along x or y or at 45
+	// degrees as written.
+	if (kind == 1 ? !exactly_square(a[0], a[1], snap(m[0]), snap(m[1])) ||
+				!exactly_square(snap(m[0]), snap(m[1]), a[6],
+						a[7]) :
+			!exactly_square(a[0], a[1], a[6], a[7])) {
+		return 0;
+	}
 	if (kind == 1 ? !track_run_fits(p, qy, t, a[0], a[1], snap(m[0]),
 					snap(m[1])) ||
 				!track_run_fits(p, qy, t, snap(m[0]),

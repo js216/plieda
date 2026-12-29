@@ -250,6 +250,12 @@ int pcb_is_decap(const struct pcb_copper *cu, size_t q, int any,
 
 // Whether the run (dx, dy) goes along x or y or at 45 degrees to them.
 int pcb_square_run(double dx, double dy);
+// The ends p, (p[0], p[1]) on the run before and (p[2], p[3]) on the
+// run after, of the cut at 45 degrees, legs w, of the corner at point
+// (a[2], a[3]) of the runs from (a[0], a[1]) and to (a[4], a[5]): along
+// each run, exactly along x or y or at 45 degrees where it goes so
+// (pcb_square_run).
+void pcb_cut_ends(const double *a, double w, double p[4]);
 // The spot of pad item i.
 struct pcb_spot pcb_spot_of(const struct pcb_copper *cu, size_t i);
 // The ways a track of width w may leave pad s from its point p: 1 along

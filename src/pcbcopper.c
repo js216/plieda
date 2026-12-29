@@ -1359,6 +1359,52 @@ int pcb_square_run(double dx, double dy)
 	return x < PCB_SQUARE || y < PCB_SQUARE || fabs(x - y) < PCB_SQUARE;
 }
 
+// The way along x or y or at 45 degrees run (dx, dy) goes, as
+// pcb_square_run finds it, into d: each of x and y -1, 0 or 1; else
+// (none of them, or a run too short to tell) 0 0.
+static void square_dir(double dx, double dy, double d[2])
+{
+	double x = fabs(dx);
+	double y = fabs(dy);
+	double sx = dx < 0 ? -1 : 1;
+	double sy = dy < 0 ? -1 : 1;
+
+	d[0] = 0;
+	d[1] = 0;
+	if (x < PCB_SQUARE && y < PCB_SQUARE) {
+		return;
+	}
+	if (y < PCB_SQUARE) {
+		d[0] = sx;
+	} else if (x < PCB_SQUARE) {
+		d[1] = sy;
+	} else if (fabs(x - y) < PCB_SQUARE) {
+		d[0] = sx;
+		d[1] = sy;
+	}
+}
+
+void pcb_cut_ends(const double *a, double w, double p[4])
+{
+	for (int e = 0; e < 2; e++) {
+		// The leg along the run before the corner (back from it), or
+		// the run after it.
+		double dx = e ? a[4] - a[2] : a[0] - a[2];
+		double dy = e ? a[5] - a[3] : a[1] - a[3];
+		double d[2];
+		double off = 0;
+
+		square_dir(dx, dy, d);
+		if (d[0] == 0 && d[1] == 0) {
+			d[0] = dx;
+			d[1] = dy;
+		}
+		off = w / hypot(d[0], d[1]);
+		p[2 * e] = a[2] + (off * d[0]);
+		p[(2 * e) + 1] = a[3] + (off * d[1]);
+	}
+}
+
 struct pcb_spot pcb_spot_of(const struct pcb_copper *cu, size_t i)
 {
 	const struct pcb_item *t = &cu->it[i];
@@ -2153,8 +2199,28 @@ static int pcb_jog_fits(const struct pcb_copper *cu, size_t i, const double *xy,
 			(((p[4] - p[0]) * v[1]) - ((p[5] - p[1]) * v[0])) / den;
 		double r =
 			(((p[4] - p[0]) * u[1]) - ((p[5] - p[1]) * u[0])) / den;
-		m[0] = p[0] + (s * u[0]);
-		m[1] = p[1] + (s * u[1]);
+		double du[2];
+		double dv[2];
+		double dd = 0;
+
+		square_dir(u[0], u[1], du);
+		square_dir(v[0], v[1], dv);
+		dd = (du[0] * dv[1]) - (du[1] * dv[0]);
+		if (dd != 0) {
+			// Both runs square: the corner where the line of the
+			// run before from its start, along x or y or at 45
+			// degrees exactly, meets that of the run after to its
+			// end, so the runs to and from it lie so too.
+			double c = (((p[6] - p[0]) * dv[1]) -
+				    ((p[7] - p[1]) * dv[0])) /
+				   dd;
+
+			m[0] = p[0] + (c * du[0]);
+			m[1] = p[1] + (c * du[1]);
+		} else {
+			m[0] = p[0] + (s * u[0]);
+			m[1] = p[1] + (s * u[1]);
+		}
 		// No sharper: at a right angle within PCB_SQUARE, as the
 		// points of a cut (cut_fits) are worked out, not read.
 		if (s > 0 && r < 1 &&
@@ -2345,10 +2411,7 @@ static int cut_fits(const struct pcb_copper *cu, size_t i, size_t k)
 	if (la < t->w - PCB_SQUARE || lc < t->w - PCB_SQUARE) {
 		return 0;
 	}
-	p[0] = a[2] - (t->w * (a[2] - a[0]) / la);
-	p[1] = a[3] - (t->w * (a[3] - a[1]) / la);
-	p[2] = a[2] + (t->w * (a[4] - a[2]) / lc);
-	p[3] = a[3] + (t->w * (a[5] - a[3]) / lc);
+	pcb_cut_ends(a, t->w, p);
 	if (!keeps_stubs(cu, i, p[0], p[1]) ||
 	    !keeps_stubs(cu, i, p[2], p[3]) ||
 	    !run_fits(cu, i, p[0], p[1], p[2], p[3])) {
