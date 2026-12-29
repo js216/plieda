@@ -187,23 +187,55 @@ static int numbers(char **w, int n, double *v)
 	return 1;
 }
 
+// Whether the point t lies on the segment u-v, a point or longer.
+static int on_segment(const double *t, const double *u, const double *v)
+{
+	double dx = v[0] - u[0];
+	double dy = v[1] - u[1];
+	double len = hypot(dx, dy);
+	double along = (dx * (t[0] - u[0])) + (dy * (t[1] - u[1]));
+
+	if (len < EPS) {
+		return hypot(t[0] - u[0], t[1] - u[1]) < EPS;
+	}
+	return fabs((dx * (t[1] - u[1])) - (dy * (t[0] - u[0]))) < EPS * len &&
+	       along > -EPS * len && along < (len + EPS) * len;
+}
+
+// Whether the segment u-v is a point.
+static int is_point(const double *u, const double *v)
+{
+	return fabs(v[0] - u[0]) < EPS && fabs(v[1] - u[1]) < EPS;
+}
+
+// The side of the point t from the line through u and v: the cross
+// product of v - u and t - u.
+static double side(const double *u, const double *v, const double *t)
+{
+	return ((v[0] - u[0]) * (t[1] - u[1])) -
+	       ((v[1] - u[1]) * (t[0] - u[0]));
+}
+
 // Whether the segments a-b and c-d of the points p (x and y by turns)
 // meet.
 static int edges_meet(const double *p, size_t a, size_t bb, size_t c, size_t d)
 {
 	const double *e[4] = { &p[2 * a], &p[2 * bb], &p[2 * c], &p[2 * d] };
-	double o[4];
+	double o0;
+	double o1;
 
-	// The side of each end of one segment from the line of the other.
-	for (int i = 0; i < 4; i++) {
-		const double *u = e[i < 2 ? 2 : 0];
-		const double *v = e[i < 2 ? 3 : 1];
-		const double *t = e[i];
-
-		o[i] = ((v[0] - u[0]) * (t[1] - u[1])) -
-		       ((v[1] - u[1]) * (t[0] - u[0]));
+	// A segment that is a point has no line: it meets the other where
+	// it lies on it.
+	if (is_point(e[0], e[1])) {
+		return on_segment(e[0], e[2], e[3]);
 	}
-	if (fabs(o[0]) < EPS && fabs(o[1]) < EPS) {
+	if (is_point(e[2], e[3])) {
+		return on_segment(e[2], e[0], e[1]);
+	}
+	// The side of each end of one segment from the line of the other.
+	o0 = side(e[2], e[3], e[0]);
+	o1 = side(e[2], e[3], e[1]);
+	if (fabs(o0) < EPS && fabs(o1) < EPS) {
 		// In one line: they meet where they overlap.
 		int k = fabs(e[1][0] - e[0][0]) > fabs(e[1][1] - e[0][1]) ? 0 :
 									    1;
@@ -211,7 +243,8 @@ static int edges_meet(const double *p, size_t a, size_t bb, size_t c, size_t d)
 		return fmax(e[0][k], e[1][k]) > fmin(e[2][k], e[3][k]) + EPS &&
 		       fmax(e[2][k], e[3][k]) > fmin(e[0][k], e[1][k]) + EPS;
 	}
-	return o[0] * o[1] <= 0 && o[2] * o[3] <= 0;
+	return o0 * o1 <= 0 &&
+	       side(e[0], e[1], e[2]) * side(e[0], e[1], e[3]) <= 0;
 }
 
 // Whether the closed polygon of the n points p crosses itself: two of
@@ -1529,15 +1562,13 @@ static void st_cutout(struct pcb *b, const struct stmt *st)
 	}
 	(void)option(b, st, &i, "round", 1, &r);
 	rest(b, st, i);
-	if (b->ncut == PCB_CUTS) {
-		pcb_fault(b, NULL, st->line, "more than %d cutouts", PCB_CUTS);
-		return;
-	}
 	if (r < 0 || r > fmin(c[2] - c[0], c[3] - c[1]) / 2) {
 		pcb_fault(b, NULL, st->line,
-			  "cutout: round R from 0 to half its width");
+			  "cutout: round R from 0 to half its narrower side");
 		r = 0;
 	}
+	b->cut = pcb_grow((void *)b->cut, b->ncut, sizeof *b->cut);
+	b->cutr = pcb_grow(b->cutr, b->ncut, sizeof *b->cutr);
 	memcpy(b->cut[b->ncut], c, sizeof c);
 	b->cutr[b->ncut++] = r;
 }
@@ -2661,6 +2692,8 @@ void pcb_free(struct pcb *b)
 	}
 	free(b->part);
 	free(b->off);
+	free((void *)b->cut);
+	free(b->cutr);
 	free(b->net);
 	free(b->klass);
 	free(b->track_);

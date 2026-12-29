@@ -55,7 +55,10 @@ of the board, written by
 relative to the source's directory unless absolute; it gives the parts,
 their designators, values and fields, and the nets.
 board is the outline, a rectangle; cutout a rectangular hole through
-the board, its corners rounded to radius R (up to 8 cutouts).
+the board, its corners rounded to radius R, from 0 to half its
+narrower side (0 by default): at half its height, or width, its ends
+are half circles.
+A board may have any number of cutouts.
 layers is the number of copper layers, even, 2 by default; they are
 top, in1, in2, ... and bottom, top first.
 .SS Rules

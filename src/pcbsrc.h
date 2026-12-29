@@ -19,7 +19,6 @@ struct mpn; // util.h
 // The shapes of pads: an oval (of a hole's land) is a stadium, its
 // ends round (pcb_spot_oval).
 enum { PAD_RECT, PAD_RRECT, PAD_CIRCLE, PAD_OVAL };
-enum { PCB_CUTS = 8 }; // The most cutouts of a board.
 // The keys of the fabrication notes, in their order (pcb(5)).
 enum {
 	FAB_LAYERS,
@@ -292,7 +291,7 @@ struct pcb {
 	struct fp **fps; // The footprints read.
 	size_t nfp;
 	double board[4]; // The outline, a rectangle.
-	double cut[PCB_CUTS][4], cutr[PCB_CUTS];
+	double (*cut)[4], *cutr; // The cutouts, and their corners' radii.
 	size_t ncut;
 	size_t nlayer; // Copper layers: top, in1, ..., bottom.
 	// The rules (pcb(5)).
