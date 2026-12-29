@@ -495,19 +495,200 @@ static void plane_holes(const struct plotter *pl, const struct pcb_pour *r,
 	}
 }
 
+// The copper a whole plane draws, taken as a set as it is drawn (cap_
+// primitives): set, what is drawn so far; of the polarity dark, what is
+// drawn since it last changed: the regions and square boxes in shapes,
+// and of each radius rad[i] in grow[i] what is to be grown by it, the
+// cores of the disks, round boxes and strokes.
+struct capture {
+	struct pg_set set, shapes;
+	struct pg_set *grow;
+	double *rad;
+	size_t ngrow;
+	int dark;
+};
+
+// The least half width of a core, in mm: a core of none has no area.
+#define CORE (2 * PG_UNIT)
+// How much farther than PG_CHORD from its fill a whole plane must be
+// drawn to be cleared there, in mm, for rounding (plane_far).
+#define FAR_SLACK 1e-3
+
+static void cap_name(void *ctx, const char *name)
+{
+	(void)ctx;
+	(void)name;
+}
+
+// Takes what is drawn since the polarity last changed into the set.
+static void cap_flush(struct capture *c)
+{
+	struct pg_set all = c->shapes;
+	struct pg_set none = { NULL, 0, 0 };
+	struct pg_set u;
+	struct pg_set s;
+
+	for (size_t i = 0; i < c->ngrow; i++) {
+		struct pg_set g = pg_grow(&c->grow[i], c->rad[i]);
+
+		pg_add(&all, &g);
+		pg_free(&g);
+		pg_free(&c->grow[i]);
+	}
+	c->ngrow = 0;
+	c->shapes = none;
+	if (!all.n) {
+		pg_free(&all);
+		return;
+	}
+	u = pg_op(&all, &none, PG_UNION);
+	s = pg_op(&c->set, &u, c->dark ? PG_UNION : PG_DIFF);
+	pg_free(&all);
+	pg_free(&u);
+	pg_free(&c->set);
+	c->set = s;
+}
+
+static void cap_dark(void *ctx, int dark)
+{
+	struct capture *c = ctx;
+
+	if (dark != c->dark) {
+		cap_flush(c);
+		c->dark = dark;
+	}
+}
+
+// Takes the polygon of the n points xy, grown by r, into c.
+static void cap_grown(struct capture *c, const double *xy, size_t n, double r)
+{
+	size_t i = 0;
+
+	if (!(r > 0)) {
+		pg_poly(&c->shapes, xy, n);
+		return;
+	}
+	while (i < c->ngrow && c->rad[i] != r) {
+		i++;
+	}
+	if (i == c->ngrow) {
+		c->grow = pcb_grow(c->grow, c->ngrow, sizeof *c->grow);
+		c->rad = pcb_grow(c->rad, c->ngrow, sizeof *c->rad);
+		c->rad[c->ngrow++] = r;
+	}
+	pg_poly(&c->grow[i], xy, n);
+}
+
+static void cap_flash(void *ctx, struct plot_flash f)
+{
+	struct capture *c = ctx;
+	double r = f.rect ? fmin(f.r, fmin(f.w, f.h) / 2) : f.w / 2;
+	double hw = f.rect ? fmax((f.w / 2) - r, CORE) : CORE;
+	double hh = f.rect ? fmax((f.h / 2) - r, CORE) : CORE;
+	const double box[4] = { f.x - hw, f.y - hh, f.x + hw, f.y + hh };
+	double k[8];
+
+	pcb_box_corners(box, f.rect && f.diag, k);
+	cap_grown(c, k, 4, r);
+}
+
+// A stroke: each segment a stadium, the core about it CORE wide.
+static void cap_line(void *ctx, double w, const double *xy, size_t n)
+{
+	struct capture *c = ctx;
+
+	for (size_t i = 0; i < n; i++) {
+		const double *e = &xy[2 * (i ? i - 1 : 0)];
+		double dx = xy[2 * i] - e[0];
+		double dy = xy[(2 * i) + 1] - e[1];
+		double len = hypot(dx, dy);
+		double ux = len > 0 ? dx / len * CORE : CORE;
+		double uy = len > 0 ? dy / len * CORE : 0;
+		const double k[8] = {
+			e[0] - ux + uy,	     e[1] - uy - ux,
+			xy[2 * i] + ux + uy, xy[(2 * i) + 1] + uy - ux,
+			xy[2 * i] + ux - uy, xy[(2 * i) + 1] + uy + ux,
+			e[0] - ux - uy,	     e[1] - uy + ux
+		};
+
+		if (i || n == 1) {
+			cap_grown(c, k, 4, w / 2);
+		}
+	}
+}
+
+static void cap_region(void *ctx, const double *xy, size_t n)
+{
+	struct capture *c = ctx;
+
+	pg_poly(&c->shapes, xy, n);
+}
+
+static const struct pcb_plot capture_plot = {
+	NULL,	    NULL, cap_name, cap_name, cap_dark, cap_flash, cap_line,
+	cap_region, NULL, NULL,	    NULL,     NULL,	NULL
+};
+
+static void plane_dark(const struct plotter *pl, const struct pcb_pour *r,
+		       const double t[4]);
+// What of the whole plane r of box t, as its cuts draw it (plane_dark,
+// plane_pads, plane_holes, true arcs where the fill has chords outside
+// them), lies farther than PG_CHORD from its copper as filled and from
+// what opening it took off (pcb_area off): copper the fill has none
+// of, as where two cuts round arcs nearly meet and their chords
+// overlap, so that no opening by fillwidth takes it off.
+static struct pg_set plane_far(const struct plotter *pl,
+			       const struct pcb_pour *r, const double t[4])
+{
+	const struct pcb_area *a = &pl->pour[r - pl->b->pour];
+	struct capture c = { { NULL, 0, 0 }, { NULL, 0, 0 }, NULL, NULL, 0, 1 };
+	struct plotter cp = *pl;
+	struct pg_set near;
+	struct pg_set off;
+	struct pg_set far;
+	struct pg_set wide;
+
+	cp.p = &capture_plot;
+	cp.ctx = &c;
+	plane_dark(&cp, r, t);
+	plane_pads(&cp, r, t);
+	plane_holes(&cp, r, t);
+	cap_flush(&c);
+	free(c.grow);
+	free(c.rad);
+	near = pg_grow(&a->cut, PG_CHORD + FAR_SLACK);
+	off = pg_grow(&a->off, PG_CHORD + FAR_SLACK);
+	pg_add(&near, &off);
+	far = pg_op(&c.set, &near, PG_DIFF);
+	pg_free(&near);
+	pg_free(&off);
+	pg_free(&c.set);
+	if (!far.n) {
+		return far;
+	}
+	// Grown, so that none is left between it and PG_CHORD from the
+	// fill, nor between it and the arcs of the cuts as a writer draws
+	// them in chords inside them; it stays FAR_SLACK off the fill.
+	wide = pg_grow(&far, PG_CHORD);
+	pg_free(&far);
+	return wide;
+}
+
 // Clears the whole plane r where opening it by rule
 // fillwidth took its copper off and where it drops pieces (pcb_pours),
 // and as far as a chord stands off its arc round that, so that none is
-// left between the arcs drawn and the chords it was cut by, but not
-// what it keeps.
-static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
+// left between the arcs drawn and the chords it was cut by, and where
+// it is drawn far from its fill (far, plane_far), but not what it
+// keeps.
+static void plane_off(const struct plotter *pl, const struct pcb_pour *r,
+		      const struct pg_set *far)
 {
 	const struct pcb_area *a = &pl->pour[r - pl->b->pour];
 	struct pg_set keep = { NULL, 0, 0 };
 	struct pg_set grown;
 	struct pg_set clear;
 
-	if (!a->off.n) {
+	if (!a->off.n && !far->n) {
 		return;
 	}
 	for (size_t i = 0; i < a->cut.n; i++) {
@@ -517,7 +698,19 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 			pg_add(&keep, &one);
 		}
 	}
-	grown = pg_grow(&a->off, PG_CHORD);
+	// Where it is cleared far from its fill, as far as that is
+	// measured from what the opening took off.
+	grown = pg_grow(&a->off, PG_CHORD + (far->n ? 2 * FAR_SLACK : 0));
+	if (far->n) {
+		struct pg_set none = { NULL, 0, 0 };
+		struct pg_set both = { NULL, 0, 0 };
+
+		pg_add(&both, &grown);
+		pg_add(&both, far);
+		pg_free(&grown);
+		grown = pg_op(&both, &none, PG_UNION);
+		pg_free(&both);
+	}
 	clear = pg_op(&grown, &keep, PG_DIFF);
 	pg_free(&keep);
 	clear_pieces(pl, &clear, pl->b->net[r->net].name);
@@ -525,20 +718,17 @@ static void plane_off(const struct plotter *pl, const struct pcb_pour *r)
 	pg_free(&grown);
 }
 
-// The whole plane r, of its net: the board rule edge in, dark,
-// then cleared round the cutouts by as much and by the rule areas
-// forbidding pours on its layer, within the plane (a cutout off the
-// edge clears nothing past it), each piece of that its outline clear
-// and its holes dark again, so that what a ring of them closes round
-// stays; then where it drops pieces or opening it took copper off
-// (plane_off) and round what is not of its net (pcb_pours).
-static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
+// The whole plane r of box t, of its net: t dark, then cleared round
+// the cutouts by the rule edge and by the rule areas forbidding pours
+// on its layer, within the plane (a cutout off the edge clears nothing
+// past it), each piece of that its outline clear and its holes dark
+// again, so that what a ring of them closes round stays.
+static void plane_dark(const struct plotter *pl, const struct pcb_pour *r,
+		       const double t[4])
 {
 	const struct pcb *b = pl->b;
 	const struct pcb_plot *p = pl->p;
 	const double in = b->edge;
-	const double t[4] = { b->board[0] + in, b->board[1] + in,
-			      b->board[2] - in, b->board[3] - in };
 	struct pg_set less = { NULL, 0, 0 };
 	struct pg_set plane = { NULL, 0, 0 };
 	struct pg_set clear;
@@ -546,9 +736,6 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	size_t na = 0;
 	double xy[2 * RECT_PTS];
 
-	if (!(t[2] > t[0] && t[3] > t[1])) {
-		return;
-	}
 	p->net(pl->ctx, b->net[r->net].name);
 	box_outline(t, xy);
 	p->region(pl->ctx, xy, RECT_PTS);
@@ -573,13 +760,34 @@ static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
 	clear = pg_op(&less, &plane, PG_COMMON);
 	clear_set(pl, &clear, b->net[r->net].name);
 	pg_free(&clear);
-	plane_off(pl, r);
 	pg_free(&plane);
 	pg_free(&less);
+}
+
+// The whole plane r, of its net: the board rule edge in, dark and
+// cleared round the cutouts and rule areas (plane_dark); then where it
+// drops pieces, opening it took copper off or it would be drawn far
+// from its fill (plane_off, plane_far), and round what is not of its
+// net (pcb_pours).
+static void whole_plane(const struct plotter *pl, const struct pcb_pour *r)
+{
+	const struct pcb *b = pl->b;
+	const double in = b->edge;
+	const double t[4] = { b->board[0] + in, b->board[1] + in,
+			      b->board[2] - in, b->board[3] - in };
+	struct pg_set far;
+
+	if (!(t[2] > t[0] && t[3] > t[1])) {
+		return;
+	}
+	far = plane_far(pl, r, t);
+	plane_dark(pl, r, t);
+	plane_off(pl, r, &far);
+	pg_free(&far);
 	plane_pads(pl, r, t);
 	plane_holes(pl, r, t);
-	p->net(pl->ctx, NULL);
-	p->dark(pl->ctx, 1);
+	pl->p->net(pl->ctx, NULL);
+	pl->p->dark(pl->ctx, 1);
 }
 
 // Names pad k of part p at s, for a writer that names pins.

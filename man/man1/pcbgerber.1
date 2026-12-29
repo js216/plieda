@@ -140,9 +140,10 @@ Pours and planes are drawn as filled
 .RI ( pcb (5)),
 as G36 regions with clear holes; a plane of the whole layer as one
 dark region, the board, and clear regions and flashes round what it
-keeps off, where it is opened by rule fillwidth and round the pieces
-it drops, each clear region's holes dark again, so that it keeps the
-copper a ring of what it keeps off closes round.
+keeps off, where it is opened by rule fillwidth, round the pieces
+it drops and wherever else its copper would lie more than 0.01 mm from
+the copper as filled, each clear region's holes dark again, so that it
+keeps the copper a ring of what it keeps off closes round.
 Pads carry TO.C, objects TO.N.
 Each file names the PliEDA version that wrote it,
 .BR "git describe \-\-always \-\-dirty"
