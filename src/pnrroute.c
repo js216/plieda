@@ -4127,7 +4127,7 @@ static void lower(struct lat *a, double sx, double sy)
 	// run on it may come out, whether a pour of another net covers win.
 	double *cost = pcb_alloc((a->L + 1) * sizeof *cost);
 	double *slack = pcb_alloc((a->L + 1) * sizeof *slack);
-	int *covered = pcb_alloc((a->L + 1) * sizeof *covered);
+	int *poured = pcb_alloc((a->L + 1) * sizeof *poured);
 	int bare = 0; // Whether a layer has no pour of another net in win.
 	size_t LC = a->W * a->H;
 	struct heap h = { NULL, 0, 0 };
@@ -4149,8 +4149,8 @@ static void lower(struct lat *a, double sx, double sy)
 			}
 			any |= o->box[0] <= win[2] && o->box[2] >= win[0] &&
 			       o->box[1] <= win[3] && o->box[3] >= win[1];
-			covered[m] |= win[0] < win[2] && win[1] < win[3] &&
-				      box_in_pour(o, win);
+			poured[m] |= win[0] < win[2] && win[1] < win[3] &&
+				     box_in_pour(o, win);
 		}
 		bare |= !any;
 	}
@@ -4159,12 +4159,12 @@ static void lower(struct lat *a, double sx, double sy)
 			   m + 1 == b->nlayer ? BACK_COST :
 						INNER_COST;
 
-		covered[m] &= bare;
-		cost[m] = covered[m] ? c * PLANE_COST : c;
+		poured[m] &= bare;
+		cost[m] = poured[m] ? c * PLANE_COST : c;
 		// Free of copper: off by the cells' offsets from their
 		// middles only; else, round copper, by a few cells more.
-		slack[m] = covered[m] ? (LB_Q - 1) * PITCH * UM * M_SQRT2 :
-					3 * M_SQRT2 * s;
+		slack[m] = poured[m] ? (LB_Q - 1) * PITCH * UM * M_SQRT2 :
+				       3 * M_SQRT2 * s;
 		if (cost[m] * slack[m] > VIA_COST) {
 			cost[m] = VIA_COST / slack[m];
 		}
@@ -4217,8 +4217,7 @@ static void lower(struct lat *a, double sx, double sy)
 			f = d->lb[u] +
 			    (float)(((dd & 1) ? M_SQRT2 : 1) * s * cost[m]);
 			if (f < d->lb[v] &&
-			    (covered[m] ||
-			     !lb_off(lb_blocked(a, v % lwh), m))) {
+			    (poured[m] || !lb_off(lb_blocked(a, v % lwh), m))) {
 				d->lb[v] = f;
 				push(&h, f, v);
 			}
@@ -4231,7 +4230,7 @@ static void lower(struct lat *a, double sx, double sy)
 				  (float)(VIA_COST - (slack[l] * cost[l]));
 
 			if (l != m && f < d->lb[v] &&
-			    (covered[l] || !lb_off(bk, l))) {
+			    (poured[l] || !lb_off(bk, l))) {
 				d->lb[v] = f;
 				push(&h, f, v);
 			}
@@ -4240,7 +4239,7 @@ static void lower(struct lat *a, double sx, double sy)
 	free(h.v);
 	free(cost);
 	free(slack);
-	free(covered);
+	free(poured);
 }
 
 // Whether the search bounds from below (lower).
