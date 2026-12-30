@@ -114,12 +114,13 @@ struct pnr {
 	const char **stand;
 	size_t nstand;
 	// With -g, the silk faults of the check before: a designator out
-	// of the groups that only those name stays where it is.
+	// of the groups that only those name is not moved off them.
 	const char **silk0;
 	size_t nsilk0;
-	// With -g, of each part, whether its designator may move while the
-	// silk faults are mended: in the groups, or named by a silk fault
-	// the board did not have before (NULL: all may).
+	// With -g, of each part, whether its designator may move off a
+	// silk fault while they are mended: in the groups, or named by a
+	// silk fault the board did not have before (NULL: all may).  Any
+	// may give way to one that moves.
 	uint8_t *refmay;
 	// Of each part, whether its designator found no spot when the
 	// silk faults of the check after were last mended (NULL: none).

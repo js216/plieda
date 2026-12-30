@@ -2467,10 +2467,11 @@ static int silk_before(const struct pnr *p, const char *line, const char *file)
 		       by_str) != NULL;
 }
 
-// With -g, marks the parts whose designators may move while the silk
-// faults of the check after of file, its n lines l, are mended
+// With -g, marks the parts whose designators may move off a silk fault
+// while those of the check after of file, its n lines l, are mended
 // (p->refmay): those of the groups, and those a silk fault names that
-// the board did not have before (but for the height of its text).
+// the board did not have before (but for the height of its text); any
+// may give way to them.
 static void ref_may(struct pnr *p, char **l, size_t n, const char *file)
 {
 	size_t np = p->b.npart;
@@ -2590,8 +2591,9 @@ static void add_court(struct ref_keep **k, size_t *n, const struct pcb_part *pt)
 }
 
 // What the designator of part q must clear within box w, of the ink ss
-// but the designators of the parts still pend; a designator that may
-// not move (refmay) as ink of no part, which never gives way.
+// but the designators of the parts still pend: with -g too, any
+// designator may give way, in the groups or out of them, so that what
+// the run puts at fault is mended as without -g.
 static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 				  const struct pcb_strokes *ss,
 				  const uint8_t *pend, const double w[4],
@@ -2607,11 +2609,9 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 		const struct pcb_stroke *s = &ss->s[i];
 		const double e[4] = { fmin(s->x0, s->x1), fmin(s->y0, s->y1),
 				      fmax(s->x0, s->x1), fmax(s->y0, s->y1) };
-		// The part whose designator it is, if it may give way.
-		size_t of = s->ref == 1 && s->part < b->npart &&
-					    (!p->refmay || p->refmay[s->part]) ?
-				    s->part :
-				    SIZE_MAX;
+		// The part whose designator it is, which may give way.
+		size_t of = s->ref == 1 && s->part < b->npart ? s->part :
+								SIZE_MAX;
 
 		if (s->bottom != side || (s->part == q && s->ref) ||
 		    (s->ref == 1 && s->part < b->npart && pend[s->part]) ||
