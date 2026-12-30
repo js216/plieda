@@ -4842,10 +4842,25 @@ static void trim_own_start(struct lat *a, struct way *w)
 	}
 }
 
+// Whether a pad of the net of a's connection on layer l holds point
+// (x, y) (pcb_pad_holds), as pcbcheck finds a neck's pad (pcb_pad_at).
+static int net_pad_holds(struct lat *a, int l, double x, double y)
+{
+	const struct pnr *p = a->p;
+	size_t n = query(p, &a->qy, (const double[4]){ x, y, x, y });
+
+	for (size_t k = 0; k < n; k++) {
+		if (pcb_pad_holds(&p->it[a->qy.got[k]], a->net, l, x, y)) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // trim_own_start, then trim_own_runs, but where that leaves the way
 // starting in a run narrower than its width, a neck that would no
-// longer start in its pad (pcb_pad_holds, as pcbcheck finds a neck's
-// pad): then way w is left as it was.
+// longer start in a pad of its net (net_pad_holds; the source pad or
+// another its piece's copper reaches): then way w is left as it was.
 static void trim_own(struct lat *a, struct way *w)
 {
 	struct way c = *w;
@@ -4860,8 +4875,7 @@ static void trim_own(struct lat *a, struct way *w)
 	trim_own_runs(a, w);
 	if (w->n >= 2 && w->wd[1] < a->w - 1e-9 &&
 	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1]) &&
-	    !pcb_pad_holds(&a->p->it[a->src], a->net, w->layer[0], w->xy[0],
-			   w->xy[1])) {
+	    !net_pad_holds(a, w->layer[0], w->xy[0], w->xy[1])) {
 		way_free(w);
 		*w = c;
 		return;
