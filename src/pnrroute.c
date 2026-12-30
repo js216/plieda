@@ -4573,9 +4573,10 @@ static int recut(struct lat *a, const struct way *w, size_t j, struct way *c)
 }
 
 // Cuts each corner of way w of two runs at right angles, on one layer
-// and as wide, by a run at 45 degrees where it fits (cut_corner): its
-// legs the width, else as near it as leaves no run shorter than SHORT,
-// the whole of the shorter run at most.
+// and as wide, each run as long as the width to PCB_SQUARE (as
+// pcbcheck finds a corner to cut), by a run at 45 degrees where it fits
+// (cut_corner): its legs the width, else as near it as leaves no run
+// shorter than SHORT, the whole of the shorter run at most.
 static void cut_corners(struct lat *a, struct way *w)
 {
 	size_t tries = 4 * w->n;
@@ -4597,7 +4598,7 @@ static void cut_corners(struct lat *a, struct way *w)
 
 		if (w->layer[i - 1] != w->layer[i] ||
 		    w->layer[i + 1] != w->layer[i] || w->wd[i + 1] != wd ||
-		    la < wd - 1e-9 || lc < wd - 1e-9 ||
+		    la < wd - PCB_SQUARE || lc < wd - PCB_SQUARE ||
 		    fabs((ux * vx) + (uy * vy)) > PCB_SQUARE * la * lc) {
 			continue;
 		}
@@ -4843,58 +4844,93 @@ static void trim_own_start(struct lat *a, struct way *w)
 	}
 }
 
-// The distance from the point of run q (q[0..1] to q[2..3]) a part f
-// along it to the middle line of track item o.
-static double run_off(const struct pcb_item *o, const double *q, double f)
+// Adds to the n points pt (parts f along run q) the point a part t
+// along it, or an end of track item o where that lies on it.
+static void run_point(const struct pcb_item *o, const double *q, double t,
+		      double *f, double *pt, size_t *n)
 {
-	const double c[2] = { q[0] + (f * (q[2] - q[0])),
-			      q[1] + (f * (q[3] - q[1])) };
-	double at[2];
+	double x = q[0] + (t * (q[2] - q[0]));
+	double y = q[1] + (t * (q[3] - q[1]));
 
-	return pcb_seg_dist(c, (const double[2]){ o->ax, o->ay },
-			    (const double[2]){ o->bx, o->by }, at);
+	if (hypot(x - o->ax, y - o->ay) <= 1e-9) {
+		x = o->ax;
+		y = o->ay;
+	} else if (hypot(x - o->bx, y - o->by) <= 1e-9) {
+		x = o->bx;
+		y = o->by;
+	}
+	f[*n] = t;
+	pt[2 * *n] = x;
+	pt[(2 * *n) + 1] = y;
+	(*n)++;
 }
 
-// The last part f along run q where it comes nearest the middle line of
-// track item o (the distance convex along the run, its least over a
-// span where they run side by side, the far end of that), if there the
-// run lies on o's copper by INSIDE: whether, f into *f.
-static int run_last_on(const struct pcb_item *o, const double *q, double *f)
+// The last point along run q (q[0..1] to q[2..3]) where it comes
+// nearest the middle line of track item o, if there the run lies on
+// o's copper by INSIDE: whether, its part along the run into *f, the
+// point into at.  The distance is convex along the run, its least at
+// an end of the run, where it crosses o's line, or level with an end
+// of o (over a span where they run side by side, the far end of that):
+// the point is found among those exactly, an end of o where it lies
+// on the run.
+static int run_last_on(const struct pcb_item *o, const double *q, double *f,
+		       double at[2])
 {
-	double lo = 0;
-	double hi = 1;
-	double least = 0;
+	const double e[4] = { o->ax, o->ay, o->bx, o->by };
+	double ux = q[2] - q[0];
+	double uy = q[3] - q[1];
+	double vx = o->bx - o->ax;
+	double vy = o->by - o->ay;
+	double uu = (ux * ux) + (uy * uy);
+	double den = (ux * vy) - (uy * vx);
+	double cf[5];
+	double cp[10];
+	double off[5];
+	double least = HUGE_VAL;
+	size_t n = 0;
+	int got = 0;
 
-	for (int k = 0; k < 100; k++) {
-		double m0 = lo + ((hi - lo) / 3);
-		double m1 = hi - ((hi - lo) / 3);
+	run_point(o, q, 0, cf, cp, &n);
+	run_point(o, q, 1, cf, cp, &n);
+	for (int k = 0; k < 2; k++) {
+		double t = (((e[2 * k] - q[0]) * ux) +
+			    ((e[(2 * k) + 1] - q[1]) * uy)) /
+			   uu;
 
-		if (run_off(o, q, m0) <= run_off(o, q, m1)) {
-			hi = m1;
-		} else {
-			lo = m0;
+		if (t > 0 && t < 1) {
+			run_point(o, q, t, cf, cp, &n);
 		}
 	}
-	least = run_off(o, q, lo);
+	if (fabs(den) > PCB_SQUARE * sqrt(uu) * hypot(vx, vy)) {
+		double wx = o->ax - q[0];
+		double wy = o->ay - q[1];
+		double s = ((wx * vy) - (wy * vx)) / den;
+		double t = ((wx * uy) - (wy * ux)) / den;
+
+		if (s > 0 && s < 1 && t >= 0 && t <= 1) {
+			run_point(o, q, s, cf, cp, &n);
+		}
+	}
+	for (size_t k = 0; k < n; k++) {
+		double d[2];
+
+		off[k] = pcb_seg_dist(&cp[2 * k],
+				      (const double[2]){ o->ax, o->ay },
+				      (const double[2]){ o->bx, o->by }, d);
+		least = fmin(least, off[k]);
+	}
 	if (least > o->r - INSIDE) {
 		return 0;
 	}
-	hi = 1;
-	if (run_off(o, q, hi) > least + PCB_TOUCH) {
-		for (int k = 0; k < 60; k++) {
-			double m = (lo + hi) / 2;
-
-			if (run_off(o, q, m) <= least + PCB_TOUCH) {
-				lo = m;
-			} else {
-				hi = m;
-			}
+	for (size_t k = 0; k < n; k++) {
+		if (off[k] <= least + 1e-9 && (!got || cf[k] > *f)) {
+			*f = cf[k];
+			at[0] = cp[2 * k];
+			at[1] = cp[(2 * k) + 1];
+			got = 1;
 		}
-	} else {
-		lo = 1;
 	}
-	*f = lo;
-	return 1;
+	return got;
 }
 
 // Takes off way w what lies before the last point where a run of it
@@ -4914,6 +4950,7 @@ static void trim_own_over(struct lat *a, struct way *w)
 		long long d[2];
 		double len = 0;
 		double best = -1;
+		double at[2] = { 0, 0 };
 		size_t nq = 0;
 		struct way c = { NULL, NULL, NULL, 0, 0 };
 
@@ -4932,12 +4969,15 @@ static void trim_own_over(struct lat *a, struct way *w)
 			size_t o = a->qy.got[k];
 			const struct pcb_item *x = &p->it[o];
 			double f = 0;
+			double pt[2];
 
 			if (x->kind == PCB_SEG && x->net == a->net &&
 			    x->layer == w->layer[i] &&
 			    pnr_find(p, p->piece[o]) == a->srcroot &&
-			    run_last_on(x, q, &f)) {
-				best = fmax(best, f);
+			    run_last_on(x, q, &f, pt) && f > best) {
+				best = f;
+				at[0] = pt[0];
+				at[1] = pt[1];
 			}
 		}
 		if (best < 0) {
@@ -4947,8 +4987,8 @@ static void trim_own_over(struct lat *a, struct way *w)
 			return; // It starts there already.
 		}
 		// To the 0.000001 mm written, along the run as it goes.
-		d[0] = llround(best * (q[2] - q[0]) * 1e6);
-		d[1] = llround(best * (q[3] - q[1]) * 1e6);
+		d[0] = llround((at[0] - q[0]) * 1e6);
+		d[1] = llround((at[1] - q[1]) * 1e6);
 		if (llabs(d[0]) != llabs(d[1]) && d[0] != 0 && d[1] != 0) {
 			return; // Not along an axis or at 45 degrees.
 		}
