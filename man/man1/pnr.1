@@ -81,16 +81,16 @@ before turned 90.
 A spot is beside a part if it is no further from the part's courtyard
 than the designator's text is long, nor than that text is high and the
 courtyard long together.
-Then each designator of any part, in the groups or out of them, by
-rule or as its own ref statement gives it, that a silk fault of the
-result names (but for the height of its text) is moved to such a spot,
-of its size and side, and the result is checked again.
+Then each designator, by rule or as its own ref statement gives it,
+that a silk fault of the result names (but for the height of its text)
+is moved to such a spot, of its size and side, and the result is
+checked again.
 Where there is none, up to four designators of other parts give way to
-it, each by no more than its text is high and to a spot beside its own
-part (or no further from it than it was), the distance of the first
-from its part and the moves of the others together the least; where
-that is not enough either, those that give way, and last it too, may
-stand over courtyards.
+it (but one that may not move, below), each by no more than its text
+is high and to a spot beside its own part (or no further from it than
+it was), the distance of the first from its part and the moves of the
+others together the least; where that is not enough either, those
+that give way, and last it too, may stand over courtyards.
 A designator with no spot beside its part even so is left where it is,
 its silk fault standing, and told: none is put where it would not read
 as its part's.
@@ -99,8 +99,18 @@ designator, that one is moved instead.
 One moved that finds no spot clear of it goes back where it was, and
 is left there in turn; one that only gave way, named by no fault, is
 then kept there as any other.
-Last, each placed part still with no ref statement, in the groups or
-out of them, gets one where its designator is clear as above, else at
+With
+.BR \-g ,
+only a designator of a part in the groups moves, or one that a silk
+fault of the result names that the board did not have before (one of
+the new copper, of the parts of the groups or of their designators);
+a designator out of the groups that only silk faults the board had
+before name is kept where it is, those faults standing.
+Of a fault that names designators in the groups and out of them, one
+in the groups moves first.
+Last, each placed part still with no ref statement (with
+.BR \-g ,
+of the groups) gets one where its designator is clear as above, else at
 such a spot beside it and off the courtyards, as long as any does.
 A ref statement moved is written in place of the part's own.
 Any other designator is kept where it is.
@@ -408,6 +418,13 @@ On any fault, or a connection or part not made,
 .IR out.pcb )
 is left as it was and the result is written to its name with .fail
 before .pcb instead.
+A run stopped by SIGHUP, SIGINT, SIGTERM or SIGXCPU leaves
+.I board.pcb
+(or
+.IR out.pcb )
+as it was and writes nothing; one killed by SIGKILL may leave a
+temporary file, .pnr and six more characters, in the directory of
+.IR board.pcb .
 The last line counts the faults and notes so printed: on success
 .PP
 .RS

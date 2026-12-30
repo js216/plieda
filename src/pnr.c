@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,60 @@
 #define PLACE_FAR 30.0 // The farthest a part is placed from its anchor, mm.
 #define INK 0.005 // Inked strokes this far into each other overlap.
 #define INK_NEAR 2.0 // Courtyards this far off a ref's window pass, mm.
+
+// ---- Stopping
+
+// The signals that stop a run, its temporary file removed first.
+static const int stop_sig[] = { SIGHUP, SIGINT, SIGTERM, SIGXCPU };
+
+// The temporary file being written, or NULL; the runs of pcbcheck
+// under way (0: none).
+static char *volatile tmp_now;
+static volatile pid_t check_now[2];
+
+// Stops the run on signal sig: its runs of pcbcheck stopped, its
+// temporary file removed, then as sig would have stopped it.
+static void on_stop(int sig)
+{
+	for (int i = 0; i < 2; i++) {
+		if (check_now[i] > 0) {
+			(void)kill(check_now[i], SIGTERM);
+		}
+	}
+	if (tmp_now) {
+		(void)unlink(tmp_now);
+	}
+	(void)signal(sig, SIG_DFL);
+	(void)raise(sig);
+}
+
+// Catches the signals of stop_sig but those ignored.
+static void catch_stops(void)
+{
+	for (size_t i = 0; i < sizeof stop_sig / sizeof *stop_sig; i++) {
+		struct sigaction a;
+
+		if (sigaction(stop_sig[i], NULL, &a) == 0 &&
+		    a.sa_handler != SIG_IGN) {
+			memset(&a, 0, sizeof a);
+			a.sa_handler = on_stop;
+			(void)sigemptyset(&a.sa_mask);
+			(void)sigaction(stop_sig[i], &a, NULL);
+		}
+	}
+}
+
+// Blocks the signals of stop_sig (block) or lets them through again.
+static void hold_stops(int block)
+{
+	sigset_t m;
+
+	(void)sigemptyset(&m);
+	for (size_t i = 0; i < sizeof stop_sig / sizeof *stop_sig; i++) {
+		(void)sigaddset(&m, stop_sig[i]);
+	}
+	(void)sigprocmask(block ? SIG_BLOCK : SIG_UNBLOCK, &m, NULL);
+}
 
 static void pnr_say(const char *fmt, ...)
 {
@@ -477,6 +532,7 @@ int pnr_hint_keeps(const struct pnr *p, size_t i, int n, int l, double x,
 // ended.
 struct check_run {
 	pid_t pid;
+	int slot; // Its place in check_now.
 	int fd;
 	char **out;
 	size_t n;
@@ -525,11 +581,22 @@ static void check_start(const struct pnr *p, const char *file, int scoped,
 	(void)fflush(stdout);
 	(void)fflush(stderr);
 	memset(r, 0, sizeof *r);
+	hold_stops(1);
 	r->pid = fork();
 	if (r->pid < 0) {
 		pcb_die("pnr: fork: %s", strerror(errno));
 	}
 	if (r->pid == 0) {
+		for (size_t i = 0; i < sizeof stop_sig / sizeof *stop_sig;
+		     i++) {
+			struct sigaction a;
+
+			if (sigaction(stop_sig[i], NULL, &a) == 0 &&
+			    a.sa_handler == on_stop) {
+				(void)signal(stop_sig[i], SIG_DFL);
+			}
+		}
+		hold_stops(0);
 		(void)dup2(fd[1], 1);
 		(void)dup2(fd[1], 2);
 		(void)close(fd[0]);
@@ -538,6 +605,9 @@ static void check_start(const struct pnr *p, const char *file, int scoped,
 		(void)fprintf(stderr, "source pnr: cannot run %s\n", argv[0]);
 		_exit(127);
 	}
+	r->slot = check_now[0] ? 1 : 0;
+	check_now[r->slot] = r->pid;
+	hold_stops(0);
 	(void)close(fd[1]);
 	r->fd = fd[0];
 	for (size_t i = 0; argv[i]; i++) {
@@ -639,6 +709,7 @@ static size_t check_end(struct check_run *r, char ***out, int *st)
 	int ws = 0;
 
 	(void)waitpid(r->pid, &ws, 0);
+	check_now[r->slot] = 0;
 	*st = WIFEXITED(ws) ? WEXITSTATUS(ws) : -1;
 	free(r->part);
 	*out = r->out;
@@ -819,11 +890,20 @@ static int is_standing(const struct pnr *p, const char *line, const char *file)
 	return 0;
 }
 
+static int by_str(const void *lhs, const void *rhs)
+{
+	const char *const *a = lhs;
+	const char *const *c = rhs;
+
+	return strcmp(*a, *c);
+}
+
 // Of the check before of the source (before, nb), prints each fault
 // that stops the run and returns how many: of a kind pnr cannot mend
 // (not unplaced, pieces, decap or silk), and with -g a fault of the
 // source or one the check of the groups (in, ni; NULL if it did not
-// judge) tells; the rest of those kinds go into p->stand.
+// judge) tells; the rest of those kinds go into p->stand, and with -g
+// each silk fault, less its kind and file name, into p->silk0, sorted.
 static size_t stops(struct pnr *p, char **before, size_t nb, char **in,
 		    size_t ni)
 {
@@ -833,6 +913,11 @@ static size_t stops(struct pnr *p, char **before, size_t nb, char **in,
 		const char *l = before[k];
 		int stop = !p->ngroup || !in || !strncmp(l, "source ", 7);
 
+		if (p->partin && is_silk(l)) {
+			p->silk0 = (const char **)pcb_grow(
+				(void *)p->silk0, p->nsilk0, sizeof *p->silk0);
+			p->silk0[p->nsilk0++] = after_file(l, p->src);
+		}
 		if (!is_fault(l) || !strncmp(l, "unplaced ", 9) ||
 		    !strncmp(l, "pieces ", 7) || !strncmp(l, "decap ", 6) ||
 		    is_silk(l)) {
@@ -849,6 +934,9 @@ static size_t stops(struct pnr *p, char **before, size_t nb, char **in,
 				(void *)p->stand, p->nstand, sizeof *p->stand);
 			p->stand[p->nstand++] = l;
 		}
+	}
+	if (p->nsilk0) {
+		qsort((void *)p->silk0, p->nsilk0, sizeof *p->silk0, by_str);
 	}
 	return n;
 }
@@ -2301,43 +2389,65 @@ static int has_ref(const struct pnr *p, size_t q)
 	return 0;
 }
 
+// Of a silk fault line of pcbcheck, the next part whose designator it
+// names from *s on, *s moved past its name: -1 if no such part is
+// placed with a footprint, -2 if it names no more.
+static long ref_named(const struct pnr *p, const char **s)
+{
+	static const char of[] = "the designator of ";
+	size_t n = 0;
+	char *name = NULL;
+	long q = 0;
+
+	*s = strstr(*s, of);
+	if (!*s) {
+		return -2;
+	}
+	*s += sizeof of - 1;
+	n = strcspn(*s, " ");
+	name = pcb_alloc(n + 1);
+	memcpy(name, *s, n);
+	name[n] = 0;
+	q = part_named(&p->b, name);
+	free(name);
+	if (q < 0 || !p->b.part[q].placed || !p->b.part[q].fp) {
+		return -1;
+	}
+	return q;
+}
+
 // Of a silk fault line of pcbcheck that moving a designator mends (not
 // one of the height of its text), the placed part whose designator to
-// move: of those it names but the parts skip (NULL none), the first
-// with no ref statement in the result (none of its own, and none of
-// pnr), else the first; -1 if none.  By the board as written only: a
-// run on the result, without -g and with the ref lines of this one as
-// its own, must choose as this one did.
+// move: of those it names but the parts skip (NULL none) and, with -g,
+// but those that may not move (refmay), the first with no ref
+// statement in the result (none of its own, and none of pnr), else the
+// first, those in the groups before those out of them; -1 if none.  By
+// the board as written only: a run on the result, with the ref lines
+// of this one as its own and its groups, must choose as this one did.
 static long ref_to_move_but(const struct pnr *p, const char *line,
 			    const uint8_t *skip)
 {
-	static const char of[] = "the designator of ";
 	const char *s = line;
 	long first = -1;
+	int best = 4;
+	long q = 0;
 
 	if (strncmp(line, "silk ", 5) != 0 || strstr(line, "rule silktext")) {
 		return -1;
 	}
-	while ((s = strstr(s, of)) != NULL) {
-		size_t n = 0;
-		char *name = NULL;
-		long q = 0;
+	while ((q = ref_named(p, &s)) != -2) {
+		int rank = 0;
 
-		s += sizeof of - 1;
-		n = strcspn(s, " ");
-		name = pcb_alloc(n + 1);
-		memcpy(name, s, n);
-		name[n] = 0;
-		q = part_named(&p->b, name);
-		free(name);
-		if (q < 0 || !p->b.part[q].placed || !p->b.part[q].fp ||
-		    (skip && skip[q])) {
+		if (q < 0 || (skip && skip[q]) ||
+		    (p->refmay && !p->refmay[q])) {
 			continue;
 		}
-		if (!p->b.part[q].refline && !has_ref(p, (size_t)q)) {
-			return q;
+		rank = 2 * (p->partin && !p->partin[q]) +
+		       (p->b.part[q].refline || has_ref(p, (size_t)q));
+		if (rank < best) {
+			best = rank;
+			first = q;
 		}
-		first = first < 0 ? q : first;
 	}
 	return first;
 }
@@ -2345,6 +2455,47 @@ static long ref_to_move_but(const struct pnr *p, const char *line,
 static long ref_to_move(const struct pnr *p, const char *line)
 {
 	return ref_to_move_but(p, line, NULL);
+}
+
+// With -g, whether silk fault line of file is one the board had before
+// (p->silk0).
+static int silk_before(const struct pnr *p, const char *line, const char *file)
+{
+	const char *k = after_file(line, file);
+
+	return bsearch(&k, (const void *)p->silk0, p->nsilk0, sizeof *p->silk0,
+		       by_str) != NULL;
+}
+
+// With -g, marks the parts whose designators may move while the silk
+// faults of the check after of file, its n lines l, are mended
+// (p->refmay): those of the groups, and those a silk fault names that
+// the board did not have before (but for the height of its text).
+static void ref_may(struct pnr *p, char **l, size_t n, const char *file)
+{
+	size_t np = p->b.npart;
+
+	if (!p->partin) {
+		return;
+	}
+	if (!p->refmay) {
+		p->refmay = pcb_alloc(np + 1);
+	}
+	memcpy(p->refmay, p->partin, np);
+	for (size_t i = 0; i < n; i++) {
+		const char *s = l[i];
+		long q = 0;
+
+		if (!is_silk(l[i]) || strstr(l[i], "rule silktext") ||
+		    silk_before(p, l[i], file)) {
+			continue;
+		}
+		while ((q = ref_named(p, &s)) != -2) {
+			if (q >= 0) {
+				p->refmay[q] = 1;
+			}
+		}
+	}
 }
 
 // The gap between boxes a and c, 0 where they meet.
@@ -2439,7 +2590,8 @@ static void add_court(struct ref_keep **k, size_t *n, const struct pcb_part *pt)
 }
 
 // What the designator of part q must clear within box w, of the ink ss
-// but the designators of the parts still pend.
+// but the designators of the parts still pend; a designator that may
+// not move (refmay) as ink of no part, which never gives way.
 static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 				  const struct pcb_strokes *ss,
 				  const uint8_t *pend, const double w[4],
@@ -2455,16 +2607,20 @@ static struct ref_keep *ref_keeps(const struct pnr *p, size_t q,
 		const struct pcb_stroke *s = &ss->s[i];
 		const double e[4] = { fmin(s->x0, s->x1), fmin(s->y0, s->y1),
 				      fmax(s->x0, s->x1), fmax(s->y0, s->y1) };
+		// The part whose designator it is, if it may give way.
+		size_t of = s->ref == 1 && s->part < b->npart &&
+					    (!p->refmay || p->refmay[s->part]) ?
+				    s->part :
+				    SIZE_MAX;
 
 		if (s->bottom != side || (s->part == q && s->ref) ||
 		    (s->ref == 1 && s->part < b->npart && pend[s->part]) ||
 		    box_gap(e, w) > s->w) {
 			continue;
 		}
-		add_keep(
-			&k, nk, (const double[4]){ s->x0, s->y0, s->x1, s->y1 },
-			(s->w / 2) + INK, 0, 0,
-			s->ref == 1 && s->part < b->npart ? s->part : SIZE_MAX);
+		add_keep(&k, nk,
+			 (const double[4]){ s->x0, s->y0, s->x1, s->y1 },
+			 (s->w / 2) + INK, 0, 0, of);
 	}
 	for (size_t o = 0; o < b->npart; o++) {
 		const struct pcb_part *pt = &b->part[o];
@@ -3247,8 +3403,8 @@ static void refs(struct pnr *p)
 	free(pend);
 }
 
-// Gives each placed part with no ref statement, its own or of pnr, in
-// or out of the groups, its designator's spot where it is clear of all
+// Gives each placed part with no ref statement, its own or of pnr (with
+// -g, of the groups), its designator's spot where it is clear of all
 // else, else beside it off the courtyards (ref_give_spot), a ref line
 // there, in the order of the netlist, again as long as any found one:
 // so that a run on the result, whose refs finds none on the board as
@@ -3267,7 +3423,8 @@ static int refs_settle(struct pnr *p)
 			const struct pcb_part *pt = &b->part[q];
 
 			if (pt->placed && pt->fp && !pt->refline &&
-			    !has_ref(p, q) && ref_give_spot(p, q, pend)) {
+			    (!p->partin || p->partin[q]) && !has_ref(p, q) &&
+			    ref_give_spot(p, q, pend)) {
 				more = any = 1;
 			}
 		}
@@ -3480,8 +3637,9 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 	return 0;
 }
 
-// Moves each designator that a silk fault of the check after, its n
-// lines l, names (ref_to_move) to a spot beside its part, by the first
+// Moves each designator that a silk fault of the check after of file,
+// its n lines l, names (ref_to_move; with -g, of those that may move,
+// ref_may) to a spot beside its part, by the first
 // of the ways that has one: off the courtyards before over them, where
 // no other gives way before where some do: without, in the order of the
 // netlist, with, the cheapest first.  A designator that finds no spot
@@ -3496,7 +3654,7 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 // l alone, not on earlier calls (refalone only spares searches that
 // would find nothing), so that a run on the result, which l leaves
 // unchanged, moves none.
-static int ref_mend(struct pnr *p, char **l, size_t n)
+static int ref_mend(struct pnr *p, char **l, size_t n, const char *file)
 {
 	const struct pcb *b = &p->b;
 	uint8_t *first = pcb_alloc(b->npart + 1);
@@ -3519,6 +3677,7 @@ static int ref_mend(struct pnr *p, char **l, size_t n)
 		p->refalone = pcb_alloc((b->npart + 1) * sizeof *p->refalone);
 		memset(p->refalone, 0, (b->npart + 1) * sizeof *p->refalone);
 	}
+	ref_may(p, l, n, file);
 	for (size_t i = 0; i < n; i++) {
 		long q = ref_to_move(p, l[i]);
 
@@ -4252,6 +4411,7 @@ int main(int argc, char **argv)
 	int last = 0; // The source's last line.
 
 	memset(&p, 0, sizeof p);
+	catch_stops();
 	p.self = argv[0];
 	p.budget = BUDGET;
 	for (; i < argc && argv[i][0] == '-'; i++) {
@@ -4405,7 +4565,11 @@ int main(int argc, char **argv)
 
 		tmp = pcb_alloc(n);
 		(void)snprintf(tmp, n, "%s.pnrXXXXXX", dir);
+		// Removed if a signal stops the run (on_stop).
+		hold_stops(1);
 		fd = mkstemp(tmp);
+		tmp_now = fd < 0 ? NULL : tmp;
+		hold_stops(0);
 		if (fd < 0 || !(f = fdopen(fd, "w"))) {
 			pcb_die("pnr: %s: cannot write", tmp);
 		}
@@ -4416,8 +4580,9 @@ int main(int argc, char **argv)
 		}
 	}
 	na = check(&p, tmp, 0, &after, &st);
-	// Designators move off the silk faults of the result, any part's.
-	for (int r = 0; r < REF_ROUNDS && ref_mend(&p, after, na); r++) {
+	// Designators move off the silk faults of the result: with -g, of
+	// the groups, or named by a fault the board did not have before.
+	for (int r = 0; r < REF_ROUNDS && ref_mend(&p, after, na, tmp); r++) {
 		f = fopen(tmp, "w");
 		if (!f || !write_result(&p, f, p.tline) || fclose(f) != 0) {
 			(void)unlink(tmp);
@@ -4458,6 +4623,7 @@ int main(int argc, char **argv)
 			(void)unlink(tmp);
 			pcb_die("pnr: %s: cannot write", fail);
 		}
+		tmp_now = NULL;
 		pnr_say("%zu fault%s, %zu note%s; %s left as it was, the "
 			"result in %s",
 			k, k == 1 ? "" : "s", m, m == 1 ? "" : "s", p.out,
@@ -4468,6 +4634,7 @@ int main(int argc, char **argv)
 		(void)unlink(tmp);
 		pcb_die("pnr: %s: cannot write", p.out);
 	}
+	tmp_now = NULL;
 	{
 		size_t m = 0;
 
@@ -4484,6 +4651,8 @@ int main(int argc, char **argv)
 	free_lines(before, nb);
 	free_lines(after, na);
 	free((void *)p.stand);
+	free((void *)p.silk0);
+	free(p.refmay);
 	pnr_end(&p);
 	free(p.tway);
 	free(p.tried);
