@@ -7,3 +7,4 @@
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
 slow pnr runs past its budget of processor time on a small design, its own connections failing: 65 s a run for 4 parts (seed 3265980883, group t.g5, 2 ways not found within 4000000 steps), 90 s for 6 parts (seed 4098383480, t.g2, 1 way not found), its searches that fail each exhausting the board within their bound
+redundant pnr lays an N2 track down x 20.35, 11.875 to 12.525, along another N2 track 0.15 wide from the same point that covers it, 11.875 to 12.875 (seed.sh 2151254286)
