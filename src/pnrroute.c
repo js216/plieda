@@ -45,9 +45,10 @@
 #define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
 #define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
+#define FAULTS 16 // Ways of a search failing at one point before it is blocked.
 #define BIN_SLACK 0.01 // A query of the buckets reaches this much further, mm.
 
-enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_NONE = 255 };
+enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_SHUT = 64, HOW_NONE = 255 };
 enum { OWN_PAD = 1, OWN_TRACK = 2, OWN_PIECE = 4, OWN_OFF = 8 };
 static const int DX[NDIR] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 static const int DY[NDIR] = { 0, 1, 1, 1, 0, -1, -1, -1 };
@@ -1796,6 +1797,10 @@ struct lat {
 	// window, and none from a cell on its border (shut in).
 	int shut;
 	long took; // The steps the last search took.
+	// Where the last ways found failed to keep apart (way_apart), at
+	// (mm) on layer fl, and how many in turn there.
+	double fat[2];
+	int fl, nfault;
 };
 
 static double cx(const struct lat *a, size_t i)
@@ -3653,6 +3658,8 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	struct pcb_spot s = pcb_spot_of(&a->p->cu, src);
 	int along_x = 0;
 	double run = 0;
+	double at[2];
+	int l = 0;
 
 	trace(a, st, w);
 	if (w->n < 2 || (r != SIZE_MAX && !ray_end(a, r, wd, w))) {
@@ -3674,24 +3681,94 @@ static int finish(struct lat *a, size_t st, size_t r, double wd, size_t src,
 	if (run - ((along_x ? s.w : s.h) / 2) < w->wd[1] - 1e-5) {
 		return 0; // Straight past the pad's edge by its width.
 	}
-	return way_shape_ok(w) && way_apart(a->p, &a->qy, a->net, w,
-					    (double[2]){ 0, 0 }, (int[1]){ 0 });
+	if (!way_shape_ok(w)) {
+		return 0;
+	}
+	if (!way_apart(a->p, &a->qy, a->net, w, at, &l)) {
+		// Ways failing at one point in turn: their way there.
+		int same = a->nfault && l == a->fl &&
+			   fabs(at[0] - a->fat[0]) < PITCH * UM / 2 &&
+			   fabs(at[1] - a->fat[1]) < PITCH * UM / 2;
+
+		a->nfault = same ? a->nfault + 1 : 1;
+		a->fat[0] = at[0];
+		a->fat[1] = at[1];
+		a->fl = l;
+		return 0;
+	}
+	return 1;
+}
+
+// The cell of the stub out of the source (a->ax, a->ay) along d, n um
+// long, on layer m at width wd, if it may end there; else SIZE_MAX.
+static size_t stub_at(struct lat *a, size_t m, int d, long n, double wd,
+		      int via_out)
+{
+	size_t LC = a->W * a->H;
+	long mx = a->ax;
+	long my = a->ay;
+	size_t k = cell_at(a, mx + (DX[d] * n), my + (DY[d] * n));
+	double at[2];
+
+	if (k != SIZE_MAX && !blocked(a, m, k) &&
+	    !(a->own[(m * LC) + k] & OWN_PIECE) &&
+	    (!via_out || via_fits(a, k)) && !run_slot(a, m, mx, my, d, n) &&
+	    run_fits(a, (int)m, (double)mx * UM, (double)my * UM,
+		     (double)(mx + (DX[d] * n)) * UM,
+		     (double)(my + (DY[d] * n)) * UM, wd, at)) {
+		return k;
+	}
+	return SIZE_MAX;
+}
+
+// Whether track of the net's width from the point of cell k on layer l
+// touches the source pad: a neck out of it that ends there is followed
+// by none on that layer (wide_clear).
+static int stub_shut(const struct lat *a, size_t k, size_t l)
+{
+	const struct pcb_item *x = &a->p->it[a->src];
+	struct pcb_item s;
+	double at[2];
+
+	memset(&s, 0, sizeof s);
+	s.kind = PCB_SEG;
+	s.layer = (int)l;
+	s.ax = s.bx = cx(a, k % a->W);
+	s.ay = s.by = cy(a, k / a->W);
+	s.r = a->w / 2;
+	return pcb_same_layer(&s, x) && pcb_gap(&s, x, at) <= PCB_TOUCH;
+}
+
+// Seeds h with the stub out of the source along d on layer m at width
+// wd, n um long, at cell k, shut (HOW_SHUT) if no run may follow it on
+// its layer.
+static void seed(struct lat *a, struct heap *h, size_t m, int d, long n,
+		 size_t k, int via_out, int shut)
+{
+	size_t LC = a->W * a->H;
+
+	k += m * LC;
+	a->g[k] = (float)((double)n * UM * layer_cost(a, m, k % LC));
+	a->how[k] = (uint8_t)(HOW_STUB | d | (via_out ? 16 : 0) |
+			      (shut ? HOW_SHUT : 0));
+	push(h, a->g[k] + h_of(a, k % LC), k);
+	a->nseed++;
 }
 
 // Seeds h with the stubs out of pad s, the source of the search, at
-// their cells: their cost into g and their way into how.
+// their cells: their cost into g and their way into how.  A neck so
+// short that track of the net's width after it would touch the pad is
+// followed by a via only, and also by the shortest that is not so
+// short, if one fits.
 static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 		  struct heap *h)
 {
 	struct pnr *p = a->p;
 	struct pcb_spot s = *sp;
-	size_t LC = a->W * a->H;
 	// Of a pad heating a small part from a plane, a neck this wide.
 	double hs = heat_width(p, a->src, a->w);
 	int heat = hs < a->w - 1e-9;
 	int ways = pad_ways(&s, heat ? hs : a->w);
-	long mx = a->ax;
-	long my = a->ay;
 
 	a->nseed = 0;
 	// Joined as much as its other pad: no way more out of it.
@@ -3708,9 +3785,9 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 		for (size_t m = 0; m < a->L; m++) {
 			int ok = s.layer < 0 || s.layer == (int)m;
 			size_t k = SIZE_MAX;
-
-			double at[2];
 			double wd = a->w;
+			long top = 0; // The longest the stub may be.
+			int shut = 0;
 
 			// At the width of the net, else a neck, as wide as
 			// fits, no longer than rule neck; of a heating pad
@@ -3743,28 +3820,13 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 								 (a->w / 2) +
 									 UM));
 				}
+				top = l1;
 				for (long ln = l0; ln <= l1; ln += PITCH) {
-					k = cell_at(a, mx + (DX[d] * ln),
-						    my + (DY[d] * ln));
-					if (k != SIZE_MAX &&
-					    !blocked(a, m, k) &&
-					    !(a->own[(m * LC) + k] &
-					      OWN_PIECE) &&
-					    (!via_out || via_fits(a, k)) &&
-					    !run_slot(a, m, mx, my, d, ln) &&
-					    run_fits(a, (int)m, (double)mx * UM,
-						     (double)my * UM,
-						     (double)(mx +
-							      (DX[d] * ln)) *
-							     UM,
-						     (double)(my +
-							      (DY[d] * ln)) *
-							     UM,
-						     wd, at)) {
+					k = stub_at(a, m, d, ln, wd, via_out);
+					if (k != SIZE_MAX) {
 						len = ln;
 						break;
 					}
-					k = SIZE_MAX;
 				}
 				if (k != SIZE_MAX || heat ||
 				    (t && wd <= a->neck)) {
@@ -3776,13 +3838,18 @@ static void stubs(struct lat *a, const struct pcb_spot *sp, int via_out,
 				continue;
 			}
 			a->stubw[((size_t)d / 2 * a->L) + m] = wd;
-			k += m * LC;
-			a->g[k] = (float)((double)len * UM *
-					  layer_cost(a, m, k % LC));
-			a->how[k] =
-				(uint8_t)(HOW_STUB | d | (via_out ? 16 : 0));
-			push(h, a->g[k] + h_of(a, k % LC), k);
-			a->nseed++;
+			shut = wd < a->w - 1e-9 && !via_out &&
+			       stub_shut(a, k, m);
+			seed(a, h, m, d, len, k, via_out, shut);
+			for (long ln = len + PITCH; shut && ln <= top;
+			     ln += PITCH) {
+				size_t e = stub_at(a, m, d, ln, wd, via_out);
+
+				if (e != SIZE_MAX && !stub_shut(a, e, m)) {
+					seed(a, h, m, d, ln, e, via_out, 0);
+					break;
+				}
+			}
 		}
 	}
 }
@@ -3914,8 +3981,9 @@ static int own_bars(const struct lat *a, size_t st, size_t n)
 }
 
 // Searches the way from pad item src to the goals; whether found, into
-// w; via_out as via_hinted gives it.  Each step taken counts against
-// the budget.
+// w; via_out as via_hinted gives it, -1 to search again without the
+// corridor, -2 again blocked where way after way failed (a->fat).
+// Each step taken counts against the budget.
 static int search(struct lat *a, size_t src, int via_out, struct way *w)
 {
 	struct pnr *p = a->p;
@@ -3939,6 +4007,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		a->g[k] = INFINITY;
 		a->how[k] = HOW_NONE;
 	}
+	a->nfault = 0;
 	stubs(a, &s, via_out, &h);
 	corridor(a, mx, my, s.layer);
 	while (h.n && found == SIZE_MAX) {
@@ -3955,6 +4024,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 								-1;
 		int must_via = how != HOW_NONE && (how & HOW_STUB) &&
 			       (how & 16);
+		// A stub no run may follow on its layer (stubs).
+		int shut = how != HOW_NONE && (how & HOW_STUB) &&
+			   (how & HOW_SHUT);
 
 		if (nd.f > a->g[st] + hk + 1e-4f) {
 			continue;
@@ -3977,6 +4049,11 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		}
 		border |= ci == 0 || cj == 0 || ci + 1 == a->W ||
 			  cj + 1 == a->H;
+		// Way after way failing at one point: blocked there, again
+		// (try_join).
+		if (a->nfault >= FAULTS) {
+			break;
+		}
 		if (!must_via && a->goal[st] == 2) {
 			if (finish(a, st, SIZE_MAX, 0, src, w)) {
 				found = st;
@@ -4036,7 +4113,7 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			}
 			way_free(w);
 		}
-		for (int d = 0; d < NDIR && !must_via; d++) {
+		for (int d = 0; d < NDIR && !must_via && !shut; d++) {
 			long i = (long)ci + DX[d];
 			long j = (long)cj + DY[d];
 			size_t n = 0;
@@ -4083,7 +4160,8 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 
 			if (l == m || !(c < a->g[n]) || blocked(a, l, k) ||
 			    own_bars(a, st, n) ||
-			    !layer_ok_at(a, l, ci, cj, s.x, s.y)) {
+			    !layer_ok_at(a, l, ci, cj, s.x, s.y) ||
+			    (shut && stub_shut(a, k, l))) {
 				continue;
 			}
 			if (!via_fits(a, k)) {
@@ -4104,6 +4182,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	}
 	a->shut = found == SIZE_MAX && all && !border;
 	a->took = left - p->jleft;
+	if (found == SIZE_MAX && a->nfault >= FAULTS) {
+		return -2;
+	}
 	if (found == SIZE_MAX && a->lane) {
 		// Not in the corridor: again, in the whole window.
 		free(a->lane);
@@ -5487,6 +5568,34 @@ static uint64_t ends_key(const struct pnr *p, int n, const double a[2],
 	return sum;
 }
 
+// Blocks the cells of the search within 0.1 mm of point at, on layer l
+// (every layer, and vias there too, if l < 0).
+static void block_at(struct lat *a, const double at[2], int l)
+{
+	size_t LC = a->W * a->H;
+	long cc[4];
+
+	if (!cells_of(a, at[0] - 0.1, at[1] - 0.1, at[0] + 0.1, at[1] + 0.1,
+		      cc)) {
+		return;
+	}
+	for (size_t m = 0; m < a->L; m++) {
+		if (l >= 0 && (int)m != l) {
+			continue;
+		}
+		for (long jj = cc[1]; jj <= cc[3]; jj++) {
+			for (long ii = cc[0]; ii <= cc[2]; ii++) {
+				size_t q = ((size_t)jj * a->W) + (size_t)ii;
+
+				a->blk[(m * LC) + q] = 2;
+				if (l < 0) {
+					a->via[q] = 2;
+				}
+			}
+		}
+	}
+}
+
 // Tries to join pad src to the target (a piece's root, or with single a
 // pad item) in windows of growing size; whether it did.  A join tried
 // and failed on the same board is not tried again: it fails as before.
@@ -5607,6 +5716,10 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 				way_free(&w);
 				break;
 			}
+			if (r == -2) {
+				marked = 1;
+				block_at(&a, a.fat, a.fl);
+			}
 			if (r < 0) {
 				way_free(&w);
 				continue;
@@ -5626,42 +5739,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 			if (!ok) {
 				// Blocked where it failed, and again.
 				marked = 1;
-				for (size_t m = 0; m < a.L; m++) {
-					if (l < 0 || (int)m == l) {
-						long cc[4];
-
-						if (cells_of(&a, at[0] - 0.1,
-							     at[1] - 0.1,
-							     at[0] + 0.1,
-							     at[1] + 0.1, cc)) {
-							for (long jj = cc[1];
-							     jj <= cc[3];
-							     jj++) {
-								for (long ii =
-									     cc[0];
-								     ii <=
-								     cc[2];
-								     ii++) {
-									size_t q =
-										((size_t)jj *
-										 a.W) +
-										(size_t)ii;
-
-									a.blk[(m *
-									       a.W *
-									       a.H) +
-									      q] =
-										2;
-									if (l <
-									    0) {
-										a.via[q] =
-											2;
-									}
-								}
-							}
-						}
-					}
-				}
+				block_at(&a, at, l);
 			}
 			way_free(&w);
 		}
