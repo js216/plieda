@@ -2440,10 +2440,22 @@ static void goals(struct lat *a)
 						if (((px - a->ax) % PITCH) !=
 							    0 ||
 						    ((py - a->ay) % PITCH) !=
-							    0 ||
-						    ii < 0 || jj < 0 ||
+							    0) {
+							continue;
+						}
+						// Off the window: no goal, but
+						// the ray ends there as well at
+						// copper of the target, which a
+						// run in from past it would
+						// follow to the pad.
+						if (ii < 0 || jj < 0 ||
 						    ii >= (long)a->W ||
 						    jj >= (long)a->H) {
+							if (on_target(a, i, px,
+								      py, m)) {
+								break;
+							}
+							prev = SIZE_MAX;
 							continue;
 						}
 						k = (m * LC) +
