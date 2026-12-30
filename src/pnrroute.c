@@ -46,6 +46,9 @@
 #define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
 #define LIVE_MOST 200000 // Cells joined to a goal worked out before it is live.
 #define FAULTS 16 // Ways of a search failing at one point before it is blocked.
+#define LB_Q 2 // The side of a cell of the bound from below (lower), in cells.
+#define LB_AFTER 20000 // Steps of a search before it bounds from below.
+#define LB_EPS 1e-3f // Kept beyond the bound when bounding from below, mm.
 #define BIN_SLACK 0.01 // A query of the buckets reaches this much further, mm.
 
 enum { NDIR = 8, HOW_VIA = 8, HOW_STUB = 32, HOW_SHUT = 64, HOW_NONE = 255 };
@@ -1801,6 +1804,22 @@ struct lat {
 	// (mm) on layer fl, and how many in turn there.
 	double fat[2];
 	int fl, nfault;
+	struct lbound *lbd; // The window's bound from below.
+};
+
+// The bound from below of a window of a join (lower), on its lattice
+// (column i0, row j0 from the source, W by H cells): of each
+// layer and cell of LB_Q cells a side (lw by lh), the least a way on
+// from it to a goal may cost; of each such cell whether no track passes
+// it on a layer (bit m of k) or no via fits in it (bit 7), bit 6 once
+// worked out.
+struct lbound {
+	long i0, j0;
+	size_t W, H, lw, lh;
+	float *lb;
+	uint8_t *k;
+	int on; // Whether worked out.
+	int dead; // Whether no way out of the source is within the bound.
 };
 
 static double cx(const struct lat *a, size_t i)
@@ -3965,6 +3984,286 @@ static size_t goals_live(struct lat *a, const struct pcb_spot *s, int via_out)
 	return live;
 }
 
+// ---- The bound from below
+
+// Whether box c (x0 y0 x1 y1) lies inside the outline of pour o: its
+// corners inside, no side of the outline meeting it.
+static int box_in_pour(const struct pcb_pour *o, const double c[4])
+{
+	double at[2];
+
+	for (int k = 0; k < 4; k++) {
+		if (!pcb_in_poly(o->xy, o->n, c[(k & 1) ? 2 : 0],
+				 c[(k & 2) ? 3 : 1])) {
+			return 0;
+		}
+	}
+	for (size_t e = 0; e < o->n; e++) {
+		if (pcb_seg_box(&o->xy[2 * e], &o->xy[2 * ((e + 1) % o->n)], c,
+				at) <= 0) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// The x (mm) of column i of the lattice of the bound from below.
+static double lb_x(const struct lat *a, long i)
+{
+	return (double)(a->ax + ((a->lbd->i0 + i) * PITCH)) * UM;
+}
+
+static double lb_y(const struct lat *a, long j)
+{
+	return (double)(a->ay + ((a->lbd->j0 + j) * PITCH)) * UM;
+}
+
+// The bits of the layers no track of the search may pass in any cell of
+// coarse cell q of the bound from below, and bit 7 if no via of it fits
+// in any: where one item of another net's copper, or a hole, comes so
+// near every cell.
+static uint8_t lb_blocked(struct lat *a, size_t q)
+{
+	struct pnr *p = a->p;
+	const struct pcb *b = &p->b;
+	struct lbound *d = a->lbd;
+	long i0 = (long)((q % d->lw) * LB_Q);
+	long j0 = (long)((q / d->lw) * LB_Q);
+	long i1 = i0 + LB_Q - 1 < (long)d->W ? i0 + LB_Q - 1 : (long)d->W - 1;
+	long j1 = j0 + LB_Q - 1 < (long)d->H ? j0 + LB_Q - 1 : (long)d->H - 1;
+	double x = (lb_x(a, i0) + lb_x(a, i1)) / 2;
+	double y = (lb_y(a, j0) + lb_y(a, j1)) / 2;
+	// Every cell of it within rho of its middle.
+	double rho =
+		hypot(lb_x(a, i1) - lb_x(a, i0), lb_y(a, j1) - lb_y(a, j0)) / 2;
+	double hw = a->w / 2;
+	double vr = b->via_dia / 2;
+	double r = p->cu.reach + fmax(hw, vr) + MARGIN + 0.01 + rho;
+	const double c[4] = { x - r, y - r, x + r, y + r };
+	unsigned long all = (1UL << a->L) - 1;
+	unsigned long bad = 0;
+	int novia = 0;
+	size_t n = 0;
+
+	if (d->k[q]) {
+		return (uint8_t)(d->k[q] & 0xbf);
+	}
+	n = query(p, &a->qy, c);
+	for (size_t k = 0; k < n; k++) {
+		const struct pcb_item *o = &p->it[a->qy.got[k]];
+		unsigned long on = o->layer < 0 ? all : 1UL << o->layer;
+		double g = 0;
+		double cl = 0;
+
+		if (o->net == a->net && a->net >= 0) {
+			continue;
+		}
+		g = pt_dist(o, x, y);
+		cl = clear_of(b, o->net, a->net, o->kind == PCB_PAD) + MARGIN;
+		if (g - hw + rho < cl) {
+			bad |= on;
+		}
+		if (g - vr + rho < cl) {
+			novia = 1;
+		}
+		if (o->drill > 0 && hypot(x - ((o->ax + o->bx) / 2),
+					  y - ((o->ay + o->by) / 2)) -
+						    (o->drill / 2) - hw + rho <
+					    pcb_hole_rule(b, o) + MARGIN) {
+			bad = all;
+		}
+	}
+	d->k[q] = (uint8_t)((bad & 0x3f) | (novia ? 0x80 : 0) | 0x40);
+	return (uint8_t)(d->k[q] & 0xbf);
+}
+
+// Whether bits bk of lb_blocked keep a track of the search off layer m.
+static int lb_off(uint8_t bk, size_t m)
+{
+	return m < 6 && ((bk >> m) & 1);
+}
+
+// The least a way of the search on from the cell of state st can cost
+// to a goal, as lower works it out.
+static float lb_of(const struct lat *a, size_t st)
+{
+	const struct lbound *d = a->lbd;
+	size_t LC = a->W * a->H;
+	size_t k = st % LC;
+	size_t i = (size_t)(a->i0 - d->i0) + (k % a->W);
+	size_t j = (size_t)(a->j0 - d->j0) + (k / a->W);
+
+	return d->lb[((st / LC) * d->lw * d->lh) + ((j / LB_Q) * d->lw) +
+		     (i / LB_Q)];
+}
+
+// Works out the bound from below of the window of the search, a->lbd:
+// the least a way from the source at (sx, sy) can cost on from each
+// coarse cell (LB_Q cells a side) of the window and layer to a goal,
+// INFINITY where no way within the bound passes.  From the coarse
+// cells of the goals, by
+// steps from coarse cell to coarse cell, straight or diagonal, through
+// cells not blocked (lb_blocked) at the least the layer costs, and vias
+// where one may fit.  A layer that a pour of another net covers in all
+// of the window, while another layer has none, costs PLANE_COST times
+// more and is taken as free of copper.  A run of a way on one layer may
+// come out shorter on the coarse cells than on the lattice by up to a
+// few cells: taken off the via that ends it, or off the goal.
+static void lower(struct lat *a, double sx, double sy)
+{
+	struct pnr *p = a->p;
+	const struct pcb *b = &p->b;
+	struct lbound *d = a->lbd;
+	size_t lwh = 0;
+	const double s = LB_Q * PITCH * UM;
+	const double in = b->edge + (a->w / 2);
+	// The part of the window a pour may cover, the rest by the edge.
+	const double win[4] = { fmax(lb_x(a, 0), b->board[0] + in),
+				fmax(lb_y(a, 0), b->board[1] + in),
+				fmin(lb_x(a, (long)d->W - 1), b->board[2] - in),
+				fmin(lb_y(a, (long)d->H - 1),
+				     b->board[3] - in) };
+	// Of each layer, the least a mm of track costs, how much shorter a
+	// run on it may come out, whether a pour of another net covers win.
+	double *cost = pcb_alloc((a->L + 1) * sizeof *cost);
+	double *slack = pcb_alloc((a->L + 1) * sizeof *slack);
+	int *covered = pcb_alloc((a->L + 1) * sizeof *covered);
+	int bare = 0; // Whether a layer has no pour of another net in win.
+	size_t LC = a->W * a->H;
+	struct heap h = { NULL, 0, 0 };
+
+	d->on = 1;
+	d->lw = (d->W + LB_Q - 1) / LB_Q;
+	d->lh = (d->H + LB_Q - 1) / LB_Q;
+	lwh = d->lw * d->lh;
+	d->lb = pcb_alloc((a->L * lwh + 1) * sizeof *d->lb);
+	d->k = pcb_alloc(lwh + 1);
+	for (size_t m = 0; m < a->L; m++) {
+		int any = 0;
+
+		for (size_t r = 0; r < b->npour; r++) {
+			const struct pcb_pour *o = &b->pour[r];
+
+			if (o->net == a->net || o->layer != (int)m) {
+				continue;
+			}
+			any |= o->box[0] <= win[2] && o->box[2] >= win[0] &&
+			       o->box[1] <= win[3] && o->box[3] >= win[1];
+			covered[m] |= win[0] < win[2] && win[1] < win[3] &&
+				      box_in_pour(o, win);
+		}
+		bare |= !any;
+	}
+	for (size_t m = 0; m < a->L; m++) {
+		double c = m == 0	      ? 1 :
+			   m + 1 == b->nlayer ? BACK_COST :
+						INNER_COST;
+
+		covered[m] &= bare;
+		cost[m] = covered[m] ? c * PLANE_COST : c;
+		// Free of copper: off by the cells' offsets from their
+		// middles only; else, round copper, by a few cells more.
+		slack[m] = covered[m] ? (LB_Q - 1) * PITCH * UM * M_SQRT2 :
+					3 * M_SQRT2 * s;
+		if (cost[m] * slack[m] > VIA_COST) {
+			cost[m] = VIA_COST / slack[m];
+		}
+	}
+	for (size_t u = 0; u < a->L * lwh; u++) {
+		d->lb[u] = INFINITY;
+	}
+	for (size_t z = 0; z < a->N; z++) {
+		size_t k = z % LC;
+		size_t m = z / LC;
+		size_t u = (m * lwh) + ((k / a->W / LB_Q) * d->lw) +
+			   ((k % a->W) / LB_Q);
+		float f = (float)(-slack[m] * cost[m]);
+
+		if (a->goal[z] && !a->nofin[z] && d->lb[u] > f) {
+			d->lb[u] = f;
+			push(&h, f, u);
+		}
+	}
+	while (h.n) {
+		struct node nd = pop(&h);
+		size_t u = nd.s;
+		size_t m = u / lwh;
+		size_t q = u % lwh;
+		size_t i = q % d->lw;
+		size_t j = q / d->lw;
+		double dx = fabs(lb_x(a, (long)((i * LB_Q) + (LB_Q / 2))) - sx);
+		double dy = fabs(lb_y(a, (long)((j * LB_Q) + (LB_Q / 2))) - sy);
+		uint8_t bk = 0;
+
+		// Not on where no way from the source within the bound
+		// passes: one there runs at least as far as its cell.
+		if (nd.f > d->lb[u] ||
+		    d->lb[u] + fmax(dx, dy) + ((M_SQRT2 - 1) * fmin(dx, dy)) -
+				    (2 * s) >
+			    a->bound + 0.01) {
+			continue;
+		}
+		for (int dd = 0; dd < NDIR; dd++) {
+			long ni = (long)i + DX[dd];
+			long nj = (long)j + DY[dd];
+			size_t v = 0;
+			float f = 0;
+
+			if (ni < 0 || nj < 0 || ni >= (long)d->lw ||
+			    nj >= (long)d->lh) {
+				continue;
+			}
+			v = (m * lwh) + ((size_t)nj * d->lw) + (size_t)ni;
+			f = d->lb[u] +
+			    (float)(((dd & 1) ? M_SQRT2 : 1) * s * cost[m]);
+			if (f < d->lb[v] &&
+			    (covered[m] ||
+			     !lb_off(lb_blocked(a, v % lwh), m))) {
+				d->lb[v] = f;
+				push(&h, f, v);
+			}
+		}
+		bk = lb_blocked(a, q);
+		for (size_t l = 0; !(bk & 0x80) && l < a->L; l++) {
+			size_t v = (l * lwh) + q;
+			// The run on layer l before the via ends there.
+			float f = d->lb[u] +
+				  (float)(VIA_COST - (slack[l] * cost[l]));
+
+			if (l != m && f < d->lb[v] &&
+			    (covered[l] || !lb_off(bk, l))) {
+				d->lb[v] = f;
+				push(&h, f, v);
+			}
+		}
+	}
+	free(h.v);
+	free(cost);
+	free(slack);
+	free(covered);
+}
+
+// Whether the search bounds from below (lower).
+static int lb_use(const struct lat *a)
+{
+	return a->lbd->on && !a->npours;
+}
+
+// Whether no way of the search out of the source within the bound
+// reaches a goal of the window, by the bound from below: its stubs, the
+// n states of st, each cost more on.
+static int lb_shut(const struct lat *a, const struct node *st, size_t n)
+{
+	for (size_t q = 0; q < n; q++) {
+		size_t z = st[q].s;
+
+		if (a->g[z] + lb_of(a, z) <= a->bound + LB_EPS) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
 // Whether the search may not go from state st to state n, which comes
 // back onto the copper it leaves: a pad or via of the source's piece,
 // or a track of it, but from copper of the piece, along it; or which
@@ -4006,6 +4305,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	struct way cw = { NULL, NULL, NULL, 0, 0 };
 	size_t cst = SIZE_MAX;
 	float cf = INFINITY;
+	long pops = 0; // Its steps, until it bounds from below.
+	struct node *seeds = NULL; // Its stubs.
+	size_t nseeds = 0;
 
 	for (size_t k = 0; k < a->N; k++) {
 		a->g[k] = INFINITY;
@@ -4013,7 +4315,16 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	}
 	a->nfault = 0;
 	stubs(a, &s, via_out, &h);
-	corridor(a, mx, my, s.layer);
+	nseeds = h.n;
+	seeds = pcb_alloc((nseeds + 1) * sizeof *seeds);
+	memcpy(seeds, h.v, nseeds * sizeof *seeds);
+	if (lb_use(a) && lb_shut(a, seeds, nseeds)) {
+		a->lbd->dead = 1;
+		h.n = 0;
+		all = 0;
+	} else {
+		corridor(a, mx, my, s.layer);
+	}
 	while (h.n && found == SIZE_MAX) {
 		struct node nd = pop(&h);
 		size_t st = nd.s;
@@ -4032,7 +4343,23 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 		int shut = how != HOW_NONE && (how & HOW_STUB) &&
 			   (how & HOW_SHUT);
 
+		if (lb_use(a)) {
+			hk = fmaxf(hk, lb_of(a, st));
+		}
 		if (nd.f > a->g[st] + hk + 1e-4f) {
+			continue;
+		}
+		// Long: from here on bounded from below too (lower), and not on
+		// from where no way within the bound can end.
+		if (!a->lbd->on && !a->npours && ++pops > LB_AFTER) {
+			lower(a, s.x, s.y);
+			if (lb_shut(a, seeds, nseeds)) {
+				a->lbd->dead = 1;
+				all = 0;
+				break; // No way within the bound.
+			}
+		}
+		if (lb_use(a) && a->g[st] + lb_of(a, st) > a->bound + LB_EPS) {
 			continue;
 		}
 		if (nd.f >= cf) {
@@ -4147,10 +4474,17 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 				    (turn == 1 ? BEND45 :
 				     turn == 2 ? BEND90 :
 						 0));
-			if (c < a->g[n]) {
+			if (c < a->g[n] &&
+			    !(lb_use(a) &&
+			      c + lb_of(a, n) > a->bound + LB_EPS)) {
+				float hf = h_at(a, (size_t)i, (size_t)j);
+
+				if (lb_use(a)) {
+					hf = fmaxf(hf, lb_of(a, n));
+				}
 				a->g[n] = c;
 				a->how[n] = (uint8_t)d;
-				push(&h, c + h_at(a, (size_t)i, (size_t)j), n);
+				push(&h, c + hf, n);
 			}
 		}
 		if (how != HOW_NONE && how >= HOW_VIA && how < HOW_STUB) {
@@ -4162,8 +4496,10 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			size_t n = (l * LC) + k;
 			float c = a->g[st] + (float)VIA_COST;
 
-			if (l == m || !(c < a->g[n]) || blocked(a, l, k) ||
-			    own_bars(a, st, n) ||
+			if (l == m || !(c < a->g[n]) ||
+			    (lb_use(a) &&
+			     c + lb_of(a, n) > a->bound + LB_EPS) ||
+			    blocked(a, l, k) || own_bars(a, st, n) ||
 			    !layer_ok_at(a, l, ci, cj, s.x, s.y) ||
 			    (shut && stub_shut(a, k, l))) {
 				continue;
@@ -4173,10 +4509,15 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 			}
 			a->g[n] = c;
 			a->how[n] = (uint8_t)(HOW_VIA + m);
-			push(&h, c + hk, n);
+			push(&h,
+			     c + (lb_use(a) ?
+					  fmaxf(h_at(a, ci, cj), lb_of(a, n)) :
+					  hk),
+			     n);
 		}
 	}
 	free(h.v);
+	free(seeds);
 	if (found == SIZE_MAX && cst != SIZE_MAX) {
 		way_free(w);
 		*w = cw;
@@ -4188,6 +4529,9 @@ static int search(struct lat *a, size_t src, int via_out, struct way *w)
 	a->took = left - p->jleft;
 	if (found == SIZE_MAX && a->nfault >= FAULTS) {
 		return -2;
+	}
+	if (found == SIZE_MAX && a->lbd->dead) {
+		return 0; // With the corridor or without.
 	}
 	if (found == SIZE_MAX && a->lane) {
 		// Not in the corridor: again, in the whole window.
@@ -5661,6 +6005,7 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		int marked = 0; // Whether cells were blocked where ways failed.
 		int whole = x0 <= b->board[0] && y0 <= b->board[1] &&
 			    x1 >= b->board[2] && y1 >= b->board[3];
+		struct lbound lbd; // Of the window.
 
 		memset(&a, 0, sizeof a);
 		a.p = p;
@@ -5696,6 +6041,12 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		a.dt = pcb_alloc((((a.W / CS) + 2) * ((a.H / CS) + 2)) *
 				 sizeof *a.dt);
 		a.g = pcb_alloc((a.N + 1) * sizeof *a.g);
+		memset(&lbd, 0, sizeof lbd);
+		lbd.i0 = a.i0;
+		lbd.j0 = a.j0;
+		lbd.W = a.W;
+		lbd.H = a.H;
+		a.lbd = &lbd;
 		goals(&a);
 		distances(&a);
 		// With pours the search ends only when it runs out.
@@ -5748,6 +6099,8 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 			way_free(&w);
 		}
 		lat_free(&a);
+		free(lbd.lb);
+		free(lbd.k);
 		if (ok) {
 			return 1;
 		}
