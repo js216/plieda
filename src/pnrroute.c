@@ -48,6 +48,7 @@
 #define FAULTS 16 // Ways of a search failing at one point before it is blocked.
 #define LB_Q 2 // The side of a cell of the bound from below (lower), in cells.
 #define LB_ALL ((1U << (LB_Q * LB_Q)) - 1) // Each cell of one, as bits.
+#define LB_ON 0x10U // Of lbound k, that the coarse cell is worked out.
 #define LB_AFTER 20000 // Steps of a search before it bounds from below.
 #define LB_EPS 1e-3f // Kept beyond the bound when bounding from below, mm.
 #define BIN_SLACK 0.01 // A query of the buckets reaches this much further, mm.
@@ -1813,14 +1814,14 @@ struct lat {
 // (column i0, row j0 from the source, W by H cells): of each
 // layer and cell of LB_Q cells a side (lw by lh), the least a way on
 // from it to a goal may cost, and the cells of it a track may pass
-// (free, bit e for cell e, row by row); of each such cell those a via
-// may fit at (via), and whether worked out (k).
+// (free, bit e for cell e, row by row, two to a byte: lb_cells); of
+// each such cell those a via may fit at, bits as free, with LB_ON once
+// worked out (k).
 struct lbound {
 	long i0, j0;
 	size_t W, H, lw, lh;
 	float *lb;
-	uint8_t *k;
-	uint16_t *free, *via;
+	uint8_t *k, *free;
 	int on; // Whether worked out.
 	int dead; // Whether no way out of the source is within the bound.
 	long stale; // Goals since given up, the bound worked out without.
@@ -4045,9 +4046,24 @@ static double lb_y(const struct lat *a, long j)
 	return (double)(a->ay + ((a->lbd->j0 + j) * PITCH)) * UM;
 }
 
+// Each coarse cell's bits of lbound free fit in half a byte.
+typedef char lb_fits[LB_ALL <= 0xf && LB_ALL < LB_ON ? 1 : -1];
+
+// The cells of entry u of lbound free v, as bits.
+static unsigned lb_cells(const uint8_t *v, size_t u)
+{
+	return (v[u / 2] >> ((u % 2) * 4)) & 0xfU;
+}
+
+// Adds cells f, as bits, to entry u of lbound free v.
+static void lb_add(uint8_t *v, size_t u, unsigned f)
+{
+	v[u / 2] = (uint8_t)(v[u / 2] | (f << ((u % 2) * 4)));
+}
+
 // Works out of coarse cell q of the bound from below the cells (bit e
 // for cell e, row by row) a track of the search may pass on each layer,
-// into lbd->free, and those a via of it may fit at, into lbd->via: all
+// into lbd->free, and those a via of it may fit at, into lbd->k: all
 // but where an item of another net's copper, or a hole, comes as near
 // as cell_test, and fits for a via, find; the bits of the vias.
 static unsigned lb_blocked(struct lat *a, size_t q)
@@ -4076,7 +4092,7 @@ static unsigned lb_blocked(struct lat *a, size_t q)
 	size_t n = 0;
 
 	if (d->k[q]) {
-		return d->via[q];
+		return d->k[q] & LB_ALL;
 	}
 	n = query(p, &a->qy, c);
 	for (size_t k = 0; k < n; k++) {
@@ -4136,11 +4152,10 @@ static unsigned lb_blocked(struct lat *a, size_t q)
 				     0 :
 				     1U << e;
 		}
-		d->free[(m * lwh) + q] = (uint16_t)f;
+		lb_add(d->free, (m * lwh) + q, f);
 	}
-	d->k[q] = 1;
-	d->via[q] = (uint16_t)(~vias & LB_ALL);
-	return d->via[q];
+	d->k[q] = (uint8_t)(LB_ON | (~vias & LB_ALL));
+	return d->k[q] & LB_ALL;
 }
 
 // The cells of coarse cell q of the bound from below a track of the
@@ -4156,7 +4171,7 @@ static unsigned lb_free(struct lat *a, size_t q, size_t m, const int *poured)
 	if (!d->k[q]) {
 		(void)lb_blocked(a, q);
 	}
-	return d->free[(m * d->lw * d->lh) + q];
+	return lb_cells(d->free, (m * d->lw * d->lh) + q);
 }
 
 // The cells of column c of cells f, bits as lbd->free, bit r for row r.
@@ -4283,6 +4298,10 @@ static void bq_push(struct bq *q, float f, size_t s)
 static struct node bq_pop(struct bq *q)
 {
 	while (!q->b[q->cur].n) {
+		// Done with: no state is pushed below the bucket taken from.
+		free(q->b[q->cur].v);
+		q->b[q->cur].v = NULL;
+		q->b[q->cur].cap = 0;
 		q->cur++;
 	}
 	q->n--;
@@ -4340,8 +4359,7 @@ static void lower(struct lat *a, double sx, double sy, const struct node *seeds,
 		d->wait = LB_AFTER;
 		d->lb = pcb_alloc((a->L * lwh + 1) * sizeof *d->lb);
 		d->k = pcb_alloc(lwh + 1);
-		d->free = pcb_alloc(((a->L * lwh) + 1) * sizeof *d->free);
-		d->via = pcb_alloc((lwh + 1) * sizeof *d->via);
+		d->free = pcb_alloc((a->L * lwh / 2) + 1);
 	}
 	d->on = 1;
 	d->stale = 0;
@@ -4352,8 +4370,8 @@ static void lower(struct lat *a, double sx, double sy, const struct node *seeds,
 		size_t q = ((j / LB_Q) * d->lw) + (i / LB_Q);
 
 		(void)lb_blocked(a, q);
-		d->free[((seeds[t].s / LC) * lwh) + q] |=
-			(uint16_t)(1U << (((j % LB_Q) * LB_Q) + (i % LB_Q)));
+		lb_add(d->free, ((seeds[t].s / LC) * lwh) + q,
+		       1U << (((j % LB_Q) * LB_Q) + (i % LB_Q)));
 	}
 	for (size_t m = 0; m < a->L; m++) {
 		int any = 0;
@@ -4495,7 +4513,7 @@ static int lb_seeded(const struct lat *a, size_t st)
 	size_t j = k / a->W;
 	size_t q = ((j / LB_Q) * d->lw) + (i / LB_Q);
 
-	return (d->free[((st / LC) * d->lw * d->lh) + q] >>
+	return (lb_cells(d->free, ((st / LC) * d->lw * d->lh) + q) >>
 		(((j % LB_Q) * LB_Q) + (i % LB_Q))) &
 	       1;
 }
@@ -6391,7 +6409,6 @@ static int try_join(struct pnr *p, const struct pnr_conn *c, size_t src,
 		free(lbd.lb);
 		free(lbd.k);
 		free(lbd.free);
-		free(lbd.via);
 		if (ok) {
 			return 1;
 		}
