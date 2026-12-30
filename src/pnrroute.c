@@ -40,6 +40,7 @@
 #define NECKS 6 // Widths tried out of a pad: the net's, halved, and so on.
 #define NEAR_LAYER 1.5 // Off a layer hint's layer only this near an end, mm.
 #define SHORT 0.05 // The shortest run laid, mm.
+#define INSIDE 0.005 // A way's start this far in copper it joins, mm.
 #define NEAR_OWN (PITCH * UM) // Least gap to a pad of its net not joined.
 #define NECK_STEP 0.005 // The step along a neck that measures it, as pcbcheck.
 #define REACH_CELL 5.0 // The side of a cell of the grid of reach, mm.
@@ -4842,6 +4843,132 @@ static void trim_own_start(struct lat *a, struct way *w)
 	}
 }
 
+// The distance from the point of run q (q[0..1] to q[2..3]) a part f
+// along it to the middle line of track item o.
+static double run_off(const struct pcb_item *o, const double *q, double f)
+{
+	const double c[2] = { q[0] + (f * (q[2] - q[0])),
+			      q[1] + (f * (q[3] - q[1])) };
+	double at[2];
+
+	return pcb_seg_dist(c, (const double[2]){ o->ax, o->ay },
+			    (const double[2]){ o->bx, o->by }, at);
+}
+
+// The last part f along run q where it comes nearest the middle line of
+// track item o (the distance convex along the run, its least over a
+// span where they run side by side, the far end of that), if there the
+// run lies on o's copper by INSIDE: whether, f into *f.
+static int run_last_on(const struct pcb_item *o, const double *q, double *f)
+{
+	double lo = 0;
+	double hi = 1;
+	double least = 0;
+
+	for (int k = 0; k < 100; k++) {
+		double m0 = lo + ((hi - lo) / 3);
+		double m1 = hi - ((hi - lo) / 3);
+
+		if (run_off(o, q, m0) <= run_off(o, q, m1)) {
+			hi = m1;
+		} else {
+			lo = m0;
+		}
+	}
+	least = run_off(o, q, lo);
+	if (least > o->r - INSIDE) {
+		return 0;
+	}
+	hi = 1;
+	if (run_off(o, q, hi) > least + PCB_TOUCH) {
+		for (int k = 0; k < 60; k++) {
+			double m = (lo + hi) / 2;
+
+			if (run_off(o, q, m) <= least + PCB_TOUCH) {
+				lo = m;
+			} else {
+				hi = m;
+			}
+		}
+	} else {
+		lo = 1;
+	}
+	*f = lo;
+	return 1;
+}
+
+// Takes off way w what lies before the last point where a run of it
+// on a track of the source's piece, on its layer, comes nearest that
+// track's middle line (run_last_on): where it crosses the track, or
+// runs along it, beside it, overlapping its copper, to where it leaves
+// it.  The way starts there, the track of its start joining that
+// copper there (track_joins), and the net is joined without what lay
+// before; but where that start would leave a run under SHORT or a way
+// of another shape (way_shape_ok), the way is left as it was.
+static void trim_own_over(struct lat *a, struct way *w)
+{
+	struct pnr *p = a->p;
+
+	for (size_t i = w->n ? w->n - 1 : 0; i-- > 0;) {
+		const double *q = &w->xy[2 * i];
+		long long d[2];
+		double len = 0;
+		double best = -1;
+		size_t nq = 0;
+		struct way c = { NULL, NULL, NULL, 0, 0 };
+
+		if (w->layer[i] != w->layer[i + 1]) {
+			continue;
+		}
+		len = hypot(q[2] - q[0], q[3] - q[1]);
+		if (len < PCB_TOUCH) {
+			continue;
+		}
+		nq = query(p, &a->qy,
+			   (const double[4]){
+				   fmin(q[0], q[2]), fmin(q[1], q[3]),
+				   fmax(q[0], q[2]), fmax(q[1], q[3]) });
+		for (size_t k = 0; k < nq; k++) {
+			size_t o = a->qy.got[k];
+			const struct pcb_item *x = &p->it[o];
+			double f = 0;
+
+			if (x->kind == PCB_SEG && x->net == a->net &&
+			    x->layer == w->layer[i] &&
+			    pnr_find(p, p->piece[o]) == a->srcroot &&
+			    run_last_on(x, q, &f)) {
+				best = fmax(best, f);
+			}
+		}
+		if (best < 0) {
+			continue;
+		}
+		if (i == 0 && best * len < PCB_TOUCH) {
+			return; // It starts there already.
+		}
+		// To the 0.000001 mm written, along the run as it goes.
+		d[0] = llround(best * (q[2] - q[0]) * 1e6);
+		d[1] = llround(best * (q[3] - q[1]) * 1e6);
+		if (llabs(d[0]) != llabs(d[1]) && d[0] != 0 && d[1] != 0) {
+			return; // Not along an axis or at 45 degrees.
+		}
+		way_add(&c, snap(q[0] + ((double)d[0] / 1e6)),
+			snap(q[1] + ((double)d[1] / 1e6)), w->layer[i], 0);
+		for (size_t k = i + 1; k < w->n; k++) {
+			way_add(&c, w->xy[2 * k], w->xy[(2 * k) + 1],
+				w->layer[k], w->wd[k]);
+		}
+		c.via_end = w->via_end;
+		if (c.n >= 2 && way_shape_ok(&c) && track_joins(a, &c, 0)) {
+			way_free(w);
+			*w = c;
+		} else {
+			way_free(&c);
+		}
+		return;
+	}
+}
+
 // Whether a pad of the net of a's connection on layer l holds point
 // (x, y) (pcb_pad_holds), as pcbcheck finds a neck's pad (pcb_pad_at).
 static int net_pad_holds(struct lat *a, int l, double x, double y)
@@ -4857,10 +4984,11 @@ static int net_pad_holds(struct lat *a, int l, double x, double y)
 	return 0;
 }
 
-// trim_own_start, then trim_own_runs, but where that leaves the way
-// starting in a run narrower than its width, a neck that would no
-// longer start in a pad of its net (net_pad_holds; the source pad or
-// another its piece's copper reaches): then way w is left as it was.
+// trim_own_start, trim_own_runs, then trim_own_over, but where that
+// leaves the way starting in a run narrower than its width, a neck that
+// would no longer start in a pad of its net (net_pad_holds; the source
+// pad or another its piece's copper reaches): then way w is left as it
+// was.
 static void trim_own(struct lat *a, struct way *w)
 {
 	struct way c = *w;
@@ -4873,6 +5001,7 @@ static void trim_own(struct lat *a, struct way *w)
 	memcpy(c.wd, w->wd, w->n * sizeof *c.wd);
 	trim_own_start(a, w);
 	trim_own_runs(a, w);
+	trim_own_over(a, w);
 	if (w->n >= 2 && w->wd[1] < a->w - 1e-9 &&
 	    (w->n != c.n || w->xy[0] != c.xy[0] || w->xy[1] != c.xy[1]) &&
 	    !net_pad_holds(a, w->layer[0], w->xy[0], w->xy[1])) {
