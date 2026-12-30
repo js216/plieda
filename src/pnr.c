@@ -2467,38 +2467,6 @@ static int silk_before(const struct pnr *p, const char *line, const char *file)
 		       by_str) != NULL;
 }
 
-// With -g, marks the parts whose designators may move off a silk fault
-// while those of the check after of file, its n lines l, are mended
-// (p->refmay): those of the groups, and those a silk fault names that
-// the board did not have before (but for the height of its text); any
-// may give way to them.
-static void ref_may(struct pnr *p, char **l, size_t n, const char *file)
-{
-	size_t np = p->b.npart;
-
-	if (!p->partin) {
-		return;
-	}
-	if (!p->refmay) {
-		p->refmay = pcb_alloc(np + 1);
-	}
-	memcpy(p->refmay, p->partin, np);
-	for (size_t i = 0; i < n; i++) {
-		const char *s = l[i];
-		long q = 0;
-
-		if (!is_silk(l[i]) || strstr(l[i], "rule silktext") ||
-		    silk_before(p, l[i], file)) {
-			continue;
-		}
-		while ((q = ref_named(p, &s)) != -2) {
-			if (q >= 0) {
-				p->refmay[q] = 1;
-			}
-		}
-	}
-}
-
 // The gap between boxes a and c, 0 where they meet.
 static double box_gap(const double a[4], const double c[4])
 {
@@ -3637,6 +3605,157 @@ static int pend_near(struct pnr *p, size_t q, double (*box)[4])
 	return 0;
 }
 
+// With -g, into *n boxes, where each designator of a part the board
+// had placed before was then and is no longer: room the run may have
+// left.
+static double (*ref_room(struct pnr *p, size_t *n))[4]
+{
+	struct pcb *b = &p->b;
+	double(*left)[4] = NULL;
+
+	*n = 0;
+	for (size_t o = 0; o < b->npart; o++) {
+		struct pcb_part now = b->part[o];
+		double t[4];
+		double c[4];
+		int had = 0;
+
+		if (!p->part0[o].placed || !p->part0[o].fp ||
+		    (ref_same(&now, &p->part0[o]) && now.x == p->part0[o].x &&
+		     now.y == p->part0[o].y && now.rot == p->part0[o].rot)) {
+			continue;
+		}
+		b->part[o] = p->part0[o];
+		had = ref_box(p, o, t);
+		b->part[o] = now;
+		if (had && (!ref_box(p, o, c) || memcmp(t, c, sizeof t))) {
+			left = pcb_grow(left, *n, sizeof *left);
+			memcpy(left[(*n)++], t, sizeof t);
+		}
+	}
+	return left;
+}
+
+// Whether a search for the spot of part q's designator may take room
+// some of the nleft boxes left (ref_room): one of them within rule
+// silkgap of a spot beside its part, or within that and its text's
+// height of a designator in the way of one, which may give way by
+// that much (ref_ways); ref the box of each part's designator (none:
+// its first HUGE_VAL), span the most any is wide and high together.
+static int room_near(struct pnr *p, size_t q, double (*left)[4], size_t nleft,
+		     double (*ref)[4], double span)
+{
+	const struct pcb *b = &p->b;
+	double gap = b->silkgap;
+	size_t ns = 0;
+	struct ref_spot *sp = ref_spots(p, q, NULL, &ns);
+	double w[4];
+	int near = 0;
+
+	spots_box(sp, ns, w);
+	free(sp);
+	if (!ns) {
+		return 0;
+	}
+	// None near enough for a designator in the way to reach: none.
+	for (size_t m = 0; m < nleft && !near; m++) {
+		near = box_gap(w, left[m]) < 2 * (gap + span);
+	}
+	if (!near) {
+		return 0;
+	}
+	near = 0;
+	for (size_t m = 0; m < nleft && !near; m++) {
+		near = box_gap(w, left[m]) < gap;
+	}
+	for (size_t o = 0; o < b->npart && !near; o++) {
+		const double *t = ref[o];
+		double h = fmin(t[2] - t[0], t[3] - t[1]);
+
+		if (o == q || t[0] == HUGE_VAL || box_gap(w, t) >= gap) {
+			continue;
+		}
+		for (size_t m = 0; m < nleft && !near; m++) {
+			near = box_gap(t, left[m]) < gap + h;
+		}
+	}
+	return near;
+}
+
+// With -g, marks the parts whose designators may move off a silk fault
+// while those of the check after of file, its n lines l, are mended
+// (p->refmay): those of the groups, those a silk fault names that the
+// board did not have before (but for the height of its text), and
+// those an old one names whose search for a spot may take room a
+// designator the board had placed before left (room_near), as a run on
+// the whole board would.  Any may give way to them.
+static void ref_may(struct pnr *p, char **l, size_t n, const char *file)
+{
+	size_t np = p->b.npart;
+	uint8_t *seen = NULL;
+	double(*left)[4] = NULL;
+	double(*ref)[4] = NULL;
+	double span = 0;
+	size_t nleft = 0;
+
+	if (!p->partin) {
+		return;
+	}
+	if (!p->refmay) {
+		p->refmay = pcb_alloc(np + 1);
+	}
+	memcpy(p->refmay, p->partin, np);
+	for (size_t i = 0; i < n; i++) {
+		const char *s = l[i];
+		long q = 0;
+
+		if (!is_silk(l[i]) || strstr(l[i], "rule silktext") ||
+		    silk_before(p, l[i], file)) {
+			continue;
+		}
+		while ((q = ref_named(p, &s)) != -2) {
+			if (q >= 0) {
+				p->refmay[q] = 1;
+			}
+		}
+	}
+	left = ref_room(p, &nleft);
+	if (!nleft) {
+		return;
+	}
+	seen = pcb_alloc(np + 1);
+	memset(seen, 0, np + 1);
+	ref = pcb_alloc((np + 1) * sizeof *ref);
+	for (size_t o = 0; o < np; o++) {
+		if (!p->b.part[o].placed || !p->b.part[o].fp ||
+		    !ref_box(p, o, ref[o])) {
+			ref[o][0] = HUGE_VAL;
+			continue;
+		}
+		span = fmax(span,
+			    ref[o][2] - ref[o][0] + ref[o][3] - ref[o][1]);
+	}
+	for (size_t i = 0; i < n; i++) {
+		const char *s = l[i];
+		long q = 0;
+
+		if (!is_silk(l[i]) || strstr(l[i], "rule silktext")) {
+			continue;
+		}
+		while ((q = ref_named(p, &s)) != -2) {
+			if (q < 0 || p->refmay[q] || seen[q]) {
+				continue;
+			}
+			seen[q] = 1;
+			p->refmay[q] = (uint8_t)room_near(p, (size_t)q, left,
+							  nleft, ref, span);
+		}
+	}
+	free(ref);
+	free(left);
+	free(seen);
+}
+
 // Moves each designator that a silk fault of the check after of file,
 // its n lines l, names (ref_to_move; with -g, of those that may move,
 // ref_may) to a spot beside its part, by the first
@@ -4541,6 +4660,8 @@ int main(int argc, char **argv)
 	last = p.lines;
 	if (p.partin) {
 		was_joined(&p);
+		p.part0 = pcb_alloc((p.b.npart + 1) * sizeof *p.part0);
+		memcpy(p.part0, p.b.part, p.b.npart * sizeof *p.part0);
 	}
 	place(&p);
 	joined = pcb_alloc(p.nh + 1);
@@ -4653,6 +4774,7 @@ int main(int argc, char **argv)
 	free((void *)p.stand);
 	free((void *)p.silk0);
 	free(p.refmay);
+	free(p.part0);
 	pnr_end(&p);
 	free(p.tway);
 	free(p.tried);

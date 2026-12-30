@@ -122,6 +122,8 @@ struct pnr {
 	// silk fault the board did not have before (NULL: all may).  Any
 	// may give way to one that moves.
 	uint8_t *refmay;
+	// With -g, the parts as the board has them before the run.
+	struct pcb_part *part0;
 	// Of each part, whether its designator found no spot when the
 	// silk faults of the check after were last mended (NULL: none).
 	uint8_t *refnone;
