@@ -6,4 +6,4 @@
 # failures test/seeds lists of them without printing them; fuzz.sh
 # keeps no seed that fails these alone.  A line goes when its bug is
 # fixed, with the seeds' entries in test/seeds.
-slow pnr runs past its budget of processor time on a small design, its own connections failing: 65 s a run for 4 parts (seed 3265980883, group t.g5, 2 ways not found within 4000000 steps); 99 s for seed 1412833615 (t.g9, 7 ways not found); its searches that fail each exhausting the board within their bound, again for each window, pass and round
+slow pnr runs past its budget of processor time on a small design, its own connections failing: 65 s a run for 4 parts (seed 3265980883, group t.g5, 2 ways not found within 4000000 steps); 77 s for seed 1412833615 (t.g9, 7 ways not found); 66 s for 3656508907 (t.g1, 9), 68 s for 375093045 (t.g1, 11); its searches that fail each exhausting the board within their bound, again for each window, pass and round
